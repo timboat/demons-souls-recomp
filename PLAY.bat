@@ -111,6 +111,27 @@ if not defined PS3_NP_ONLINE_ID set "PS3_NP_ONLINE_ID=%USERNAME%"
 set "PSNR_SERVER=%DES_COOP_JOIN%"
 if /i "%DES_COOP%"=="host" set "PSNR_SERVER=127.0.0.1"
 :no_coop
+rem Mods (mods\README.txt): mod archives (.zip / .7z / .rar as downloaded from Nexus Mods) put in mods\ are played
+rem through game_mods, which tools\make_mods.py builds from game\ (hard links) and the archives -- again only after
+rem a change in mods\. game\ is never changed: take an archive out and its change is gone. Only with the normal game
+rem (not boss rush, co-op, the PC Remaster or model copies); DES_MODS=0 plays without them. make_mods.py exits 3
+rem when mods\ has no archives.
+if "%DES_MODS%"=="0" goto no_mods
+if /i not "%DES_GAME%"=="game" goto no_mods
+if not exist "%D%\mods\" goto no_mods
+if not exist "%D%\.venv\Scripts\python.exe" goto no_mods
+"%D%\.venv\Scripts\python.exe" "%D%\tools\make_mods.py"
+set "DS_MODS_RC=%errorlevel%"
+if "%DS_MODS_RC%"=="3" goto no_mods
+if not "%DS_MODS_RC%"=="0" goto mods_failed
+set "DES_GAME=game_mods"
+set "PS3_TITLE=Demon's Souls (ps3recomp) - with mods"
+goto no_mods
+:mods_failed
+echo.
+echo Mods: game_mods could not be made (the messages above say why). Playing without mods this time.
+if not defined DES_LAUNCHER pause
+:no_mods
 set "PS3_HDD0_ROOT=%D%\hdd0"
 set "PS3_HDD1_ROOT=%D%\hdd1"
 set "RSX_LIVE_DRAW=1"

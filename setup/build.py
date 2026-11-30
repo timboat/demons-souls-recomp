@@ -668,7 +668,8 @@ def fix_future_times():
     game/, port/, deps/ and the rest are made on this PC."""
     now = time.time()
     skip = {'game', 'game_remaster', 'game_mod', 'game_bossrush', 'bossrush', 'port', 'deps', '.venv', '.git',
-            'logs', 'perf', 'hdd0', 'hdd1', 'gamedata', 'captures', 'dev_flash', 'no_flash'}
+            'logs', 'perf', 'hdd0', 'hdd1', 'gamedata', 'captures', 'dev_flash', 'no_flash',
+            'mods', 'game_mods'}
     n = 0
     for d, dirs, files in os.walk(ROOT):
         if d == ROOT:

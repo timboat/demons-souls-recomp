@@ -1,0 +1,26 @@
+Mods folder
+===========
+
+Put Demon's Souls mods here as you download them (.zip, .7z or .rar from Nexus Mods) -- no unpacking, no
+copying files around. The next start of the normal game plays with them (the window title says "with mods").
+To stop using a mod, take its archive out of this folder. To play without any, start with DES_MODS=0.
+
+What happens: the game files the archives change are put into game_mods/, a copy of game/ made of hard links
+(no extra disk space), and the game runs from there. game/ itself is never changed, and nothing in an archive is
+ever run -- an archive with a program in it (.exe, .dll, .bat ...) is not used. game_mods/MODS_INSTALLED.txt
+lists what came from which archive. The messages at start say when an archive is not used and why;
+"python tools/make_mods.py --list" shows them again.
+
+- Order: archives are used in name order, and when two change the same file the later one wins (you are told).
+  Rename them (for example 10-..., 20-...) to change the order.
+- Several versions in one archive (cheat / no cheat ...): the first is used, and you are told how to pick another
+  in choices.txt here, one line per archive:  <archive name without .zip/.7z/.rar> = <version folder>
+- Works with file mods: lighting (drawparam), params, models and textures (parts, chr, obj, map, menu, font),
+  maps (MSB), text (msg), event scripts. Not with RPCS3 patches, ReShade presets or mod programs (randomisers):
+  run such a program yourself on a copy and put what it makes in a .zip here.
+- Mods are made for the USA / Europe discs (msg/na_english, gameparamna ...); on the Asia and Japan discs files
+  for folders the game does not have are left out, and you are told.
+- Not used with boss rush, co-op, the PC Remaster copy or your imported models.
+
+.7z and .rar need bsdtar (built into Windows 10 and later as tar.exe, and macOS) or, on Linux, bsdtar
+(libarchive-tools) or 7-Zip and unrar. .cache/ here holds the unpacked files; it is rebuilt when needed.

@@ -4,6 +4,9 @@
 /game_mod/
 /game_bossrush/
 /game_coop/
+/game_mods/
+/mods/*
+!/mods/README.txt
 /bossrush/
 /coop/
 /port/
