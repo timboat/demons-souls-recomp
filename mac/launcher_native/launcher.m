@@ -113,9 +113,15 @@ static BOOL find_root(void) {
 // fps keeps the Windows launcher's numbers (0 Auto, 1 30, 2 50, 3 60, 4 Unlimited, 5 Custom); the Mac
 // build has 60 and 30, so everything but 1 is 60 here and is left as it was in the file unless changed.
 enum { FPS_30 = 1, FPS_60 = 3, FPS_UNLIMITED = 4, FPS_CUSTOM = 5 };
-// Game choices: the folder each plays (Boss rush: mac/play.sh makes game_bossrush from game, so game must be there)
-static NSString* const GAME_DIRS[4] = {@"game", @"game_remaster", @"game_mod", @"game"};
-enum { GAME_BOSS_RUSH = 3, GAME_COUNT = 4 };
+// Game choices: the folder each plays (Boss rush and the Randomiser: mac/play.sh makes game_bossrush / game_random
+// from game, so game must be there). The numbers are launcher.ini's, the same as the Windows launcher's.
+static NSString* const GAME_DIRS[7] = {@"game", @"game_remaster", @"game_mod", @"game", @"game", @"game", @"game"};
+enum { GAME_BOSS_RUSH = 3, GAME_RANDOM_ITEMS = 4, GAME_RANDOM_ENEMIES = 5, GAME_RANDOM_BOTH = 6, GAME_COUNT = 7 };
+// The Randomiser (tools/make_random.py): DES_RANDOM for each of its three choices; the two with random enemies have
+// the Enemy HP choice (DES_RANDOM_HP=own).
+static BOOL game_random(int g) { return g >= GAME_RANDOM_ITEMS && g <= GAME_RANDOM_BOTH; }
+static BOOL game_random_enemies(int g) { return g == GAME_RANDOM_ENEMIES || g == GAME_RANDOM_BOTH; }
+static NSString* const RANDOM_ENV[3] = {@"items", @"enemies", @"both"};
 static const int BR_SOULS[] = {1, 2, 3, 5, 10};   // DES_BR_SOULS: the boss rush souls multiplier
 enum { BR_SOULS_N = 5 };
 static NSString* const SIZES[] = {@"1280x720", @"1600x900", @"1920x1080", @"2560x1440", @"fit"};
@@ -130,7 +136,7 @@ static NSString* const INPUT_MODES[] = {@"both", @"controller", @"keyboard"};
 enum { COOP_OFF = 0, COOP_HOST = 1, COOP_JOIN = 2 };
 
 typedef struct {
-    int fps, fps_custom, size, res, game, input, br_souls, coop;
+    int fps, fps_custom, size, res, game, input, br_souls, coop, random_hp;
     BOOL movies, god, easy, skip_intro, omniroll, mana, log;
 } Settings;
 static Settings g_set;
@@ -246,6 +252,7 @@ static void load_settings(void) {
     }
     s->game = MAX(0, MIN(GAME_COUNT - 1, ini_int(@"game", 0)));
     s->br_souls = MAX(1, MIN(100, ini_int(@"boss_rush_souls", 2)));   // 2x unless chosen, as the Windows launcher
+    s->random_hp = ini_int(@"random_hp", 0) != 0;   // 0 Matched (the replaced enemy's HP), 1 Their own
     s->movies = ini_int(@"movies", 1) != 0;
     s->god = ini_int(@"god_mode", 0) != 0;
     s->easy = ini_int(@"easy_mode", 0) != 0;
@@ -283,6 +290,7 @@ static BOOL save_settings(void) {
     if (s->fps == FPS_CUSTOM) ini_put_int(@"custom_fps", s->fps_custom);
     ini_put_int(@"game", s->game);
     ini_put_int(@"boss_rush_souls", s->br_souls);
+    ini_put_int(@"random_hp", s->random_hp);
     ini_put_int(@"movies", s->movies);
     ini_put_int(@"god_mode", s->god);
     ini_put_int(@"easy_mode", s->easy);
@@ -307,8 +315,9 @@ static BOOL save_settings(void) {
 static BOOL game_present(int g) {
     return exists([[g_root stringByAppendingPathComponent:GAME_DIRS[g]] stringByAppendingPathComponent:@"PS3_GAME/USRDIR/EBOOT.elf"]);
 }
-// Co-op is on unless Boss rush is the game: the two do not mix, and mac/play.sh ignores DES_COOP with boss rush.
-static BOOL coop_on(const Settings* s) { return s->coop != COOP_OFF && s->game != GAME_BOSS_RUSH; }
+// Co-op is on unless Boss rush or the Randomiser is the game: they do not mix, and mac/play.sh ignores DES_COOP
+// with either.
+static BOOL coop_on(const Settings* s) { return s->coop != COOP_OFF && s->game != GAME_BOSS_RUSH && !game_random(s->game); }
 // What Join passes on as DES_COOP_JOIN: the box's text, trimmed, with each run of spaces as one '-' (a join code
 // typed with spaces between its words). The game turns a code back into the address.
 static NSString* coop_address(void) {
@@ -417,10 +426,13 @@ static NSDictionary<NSString*, NSString*>* game_env(const Settings* s) {
         e[@"DES_BOSS_RUSH"] = @"1";
         if (s->br_souls > 1) e[@"DES_BR_SOULS"] = [NSString stringWithFormat:@"%d", s->br_souls]; else [e removeObjectForKey:@"DES_BR_SOULS"];
     } else {
-        e[@"DES_GAME"] = GAME_DIRS[s->game];
+        // the Randomiser: mac/play.sh picks game_random and its own saves (random/), so no DES_GAME either
+        if (game_random(s->game)) [e removeObjectForKey:@"DES_GAME"]; else e[@"DES_GAME"] = GAME_DIRS[s->game];
         [e removeObjectForKey:@"DES_BOSS_RUSH"];
         [e removeObjectForKey:@"DES_BR_SOULS"];
     }
+    if (game_random(s->game)) e[@"DES_RANDOM"] = RANDOM_ENV[s->game - GAME_RANDOM_ITEMS]; else [e removeObjectForKey:@"DES_RANDOM"];
+    if (game_random_enemies(s->game) && s->random_hp) e[@"DES_RANDOM_HP"] = @"own"; else [e removeObjectForKey:@"DES_RANDOM_HP"];
     if (s->movies) [e removeObjectForKey:@"DES_MOVIES"]; else e[@"DES_MOVIES"] = @"0";   // on = when FFmpeg is found
     if (s->god) e[@"DES_GOD"] = @"1"; else [e removeObjectForKey:@"DES_GOD"];
     if (s->easy) e[@"DES_EASY"] = @"1"; else [e removeObjectForKey:@"DES_EASY"];
@@ -591,7 +603,8 @@ enum { K_SLOT = 1000 };   // a Controls slot button's tag: K_SLOT + action * 2 +
 
 @interface App : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate>
 @property NSWindow* window;
-@property NSPopUpButton* fps, *size, *res, *input, *brSouls, *coop;
+@property NSPopUpButton* fps, *size, *res, *input, *brSouls, *coop, *randHp;
+@property NSTextField* randHpLabel;
 @property NSButton* coopCopy;  // Host: copies the join code
 @property NSString* coopCode;  // the join code shown, nil = none
 @property NSTextField* fpsHint, *status, *name, *extra, *keysStatus, *coopJoin, *coopInfo, *coopWan, *coopHint;
@@ -679,26 +692,43 @@ enum { K_SLOT = 1000 };   // a Controls slot button's tag: K_SLOT + action * 2 +
 
     [self label:@"Game" x:L y:y + 3 w:92 h:20 in:v];
     _games = [NSMutableArray array];
-    NSArray* gt = @[@"Normal", @"PC Remaster", @"My models", @"Boss rush"];
+    NSArray* gt = @[@"Normal", @"PC Remaster", @"My models", @"Boss rush", @"Items", @"Enemies", @"Items + enemies"];
+    NSString* const RANDOM_TIP = @"Its own saves (random/), so start a new character. The seed is kept in random/seed.txt; "
+                                 @"spoilers are in game_random/RANDOM_SPOILER.txt. Not with co-op.";
     NSArray* gtip = @[@"Your game as on the disc.",
                       @"The \"Demon's Souls PC Remaster\" mod by fromsoftserve (game_remaster). Install it with tools/install_remaster.py, see README.md.",
                       @"The copy with your imported models (game_mod, made by tools/flver_tool.py import).",
                       (@"Boss rush mode: a new character starts in the Nexus with 3,000 souls; each archstone takes you to its "
-                       @"world's next boss, a timer runs from the first boss fog to King Allant. Its own saves (bossrush/).")];
-    const CGFloat gx[] = {X - 2, X + 66, X + 162, X + 248}, gw[] = {68, 96, 86, 86};
+                       @"world's next boss, a timer runs from the first boss fog to King Allant. Its own saves (bossrush/)."),
+                      [@"Randomiser (items): the items lying in the world and the bosses' demon's souls are shuffled (keys stay "
+                       @"where they are). " stringByAppendingString:RANDOM_TIP],
+                      [@"Randomiser (enemies): every ordinary enemy becomes a random one from anywhere in the game (bosses and "
+                       @"NPCs stay). " stringByAppendingString:RANDOM_TIP],
+                      [@"Randomiser (items + enemies): the items lying in the world and the bosses' demon's souls are shuffled "
+                       @"(keys stay where they are), and every ordinary enemy becomes a random one from anywhere in the game "
+                       @"(bosses and NPCs stay). " stringByAppendingString:RANDOM_TIP]];
+    // the Randomiser's three choices have a row of their own under the others
+    const CGFloat gx[] = {X - 2, X + 66, X + 162, X + 248, X - 2, X + 66, X + 162}, gw[] = {68, 96, 86, 86, 68, 96, 130};
+    [self label:@"Randomiser" x:L y:y + 29 w:92 h:20 in:v].font = [NSFont systemFontOfSize:12];
     for (int g = 0; g < GAME_COUNT; g++) {
         NSButton* b = [NSButton radioButtonWithTitle:gt[g] target:self action:@selector(gameChosen:)];
-        b.frame = NSMakeRect(gx[g], y, gw[g], 22);
+        b.frame = NSMakeRect(gx[g], game_random(g) ? y + 26 : y, gw[g], 22);
         b.tag = g;
         b.font = [NSFont systemFontOfSize:12];
         b.toolTip = gtip[g];
         [v addSubview:b];
         [_games addObject:b];
     }
-    y += 30;
+    y += 56;
     [self label:@"Boss rush souls" x:L y:y + 4 w:96 h:20 in:v].font = [NSFont systemFontOfSize:12];
     _brSouls = [self popup:@[@"1x (the game's own)", @"2x", @"3x", @"5x", @"10x"] x:X y:y w:160
                        tip:@"Boss rush only: every enemy and boss gives this many times its souls. The timer shows it when it is not 1x, for videos and runs." in:v];
+    // Enemy HP, on the same row: only with the Randomiser's two choices that have random enemies
+    _randHpLabel = [self label:@"Enemy HP" x:X + 168 y:y + 4 w:72 h:20 in:v];
+    _randHpLabel.font = [NSFont systemFontOfSize:12];
+    _randHp = [self popup:@[@"Matched", @"Their own"] x:X + 234 y:y w:W - (X - L) - 234
+                      tip:@"Randomiser with random enemies: Matched gives each random enemy the HP of the enemy it replaced; Their own "
+                          @"keeps each enemy's own HP, so a weak enemy's place can hold a very tough one." in:v];
     y += 36;
 
     // Co-op: Host shows this Mac's addresses in the place where Join has the box for the host's address, and the
@@ -707,7 +737,7 @@ enum { K_SLOT = 1000 };   // a Controls slot button's tag: K_SLOT + action * 2 +
     _coop = [self popup:@[@"Off", @"Host", @"Join"] x:X y:y w:80
                     tip:@"Play together over the network (docs/COOP.md). Host: your game is the session, tell the other player your address. "
                         @"Join: type the host's address. Co-op plays your game as on the disc, with saves of its own (coop/, a copy of "
-                        @"your saves the first time). Not with Boss rush." in:v];
+                        @"your saves the first time). Not with Boss rush or the Randomiser." in:v];
     _coopJoin = [[NSTextField alloc] initWithFrame:NSMakeRect(X + 88, y + 2, W - (X - L) - 88, 22)];
     _coopJoin.placeholderString = @"Join code or address";
     _coopJoin.delegate = self;
@@ -836,6 +866,8 @@ enum { K_SLOT = 1000 };   // a Controls slot button's tag: K_SLOT + action * 2 +
     for (int i = 0; i < BR_SOULS_N; i++) if (BR_SOULS[i] <= s->br_souls) sel = i;
     [_brSouls selectItemAtIndex:sel];
     _brSouls.enabled = game == GAME_BOSS_RUSH;
+    [_randHp selectItemAtIndex:s->random_hp ? 1 : 0];
+    _randHp.hidden = _randHpLabel.hidden = !game_random_enemies(game);
     [_coop selectItemAtIndex:s->coop];
     _coopJoin.stringValue = g_coop_join;
     [self updateCoop];
@@ -860,6 +892,7 @@ enum { K_SLOT = 1000 };   // a Controls slot button's tag: K_SLOT + action * 2 +
     for (int g = 0; g < GAME_COUNT; g++)
         if (_games[g].state == NSControlStateValueOn) s->game = g;
     s->br_souls = BR_SOULS[MAX(0, MIN(BR_SOULS_N - 1, (int)_brSouls.indexOfSelectedItem))];
+    s->random_hp = _randHp.indexOfSelectedItem == 1;
     s->movies = _movies.state == NSControlStateValueOn;
     s->god = _god.state == NSControlStateValueOn;
     s->easy = _easy.state == NSControlStateValueOn;
@@ -877,6 +910,7 @@ enum { K_SLOT = 1000 };   // a Controls slot button's tag: K_SLOT + action * 2 +
 - (void)gameChosen:(NSButton*)sender {
     for (NSButton* b in _games) b.state = b == sender ? NSControlStateValueOn : NSControlStateValueOff;
     _brSouls.enabled = sender.tag == GAME_BOSS_RUSH;
+    _randHp.hidden = _randHpLabel.hidden = !game_random_enemies((int)sender.tag);
     [self changed:sender];
 }
 - (void)controlTextDidEndEditing:(NSNotification*)n { [self readControls]; save_settings(); }
@@ -899,7 +933,9 @@ enum { K_SLOT = 1000 };   // a Controls slot button's tag: K_SLOT + action * 2 +
 // greys it out, as mac/play.sh ignores co-op then.
 - (void)updateCoop {
     NSInteger c = _coop.indexOfSelectedItem;
-    BOOL rush = _games[GAME_BOSS_RUSH].state == NSControlStateValueOn;
+    BOOL rnd = NO;   // the Randomiser greys Co-op out as Boss rush does
+    for (int g = GAME_RANDOM_ITEMS; g <= GAME_RANDOM_BOTH; g++) rnd = rnd || _games[g].state == NSControlStateValueOn;
+    BOOL rush = rnd || _games[GAME_BOSS_RUSH].state == NSControlStateValueOn;
     _coop.enabled = !rush;
     _coopJoin.hidden = c != COOP_JOIN;
     _coopJoin.enabled = !rush;
@@ -955,7 +991,8 @@ enum { K_SLOT = 1000 };   // a Controls slot button's tag: K_SLOT + action * 2 +
                              @"(100.x.x.x).", wanTip, ips.count ? [ips componentsJoinedByString:@", "] : @"no address"];
     }
     _coopCopy.hidden = _coopWan.hidden || !_coopCode;
-    _coopHint.stringValue = rush ? @"Not with Boss rush: pick another game to play co-op."
+    _coopHint.stringValue = rnd ? @"Not with the Randomiser: pick Normal to play co-op."
+                          : rush ? @"Not with Boss rush: pick another game to play co-op."
                           : c == COOP_HOST ? @""
                           : c == COOP_JOIN ? @"Type the host's join code (e.g. amber-tiger-lake-moon), or its address on the same network."
                           : @"Play together: one of you hosts, the other joins with the host's join code.";
@@ -1023,7 +1060,7 @@ enum { K_SLOT = 1000 };   // a Controls slot button's tag: K_SLOT + action * 2 +
                          @"The PC Remaster mod is not installed (game_remaster). See \"Optional: PC Remaster mod\" in README.md.",
                          @"No models imported yet (game_mod). See models/README.txt.",
                          @"The game files are not in the game folder. See docs/MACOS.md (mac/install.sh)."];
-        [self message:how[g_set.game] info:nil];
+        [self message:how[g_set.game < 4 ? g_set.game : 0] info:nil];   // the Randomiser plays from game too
         return NO;
     }
     if (coop_on(&g_set) && g_set.coop == COOP_JOIN) {
@@ -1109,6 +1146,7 @@ enum { K_SLOT = 1000 };   // a Controls slot button's tag: K_SLOT + action * 2 +
     NSString* saves = [(gd && *gd) ? @(gd) : at(@"gamedata") stringByAppendingPathComponent:@"dev_hdd0/home/00000001/savedata"];
     NSArray* items = @[@[@"Saves", saves], @[@"Boss rush: saves, splits and results (bossrush)", at(@"bossrush")],
                        @[@"Co-op: saves (coop)", at(@"coop")],
+                       @[@"Randomiser: saves and seed (random)", at(@"random")],
                        @[@"Logs of the last run", log_dir()], @[@"-", @""],
                        @[@"Keyboard and mouse button icons (textures/kbm)", at(@"textures/kbm")], @[@"-", @""], @[@"The port's folder", g_root]];
     for (NSArray* it in items) {

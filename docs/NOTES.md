@@ -4360,6 +4360,12 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
     - Launchers: Windows Game "Randomiser (enemies)" / "(items + enemies)" and Enemy HP (Matched / Their own) on the
       Boss rush souls row (random_hp in launcher.ini); linux/native/launcher.py Random enemies / both + Random enemies
       HP; PLAY.bat and the three play.sh take DES_RANDOM=items|enemies|both and pass DES_RANDOM_HP through.
+    - macOS (2026-12-02, MacBook M2 Pro): mac/launcher_native/launcher.m has a "Randomiser" row under Game (Items /
+      Enemies / Items + enemies = game 4 / 5 / 6, as on Windows), Enemy HP beside Boss rush souls for the two enemy
+      choices (random_hp), Co-op greyed out with all three. Checked by `--snapshot` only. tools/make_random.py
+      --mode both built game_random from the Mac's game/ (542 places, 978 enemies in 17 blocks) and it booted from
+      a copied save into 1-1 in a sandbox (95 s, the co-op test runner pointed at game_random). Not checked on the
+      Mac: a run started from the launcher's PLAY, a new character, any fight or pick-up.
 209. **Native Linux / macOS: Storm King beach missing rocks -- fix 64 again, in the draw engine (2026-11-16, user report
     after a full boss rush on the Steam Deck: "missing level geometry in the storm king fight")**
     - rsx_draw_engine.c (Vulkan and Metal) queued a draw's DRAW_ARRAYS / DRAW_INDEX_ARRAY packets in

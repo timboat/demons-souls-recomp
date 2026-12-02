@@ -19,7 +19,10 @@ mac/launcher_native/build.sh        # -> DemonsSoulsLauncher.app in the port's f
   as "ask your friend to host" instead). Host shows the public address as a join code (four words, with a Copy
   button); Join takes a code or an address, and turns a code with a misspelt word away before the game starts.
   The game itself opens the ports on the router while it hosts (UPnP, else NAT-PMP).
-  With Boss rush as the game the Co-op setting is greyed out and not passed on.
+  With Boss rush or the Randomiser as the game the Co-op setting is greyed out and not passed on.
+- Randomiser (tools/make_random.py): `game` 4 / 5 / 6 (Items / Enemies / Items + enemies, the row under Game)
+  set `DES_RANDOM=items` / `enemies` / `both` and leave `DES_GAME` unset; `random_hp` 1 (Enemy HP: Their own)
+  sets `DES_RANDOM_HP=own`. The same keys and numbers as the Windows launcher.
 - Controls: `[controls]` in `launcher.ini`, the same action and key names as on Windows, so
   `tools/kbm_icons.py` draws the same button icons. Before each Play they are written as a
   `PS3_INPUT_MAP` file (`cache/launcher_input.toml`); its `[mouse]` section is copied from `mac/input.toml`.
