@@ -65,6 +65,18 @@ set "DES_BOSS_RUSH_DIR=%D%\bossrush"
 if not exist "%D%\.venv\Scripts\python.exe" goto boss_rush_failed
 "%D%\.venv\Scripts\python.exe" "%D%\tools\make_boss_rush.py" || goto boss_rush_failed
 :no_boss_rush
+rem DES_RANDOM=items (the launcher's Game: Randomiser, NOTES fix 167): game_random, which tools\make_random.py makes from
+rem game\ (hard links) with the items in the world and the bosses' demon's souls shuffled (keys stay). The seed is kept in
+rem random\seed.txt, so a playthrough's world stays the same (DES_RANDOM_SEED=<text>, or new, for another); saves of
+rem its own in random\gamedata (start a new character); spoilers in game_random\RANDOM_SPOILER.txt. Not with boss rush.
+if not "%DES_RANDOM%"=="items" goto no_random
+if "%DES_BOSS_RUSH%"=="1" goto no_random
+set "DES_GAME=game_random"
+set "PS3_TITLE=Demon's Souls (ps3recomp) - Randomiser"
+set "PS3_GAMEDATA_ROOT=%D%\random\gamedata"
+if not exist "%D%\.venv\Scripts\python.exe" goto random_failed
+"%D%\.venv\Scripts\python.exe" "%D%\tools\make_random.py" --mode items || goto random_failed
+:no_random
 rem DES_COOP=host or join (the launcher's Co-op, docs/COOP.md): seamless co-op. game_coop, which tools\make_coop.py
 rem makes from game\ (hard links), and saves of its own in coop\gamedata -- a copy of your normal saves the first
 rem time, so a session never touches them. Host: this game is the server (TCP + UDP port 36100, and the game's own
@@ -74,6 +86,7 @@ rem DES_COOP is anything but host / join. The address the player typed is only t
 rem copied with set "..." outside any ( ) block, so a ) or a space in it cannot break this script.
 if not defined DES_COOP goto coop_off
 if "%DES_BOSS_RUSH%"=="1" goto coop_off
+if "%DES_RANDOM%"=="items" if not "%DES_BOSS_RUSH%"=="1" goto coop_off
 if /i "%DES_COOP%"=="host" goto coop_on
 if /i "%DES_COOP%"=="join" goto coop_on
 :coop_off
@@ -332,6 +345,12 @@ exit /b 1
 echo.
 echo Co-op: game_coop could not be made from your game files (the messages above say why). Run SETUP.bat
 echo if it asks for it, or set Co-op to Off in the launcher to play alone.
+if not defined DES_LAUNCHER pause
+exit /b 1
+:random_failed
+echo.
+echo Randomiser: game_random could not be made from your game files (the messages above say why). Run SETUP.bat
+echo if it asks for it, or pick "Game: Normal" in the launcher to play the normal game.
 if not defined DES_LAUNCHER pause
 exit /b 1
 :boss_rush_failed

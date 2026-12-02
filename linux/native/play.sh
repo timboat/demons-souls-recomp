@@ -56,6 +56,18 @@ if [ "${DES_BOSS_RUSH:-}" = 1 ]; then
   "$D/.venv/bin/python" "$D/tools/make_boss_rush.py" ||
     die "Boss rush: game_bossrush could not be made from your game files (the messages above say why)."
 fi
+# DES_RANDOM=items: the Randomiser, as in PLAY.bat (NOTES fix 167) -- game_random, made from game/ by
+# tools/make_random.py (hard links) with the items in the world shuffled; the seed kept in random/seed.txt
+# (DES_RANDOM_SEED=<text> or new for another), its own saves in random/gamedata. Not with boss rush.
+if [ "${DES_RANDOM:-}" = items ] && [ "${DES_BOSS_RUSH:-}" != 1 ]; then
+  DES_GAME=game_random
+  mkdir -p "$D/random/gamedata"
+  export PS3_GAMEDATA_ROOT="$D/random/gamedata"
+  RD_PY="$D/.venv/bin/python"
+  [ -x "$RD_PY" ] || RD_PY=python3
+  "$RD_PY" "$D/tools/make_random.py" --mode items ||
+    die "Randomiser: game_random could not be made from your game files (the messages above say why)."
+fi
 # DES_COOP=host|join: seamless co-op, as in PLAY.bat / linux/play.sh / mac/play.sh (docs/COOP.md) -- game_coop,
 # made from game/ by tools/make_coop.py (hard links), and saves of its own in coop/gamedata, a copy of your normal
 # saves the first time. Host: this game is the server (TCP + UDP port 36100, and the game's UDP port 3658). Join:
@@ -63,7 +75,8 @@ fi
 # Co-op is off (DES_COOP and DES_COOP_JOIN cleared, so nothing below or in the game sees them) with boss rush, and
 # when DES_COOP is anything but host / join.
 case "${DES_COOP:-}" in
-  [Hh][Oo][Ss][Tt]|[Jj][Oo][Ii][Nn]) [ "${DES_BOSS_RUSH:-}" != 1 ] || unset DES_COOP DES_COOP_JOIN ;;
+  [Hh][Oo][Ss][Tt]|[Jj][Oo][Ii][Nn]) [ "${DES_BOSS_RUSH:-}" != 1 ] && [ "${DES_RANDOM:-}" != items ] ||
+    unset DES_COOP DES_COOP_JOIN ;;
   *) unset DES_COOP DES_COOP_JOIN ;;
 esac
 if [ -n "${DES_COOP:-}" ]; then
@@ -96,6 +109,7 @@ EBOOT="$D/$DES_GAME/PS3_GAME/USRDIR/EBOOT.elf"
 export PS3_TITLE="Demon's Souls (ps3recomp)"
 [ "$DES_GAME" = game_remaster ] && PS3_TITLE="Demon's Souls (ps3recomp) - PC Remaster mod"
 [ "${DES_BOSS_RUSH:-}" = 1 ] && PS3_TITLE="Demon's Souls (ps3recomp) - Boss rush"
+[ "$DES_GAME" = game_random ] && PS3_TITLE="Demon's Souls (ps3recomp) - Randomiser"
 [ "$DES_GAME" = game_coop ] && PS3_TITLE="Demon's Souls (ps3recomp) - Co-op"
 LOGS=${DES_LOG_DIR:-$D/logs}
 export PS3_HDD0_ROOT="${PS3_HDD0_ROOT:-$D/hdd0}" PS3_HDD1_ROOT="${PS3_HDD1_ROOT:-$D/hdd1}" PS3_DEV_FLASH="${PS3_DEV_FLASH:-$D/no_flash}"

@@ -4295,6 +4295,40 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       original game)" group (Windows group box, Linux frame, macOS section), apart from the port's own settings,
       since both change how the original game plays. Same ini keys and switches.
 
+167. **Randomiser, items (DES_RANDOM=items, Game: Randomiser; tools/make_random.py; 2026-12-02, RTX 3070 PC, Linux via Proton):**
+    - User request: a randomiser for items, items + enemies, and enemies; items first (enemies risk each map's
+      memory budget: the guest heaps are still the PS3's).
+    - Data (US disc; the paramdefs read from PARAMDEF/paramdef.paramdefbnd.dcx, not hard-coded): ItemLotParam rows
+      are 192 bytes -- lotItem_Rarity u16, 8 slots of (category s32: 0 weapon, 0x10000000 armour, 0x20000000 ring,
+      0x40000000 goods, -1 nothing; id s32; num u16; base point u16 = weight; QWC; luck), a host-only item, eventId
+      (0 on every treasure lot). The maps place treasure as MSB EVENT_PARAM_ST type 4 (+0x14 -> 0, the part index,
+      5 x (item lot, -1)): 561 lots, 512 events. Goods type (EquipParamGoods.goodsType): 1 = key items (the Prison
+      of Hope keys, Copper Key, Iron Ring of Keys, Mausoleum / Bloody Iron keys, Augite of Souls), 3 = demon's souls.
+    - Shuffle: each treasure lot keeps its id (the place, and the game's record of what was picked up there);
+      what it holds -- the bytes from lotItem_Rarity to before hostOnlyItemCate -- comes from another lot,
+      random.Random('des-random/items/' + seed).shuffle. Also in the shuffle (user: the souls do not lock anything):
+      the bosses' rewards -- every proxy:GetRateItem(<lot>) in the SCRIPT/*.luabnd.dcx sources (outside -- comments)
+      whose lot holds a demon's soul: 23 lots, Lead (10110, also Phalanx's NpcParam drop) to the Maiden in Black's and
+      the Beast's (10900 / 10901), the Vanguard's Grey (10800), False King's (10101; the m99 copy aside). A boss then
+      gives what landed in its lot. Kept in place: the test map m99, lots NpcParam also drops unless they hold a
+      demon's soul (the Prison keys 1F-4F), empty lots, any lot with a key item (goods type 1). 542 shuffled.
+      Checked on every build: the multiset of contents is unchanged, no kept lot touched, the bundle and DCX read
+      back equal.
+    - game_random = hard links to game/ (boss rush's link_tree) + gameparamna.parambnd and .dcx (gameparam.parambnd
+      on the Asia disc), each unlinked before writing and checked not to share game/'s inode. RANDOM_SPOILER.txt:
+      place -> before / after with English names (item.msgbnd). Seed: random/seed.txt (8 digits made the first
+      time, then kept: a playthrough's world must not change under its saves); --seed / DES_RANDOM_SEED = text,
+      "new" = a fresh one. Rebuilt only when mode, seed, the tool or a translation change.
+    - PLAY.bat, linux/play.sh, mac/play.sh, linux/native/play.sh: DES_RANDOM=items -> game_random, saves in
+      random/gamedata, title "- Randomiser"; not with boss rush; co-op off with it. Windows launcher (launcher.cpp,
+      GAME_RANDOM, own_copy() for the co-op greying) and linux/native/launcher.py: Game "Randomiser (items)".
+      update.py KEEP / build.py skip: game_random, random. README "Randomiser".
+    - Checked: seed test1, the tutorial's lot 10302 (3 Crescent Moon Grass at 79.71, 7.62, -1.01 in m08_00) now
+      holds an Unknown Hero's Soul; sandbox (a tutorial save, DES_TELEPORT_AT=50:79.71,8.0,-1.01, X): "Examine
+      Remains" -> "Unknown Hero's Soul 1", then the glow is gone. Same seed -> byte-identical bundle; seed kept
+      between runs, "new" changes it. launcher.cpp passes clang-cl -fsyntax-only against the xwin SDK (not linked
+      or run here); launcher.py compiles. Not checked: a full playthrough, the Windows launcher's window, macOS,
+      the Asia / Japan discs.
 209. **Native Linux / macOS: Storm King beach missing rocks -- fix 64 again, in the draw engine (2026-11-16, user report
     after a full boss rush on the Steam Deck: "missing level geometry in the storm king fight")**
     - rsx_draw_engine.c (Vulkan and Metal) queued a draw's DRAW_ARRAYS / DRAW_INDEX_ARRAY packets in

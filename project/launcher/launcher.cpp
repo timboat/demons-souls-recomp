@@ -59,9 +59,12 @@ static bool find_root() {
 }
 
 enum { FPS_AUTO, FPS_30, FPS_50, FPS_60, FPS_UNLIMITED, FPS_CUSTOM };
-// Game choices: the folder each plays (Boss rush: PLAY.bat makes game_bossrush from game, so game must be there)
-static const wchar_t* const GAME_DIRS[] = {L"game", L"game_remaster", L"game_mod", L"game"};
-enum { GAME_BOSS_RUSH = 3, GAME_COUNT = 4 };
+// Game choices: the folder each plays (Boss rush / Randomiser: PLAY.bat makes game_bossrush / game_random from game,
+// so game must be there)
+static const wchar_t* const GAME_DIRS[] = {L"game", L"game_remaster", L"game_mod", L"game", L"game"};
+enum { GAME_BOSS_RUSH = 3, GAME_RANDOM = 4, GAME_COUNT = 5 };
+// Boss rush and the Randomiser play copies of their own (with their own saves), which co-op cannot go with.
+static bool own_copy(int g) { return g == GAME_BOSS_RUSH || g == GAME_RANDOM; }
 enum { COOP_OFF, COOP_HOST, COOP_JOIN };
 
 // The internal resolutions in quarter steps (fix 108: 1.25x = 1600x900, 1.5x = 1920x1080).
@@ -324,8 +327,9 @@ static wstring game_env(const Settings& s, const LangEnv* lang) {
     env(L"LD_RES_SCALE", nullptr);                 // it would win over DES_RES_SCALE
     env(L"DES_RES_SCALE", RES_ENV[s.res]);
     envif(L"LD_RES_SCALE_SHADOW", s.res > 0 && s.shadow, L"1");
-    env(L"DES_GAME", s.game == GAME_BOSS_RUSH ? nullptr : GAME_DIRS[s.game]);
+    env(L"DES_GAME", own_copy(s.game) ? nullptr : GAME_DIRS[s.game]);
     envif(L"DES_BOSS_RUSH", s.game == GAME_BOSS_RUSH, L"1");
+    envif(L"DES_RANDOM", s.game == GAME_RANDOM, L"items");
     wstring souls = std::to_wstring(s.br_souls);
     envif(L"DES_BR_SOULS", s.game == GAME_BOSS_RUSH && s.br_souls > 1, souls.c_str());
     envif(L"DES_FULLSCREEN", s.fullscreen, L"1");
@@ -345,9 +349,9 @@ static wstring game_env(const Settings& s, const LangEnv* lang) {
     envif(L"DES_POWER_SAVE", s.power_save, L"1");
     envif(L"DES_VRR", s.vrr, L"1");
     envif(L"LD_GPU_WARM", s.gpu_warm, L"2");
-    // Co-op plays game_coop, made from game\ (PLAY.bat), so it cannot go with Boss rush's game_bossrush:
-    // the window greys it out there, and it is left unset here too.
-    const int coop = s.game == GAME_BOSS_RUSH ? COOP_OFF : s.coop;
+    // Co-op plays game_coop, made from game\ (PLAY.bat), so it cannot go with Boss rush's game_bossrush or the
+    // Randomiser's game_random: the window greys it out there, and it is left unset here too.
+    const int coop = own_copy(s.game) ? COOP_OFF : s.coop;
     env(L"DES_COOP", coop == COOP_HOST ? L"host" : coop == COOP_JOIN ? L"join" : nullptr);
     envif(L"DES_COOP_JOIN", coop == COOP_JOIN && !s.coop_join.empty(), s.coop_join.c_str());
     env(L"PS3_LANG", nullptr);   // English unless the language choice says otherwise (fix 162)
@@ -437,6 +441,7 @@ static bool can_play(HWND w, const Settings& s) {
             L"The game files are not in the game folder. Run SETUP.bat.",
             L"The PC Remaster mod is not installed (game_remaster). See \"Optional: PC Remaster mod\" in README.md.",
             L"No models imported yet (game_mod). See models\\README.txt.",
+            L"The game files are not in the game folder. Run SETUP.bat.",
             L"The game files are not in the game folder. Run SETUP.bat."};
         MessageBoxW(w, how[s.game], L"Demon's Souls", MB_ICONWARNING);
         return false;
@@ -445,7 +450,7 @@ static bool can_play(HWND w, const Settings& s) {
         MessageBoxW(w, L"A custom frame rate is a whole number from 31 to 240.", L"Demon's Souls", MB_ICONWARNING);
         return false;
     }
-    if (s.coop == COOP_JOIN && s.game != GAME_BOSS_RUSH) {
+    if (s.coop == COOP_JOIN && !own_copy(s.game)) {
         // one join code or address: PLAY.bat hands it to the game as it is and the game turns a code into the
         // address (its words may be split by spaces, dashes or dots); a list (a host with several networks) is not
         if (s.coop_join.empty() || s.coop_join.find_first_of(L",;") != wstring::npos) {
@@ -591,13 +596,15 @@ static void frame(HDC dc, RECT r, COLORREF c) {
 }
 static RECT rect_px(int x, int y, int w, int h) { return RECT{S(x), S(y), S(x + w), S(y + h)}; }
 
-// Game: a dropdown (Normal, PC Remaster, My models, Boss rush); a copy that is not there says so in its entry.
-static const wchar_t* const GAME_LABELS[] = {L"Normal (your disc)", L"PC Remaster", L"My models", L"Boss rush"};
+// Game: a dropdown (Normal, PC Remaster, My models, Boss rush, Randomiser); a copy that is not there says so in its entry.
+static const wchar_t* const GAME_LABELS[] = {L"Normal (your disc)", L"PC Remaster", L"My models", L"Boss rush",
+                                             L"Randomiser (items)"};
 // What to do when a copy of the game is not there (the Game dropdown's status line; can_play says the same).
 static const wchar_t* const GAME_MISSING[] = {
     L"The game files are not in the game folder. Run SETUP.bat.",
     L"The PC Remaster mod is not installed (game_remaster). See \"Optional: PC Remaster mod\" in README.md.",
     L"No models imported yet (game_mod). See models\\README.txt.",
+    L"The game files are not in the game folder. Run SETUP.bat.",
     L"The game files are not in the game folder. Run SETUP.bat."};
 static void sync_brsouls(int game) {   // Boss rush souls only shows with Boss rush, on the main page
     const int show = game == GAME_BOSS_RUSH && !g_adv ? SW_SHOW : SW_HIDE;
@@ -766,10 +773,10 @@ static void set_tip(int id, const wchar_t* text) {
 
 static wchar_t g_join_code[96];   // the code on show (the Copy button copies it)
 
-// The Co-op choice that counts: Off with Boss rush (the two are separate copies of the game, PLAY.bat plays one or
-// the other); the dropdown keeps its own choice for when the Game is set back.
+// The Co-op choice that counts: Off with Boss rush or the Randomiser (separate copies of the game, PLAY.bat plays one
+// or the other); the dropdown keeps its own choice for when the Game is set back.
 static int coop_sel() {
-    if (game_sel() == GAME_BOSS_RUSH) return COOP_OFF;
+    if (own_copy(game_sel())) return COOP_OFF;
     return std::clamp((int)SendMessageW(item(ID_COOP), CB_GETCURSEL, 0, 0), (int)COOP_OFF, (int)COOP_JOIN);
 }
 
@@ -777,7 +784,7 @@ static int coop_sel() {
 // or (Host) the Internet line. Nothing of it on the Advanced page (show_page calls this too).
 static void sync_coop() {
     const bool page = !g_adv;
-    EnableWindow(item(ID_COOP), game_sel() != GAME_BOSS_RUSH);
+    EnableWindow(item(ID_COOP), !own_copy(game_sel()));
     const int sel = coop_sel();
     const bool host = sel == COOP_HOST;
     auto vis = [&](int id, bool on) { ShowWindow(item(id), page && on ? SW_SHOW : SW_HIDE); };
@@ -878,11 +885,12 @@ static void ask_net() {
 // The Co-op row after a pick (Co-op or Game): its texts, and in Host mode this PC's addresses and the router asked
 // again (a VPN or Wi-Fi may have come up since, or the router got a new address).
 static void update_coop() {
-    const bool br = game_sel() == GAME_BOSS_RUSH;
+    const int game = game_sel();
     const int sel = coop_sel();
     // one short line; the details are in the tooltips
     const wchar_t* hint = L"Play with a friend: host your world or join theirs.";
-    if (br) hint = L"Not with Boss rush: pick Normal to play co-op.";
+    if (game == GAME_BOSS_RUSH) hint = L"Not with Boss rush: pick Normal to play co-op.";
+    else if (game == GAME_RANDOM) hint = L"Not with the Randomiser: pick Normal to play co-op.";
     else if (sel == COOP_JOIN) hint = L"Type the join code the host's launcher shows.";
     SetWindowTextW(item(ID_COOP_HINT), hint);
     if (sel == COOP_HOST) {
@@ -2197,7 +2205,9 @@ static void create_controls() {
               L"Remaster\" mod by fromsoftserve (game_remaster; install it with tools\\install_remaster.py, see README.md). "
               L"My models: the copy with your imported models (game_mod, made by tools\\flver_tool.py import). Boss rush: a "
               L"new character starts in the Nexus with 7,000 souls; each archstone takes you to its world's next boss, a "
-              L"timer runs from the first boss fog to King Allant. Its own saves (bossrush\\)."));
+              L"timer runs from the first boss fog to King Allant. Its own saves (bossrush\\). Randomiser (items): the items lying in "
+              L"the world and the bosses' demon's souls are shuffled (keys stay); its own saves (random\\), so start a new "
+              L"character. The seed is kept in random\\seed.txt; spoilers in game_random\\RANDOM_SPOILER.txt."));
     y += 30;
     main_(label(L"Language", L, y + 3, 92, 20, 903));
     main_(add(WC_COMBOBOXW, nullptr, CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, ID_LANG, X, y, CW, 200,
