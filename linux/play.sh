@@ -112,17 +112,18 @@ if [ "${DES_BOSS_RUSH:-}" = 1 ]; then
   "$BR_PY" "$D/tools/make_boss_rush.py" ||
     die "Boss rush: game_bossrush could not be made from your game files (the messages above say why)."
 fi
-# DES_RANDOM=items: the Randomiser, as in PLAY.bat (NOTES fix 167) -- game_random, made from game/ by
+# DES_RANDOM=items|enemies|both: the Randomiser, as in PLAY.bat (NOTES fix 167, 168; DES_RANDOM_HP=own: enemies keep their own HP) -- game_random, made from game/ by
 # tools/make_random.py (hard links) with the items in the world shuffled; the seed kept in random/seed.txt
 # (DES_RANDOM_SEED=<text> or new for another), its own saves in random/gamedata. Not with boss rush.
-if [ "${DES_RANDOM:-}" = items ] && [ "${DES_BOSS_RUSH:-}" != 1 ]; then
+case "${DES_RANDOM:-}" in items|enemies|both) ;; *) unset DES_RANDOM ;; esac
+if [ -n "${DES_RANDOM:-}" ] && [ "${DES_BOSS_RUSH:-}" != 1 ]; then
   DES_GAME=game_random
   PS3_TITLE="Demon's Souls (ps3recomp) - Randomiser"
   mkdir -p "$D/random/gamedata"
   export PS3_GAMEDATA_ROOT="$(winpath "$D/random/gamedata")"
   RD_PY="$D/.venv/bin/python"
   [ -x "$RD_PY" ] || RD_PY=$PY
-  "$RD_PY" "$D/tools/make_random.py" --mode items ||
+  "$RD_PY" "$D/tools/make_random.py" --mode "$DES_RANDOM" ||
     die "Randomiser: game_random could not be made from your game files (the messages above say why)."
 fi
 # DES_COOP=host|join: seamless co-op, as in PLAY.bat / mac/play.sh (docs/COOP.md) -- game_coop, made from game/ by
@@ -132,7 +133,7 @@ fi
 # Co-op is off (DES_COOP and DES_COOP_JOIN cleared, so nothing below or in the game sees them) with boss rush, and
 # when DES_COOP is anything but host / join.
 case "${DES_COOP:-}" in
-  [Hh][Oo][Ss][Tt]|[Jj][Oo][Ii][Nn]) [ "${DES_BOSS_RUSH:-}" != 1 ] && [ "${DES_RANDOM:-}" != items ] ||
+  [Hh][Oo][Ss][Tt]|[Jj][Oo][Ii][Nn]) [ "${DES_BOSS_RUSH:-}" != 1 ] && [ -z "${DES_RANDOM:-}" ] ||
     unset DES_COOP DES_COOP_JOIN ;;
   *) unset DES_COOP DES_COOP_JOIN ;;
 esac

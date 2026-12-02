@@ -34,7 +34,7 @@ import make_boss_rush as br  # noqa: E402  (msb_lists, fmg_strings, link_tree)
 USR = os.path.join('PS3_GAME', 'USRDIR')
 STAMP = 'RANDOM_BUILT.txt'
 SPOILER = 'RANDOM_SPOILER.txt'
-MODES = ('items',)
+MODES = ('items', 'enemies', 'both')
 CAT = {0: 'weapon', 0x10000000: 'armour', 0x20000000: 'ring', 0x40000000: 'goods'}
 GOODS = 0x40000000
 KEEP_GOODS_TYPES = (1,)          # key items: never moved (they open the way)
@@ -232,16 +232,200 @@ def apply(lots, pairs):
     lots.save()
 
 
+# ---------------------------------------------------------------------------------------------------- enemies
+
+ENEMY_MAPS = ('m02', 'm03', 'm04', 'm05', 'm06', 'm08')   # the worlds and the tutorial (not m01 Nexus / m07 / m99)
+KEEP_MODELS = ('c0000', 'c3110')   # human-model characters (NPCs, phantoms) and crystal lizards stay
+NEW_TYPES = 4                      # enemy models a map block may gain (each is loaded with the block: memory)
+PART_ENEMY, MODEL_CHR = 2, 2
+
+
+def msb_read(b):
+    """An MSB as its lists: [(unk, name bytes up to the first entry, [entry bytes, ...])]. Every entry's own
+    offsets are relative to it (names, base / type data, the tree's node data), so the lists can be rebuilt."""
+    out, o = [], 0
+    while True:
+        unk, no, cnt = struct.unpack_from('>III', b, o)
+        offs = list(struct.unpack_from('>%dI' % cnt, b, o + 12))
+        nxt, ents = offs[-1], offs[:-1]
+        end = nxt if nxt else len(b)
+        if no != o + 12 + 4 * cnt:
+            raise ValueError('MSB list header not as expected')
+        bounds = ents + [end]
+        out.append([unk, b[no:ents[0] if ents else end], [b[bounds[i]:bounds[i + 1]] for i in range(len(ents))]])
+        if not nxt:
+            return out
+        o = nxt
+
+
+def msb_write(lists):
+    out = bytearray()
+    for li, (unk, name, ents) in enumerate(lists):
+        o, cnt = len(out), len(ents) + 1
+        p = o + 12 + 4 * cnt + len(name)
+        offs = []
+        for e in ents:
+            offs.append(p)
+            p += len(e)
+        out += struct.pack('>III', unk, o + 12 + 4 * cnt, cnt) + struct.pack('>%dI' % cnt,
+                                                                            *(offs + [p if li + 1 < len(lists) else 0]))
+        out += name + b''.join(ents)
+    return bytes(out)
+
+
+def ent_name(e):
+    o = struct.unpack_from('>I', e, 0)[0]
+    return e[o:e.index(b'\0', o)].decode('shift_jis', 'replace')
+
+
+def msb_section(lists, name):
+    return next(li for li in lists if li[1].rstrip(b'\0').startswith(name.encode()))
+
+
+def enemy_parts(lists, npc):
+    """[(index in PARTS, model name, npc id)] of the map's ordinary enemies: what may be swapped."""
+    models = [ent_name(m) for m in msb_section(lists, 'MODEL_PARAM_ST')[2]]
+    out = []
+    for i, e in enumerate(msb_section(lists, 'PARTS_PARAM_ST')[2]):
+        if struct.unpack_from('>i', e, 4)[0] != PART_ENEMY:
+            continue
+        model = models[struct.unpack_from('>i', e, 0xC)[0]]
+        to = struct.unpack_from('>I', e, 0x5C)[0]
+        nid = struct.unpack_from('>i', e, to + 0xC)[0]
+        if model in KEEP_MODELS or nid not in npc.rows:
+            continue
+        if npc.get(nid, 'isDemon') or npc.get(nid, 'npcType') != 0 or npc.get(nid, 'teamType') != 0 \
+                or npc.get(nid, 'hp') <= 0:
+            continue                       # bosses, Phalanx's blobs, dragons; friends and NPCs; set pieces
+        out.append((i, model, nid))
+    return out
+
+
+def param_add_rows(b, rows, size):
+    """A DeS PARAM (rows (id, data offset, name offset) from 0x30, sorted by id; row data; names) with rows added:
+    rows = [(new id, row data bytes, name bytes incl. NUL)]. The names start offset (u32 at 0) and the data start
+    (u16 at 4) move with the table."""
+    n = struct.unpack_from('>H', b, 0xA)[0]
+    old = [struct.unpack_from('>III', b, 0x30 + 12 * i) for i in range(n)]
+    k = len(rows)
+    table_end = 0x30 + 12 * n
+    data_start = struct.unpack_from('>H', b, 0x4)[0]
+    data_end = min(r[2] for r in old)
+    if not all(r[1] + size <= data_end for r in old) or data_start < table_end or data_start + 12 * k > 0xFFFF:
+        raise ValueError('PARAM not laid out as expected')
+    names_at = data_end + 12 * k + size * k
+    new_names = b''.join(nm for _, _, nm in rows)
+    head = bytearray(b[:0x30])
+    struct.pack_into('>I', head, 0, struct.unpack_from('>I', b, 0)[0] + 12 * k + size * k)
+    struct.pack_into('>H', head, 0x4, data_start + 12 * k)
+    struct.pack_into('>H', head, 0xA, n + k)
+    table = [(r[0], r[1] + 12 * k, r[2] + 12 * k + size * k) for r in old]
+    p, q = data_end + 12 * k, len(b) + 12 * k + size * k
+    for rid, data, nm in rows:
+        assert len(data) == size
+        table.append((rid, p, q))
+        p += size
+        q += len(nm)
+    table.sort()
+    return bytes(head) + b''.join(struct.pack('>III', *t) for t in table) + b[table_end:data_end] + \
+        b''.join(d for _, d, _ in rows) + b[data_end:] + new_names
+
+
+def enemy_plan(usr, bnd, defs, seed, hp_match):
+    """-> ({msb file: new bytes}, NpcParam rows to add, spoiler lines). Every ordinary enemy of the worlds becomes a
+    random enemy type from anywhere in the game; a block gains at most NEW_TYPES models it did not load before."""
+    npc = Param(bundle_entry(bnd, 'npcparam'), defs['NpcParam'])
+    size = defs['NpcParam']['__size__'][0]
+    d = find(usr, 'MAP', 'MAPSTUDIO')
+    maps = {f[:-4]: rd(os.path.join(d, f)) for f in sorted(os.listdir(d))
+            if f.lower().endswith('.msb') and f.startswith(ENEMY_MAPS) and len(f) == 16}
+    # the types: (model, npc id) seen in the worlds, and each model's entry (with its .sib path) to copy
+    types, model_entry = {}, {}
+    for m, b in maps.items():
+        L = msb_read(b)
+        for e in msb_section(L, 'MODEL_PARAM_ST')[2]:
+            model_entry.setdefault(ent_name(e), e)
+        for i, model, nid in enemy_parts(L, npc):
+            types.setdefault(model, set()).add(nid)
+    # only enemies with a name: the nameless ones are set pieces (the rays over the Shrine, the cut world's ghosts)
+    named = npc_names(usr, npc)
+    for model in list(types):
+        types[model] = {n for n in types[model] if named.get(n)}
+        if not types[model]:
+            del types[model]
+    pool = sorted(types)
+    hp_rows, new_rows, used_ids = {}, [], set(npc.rows)
+    next_id = [8000000]
+
+    def hp_clone(nid, hp):
+        if not hp_match or npc.get(nid, 'hp') == hp:
+            return nid
+        if (nid, hp) not in hp_rows:
+            while next_id[0] in used_ids:
+                next_id[0] += 1
+            rid = next_id[0]
+            used_ids.add(rid)
+            o = npc.rows[nid]
+            data = bytearray(npc.b[o:o + size])
+            struct.pack_into('>I', data, defs['NpcParam']['hp'][0], hp)
+            new_rows.append((rid, bytes(data), b'\0'))
+            hp_rows[(nid, hp)] = rid
+        return hp_rows[(nid, hp)]
+
+    out, spoil = {}, []
+    for m, b in maps.items():
+        L = msb_read(b)
+        targets = enemy_parts(L, npc)
+        if not targets:
+            continue
+        rng = random.Random('des-random/enemies/%s/%s' % (seed, m))
+        mods = msb_section(L, 'MODEL_PARAM_ST')[2]
+        have = [ent_name(e) for e in mods]
+        n_types = max(3, len({t[1] for t in targets}))
+        pick = rng.sample(pool, min(n_types, len(pool)))
+        new = [x for x in pick if x not in have]
+        for x in new[NEW_TYPES:]:            # too many new models for one block: keep the first NEW_TYPES
+            pick.remove(x)
+        if not pick:
+            continue
+        for x in pick:
+            if x not in have:                # the model entry, copied from a map that has it
+                e = bytearray(model_entry[x])
+                struct.pack_into('>i', e, 8, sum(1 for y in mods if struct.unpack_from('>i', y, 4)[0] == MODEL_CHR))
+                mods.append(bytes(e))
+                have.append(x)
+        parts = msb_section(L, 'PARTS_PARAM_ST')[2]
+        for i, model, nid in targets:
+            nm_ = rng.choice(pick)
+            nn = rng.choice(sorted(types[nm_]))
+            e = bytearray(parts[i])
+            struct.pack_into('>i', e, 0xC, have.index(nm_))
+            to = struct.unpack_from('>I', e, 0x5C)[0]
+            struct.pack_into('>i', e, to + 0xC, hp_clone(nn, npc.get(nid, 'hp')))
+            parts[i] = bytes(e)
+            spoil.append((m, ent_name(parts[i]), model, nid, nm_, nn, npc.get(nid, 'hp')))
+        counts = {}                          # every model's instance count (+0x10) as the parts now use them
+        for e in parts:
+            k = struct.unpack_from('>i', e, 0xC)[0]
+            counts[k] = counts.get(k, 0) + 1
+        for k, e in enumerate(mods):
+            e = bytearray(e)
+            struct.pack_into('>i', e, 0x10, counts.get(k, 0))
+            mods[k] = bytes(e)
+        out[m] = msb_write(L)
+    return out, new_rows, spoil, npc, size
+
+
 # ---------------------------------------------------------------------------------------------------- build
 
 def tool_hash():
     return hashlib.sha256(rd(os.path.abspath(__file__))).hexdigest()[:16]
 
 
-def stamp_text(mode, seed, game_dir):
+def stamp_text(mode, seed, game_dir, hp_match):
     tr = sorted(d for d in os.listdir(game_dir) if d.endswith('_backup'))
-    return 'built by tools/make_random.py from game/\nmode %s\nseed %s\ntool %s\ntranslation %s\n' % (
-        mode, seed, tool_hash(), ','.join(tr))
+    return 'built by tools/make_random.py from game/\nmode %s\nseed %s\nhp %s\ntool %s\ntranslation %s\n' % (
+        mode, seed, 'match' if hp_match else 'own', tool_hash(), ','.join(tr))
 
 
 def describe(nm, items):
@@ -249,31 +433,71 @@ def describe(nm, items):
                                   ' (%d%%)' % bp if bp < 100 else '') for c, i, n, bp in items) or 'nothing'
 
 
-def build(game_dir, out, mode, seed, check=False):
+def npc_names(usr, npc):
+    """NpcParam id -> its English name (NPC名.fmg via nameId), for the spoilers."""
+    p = next((find(usr, 'MSG', lang, 'item.msgbnd.dcx') for lang in ('NA_ENGLISH', 'ASIA_ENGLISH')
+              if find(usr, 'MSG', lang, 'item.msgbnd.dcx')), None)
+    if not p:
+        return {}
+    e = [e for e in sf.Bnd3(sf.dcx_decompress(rd(p))[0]).entries if e['name'].endswith('NPC名.fmg')]
+    t = br.fmg_strings(e[0]['data']) if e else {}
+    return {r: t.get(npc.get(r, 'nameId')) or '' for r in npc.rows}
+
+
+def put(out, game_dir, rel, data):
+    """game_random/<rel> = data; the hard link to game/ is removed first, never written through."""
+    src, p = os.path.join(game_dir, rel), os.path.join(out, rel)
+    if os.path.lexists(p):
+        os.remove(p)
+    with open(p, 'xb') as f:
+        f.write(data)
+    assert not (os.path.exists(src) and os.path.samefile(src, p))
+
+
+def build(game_dir, out, mode, seed, hp_match=True, check=False):
     usr = os.path.join(game_dir, USR)
     gp = find(usr, 'PARAM', 'GAMEPARAM')
     pb = next((b for b in ('gameparamna.parambnd', 'gameparam.parambnd')
                if find(usr, 'PARAM', 'GAMEPARAM', b + '.dcx')), None)
     if pb is None:
         sys.exit('no gameparam bundle in game/')
-    pb_dcx = find(usr, 'PARAM', 'GAMEPARAM', pb + '.dcx')
-    raw, info = sf.dcx_decompress(rd(pb_dcx))
+    raw, info = sf.dcx_decompress(rd(find(usr, 'PARAM', 'GAMEPARAM', pb + '.dcx')))
     bnd = sf.Bnd3(raw)
     defs = paramdefs(usr)
-    lots, pairs, kept, where = plan(usr, bnd, defs, seed)
-    nm = names(usr)
-    before = {p: lot_items(lots, p) for p, _ in pairs}
-    apply(lots, pairs)
-    after = {p: lot_items(lots, p) for p, _ in pairs}
-    moved = sum(1 for p in before if before[p] != after[p])
-    log('%d treasures shuffled (%d now hold something else), %d kept in place' % (len(pairs), moved, len(kept)))
-    # the rules, checked on the result
-    assert sorted(map(tuple, before.values())) == sorted(map(tuple, after.values())), 'items lost or duplicated'
-    for lot in kept:
-        assert lot not in dict(pairs)
-    if check:
+    lines = []
+    if mode in ('items', 'both'):
+        lots, pairs, kept, where = plan(usr, bnd, defs, seed)
+        nm = names(usr)
+        before = {p: lot_items(lots, p) for p, _ in pairs}
+        apply(lots, pairs)
+        after = {p: lot_items(lots, p) for p, _ in pairs}
+        log('items: %d places shuffled (%d now hold something else), %d kept in place' % (
+            len(pairs), sum(1 for p in before if before[p] != after[p]), len(kept)))
+        assert sorted(map(tuple, before.values())) == sorted(map(tuple, after.values())), 'items lost or duplicated'
+        assert not set(kept) & set(dict(pairs))
+        lines.append('ITEMS. Place (map, item lot): what it held -> what it holds now.\n')
+        for p, _ in sorted(pairs, key=lambda x: (where[x[0]][0], x[0])):
+            lines.append('%s  lot %-7d %s  ->  %s' % (','.join(sorted(set(where[p]))), p, describe(nm, before[p]),
+                                                     describe(nm, after[p])))
+        lines.append('\nKept in place:')
         for lot, why in sorted(kept.items()):
-            log('kept %d (%s): %s' % (lot, why, describe(nm, lot_items(lots, lot))))
+            lines.append('%s  lot %-7d %s (%s)' % (','.join(sorted(set(where[lot]))), lot,
+                                                   describe(nm, lot_items(lots, lot)), why))
+        if check:
+            for lot, why in sorted(kept.items()):
+                log('kept %d (%s): %s' % (lot, why, describe(nm, lot_items(lots, lot))))
+    msbs = {}
+    if mode in ('enemies', 'both'):
+        msbs, rows, spoil, npc, size = enemy_plan(usr, bnd, defs, seed, hp_match)
+        if rows:
+            npc.entry['data'] = param_add_rows(npc.entry['data'], rows, size)
+        nn = npc_names(usr, npc)
+        log('enemies: %d swapped in %d map blocks, %d new NpcParam rows for the HP (%s)' % (
+            len(spoil), len(msbs), len(rows), 'matched' if hp_match else 'their own'))
+        lines.append('\nENEMIES. Map, part: the enemy that was there (HP) -> the one there now.\n')
+        for m, part, om, on, nmod, nnid, hp in spoil:
+            lines.append('%s  %-12s %s %s (%d HP)  ->  %s %s' % (m, part, om, nn.get(on, on), hp, nmod, nn.get(nnid, nnid)))
+    if check:
         return None
     new_raw = bnd.write()
     assert sf.Bnd3(new_raw).write() == new_raw
@@ -281,35 +505,35 @@ def build(game_dir, out, mode, seed, check=False):
     assert sf.dcx_decompress(new_dcx)[0] == new_raw
 
     sp = os.path.join(out, STAMP)
-    text = stamp_text(mode, seed, game_dir)
+    text = stamp_text(mode, seed, game_dir, hp_match)
     if os.path.isfile(sp) and rd(sp).decode() == text and os.path.isfile(os.path.join(out, USR, 'EBOOT.elf')):
         log('game_random is up to date (seed %s)' % seed)
         return out
     if os.path.isfile(sp):
         os.remove(sp)
+    # what the last build wrote: taken out first, so game/'s own file is linked back where this build leaves it
+    old = os.path.join(out, 'RANDOM_FILES.txt')
+    if os.path.isfile(old):
+        for rel in rd(old).decode().split('\n'):
+            if rel and os.path.lexists(os.path.join(out, rel)):
+                os.remove(os.path.join(out, rel))
     log('game_random: hard links to game/ ...')
     br.link_tree(game_dir, out)
+    written = []
     rel_dir = os.path.relpath(gp, game_dir)
     for name, data in ((pb + '.dcx', new_dcx), (pb, new_raw)):
-        src = os.path.join(gp, name)
-        if not os.path.isfile(src) and name == pb:
+        if name == pb and not os.path.isfile(os.path.join(gp, name)):
             continue                                   # no loose twin on this disc
-        p = os.path.join(out, rel_dir, name)
-        if os.path.lexists(p):
-            os.remove(p)                               # a hard link shared with game/: never written through
-        with open(p, 'xb') as f:
-            f.write(data)
-        assert not os.path.samefile(src, p) and rd(src) != data
+        put(out, game_dir, os.path.join(rel_dir, name), data)
+        written.append(os.path.join(rel_dir, name))
+    msd = os.path.relpath(find(usr, 'MAP', 'MAPSTUDIO'), game_dir)
+    for m, data in sorted(msbs.items()):
+        put(out, game_dir, os.path.join(msd, m + '.msb'), data)
+        written.append(os.path.join(msd, m + '.msb'))
+    with open(old, 'w', encoding='utf-8', newline='\n') as f:
+        f.write('\n'.join(written) + '\n')
     with open(os.path.join(out, SPOILER), 'w', encoding='utf-8', newline='\n') as f:
-        f.write('Randomiser spoilers: mode %s, seed %s. Place (map, item lot): what it held -> what it holds now.\n\n'
-                % (mode, seed))
-        for p, _ in sorted(pairs, key=lambda x: (where[x[0]][0], x[0])):
-            f.write('%s  lot %-7d %s  ->  %s\n' % (','.join(sorted(set(where[p]))), p, describe(nm, before[p]),
-                                                  describe(nm, after[p])))
-        f.write('\nKept in place:\n')
-        for lot, why in sorted(kept.items()):
-            f.write('%s  lot %-7d %s (%s)\n' % (','.join(sorted(set(where[lot]))), lot,
-                                                describe(nm, lot_items(lots, lot)), why))
+        f.write('Randomiser spoilers: mode %s, seed %s.\n\n' % (mode, seed) + '\n'.join(lines) + '\n')
     with open(sp, 'w', encoding='utf-8', newline='\n') as f:
         f.write(text)
     log('game_random ready (seed %s); spoilers in game_random/%s' % (seed, SPOILER))
@@ -335,9 +559,11 @@ def read_seed(state, want):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--mode', default='items', choices=MODES)
+    ap.add_argument('--mode', default=os.environ.get('DES_RANDOM') or 'items', choices=MODES)
     ap.add_argument('--seed', default=os.environ.get('DES_RANDOM_SEED') or None,
                     help='any text; "new" for a fresh one; default: the last one (random/seed.txt)')
+    ap.add_argument('--hp', default=os.environ.get('DES_RANDOM_HP') or 'match', choices=('match', 'own'),
+                    help='enemies: match = a new enemy has the HP of the one it replaced (default); own = its own')
     ap.add_argument('--check', action='store_true', help='print the plan, build nothing')
     ap.add_argument('--game', default=os.path.join(ROOT, 'game'))
     ap.add_argument('--out', default=os.path.join(ROOT, 'game_random'))
@@ -348,7 +574,7 @@ def main():
     if os.path.realpath(a.out) == os.path.realpath(a.game):
         sys.exit('--out must not be the game folder')
     seed = read_seed(a.state, a.seed) if not a.check else (a.seed or 'check')
-    build(a.game, a.out, a.mode, seed, check=a.check)
+    build(a.game, a.out, a.mode, seed, hp_match=a.hp == 'match', check=a.check)
 
 
 if __name__ == '__main__':

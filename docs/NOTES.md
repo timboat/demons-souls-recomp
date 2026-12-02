@@ -4329,6 +4329,37 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       between runs, "new" changes it. launcher.cpp passes clang-cl -fsyntax-only against the xwin SDK (not linked
       or run here); launcher.py compiles. Not checked: a full playthrough, the Windows launcher's window, macOS,
       the Asia / Japan discs.
+168. **Randomiser, enemies (DES_RANDOM=enemies|both, DES_RANDOM_HP; tools/make_random.py; 2026-12-02, RTX 3070 PC, Linux via Proton):**
+    - User: enemies randomised too, each with the HP of the one it replaces (or a toggle). Items stay as in fix 167
+      (both = the two together, one seed).
+    - MSB (DeS): 5 lists (MODEL, EVENT, POINT, PARTS, MAPSTUDIO_TREE), each a header (unk, name offset, count = entries
+      + 1, entry offsets, next list) then its name and entries; every entry's own offsets are relative to it (names,
+      base / type data, the tree's node data). msb_read / msb_write rebuild all 42 MSBs byte for byte. Model entry:
+      +0 name, +4 type (2 = character), +8 index among its type, +0xC .sib path, +0x10 instance count = the parts
+      that use it (checked: all 4580 models). Enemy part (type 2): +0xC model index, +0x58 base data (+0 entity id),
+      +0x5C type data: +0xC NpcParam id, +0x18 CharaInitParam (human models). The AI is NpcParam.aiThinkId.
+    - Swappable: enemy parts not c0000 (human models: NPCs, phantoms, Miralda ...) or c3110 (crystal lizards) whose
+      NpcParam has isDemon 0 (1 = Phalanx's blobs, the dragons, bosses), npcType 0, teamType 0 (enemy) and HP > 0:
+      978 in 17 blocks of m02-m06 / m08 (the Nexus m01, the cut m07 and m99 not touched). The types: (model,
+      NpcParam) seen there with an English name (the nameless ones are set pieces: the Shrine's rays ...).
+    - Per block (random.Random('des-random/enemies/<seed>/<block>')): max(3, its own type count) models drawn from
+      the pool, at most NEW_TYPES = 4 of them new to the block (a new model's entry copied from a map that has it, +8
+      renumbered, appended); each swappable enemy gets one of them and a random NpcParam row of that model; the
+      instance counts are recounted. HP matched (default): a copy of that NpcParam row with the old enemy's hp,
+      ids from 8000000 up (param_add_rows: table, data and names moved, u32 names start at 0 / u16 data start at 4
+      updated) -- 427 rows for seed test1; DES_RANDOM_HP=own / --hp own uses the row as it is. The spoilers list every
+      enemy (old type, HP -> new type).
+    - Checked (sandbox, US disc, seed test1): the tutorial's first Dregling place shows a Giant Bearbug, drawn and
+      animated (that place's enemy never attacks in the normal game either); the block loads chr c3131 / c3060 /
+      c2120 and no longer c2000. One run per block, warped in from a tutorial save (DES_WARP_AT 2,0,999 ... 6,2,996):
+      all 16 load, the player stays in the block to the end, no crash. The game loads a character's chrbnd / anibnd
+      when the player comes near (the same warp into 5-2 in the normal game also opens only the boss's c5080), so
+      what a whole area costs in memory is still unmeasured: not checked: a playthrough of an area with its new
+      enemies all met, the AI fighting, the HP in a fight, both + items, Windows' launcher window (it passes clang-cl
+      -fsyntax-only), macOS (its native launcher is for the Mac session).
+    - Launchers: Windows Game "Randomiser (enemies)" / "(items + enemies)" and Enemy HP (Matched / Their own) on the
+      Boss rush souls row (random_hp in launcher.ini); linux/native/launcher.py Random enemies / both + Random enemies
+      HP; PLAY.bat and the three play.sh take DES_RANDOM=items|enemies|both and pass DES_RANDOM_HP through.
 209. **Native Linux / macOS: Storm King beach missing rocks -- fix 64 again, in the draw engine (2026-11-16, user report
     after a full boss rush on the Steam Deck: "missing level geometry in the storm king fight")**
     - rsx_draw_engine.c (Vulkan and Metal) queued a draw's DRAW_ARRAYS / DRAW_INDEX_ARRAY packets in
