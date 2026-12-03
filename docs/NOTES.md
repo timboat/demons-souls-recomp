@@ -4344,6 +4344,31 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       built again and link_tree links the new files; .disc_files stays out of the copies. A model-mod copy
       (flver_tool's game_mod) warns instead (it holds the player's own files).
 
+211. **Update 1.04 on native macOS / Linux, game_remaster follows it, pre-release audit (2026-12-03, user:
+    "check everything before we move forward with a release, also make sure the mac and linux setups will also
+    offer updates if wanted")**
+    - mac/setup_steps.py `game` (mac/rebuild.sh and linux/native/build.sh both run it) now ends with
+      setup.step_update(auto=True): no question (those installs ask none), the update is installed unless
+      DES_UPDATE=0, which is remembered in game/.no_update until DES_UPDATE=1. DES_UPDATE_PKG names a .pkg kept
+      elsewhere. The installer windows have a box for it, ticked by default: linux/native/installer.py (Tk) and
+      the Tauri launcher's Install card (install.rs Inputs.no_update -> DES_UPDATE). The AppImage and
+      linux/setup.sh run setup.py itself, which already asked.
+    - game_remaster (PC Remaster mod, hard links to game/) kept the disc's files too: tools/install_remaster.py
+      --refresh links every file the mod did not write (REMASTER_INSTALLED.txt) to game/ again and drops files
+      gone from game/ (EBOOT.elf); setup.step_update runs it after installing the update. install_remaster's
+      body is in main() now (importing it ran the script).
+    - setup/update.py KEEP and build.py fix_future_times skip game_coop and updates/ too (fix_future_times walked
+      every file of game_coop on each build).
+    - What 1.04 changes on Asia, by content: EBOOT, 13 script bundles + talk scripts (so the boss rush / co-op
+      bundles must be rebuilt, which the stamps do), MSG menu/item (English, TChinese), gameparam, c0000.esd,
+      c5020 / c6040 anibnd. MENU's tpf atlases are byte-identical, so the key-icon textures stay right.
+    - Checked here (no game runs on this PC): the game step on hard-linked Asia trees: default -> installs,
+      decrypt_self makes the tested ASIA104 EBOOT.elf, check-elf OK; DES_UPDATE=0 -> skipped, remembered;
+      DES_UPDATE=1 -> installed; a fake remaster mod (replacing EBOOT.BIN, one drawparam, adding a file) ->
+      setup links 101 files again, the 3 mod files kept, all 12,533 others hard links to game/, second refresh 0.
+      install.rs tests in a stand-alone crate (4 pass), tsc --noEmit and vite build of the launcher, the original
+      tree unchanged. Not run: the Mac / Linux build and game on 1.04, co-op on 1.04, PRESS ENTER in a window.
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:

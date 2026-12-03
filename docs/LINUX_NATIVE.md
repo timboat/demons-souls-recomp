@@ -94,7 +94,9 @@ DES_ISO=/path/to/image.iso DES_KEY=<32 hex digits or .dkey> linux/native/build.s
 ```
 
 The steps are `deps venv game decrypt toolkit lift build` (`linux/native/build.sh build` runs only the
-compile). The game files come from your own disc image, the EBOOT is decrypted without RPCS3 (the keys are
+compile). The Asian and Japanese discs get their official update 1.04 in the `game` step (downloaded from
+Sony's update server, or a `.pkg` in `updates/`; the installer window has a box for it): `DES_UPDATE=0` keeps
+the disc's 1.00 and is remembered (`game/.no_update`), `DES_UPDATE=1` installs it after all. The game files come from your own disc image, the EBOOT is decrypted without RPCS3 (the keys are
 downloaded once from RPCS3's source), and the build lands in `port/build_linux/DemonsSoulsRecomp`. A
 checkout that already went through `linux/setup.sh` (the Proton build) has the game files and the lifted
 code; only `build` is new then. The first build takes about an hour on a Steam Deck, less on a desktop.

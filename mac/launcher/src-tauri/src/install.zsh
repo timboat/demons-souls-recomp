@@ -10,6 +10,7 @@
 #   DES_SOURCES_URL     the repository to clone, and its branch (lib.rs SOURCES_URL / SOURCES_BRANCH)
 #   DES_SOURCES_BRANCH
 #   DES_ISO, DES_KEY    the disc image (or dumped folder) and its disc key, for mac/install.sh
+#   DES_UPDATE          1: the Asian / Japanese discs' update 1.04 is installed; 0: not (mac/setup_steps.py)
 #   JOBS                parallel compile jobs
 set -e
 : ${DES_SRC:?} ${DES_SOURCES_URL:?} ${DES_SOURCES_BRANCH:?}

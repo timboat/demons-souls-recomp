@@ -46,6 +46,8 @@ python3 -m venv .venv
 .venv/bin/python tools/iso_extract.py "/path/to/Demon's Souls (USA).iso" game --all
 .venv/bin/python tools/udf_rename.py "/path/to/Demon's Souls (USA).iso" game
 printf '%s\n' "/path/to/Demon's Souls (USA).iso" > game/.extracted
+# (the Asian / Japanese discs: mac/rebuild.sh's game step installs their update 1.04 here; DES_UPDATE=0 keeps
+#  1.00 and is remembered, DES_UPDATE=1 takes that back; the launcher's Install card has a box for it)
 
 # 2. EBOOT.BIN -> EBOOT.elf without RPCS3: a SELF decrypter (decrypt_self.py) and RPCS3's public key
 #    table (fetch_keys.py writes the key file). The resulting EBOOT.elf must have the SHA-256

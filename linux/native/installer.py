@@ -198,6 +198,11 @@ def main():
         b4.configure(state='disabled')
     space = tk.StringVar()
     ttk.Label(form, textvariable=space, foreground='#666').grid(row=8, column=0, columnspan=3, sticky='w')
+    # the Asian and Japanese discs' official update 1.04 (mac/setup_steps.py step_update; DES_UPDATE)
+    upd = tk.BooleanVar(value=os.environ.get('DES_UPDATE', '1').strip() != '0')
+    c_upd = ttk.Checkbutton(form, variable=upd, text='Install the game\'s official update 1.04 (Asian and Japanese '
+                                                      'discs only; downloaded from Sony\'s update server, 48 MB)')
+    c_upd.grid(row=9, column=0, columnspan=3, sticky='w', pady=(10, 0))
     form.columnconfigure(0, weight=1)
 
     def update_space(*_):
@@ -259,7 +264,7 @@ def main():
     b_log.pack(side='right')
     after = ttk.Frame(outer)   # Play / launcher, once installed
 
-    inputs = (e_iso, e_key, e_dest, b1, b2, b4)
+    inputs = (e_iso, e_key, e_dest, b1, b2, b4, c_upd)
 
     def set_busy(busy):
         for w in inputs:
@@ -322,6 +327,7 @@ def main():
             e['DES_KEY'] = os.path.expanduser(k) if os.path.isfile(os.path.expanduser(k)) else k
         else:
             e.pop('DES_KEY', None)
+        e['DES_UPDATE'] = '1' if upd.get() else '0'
         return e
 
     def start():

@@ -149,6 +149,8 @@ interface Prereqs {
 interface InstallInputs {
   iso: string;
   key: string;
+  /** the Asian / Japanese discs' update 1.04 is not installed (install.rs Inputs.no_update) */
+  noUpdate: boolean;
 }
 interface ReportInfo {
   dir: string;
@@ -1214,6 +1216,9 @@ function renderInstall() {
   const key = $<HTMLInputElement>("inst-key");
   if (document.activeElement !== key) key.value = inp.key;
   key.disabled = live || installBusy;
+  const upd = $<HTMLInputElement>("inst-update");
+  upd.checked = !inp.noUpdate;
+  upd.disabled = live || installBusy;
   card.querySelectorAll<HTMLButtonElement>("[data-pick]").forEach((b) => (b.disabled = live || installBusy));
   const pill = $("inst-pill");
   pill.className = "pill " + (installOutcome === "done" ? "" : "warm");
@@ -1396,6 +1401,10 @@ $("inst-start").addEventListener("click", installGame);
 document.querySelectorAll<HTMLElement>("#home-install [data-pick]").forEach((b) => b.addEventListener("click", () => pickInput(b.dataset.pick!)));
 $("inst-key").addEventListener("change", () => {
   settings.install = { ...settings.install, key: $<HTMLInputElement>("inst-key").value.trim() };
+  persist();
+});
+$("inst-update").addEventListener("change", () => {
+  settings.install = { ...settings.install, noUpdate: !$<HTMLInputElement>("inst-update").checked };
   persist();
 });
 $("inst-redump").addEventListener("click", () => invoke("open_url", { url: "http://redump.org/disc/16199/" }));

@@ -5,6 +5,10 @@ whatever SETUP.bat would ask, this either decides the same way or stops with a m
   python mac/setup_steps.py game <image.iso|image.zip|disc folder> [--key HEX|file.dkey]
       the game files -> game/ (tools/iso_extract.py --all, then tools/udf_rename.py's real names;
       a dumped disc folder is hard-linked or copied), game/.extracted last. Already there: nothing.
+      Then, for the Asian and Japanese discs, their official update 1.04 (setup.step_update: downloaded from
+      Sony's update server, or a .pkg found in updates/; tools/ps3_update.py installs it over game/).
+      DES_UPDATE=0 keeps the disc's version 1.00 and is remembered (game/.no_update); DES_UPDATE=1 takes
+      that back. DES_UPDATE_PKG: the update's .pkg, when you have it somewhere else.
   python mac/setup_steps.py check-elf [--any]
       game/PS3_GAME/USRDIR/EBOOT.elf against setup.py's EBOOT_ELF_SHA256 (--any: a warning only)
   python mac/setup_steps.py toolkit     setup.step_ps3recomp(): deps/ps3recomp + this port's patch
@@ -16,6 +20,10 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# what setup.py's messages tell you to run again (SETUP.bat on Windows)
+os.environ.setdefault('DS_SETUP_NAME', 'mac/install.sh' if sys.platform == 'darwin' else 'the install')
+if os.environ.get('DES_KEYS'):   # mac/env.sh, linux/native/build.sh: the key file, for tools/fetch_keys.py too
+    os.environ.setdefault('DES_SELF_KEYS', os.environ['DES_KEYS'])
 sys.path.insert(0, os.path.join(ROOT, 'setup'))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 os.chdir(ROOT)
@@ -52,14 +60,39 @@ def disc_key(image, given, check):
          f'{setup.REDUMP_PAGE} (Demon\'s Souls {setup.R["name"]}, {setup.R["serial"]}). Give it and run the install again.', 3)
 
 
+def step_update(src):
+    """The game update of the discs that have one (Asia, Japan), as SETUP.bat offers it but without a question:
+    installed unless DES_UPDATE=0 says no (remembered in game/.no_update until DES_UPDATE=1)."""
+    if not setup.R.get('update'):
+        return
+    no = os.path.join(setup.GAME, '.no_update')
+    want = os.environ.get('DES_UPDATE', '').strip()
+    if want == '0':
+        with open(no, 'w') as f:
+            f.write('DES_UPDATE=0: the disc\'s version 1.00, without its update\n')
+    elif want == '1' and os.path.isfile(no):
+        os.remove(no)
+    args = {'update': os.environ.get('DES_UPDATE_PKG') or None}
+    if os.path.isfile(no):
+        args['no_update'] = True
+        args['no_update_why'] = ('DES_UPDATE=0, or the installer\'s update box unticked' if want == '0'
+                                 else 'chosen before, game/.no_update; DES_UPDATE=1 installs it')
+    cfg = setup.load_config()
+    if src:
+        cfg['image'] = src
+    setup.step_update(args, cfg, auto=True)
+
+
 def step_game(src, key):
     usr = os.path.join(setup.USRDIR, 'EBOOT.BIN')
     mark = os.path.join(setup.GAME, '.extracted')
     if os.path.isfile(usr) and os.path.isfile(mark):
         print('  already extracted', flush=True)
+        step_update(os.path.abspath(src) if src else None)
         return
     if not src:
-        fail('no disc image given (DES_ISO): choose your Demon\'s Souls image (USA BLUS-30443 or Europe BLES-00932)')
+        fail('no disc image given (DES_ISO): choose your Demon\'s Souls image (USA BLUS-30443, Europe BLES-00932, '
+             'Asia BCAS-20071 or Japan BCJS-30022)')
     src = os.path.abspath(src)
     if not os.path.exists(src):
         fail(f'{src}: not there')
@@ -84,10 +117,11 @@ def step_game(src, key):
         if r.returncode:
             fail('tools/udf_rename.py failed')
     if not os.path.isfile(usr):
-        fail('no PS3_GAME/USRDIR/EBOOT.BIN after extraction: is this Demon\'s Souls (BLUS-30443 / BLES-00932)?')
+        fail('no PS3_GAME/USRDIR/EBOOT.BIN after extraction: is this Demon\'s Souls?')
     with open(mark, 'w') as f:
         f.write(src + '\n')
     print(f'  game files in {setup.GAME}', flush=True)
+    step_update(src)
 
 
 def step_check_elf(any_ok):
@@ -104,7 +138,8 @@ def step_check_elf(any_ok):
     bin_ = os.path.join(setup.USRDIR, 'EBOOT.BIN')
     other = os.path.isfile(bin_) and setup.sha256(bin_) != setup.EBOOT_BIN_SHA256
     msg = (f'EBOOT.elf is not the tested one (sha256 {h}). This port is made for Demon\'s Souls '
-           f'{setup.R["name"]} {setup.R["serial"]} version 1.00 as on the disc' + ('; your EBOOT.BIN is a different one too (another region or an update)'
+           f'{setup.R["name"]} {setup.R["serial"]} '
+           + ('with its update 1.04' if setup.R.get('update_of') else 'version 1.00 as on the disc') + ('; your EBOOT.BIN is a different one too (another region or an update)'
                                             if other else '') + '. The patches will most likely not apply.')
     if any_ok:
         print('WARNING: ' + msg, flush=True)

@@ -274,10 +274,11 @@ def update_dirs(cfg):
     return out
 
 
-def step_update(args, cfg):
+def step_update(args, cfg, auto=False):
     """1b. The Asian and Japanese discs: their official update 1.04 over the disc files (tools/ps3_update.py).
     It is what those players have on a PS3 (and need for its fixes); its code is the USA build's, so it gets the
-    USA edits. --no-update (or DS_NO_UPDATE=1) keeps the disc's 1.00, as before."""
+    USA edits. --no-update (or DS_NO_UPDATE=1) keeps the disc's 1.00, as before. auto: asks nothing and downloads
+    the update when it is not found (mac/setup_steps.py: the Mac and native Linux installs ask no questions)."""
     upd = R.get('update')
     if not upd:
         return
@@ -286,7 +287,8 @@ def step_update(args, cfg):
         say(f'  game update 1.04 installed (Demon\'s Souls {R["name"]})')
         return
     if args.get('no_update') or os.environ.get('DS_NO_UPDATE') == '1':
-        say('  game update 1.04: not installed (--no-update); the disc\'s version 1.00 is built')
+        say('  game update 1.04: not installed (' + (args.get('no_update_why') or '--no-update')
+            + '); the disc\'s version 1.00 is built')
         return
     import ps3_update
     tid = R['title_id']
@@ -299,7 +301,9 @@ def step_update(args, cfg):
         say(f'  Demon\'s Souls {R["name"]} has an official update, version 1.04 (48 MB), that players of this disc')
         say('  use (a PS3 installs it when the disc goes in). Sony still serves it to anyone from its update server;')
         say('  it only works with the disc. This port builds the updated game when it is there.')
-        if ask('  Download the update from Sony\'s update server now? [Y/n] ').lower() == 'n':
+        if auto:
+            say('  downloading it from Sony\'s update server...')
+        elif ask('  Download the update from Sony\'s update server now? [Y/n] ').lower() == 'n':
             say('  Going on with the disc\'s version 1.00. (Put the update\'s .pkg in the updates folder and run'
                 f' {SETUP_NAME} again to update later.)')
             return
@@ -307,8 +311,8 @@ def step_update(args, cfg):
             pkg = ps3_update.download(tid, os.path.join(ROOT, 'updates'))
         except ps3_update.UpdateError as e:
             say(f'  {e}')
-            say(f'  Going on with the disc\'s version 1.00. Run {SETUP_NAME} again to try the update again, or pass')
-            say('  the update\'s .pkg yourself: --update path\\to\\file.pkg (rusty-psn downloads it, for example).')
+            say(f'  Going on with the disc\'s version 1.00. Run {SETUP_NAME} again to try the update again, or put')
+            say('  the update\'s .pkg in the updates folder yourself (rusty-psn downloads it, for example).')
             return
     cfg['update'] = os.path.abspath(pkg); save_config(cfg)
     keys = fetch_update_keys()
@@ -322,6 +326,12 @@ def step_update(args, cfg):
         fail(f'the update could not be installed: {e}')
     set_region(upd)
     say(f'  Demon\'s Souls {R["name"]}')
+    # The PC Remaster mod's copy (hard links to game/) still has the disc's files: link it to the updated ones.
+    # The boss rush and co-op copies rebuild on their own (their stamps hold game/.update).
+    if os.path.isfile(os.path.join(ROOT, 'game_remaster', 'REMASTER_INSTALLED.txt')):
+        import install_remaster
+        n, _, k = install_remaster.refresh(ROOT)
+        say(f'  game_remaster (PC Remaster mod): {n} files now the updated game\'s, the mod\'s {k} kept')
 
 
 def fetch_update_keys():

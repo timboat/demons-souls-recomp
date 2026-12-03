@@ -47,6 +47,9 @@ pub struct Inputs {
     /// The disc key of an encrypted (Redump) image: 32 hex digits or a .dkey file. Empty: a .dkey
     /// next to the image, or none for a decrypted image.
     pub key: String,
+    /// The Asian and Japanese discs' official update 1.04 is NOT to be installed (DES_UPDATE=0 for
+    /// mac/setup_steps.py). Off by default: those discs get their update, as on a PS3.
+    pub no_update: bool,
 }
 
 fn plain_absolute(what: &str, p: &str) -> Result<PathBuf, String> {
@@ -97,13 +100,14 @@ pub fn check(i: &Inputs, extracted: bool) -> Result<Checked, String> {
         }
         Some(p.to_string_lossy().into_owned())
     };
-    Ok(Checked { iso, key })
+    Ok(Checked { iso, key, no_update: i.no_update })
 }
 
 #[derive(Debug)]
 pub struct Checked {
     pub iso: Option<PathBuf>,
     pub key: Option<String>,
+    pub no_update: bool,
 }
 
 impl Checked {
@@ -115,6 +119,7 @@ impl Checked {
             ("DES_SOURCES_BRANCH".into(), branch.into()),
             ("DES_ISO".into(), self.iso.as_deref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()),
             ("DES_KEY".into(), self.key.clone().unwrap_or_default()),
+            ("DES_UPDATE".into(), if self.no_update { "0" } else { "1" }.into()),
         ]
     }
 }
@@ -136,7 +141,7 @@ mod tests {
         let d = tmp("inputs");
         let iso = d.join("Demon's Souls (USA).iso");
         fs::write(&iso, "iso").unwrap();
-        let ok = Inputs { iso: iso.to_string_lossy().into(), key: String::new() };
+        let ok = Inputs { iso: iso.to_string_lossy().into(), key: String::new(), ..Default::default() };
         let c = check(&ok, false).unwrap();
         assert_eq!(c.iso.as_deref(), Some(iso.as_path()));
         assert!(c.key.is_none());
@@ -175,12 +180,15 @@ mod tests {
 
     #[test]
     fn environment_for_the_script() {
-        let c = Checked { iso: Some(PathBuf::from("/x/a.iso")), key: None };
+        let c = Checked { iso: Some(PathBuf::from("/x/a.iso")), key: None, no_update: false };
         let e: std::collections::BTreeMap<String, String> = c.env(Path::new("/data/src"), "https://example.invalid/r.git", "main").into_iter().collect();
         assert_eq!(e["DES_SRC"], "/data/src");
         assert_eq!(e["DES_ISO"], "/x/a.iso");
         assert_eq!(e["DES_KEY"], "");
         assert_eq!(e["DES_SOURCES_BRANCH"], "main");
+        assert_eq!(e["DES_UPDATE"], "1");
+        let n = Checked { no_update: true, ..c };
+        assert_eq!(n.env(Path::new("/d"), "u", "b").into_iter().find(|(k, _)| k == "DES_UPDATE").unwrap().1, "0");
     }
 
     #[test]
