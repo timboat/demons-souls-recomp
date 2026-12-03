@@ -1,0 +1,523 @@
+{
+ "func_00000090": {
+  "kind": "missing-in-us"
+ },
+ "func_00000AC4": {
+  "kind": "missing-in-us"
+ },
+ "func_00000FB0": {
+  "kind": "missing-in-us"
+ },
+ "func_00001090": {
+  "kind": "missing-in-us"
+ },
+ "func_00001120": {
+  "kind": "missing-in-us"
+ },
+ "func_00002C20": {
+  "kind": "missing-in-us"
+ },
+ "func_00003010": {
+  "kind": "missing-in-us"
+ },
+ "func_00004808": {
+  "kind": "missing-in-us"
+ },
+ "func_00004958": {
+  "kind": "missing-in-us"
+ },
+ "func_000049C0": {
+  "kind": "missing-in-us"
+ },
+ "func_00005120": {
+  "kind": "missing-in-us"
+ },
+ "func_000063C8": {
+  "kind": "missing-in-us"
+ },
+ "func_00006408": {
+  "kind": "missing-in-us"
+ },
+ "func_0000B49C": {
+  "kind": "missing-in-us"
+ },
+ "func_0000B538": {
+  "kind": "missing-in-us"
+ },
+ "func_0000C1A0": {
+  "kind": "missing-in-us"
+ },
+ "func_0000C20C": {
+  "kind": "missing-in-us"
+ },
+ "func_00011B5C": {
+  "kind": "missing-in-us"
+ },
+ "func_00011BF8": {
+  "kind": "missing-in-us"
+ },
+ "func_00013E7C": {
+  "kind": "missing-in-us"
+ },
+ "func_00013F18": {
+  "kind": "missing-in-us"
+ },
+ "func_0001781C": {
+  "kind": "missing-in-us"
+ },
+ "func_000178B8": {
+  "kind": "missing-in-us"
+ },
+ "func_0001B870": {
+  "kind": "manual",
+  "target": "func_000196A0",
+  "why": "neighbour-consistent: identical body at the shifted address"
+ },
+ "func_0001B8D0": {
+  "kind": "manual",
+  "target": "func_00019700",
+  "why": "neighbour-consistent: identical body at the shifted address"
+ },
+ "func_000CBAE8": {
+  "guess": "000CA9A8",
+  "kind": "ambiguous",
+  "score": 1.0,
+  "target": "func_000CBB50"
+ },
+ "func_000CBB70": {
+  "guess": "000CAA30",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_000C9508"
+ },
+ "func_00119670": {
+  "guess": "00117748",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00117748"
+ },
+ "func_00184FD0": {
+  "guess": "001830A8",
+  "kind": "exact-guess",
+  "score": 1.0,
+  "target": "func_001830A8"
+ },
+ "func_00185158": {
+  "guess": "00183230",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00183230"
+ },
+ "func_00185530": {
+  "guess": "00183608",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00183608"
+ },
+ "func_00197890": {
+  "kind": "manual",
+  "target": "func_00195968",
+  "why": "identical body (fmatch exact)"
+ },
+ "func_00197A88": {
+  "guess": "00195B60",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00195B60"
+ },
+ "func_00199EF8": {
+  "guess": "00197FD0",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00197FD0"
+ },
+ "func_001C3000": {
+  "guess": "001C10D8",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_001C10D8"
+ },
+ "func_0020DC58": {
+  "guess": "0020BD30",
+  "kind": "exact-guess",
+  "score": 1.0,
+  "target": "func_0020BD30"
+ },
+ "func_002107B8": {
+  "guess": "0020E890",
+  "kind": "exact-guess",
+  "score": 1.0,
+  "target": "func_0020E890"
+ },
+ "func_00224B10": {
+  "guess": "00222BE8",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00222BE8"
+ },
+ "func_00271A68": {
+  "guess": "0026FB40",
+  "kind": "exact-guess",
+  "score": 1.0,
+  "target": "func_0026FB40"
+ },
+ "func_00273BE0": {
+  "guess": "00271CB8",
+  "kind": "exact-guess",
+  "score": 1.0,
+  "target": "func_00271CB8"
+ },
+ "func_00280A08": {
+  "guess": "0027EB88",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_0027EB88"
+ },
+ "func_00280DC8": {
+  "guess": "0027EF48",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_0027EF48"
+ },
+ "func_002EC2B8": {
+  "guess": "002EA328",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_002EA328"
+ },
+ "func_0030E520": {
+  "guess": "0030C590",
+  "kind": "exact-guess",
+  "score": 1.0,
+  "target": "func_0030C590"
+ },
+ "func_0030E750": {
+  "guess": "0030C7C0",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_0030C7C0"
+ },
+ "func_003103F8": {
+  "guess": "0030E468",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_0030E468"
+ },
+ "func_0033BBB8": {
+  "guess": "00339C28",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00339C28"
+ },
+ "func_003A1160": {
+  "guess": "0039F4C8",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_0039F4C8"
+ },
+ "func_003A1700": {
+  "guess": "0039FA68",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_0039FA68"
+ },
+ "func_004142A8": {
+  "guess": "00412610",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00412610"
+ },
+ "func_00414F88": {
+  "guess": "004132F0",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_004132F0"
+ },
+ "func_00419610": {
+  "guess": "00417978",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00417978"
+ },
+ "func_00527650": {
+  "guess": "005259B8",
+  "kind": "exact-guess",
+  "score": 1.0,
+  "target": "func_005259B8"
+ },
+ "func_005277C0": {
+  "guess": "00525B28",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00525B28"
+ },
+ "func_0052B260": {
+  "guess": "005295F8",
+  "kind": "exact-guess",
+  "score": 1.0,
+  "target": "func_005295F8"
+ },
+ "func_0052C2D8": {
+  "guess": "0052A670",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_0052A670"
+ },
+ "func_0053CFE8": {
+  "guess": "0053B340",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_0053B340"
+ },
+ "func_00540D90": {
+  "guess": "0053F0E8",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_0053F0E8"
+ },
+ "func_00568400": {
+  "guess": "00569198",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00569198"
+ },
+ "func_005687C0": {
+  "guess": "00569558",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00569558"
+ },
+ "func_005F71D0": {
+  "guess": "005F8468",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_005F8468"
+ },
+ "func_00720F50": {
+  "guess": "007220B0",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_007220B0"
+ },
+ "func_00720F80": {
+  "guess": "007220E0",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_007220E0"
+ },
+ "func_00721690": {
+  "guess": "007227F0",
+  "kind": "exact-guess",
+  "score": 1.0,
+  "target": "func_007227F0"
+ },
+ "func_007216D0": {
+  "guess": "00722830",
+  "kind": "exact-guess",
+  "score": 1.0,
+  "target": "func_00722830"
+ },
+ "func_0072D970": {
+  "kind": "manual",
+  "target": "func_0072EAD0",
+  "why": "identical body; map refuses the entry"
+ },
+ "func_0079B2C0": {
+  "guess": "0079C448",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_0079C448"
+ },
+ "func_0079BBF8": {
+  "guess": "0079CD80",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_0079CD80"
+ },
+ "func_007BEA58": {
+  "guess": "007BFBE0",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_007BFBE0"
+ },
+ "func_007D9958": {
+  "guess": "007DAAE0",
+  "kind": "exact-guess",
+  "score": 1.0,
+  "target": "func_007DAAE0"
+ },
+ "func_007D9960": {
+  "guess": "007DAAE8",
+  "kind": "exact-guess",
+  "score": 1.0,
+  "target": "func_007DAAE8"
+ },
+ "func_007DAC50": {
+  "guess": "007DBDD8",
+  "kind": "exact-guess",
+  "score": 1.0,
+  "target": "func_007DBDD8"
+ },
+ "func_007E40A8": {
+  "guess": "007E5230",
+  "kind": "exact-guess",
+  "score": 1.0,
+  "target": "func_007E5230"
+ },
+ "func_008860A0": {
+  "guess": "00887228",
+  "kind": "exact-guess",
+  "score": 1.0,
+  "target": "func_00887228"
+ },
+ "func_008AC558": {
+  "guess": "008AD6E0",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_008AD6E0"
+ },
+ "func_0090BCF0": {
+  "guess": "0090D1B8",
+  "kind": "exact-guess",
+  "score": 1.0,
+  "target": "func_0090D1B8"
+ },
+ "func_0094F928": {
+  "guess": "00950DF0",
+  "kind": "exact-guess",
+  "score": 1.0,
+  "target": "func_00950DF0"
+ },
+ "func_00A16360": {
+  "guess": "00A17828",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00A17828"
+ },
+ "func_00A8B580": {
+  "guess": "00A8CA48",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00A8CA48"
+ },
+ "func_00A8B770": {
+  "guess": "00A8CC38",
+  "kind": "exact-guess",
+  "score": 1.0,
+  "target": "func_00A8CC38"
+ },
+ "func_00A8B9D0": {
+  "guess": "00A8CE98",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00A8CE98"
+ },
+ "func_00A8BCE0": {
+  "guess": "00A8D1A8",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00A8D1A8"
+ },
+ "func_00A8BEA8": {
+  "guess": "00A8D370",
+  "kind": "exact-guess",
+  "score": 1.0,
+  "target": "func_00A8D370"
+ },
+ "func_00C02C78": {
+  "guess": "00C04140",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00C04140"
+ },
+ "func_00C9E170": {
+  "guess": "00C9F638",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00C9F638"
+ },
+ "func_00C9E5B0": {
+  "guess": "00C9FA78",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00C9FA78"
+ },
+ "func_00CA0570": {
+  "guess": "00CA1A38",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00CA1A38"
+ },
+ "func_00DFE110": {
+  "guess": "00DFF5D8",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00DFF5D8"
+ },
+ "func_00DFE2F0": {
+  "guess": "00DFF7B8",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00DFF7B8"
+ },
+ "func_00DFE768": {
+  "guess": "00DFFC30",
+  "kind": "exact-guess",
+  "score": 1.0,
+  "target": "func_00DFFC30"
+ },
+ "func_00DFE9F8": {
+  "guess": "00DFFEC0",
+  "kind": "exact-guess",
+  "score": 1.0,
+  "target": "func_00DFFEC0"
+ },
+ "func_00DFF0D0": {
+  "guess": "00E00598",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00E00598"
+ },
+ "func_00E00D10": {
+  "guess": "00E021D8",
+  "kind": "exact-guess",
+  "score": 1.0,
+  "target": "func_00E021D8"
+ },
+ "func_00F504F8": {
+  "guess": "00F51930",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00F51930"
+ },
+ "func_00F55A18": {
+  "guess": "00F56E50",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00F56E50"
+ },
+ "func_00F889E0": {
+  "guess": "00F89E18",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_00F89E18"
+ },
+ "func_01674938": {
+  "guess": "01675D70",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_01675D70"
+ },
+ "func_01674A5C": {
+  "guess": "01675E94",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_01675E94"
+ },
+ "func_01674BA8": {
+  "guess": "01675FE0",
+  "kind": "exact",
+  "score": 1.0,
+  "target": "func_01675FE0"
+ }
+}

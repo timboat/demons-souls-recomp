@@ -43,6 +43,7 @@ REGIONS = {
         'lift_args': ['--code-end', '0x16f4534', '--chunks', '128'],
         'redump_page': 'http://redump.org/disc/63200/',
         'lifted_patch': 'lifted-code-asia.patch',
+        'update': 'ASIA104',   # the official 1.04 update, when installed (below)
     },
     'JAPAN': {
         'title_id': 'BCJS30022', 'serial': 'BCJS-30022', 'name': 'Japan',
@@ -53,9 +54,32 @@ REGIONS = {
         'lift_args': ['--code-end', '0x16f0a8c', '--chunks', '128'],
         'redump_page': 'http://redump.org/disc/59863/',
         'lifted_patch': 'lifted-code-japan.patch',
+        'update': 'JAPAN104',
+    },
+    # The official update 1.04 (June 2009) of the Asian and Japanese discs, installed over the disc's files by
+    # setup step 1 (tools/ps3_update.py): its EBOOT is all but the USA build's code (the US edits carried over,
+    # patches/asia104/README.md), one update for both discs. Same TITLE_ID as the disc; told apart by game/.update.
+    'ASIA104': {
+        'title_id': 'BCAS20071', 'serial': 'BCAS-20071', 'name': 'Asia (update 1.04)', 'update_of': 'ASIA',
+        'eboot_bin_sha256': 'cfd4b8246015197affff5b07ab56af12c5083bedb6348475c8212bf03d61a22a',
+        'eboot_elf_sha256': 'f230f7d806b7f429e99eba80f3a323382e6515fcaf5a996d4bd0e72c8717be41',
+        # the USA job binaries, byte for byte
+        'spurs_jobs': [(0x176CA00, 384, 'B1463A6F2DF960AC'), (0x176CB80, 2064, 'BD46853E5ADE5098')],
+        'lift_args': ['--code-end', '0x16bca1c', '--chunks', '128'],
+        'redump_page': 'http://redump.org/disc/63200/',
+        'lifted_patch': 'lifted-code-asia104.patch',
+    },
+    'JAPAN104': {
+        'title_id': 'BCJS30022', 'serial': 'BCJS-30022', 'name': 'Japan (update 1.04)', 'update_of': 'JAPAN',
+        'eboot_bin_sha256': 'e8d203c2629517366b10f786ea271734dc38cc97baf217d89d08b53c0f269e11',
+        'eboot_elf_sha256': 'bb0f6b39b7e40d52de7ba95c8fedf82d81c3808906fc87b8e774234918f22146',
+        'spurs_jobs': [(0x176C980, 384, 'B1463A6F2DF960AC'), (0x176CB00, 2064, 'BD46853E5ADE5098')],
+        'lift_args': ['--code-end', '0x16bc9a4', '--chunks', '128'],
+        'redump_page': 'http://redump.org/disc/59863/',
+        'lifted_patch': 'lifted-code-japan104.patch',
     },
 }
-BY_TITLE = {r['title_id']: k for k, r in REGIONS.items()}
+BY_TITLE = {r['title_id']: k for k, r in REGIONS.items() if 'update_of' not in r}
 DEFAULT = 'US'
 
 
@@ -73,18 +97,35 @@ def sfo_title_id(data):
 
 
 def from_title_id(title_id):
-    """'US' / 'EU' for a known TITLE_ID, else None."""
+    """'US' / 'EU' / 'ASIA' / 'JAPAN' for a known TITLE_ID (the disc release; with_update() tells an updated
+    one), else None."""
     return BY_TITLE.get(title_id)
 
 
+def with_update(key, game_dir):
+    """key, or its update's key when that update is installed in game_dir (game/.update, tools/ps3_update.py)."""
+    upd = REGIONS.get(key, {}).get('update')
+    if upd:
+        try:
+            import json
+            with open(os.path.join(game_dir, '.update'), encoding='utf-8') as f:
+                u = json.load(f)
+            if u.get('title_id') == REGIONS[upd]['title_id'] and u.get('version') == '01.04':
+                return upd
+        except (OSError, ValueError):
+            pass
+    return key
+
+
 def detect(game_dir):
-    """The release of an extracted game folder (its PARAM.SFO; failing that the EBOOT's hash), or None."""
+    """The release of an extracted game folder (its PARAM.SFO and installed update; failing that the EBOOT's
+    hash), or None."""
     sfo = os.path.join(game_dir, 'PS3_GAME', 'PARAM.SFO')
     if os.path.isfile(sfo):
         with open(sfo, 'rb') as f:
             r = from_title_id(sfo_title_id(f.read()))
         if r:
-            return r
+            return with_update(r, game_dir)
     import hashlib
     for name, key in (('EBOOT.elf', 'eboot_elf_sha256'), ('EBOOT.BIN', 'eboot_bin_sha256')):
         p = os.path.join(game_dir, 'PS3_GAME', 'USRDIR', name)

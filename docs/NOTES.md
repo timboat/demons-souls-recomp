@@ -4307,6 +4307,33 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       and logs "a draw with 523 packets". 59.9 fps, no frame over 27 ms in the 50 s window. On main: spliced
       against main's own runtime patch and compiled; not run on macOS.
 
+210. **Update 1.04 of the Asian and Japanese discs (2026-12-02, user request: "the Japan and Asia 1.04 patch is
+     considered necessary to those players"):**
+    - Sony's update server lists one update per disc: BCAS20071 and BCJS30022 1.04 (PATCH20090622000,
+      48,414,800 bytes each; fetched with rusty-psn built from source, its CLI feature). Retail PKG: AES-128-CTR
+      with PKG_AES_KEY, counter = header 0x70 + block. Both packages hold the same 107 files; only PARAM.SFO and
+      EBOOT.BIN differ.
+    - The EBOOT is a free-licence NPDRM SELF (licence 3): decrypt_self.py decrypts it with the NPDRM SELF keys and
+      NP_klic_free. fetch_keys.py now also takes key_vault.h at the pinned RPCS3 commit (sha256 pinned) and writes
+      the NPDRM keys, NP_klic_free / NP_klic_key and [PKG_AES_KEY] / [SDAT_KEY] / [EDAT_KEY_0] blocks (bare name=
+      lines only count before the first [block] in decrypt_self's parser); an older key file is fetched again.
+    - 1.04's code is the USA build's, not a patched disc build: 8-instruction shingles 99.5% shared with USA, 76%
+      with the discs; the USA SPURS job images; the USA frame-skip function; 64 of the 66 comparable data files
+      byte-equal to the USA disc. So the 1.04 patches come from lifted-code.patch (patches/asia104/README.md):
+      Asia 1.04 226/227 automatic + one line by hand, Japan 1.04 from that 227/227. Gotchas met again: the map is
+      wrong for bss (+0x80 by the map, +0x88 by the code that reads MSG MAN / menuMan); functions near the start
+      of the code are refused by the map (fmatch + pinned matches); fmatch's "exact-N" picks among identical
+      bodies and can pick the wrong one (pin by the neighbour-consistent address).
+    - tools/ps3_update.py installs the update over game/ (case-matched paths; disc folders only, so the Japanese
+      disc gets no English / Korean / Chinese folders; replaced files kept in game/.disc_files; .sdat scripts
+      also written decrypted over the disc's plain .luabnd.dcx copies, which boss rush builds from; game/.update
+      records it). region.py: ASIA104 / JAPAN104, told apart from the disc by game/.update. setup step 1 finds
+      the .pkg (next to the image, updates/, Downloads, rusty-psn's sub-folders) or offers to download it from
+      Sony's server (URL, size and sha256 pinned); --no-update / DS_NO_UPDATE=1 keep 1.00.
+    - Checked here: the install on a hard-linked copy of the Asia tree (the originals unchanged), detection,
+      boss rush builds on the 1.04 tree, the key-icon textures are the same. Not run in play yet (3070 PC). Not
+      wired into the native Linux / macOS setup (mac/setup_steps.py), which builds the disc's 1.00.
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:

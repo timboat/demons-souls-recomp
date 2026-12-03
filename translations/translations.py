@@ -40,7 +40,8 @@ OFFICIAL_ASIA = [('ko', '한국어 (Korean)'), ('zh-t', '繁體中文 (Tradition
 def disc_of(game):
     try:
         import region
-        return region.detect(game)
+        r = region.detect(game)
+        return region.REGIONS[r].get('update_of', r) if r else None   # the 1.04 update: still that disc's texts
     except Exception:
         return None
 

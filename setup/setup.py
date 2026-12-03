@@ -5,15 +5,17 @@ output is already there, so after a failure just fix the cause and run SETUP.bat
 update of this repo, steps 3 and 5 re-apply the patches that changed (setup/patch_sync.py).
 
   1. extract the game files from the disc image          -> game/
+     (Asian / Japanese disc: + its official update 1.04, tools/ps3_update.py; --no-update keeps 1.00)
   2. decrypt EBOOT.BIN (SELF -> ELF), with the PS3 keys   -> game/PS3_GAME/USRDIR/EBOOT.elf
      from RPCS3's public source (RPCS3 itself if that fails)
   3. fetch ps3recomp at the tested commit + our patches   -> deps/ps3recomp
   4. recompile the game's PPU and SPU code to C/C++       -> port/recompiled, port/spu
-  5. apply this port's edits to the recompiled code       (patches/lifted-code.patch; Europe -eu, Asia -asia, Japan -japan)
+  5. apply this port's edits to the recompiled code       (patches/lifted-code.patch; Europe -eu, Asia -asia, Japan -japan,
+                                                          update 1.04 -asia104 / -japan104)
   6. build DemonsSoulsRecomp.exe                          -> port/build_opt (setup/build.py)
 
 usage: SETUP.bat [image.iso | image.zip | dumped disc folder] [--key HEX | --key file.dkey]
-                 [--rpcs3 path\\to\\rpcs3.exe] [--jobs N]
+                 [--rpcs3 path\\to\\rpcs3.exe] [--jobs N] [--update UPDATE.pkg | --no-update]
 
 On Linux the same steps run from linux/setup.sh or the AppImage (docs/LINUX.md); step 2's fallback
 is RPCS3's Linux AppImage and step 6 cross-compiles the Windows exe (setup/build.py).
@@ -254,10 +256,96 @@ def use_release(title_id):
             ' (BLUS-30443), Europe (BLES-00932), Asia (BCAS-20071) and Japan (BCJS-30022). Going on as for the USA disc.')
 
 
+def update_dirs(cfg):
+    """Where a downloaded update .pkg may be: next to the disc image, this folder, updates/, Downloads (and their
+    sub-folders named after the disc, as rusty-psn makes them)."""
+    tid = R['title_id']
+    dirs = [os.path.dirname(cfg['image']) if cfg.get('image') else None, ROOT, os.path.join(ROOT, 'updates'),
+            os.path.join(os.path.expanduser('~'), 'Downloads')]
+    out = []
+    for d in dirs:
+        if d and os.path.isdir(d):
+            out.append(d)
+            try:
+                out += [os.path.join(d, s) for s in sorted(os.listdir(d))
+                        if tid in s.upper() and os.path.isdir(os.path.join(d, s))]
+            except OSError:
+                pass
+    return out
+
+
+def step_update(args, cfg):
+    """1b. The Asian and Japanese discs: their official update 1.04 over the disc files (tools/ps3_update.py).
+    It is what those players have on a PS3 (and need for its fixes); its code is the USA build's, so it gets the
+    USA edits. --no-update (or DS_NO_UPDATE=1) keeps the disc's 1.00, as before."""
+    upd = R.get('update')
+    if not upd:
+        return
+    if region.with_update(REGION, GAME) == upd:
+        set_region(upd)
+        say(f'  game update 1.04 installed (Demon\'s Souls {R["name"]})')
+        return
+    if args.get('no_update') or os.environ.get('DS_NO_UPDATE') == '1':
+        say('  game update 1.04: not installed (--no-update); the disc\'s version 1.00 is built')
+        return
+    import ps3_update
+    tid = R['title_id']
+    pkg = args.get('update') or cfg.get('update')
+    if pkg and not os.path.isfile(pkg):
+        pkg = None
+    if not pkg:
+        pkg = ps3_update.find(tid, update_dirs(cfg))
+    if not pkg:
+        say(f'  Demon\'s Souls {R["name"]} has an official update, version 1.04 (48 MB), that players of this disc')
+        say('  use (a PS3 installs it when the disc goes in). Sony still serves it to anyone from its update server;')
+        say('  it only works with the disc. This port builds the updated game when it is there.')
+        if ask('  Download the update from Sony\'s update server now? [Y/n] ').lower() == 'n':
+            say('  Going on with the disc\'s version 1.00. (Put the update\'s .pkg in the updates folder and run'
+                f' {SETUP_NAME} again to update later.)')
+            return
+        try:
+            pkg = ps3_update.download(tid, os.path.join(ROOT, 'updates'))
+        except ps3_update.UpdateError as e:
+            say(f'  {e}')
+            say(f'  Going on with the disc\'s version 1.00. Run {SETUP_NAME} again to try the update again, or pass')
+            say('  the update\'s .pkg yourself: --update path\\to\\file.pkg (rusty-psn downloads it, for example).')
+            return
+    cfg['update'] = os.path.abspath(pkg); save_config(cfg)
+    keys = fetch_update_keys()
+    if not keys:
+        say('  Going on with the disc\'s version 1.00 (no keys for the update).')
+        return
+    say(f'  installing update 1.04 from {os.path.basename(pkg)}...')
+    try:
+        ps3_update.install(pkg, GAME, keys)
+    except ps3_update.UpdateError as e:
+        fail(f'the update could not be installed: {e}')
+    set_region(upd)
+    say(f'  Demon\'s Souls {R["name"]}')
+
+
+def fetch_update_keys():
+    """The key file with the update keys (tools/fetch_keys.py; fetched again if it is from before the update
+    support). Its path, or None."""
+    try:
+        r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'fetch_keys.py')], capture_output=True,
+                           text=True, timeout=180, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        say(f'  could not get the keys ({e})')
+        return None
+    keys = r.stdout.strip().splitlines()[-1] if r.returncode == 0 and r.stdout.strip() else ''
+    if not keys or not os.path.isfile(keys):
+        say('  could not get the keys (' + (r.stderr.strip().splitlines() or ['no output'])[-1] + ')')
+        return None
+    return keys
+
+
 def step_game(args, cfg):
     step(1, 'game files')
     if os.path.isfile(os.path.join(USRDIR, 'EBOOT.BIN')) and os.path.isfile(os.path.join(GAME, '.extracted')):
-        say('  already extracted'); return
+        say('  already extracted')
+        step_update(args, cfg)
+        return
     image = get_image(args, cfg)
     cfg['image'] = image; save_config(cfg)
     if os.path.isdir(image):
@@ -276,6 +364,7 @@ def step_game(args, cfg):
     if not os.path.isfile(os.path.join(USRDIR, 'EBOOT.BIN')):
         fail('no PS3_GAME/USRDIR/EBOOT.BIN after extraction')
     open(os.path.join(GAME, '.extracted'), 'w').write(image + '\n')
+    step_update(args, cfg)
 
 
 # --- 2. EBOOT.BIN -> EBOOT.elf -----------------------------------------------------------------
@@ -756,8 +845,10 @@ def main():
     args, a = {}, sys.argv[1:]
     while a:
         x = a.pop(0)
-        if x in ('--key', '--rpcs3', '--jobs') and a:
+        if x in ('--key', '--rpcs3', '--jobs', '--update') and a:
             args[x[2:]] = a.pop(0)
+        elif x == '--no-update':
+            args['no_update'] = True
         elif x in ('-h', '--help'):
             say(__doc__); return
         else:

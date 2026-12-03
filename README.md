@@ -45,6 +45,12 @@ keeps its own saves.
   Tested through Proton: setup, the tutorial at 30 and 60 fps, the languages, the start of boss rush. Not there
   yet: co-op. Not tested yet: the native Linux, macOS and Android builds. On Japan, boss rush's prompts are in
   English, and Cross confirms as on the other discs.
+- **Update 1.04 (Asia and Japan):** these two discs have an official update, 1.04, that their players use. SETUP
+  installs it over the disc's files and builds the updated game: it finds the update's `.pkg` next to the disc
+  image, in the `updates` folder or in Downloads (from [rusty-psn](https://github.com/RainbowCookie32/rusty-psn),
+  for example), or offers to download it from Sony's own update server (48 MB; it only works with the disc).
+  1.04's code is the USA build's, so it gets the USA edits (`patches/asia104/`). `SETUP.bat --no-update` keeps
+  the disc's 1.00. **New: not tested in play yet.**
 
 ## What you need
 
@@ -243,7 +249,7 @@ Windows user name is removed. Recording costs nothing visible (`DES_RECORD=0` tu
 ## Troubleshooting
 
 - **"EBOOT.BIN is not the tested one":** only the four [supported discs](#supported-discs), version 1.00 as on
-  the disc, work.
+  the disc (Asia and Japan: or with update 1.04, which SETUP installs itself), work.
 - **"could not get the keys … using RPCS3 instead":** the key download failed, so SETUP uses RPCS3. If that fails
   too, close any RPCS3 window and retry, or decrypt `game\PS3_GAME\USRDIR\EBOOT.BIN` with RPCS3's *Utilities →
   Decrypt PS3 Binaries* and rerun SETUP. In Windows Sandbox or a VM, decrypt on another PC.
@@ -268,7 +274,7 @@ PLAY.bat / REPORT.bat        start the game / pack a bug report
 setup/                       setup pipeline, disc detection (region.py), toolchain finder
 project/                     CMake project
 patches/                     runtime patch (ps3recomp-local.patch) and game-code patches per disc
-                             (lifted-code.patch = USA, -eu, -asia, -japan)
+                             (lifted-code.patch = USA, -eu, -asia, -japan; update 1.04: -asia104, -japan104)
 tools/                       disc extraction, SPU lifting, region porter, perf report, mod and model tools
 translations/arabic/         the Arabic translation: our text, fonts (OFL) and its installer
 linux/, mac/, android/       the other systems' builds (docs/LINUX*.md, docs/MACOS.md, docs/ANDROID.md)

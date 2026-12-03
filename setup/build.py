@@ -37,7 +37,8 @@ BUILD = os.path.join(ROOT, 'port', 'build_opt')
 # stopped -- would run the old exe with the new files (GitHub #4: a black screen at the title).
 BUILT = os.path.join(BUILD, 'built')
 PATCHES = ('ps3recomp-local.patch', 'lifted-code.patch', 'lifted-code-eu.patch',
-           'lifted-code-asia.patch', 'lifted-code-japan.patch')   # every release's code edits
+           'lifted-code-asia.patch', 'lifted-code-japan.patch',
+           'lifted-code-asia104.patch', 'lifted-code-japan104.patch')   # every release's code edits
 MIN_CLANG = 17
 EXE = '.exe' if os.name == 'nt' else ''
 XWIN_DIR = os.environ.get('DS_XWIN_DIR') or os.path.join(ROOT, 'deps', 'xwin')

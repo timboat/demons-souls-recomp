@@ -42,6 +42,14 @@ RPCS3_COMMIT = 'b8ca6d953f734900c23f2cfbe79a36e598171553'
 KEY_VAULT_SHA256 = 'a2947ff6b681258c198552ec6344e16685e2df649018206daa3f41a0a1aadbd7'
 KEY_VAULT_URL = ('https://raw.githubusercontent.com/RPCS3/rpcs3/%s/rpcs3/Crypto/key_vault.cpp'
                  % RPCS3_COMMIT)
+# The game update (1.04 of the Asian and Japanese discs, tools/ps3_update.py) needs a few more: the PKG key, the
+# SELF keys for program type NPDRM (the update's EBOOT.BIN is a free-licence NPDRM SELF) with NP_klic_free /
+# NP_klic_key, and SDAT_KEY / EDAT_KEY_0 for its .sdat scripts. They are in the same file's header.
+KEY_VAULT_H_SHA256 = 'd5d0cede74c7900bb23ca8d60066194648ed4b976eaee60315c0bcbed7dc2aaf'
+KEY_VAULT_H_URL = ('https://raw.githubusercontent.com/RPCS3/rpcs3/%s/rpcs3/Crypto/key_vault.h'
+                   % RPCS3_COMMIT)
+HEADER_KEYS = ('PKG_AES_KEY', 'NP_KLIC_FREE', 'NP_KLIC_KEY', 'SDAT_KEY', 'EDAT_KEY_0')
+UPDATE_KEY_NAMES = ('PKG_AES_KEY', 'SDAT_KEY', 'EDAT_KEY_0')   # plain name=hex lines in the key file
 
 # The key revisions the game's executables use: 0x0001 for the disc's EBOOT.BIN
 # and game.self (01.00), 0x0002 for the v1.7 update's game.self. Every APP
@@ -120,7 +128,39 @@ def parse_app_keys(text):
     return keys
 
 
-def key_file_text(keys, source):
+def parse_npdrm_keys(text):
+    """[(revision, erk hex, riv hex)] from KeyVault::LoadSelfNPDRMKeys, first entry per revision."""
+    m = re.search(r'void\s+KeyVault::LoadSelfNPDRMKeys\s*\(\s*\)\s*\{(.*?)\n\}', text, re.S)
+    if not m:
+        raise FetchError('key_vault.cpp has no KeyVault::LoadSelfNPDRMKeys')
+    entry = re.compile(
+        r'sk_NPDRM_arr\.emplace_back\(\s*0x[0-9A-Fa-f]+\s*,\s*0x[0-9A-Fa-f]+\s*,\s*0x([0-9A-Fa-f]+)\s*,'
+        r'\s*KEY_NPDRM\s*,\s*"([0-9A-Fa-f]*)"\s*,\s*"([0-9A-Fa-f]*)"')
+    keys, seen = [], set()
+    for rev, erk, riv in entry.findall(m.group(1)):
+        rev = int(rev, 16)
+        if len(erk) != 64 or len(riv) != 32 or rev in seen:
+            continue
+        seen.add(rev)
+        keys.append((rev, erk.upper(), riv.upper()))
+    if 0x0001 not in seen:
+        raise FetchError('key_vault.cpp has no NPDRM key for revision 0x0001')
+    return keys
+
+
+def parse_header_keys(text):
+    """{name: hex} for HEADER_KEYS, the 16-byte constexpr arrays of key_vault.h."""
+    out = {}
+    for name in HEADER_KEYS:
+        m = re.search(r'\b%s\s*\[\s*0x10\s*\]\s*=\s*\{([^}]*)\}' % name, text)
+        b = bytes(int(x, 16) for x in re.findall(r'0x([0-9A-Fa-f]{1,2})', m.group(1))) if m else b''
+        if len(b) != 16:
+            raise FetchError('key_vault.h has no 16-byte %s' % name)
+        out[name] = b.hex().upper()
+    return out
+
+
+def key_file_text(keys, source, npdrm=(), header=None):
     out = ['# SELF keys for program type APP (appldr), in scetool\'s key-file format,',
            '# for tools/decrypt_self.py. Written by tools/fetch_keys.py from',
            '# %s' % source,
@@ -128,6 +168,16 @@ def key_file_text(keys, source):
     for rev, erk, riv in keys:
         out += ['[appldr_%04X]' % rev, 'type=SELF', 'revision=%04X' % rev, 'self_type=APP',
                 'erk=%s' % erk, 'riv=%s' % riv, '']
+    if npdrm:
+        out += ['# For the game update (tools/ps3_update.py): NPDRM SELF keys and the keys of key_vault.h', '']
+    for rev, erk, riv in npdrm:
+        out += ['[npdrm_%04X]' % rev, 'type=SELF', 'revision=%04X' % rev, 'self_type=NPDRM',
+                'erk=%s' % erk, 'riv=%s' % riv, '']
+    if header:
+        out += ['[NP_klic_free]', 'key=%s' % header['NP_KLIC_FREE'], '',
+                '[NP_klic_key]', 'key=%s' % header['NP_KLIC_KEY'], '']
+        for n in UPDATE_KEY_NAMES:   # [NAME] key= blocks (bare name= lines only count before the first block)
+            out += ['[%s]' % n, 'key=%s' % header[n], '']
     return '\n'.join(out)
 
 
@@ -157,7 +207,11 @@ def usable(path):
     except OSError:
         return False
     revs = {int(r, 16) for r in re.findall(r'^revision=([0-9A-Fa-f]+)\s*$', text, re.M)}
-    return all(r in revs for r in NEEDED_REVISIONS)
+    if not all(r in revs for r in NEEDED_REVISIONS):
+        return False
+    # the update keys (written since the 1.04 update support); a key file from before is fetched again
+    return all(re.search(r'^\[%s\]\s*\nkey=[0-9A-Fa-f]{32}\s*$' % n, text, re.M) for n in UPDATE_KEY_NAMES) \
+        and re.search(r'^self_type=NPDRM\s*$', text, re.M) is not None
 
 
 def main(argv=None):
@@ -165,6 +219,7 @@ def main(argv=None):
     ap.add_argument('--out', default=default_path(), help='key file to write (default: %(default)s)')
     ap.add_argument('--force', action='store_true', help='download and write it even if it is there')
     ap.add_argument('--source', help='a key_vault.cpp already on disk (still checked by its SHA-256)')
+    ap.add_argument('--source-h', help='a key_vault.h already on disk (still checked by its SHA-256)')
     ap.add_argument('--timeout', type=float, default=60, help='download timeout, seconds (default 60)')
     a = ap.parse_args(argv)
     path = os.path.abspath(os.path.expanduser(a.out))
@@ -186,7 +241,18 @@ def main(argv=None):
             raise FetchError('key_vault.cpp is not the expected file '
                              '(SHA-256 %s, expected %s); nothing was written' % (got, KEY_VAULT_SHA256))
         keys = parse_app_keys(raw.decode('utf-8', 'replace'))
-        write_private(path, key_file_text(keys, source))
+        npdrm = parse_npdrm_keys(raw.decode('utf-8', 'replace'))
+        if a.source_h:
+            with open(a.source_h, 'rb') as f:
+                raw_h = f.read()
+        else:
+            raw_h = download(KEY_VAULT_H_URL, a.timeout)
+        got = hashlib.sha256(raw_h).hexdigest()
+        if got != KEY_VAULT_H_SHA256:
+            raise FetchError('key_vault.h is not the expected file '
+                             '(SHA-256 %s, expected %s); nothing was written' % (got, KEY_VAULT_H_SHA256))
+        header = parse_header_keys(raw_h.decode('utf-8', 'replace'))
+        write_private(path, key_file_text(keys, source, npdrm, header))
     except (FetchError, OSError) as e:
         log('error: %s' % e)
         return 1
