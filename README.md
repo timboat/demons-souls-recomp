@@ -50,7 +50,8 @@ keeps its own saves.
   image, in the `updates` folder or in Downloads (from [rusty-psn](https://github.com/RainbowCookie32/rusty-psn),
   for example), or offers to download it from Sony's own update server (48 MB; it only works with the disc).
   1.04's code is the USA build's, so it gets the USA edits (`patches/asia104/`). `SETUP.bat --no-update` keeps
-  the disc's 1.00. **New: not tested in play yet.**
+  the disc's 1.00. Tested through Proton on both discs: setup with the download, the tutorial at 30 and 60 fps,
+  the languages, the button icons, boss rush. Not tested yet on 1.04: co-op.
 
 ## What you need
 

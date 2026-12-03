@@ -179,9 +179,17 @@ def translation():
     return None
 
 
+def update_stamp():
+    """A stamp line for the game update installed in game/ (tools/ps3_update.py: game/.update), '' for none. The
+    update replaces files of game/, so a copy made of hard links before it still holds the old ones: a copy whose
+    stamp lacks this line is built again (and link_tree links the new files)."""
+    p = os.path.join(GAME, '.update')
+    return ('update %s\n' % hashlib.sha256(rd(p)).hexdigest()) if os.path.isfile(p) else ''
+
+
 def stamp_text():
     h = hashlib.sha256(rd(MODULE) + rd(os.path.abspath(__file__))).hexdigest()
-    return ('built by tools/make_boss_rush.py from game/\n' + h + '\nsouls x%d\n' % soul_mult() +
+    return ('built by tools/make_boss_rush.py from game/\n' + h + '\nsouls x%d\n' % soul_mult() + update_stamp() +
             ('translation %s %d\n' % (translation(), os.stat(os.path.join(GAME, translation() + '_backup',
                                                                        'INSTALLED.txt')).st_mtime_ns)
              if translation() else ''))   # installed again (an update) -> built again
@@ -537,7 +545,7 @@ def talk_shop_range(src):
 def link_tree(src, dst):
     for d, ds, fs in os.walk(src):
         if d == src:   # a translation's backup of the original files is not part of the game
-            ds[:] = [x for x in ds if not x.endswith('_backup')]
+            ds[:] = [x for x in ds if not x.endswith('_backup') and x != '.disc_files']   # nor the update's
         t = os.path.join(dst, os.path.relpath(d, src))
         os.makedirs(t, exist_ok=True)
         for f in fs:

@@ -4331,8 +4331,18 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       the .pkg (next to the image, updates/, Downloads, rusty-psn's sub-folders) or offers to download it from
       Sony's server (URL, size and sha256 pinned); --no-update / DS_NO_UPDATE=1 keep 1.00.
     - Checked here: the install on a hard-linked copy of the Asia tree (the originals unchanged), detection,
-      boss rush builds on the 1.04 tree, the key-icon textures are the same. Not run in play yet (3070 PC). Not
-      wired into the native Linux / macOS setup (mac/setup_steps.py), which builds the disc's 1.00.
+      boss rush builds on the 1.04 tree, the key-icon textures are the same. Not wired into the native Linux /
+      macOS setup (mac/setup_steps.py), which builds the disc's 1.00.
+    - 3070 PC (Bazzite, Proton sandbox, existing Asia / Japan checkouts upgraded in place): Sony download, install
+      (Japan: 95 files, 6 left out), keys fetched again, EBOOT.elf OK, relift, patch, build. Asia 1.04: tutorial at
+      30 and 56-58 fps, offline without the 009 boxes, Korean / Traditional Chinese, Xbox and keyboard icons, boss
+      rush. Japan 1.04: 30 / 59.7 fps, always Japanese (flat MSG/), boss rush. toc 0x019B5058, no bad-r2 lines in 13
+      runs. --no-update builds and plays 1.00. Not checked: PRESS ENTER (the headless sandbox shows PRESS START on
+      every build), co-op between two 1.04 copies.
+    - Bug found there: game_bossrush / game_coop (hard links to game/) kept the 1.00 files after the update, and
+      their stamps said "up to date". The stamps now hold game/.update (make_boss_rush.update_stamp), so they are
+      built again and link_tree links the new files; .disc_files stays out of the copies. A model-mod copy
+      (flver_tool's game_mod) warns instead (it holds the player's own files).
 
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor

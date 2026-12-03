@@ -1251,6 +1251,10 @@ def ensure_mod_copy(mod_root):
     top, _ = mod_paths(mod_root)
     marker = os.path.join(top, '.links_complete')
     if os.path.exists(marker):
+        upd = os.path.join(BASE, 'game', '.update')   # game update 1.04 (tools/ps3_update.py) put in after the copy
+        if os.path.isfile(upd) and os.path.getmtime(upd) > os.path.getmtime(marker):
+            print('WARNING: game\\ got a game update after %s\\ was made, so %s\\ still has the old files; delete '
+                  '%s\\ and import your models again' % (mod_root, mod_root, mod_root))
         return
     print('making %s\\ (hard links to game\\, no extra disk space)' % mod_root)
     src = os.path.join(BASE, 'game')

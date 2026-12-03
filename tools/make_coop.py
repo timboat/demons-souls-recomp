@@ -30,7 +30,8 @@ def bundle(src):
 
 
 def stamp_text():
-    return 'built by tools/make_coop.py from game/\n' + hashlib.sha256(br.rd(MODULE) + br.rd(__file__) + TEST).hexdigest() + '\n'
+    return ('built by tools/make_coop.py from game/\n' + hashlib.sha256(br.rd(MODULE) + br.rd(__file__) + TEST).hexdigest()
+            + '\n' + br.update_stamp())   # a game update installed since -> built again (make_boss_rush.update_stamp)
 
 
 def main():
