@@ -4369,6 +4369,16 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       install.rs tests in a stand-alone crate (4 pass), tsc --noEmit and vite build of the launcher, the original
       tree unchanged. Not run: the Mac / Linux build and game on 1.04, co-op on 1.04, PRESS ENTER in a window.
 
+212. **Update 1.04: the port's hand-written TOC reads at the 1.04 offsets (2026-12-03, found by the 3070 pre-release
+    check).** Co-op on 1.04 failed ("Failed to create the session", netmgr 0xFFFFFFFF, both names "? ?"), and
+    DES_WARP_AT / DES_WHERE did nothing. The 1.04 TOC-relative globals sit 4 bytes further than USA's (counts of
+    the game's own reads match: -0x788C -> -0x7890, -0x7884 -> -0x7888, -0x6FCC -> -0x6FD0, -0x79AC -> -0x79B0,
+    -0x7B44 -> -0x7B48, -0x7C2C -> -0x7C30). The porter moves the lifted code, but the 11 hand-written hook reads
+    in lifted-code-asia104.patch and lifted-code-japan104.patch kept USA's offsets; now +4 (the comments keep
+    USA's numbers). Second-level offsets from those bases (-0x7F0C, -0x7E70, -0x8000) are unchanged. 3070, Asia
+    1.04 rebuilt: netmgr valid, guest joins and follows the host into Boletaria, both see "Testeur"; warp and
+    DES_WHERE work on Asia and Japan. Co-op on Japan not run.
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:

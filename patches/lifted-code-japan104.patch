@@ -337,7 +337,7 @@ diff -ruN a/recompiled/ppu_recomp_011.cpp b/recompiled/ppu_recomp_011.cpp
 +static int des_chr_where(ppu_context* ctx, int id, uint32_t* chr_out, int* block, float xyz[3])
 +{
 +    PPU_MM_SNAP
-+    const uint32_t toc = vm_read32((uint32_t)ctx->gpr[2] - 0x7884);
++    const uint32_t toc = vm_read32((uint32_t)ctx->gpr[2] - 0x7888);
 +    const uint32_t pp = toc ? vm_read32(toc - 0x7F0C) : 0;
 +    const uint32_t obj = pp ? vm_read32(pp) : 0;
 +    if (!obj) return 0;
@@ -350,7 +350,7 @@ diff -ruN a/recompiled/ppu_recomp_011.cpp b/recompiled/ppu_recomp_011.cpp
 +    int ok = 0;
 +    if (chr) {
 +        *block = -1;
-+        const uint32_t t2 = vm_read32((uint32_t)save.gpr[2] - 0x788C);
++        const uint32_t t2 = vm_read32((uint32_t)save.gpr[2] - 0x7890);
 +        const uint32_t xp = t2 ? vm_read32(t2 - 0x7E70) : 0, x = xp ? vm_read32(xp) : 0;
 +        if (x) {
 +            vm_write32(out, 0xFFFFFFFFu);
@@ -418,7 +418,7 @@ diff -ruN a/recompiled/ppu_recomp_011.cpp b/recompiled/ppu_recomp_011.cpp
 +    if (!coop_mode()) return;
 +    /* every change of the player's souls, in the log next to the script lines (souls: see the boss rush block below) */
 +    { static int32_t last = -1;
-+      const uint32_t t8 = vm_read32((uint32_t)ctx->gpr[2] - 0x788C);
++      const uint32_t t8 = vm_read32((uint32_t)ctx->gpr[2] - 0x7890);
 +      const uint32_t q1 = t8 ? vm_read32(t8 - 0x8000) : 0, q2 = q1 ? vm_read32(q1) : 0;
 +      const uint32_t pd = q2 ? vm_read32(q2 + 0x8) : 0;
 +      if (pd) { const int32_t now = (int32_t)vm_read32(pd + 0x78);
@@ -444,7 +444,7 @@ diff -ruN a/recompiled/ppu_recomp_011.cpp b/recompiled/ppu_recomp_011.cpp
 +    /* Character names (ds_coop.cpp): this player's own, PlayerGameData +0x90 (UTF-16BE, 16 units) of
 +     * GameDataMan = [[[TOC-0x788C]-0x8000]] +8, goes to the other player; the remote ones are swapped where the
 +     * session update writes them (func_005277C0, ppu_recomp_036.cpp). */
-+    { const uint32_t t8 = vm_read32((uint32_t)ctx->gpr[2] - 0x788C);
++    { const uint32_t t8 = vm_read32((uint32_t)ctx->gpr[2] - 0x7890);
 +      const uint32_t q1 = t8 ? vm_read32(t8 - 0x8000) : 0, gdm = q1 ? vm_read32(q1) : 0;
 +      const uint32_t pd = gdm ? vm_read32(gdm + 0x8) : 0;
 +      if (pd) {
@@ -455,7 +455,7 @@ diff -ruN a/recompiled/ppu_recomp_011.cpp b/recompiled/ppu_recomp_011.cpp
 +    { const unsigned pad = coop_pad_inject();      /* the "has left" box: see ds_coop.cpp */
 +      if (pad != ~0u) g_ps3_pad_inject = pad; }
 +    if (!coop_poll()) return;
-+    const uint32_t t = vm_read32((uint32_t)ctx->gpr[2] - 0x79AC);
++    const uint32_t t = vm_read32((uint32_t)ctx->gpr[2] - 0x79B0);
 +    const uint32_t p = t ? vm_read32(t - 0x7F98) : 0;
 +    const uint32_t nm = p ? vm_read32(p) : 0;
 +    static uint32_t said_nm = 1;
@@ -472,7 +472,7 @@ diff -ruN a/recompiled/ppu_recomp_011.cpp b/recompiled/ppu_recomp_011.cpp
 +        /* No session yet: create one the way the sign-touch handler does (func_003A1160 -> func_00540D90(netmgr,
 +         * f1 = *(TOC table - 0x7F90)) at 0x3A1218); it returns 1 once the host's session is up. */
 +        if (!h8) {
-+            const uint32_t tt = vm_read32((uint32_t)save.gpr[2] - 0x79AC);
++            const uint32_t tt = vm_read32((uint32_t)save.gpr[2] - 0x79B0);
 +            const uint32_t fw = tt ? vm_read32(tt - 0x7F90) : 0; float f; memcpy(&f, &fw, 4);
 +            ctx->gpr[3] = nm; ctx->fpr[1] = f; ctx->lr = 0x00019700;
 +            func_0053F070(ctx); DRAIN_TRAMPOLINE(ctx);
@@ -558,7 +558,7 @@ diff -ruN a/recompiled/ppu_recomp_011.cpp b/recompiled/ppu_recomp_011.cpp
 +    /* Boss rush starting souls (project/ds_boss_rush.cpp): added to the player's game data, souls at +0x78.
 +     * That struct = *(*(*(TOC[-0x788C] - 0x8000)) + 8), as func_00414F88 -> func_00224B10 (soul level). */
 +    { const int add = br_take_souls();
-+      if (add) { const uint32_t t8 = vm_read32((uint32_t)ctx->gpr[2] - 0x788C);
++      if (add) { const uint32_t t8 = vm_read32((uint32_t)ctx->gpr[2] - 0x7890);
 +        const uint32_t q1 = t8 ? vm_read32(t8 - 0x8000) : 0, q2 = q1 ? vm_read32(q1) : 0;
 +        const uint32_t pd = q2 ? vm_read32(q2 + 0x8) : 0;
 +        if (pd) { const int32_t was = (int32_t)vm_read32(pd + 0x78);
@@ -702,7 +702,7 @@ diff -ruN a/recompiled/ppu_recomp_011.cpp b/recompiled/ppu_recomp_011.cpp
 +      const int want_dump = dump && ps3_qpc_us() - dump_t >= 5000000ull;
 +      if (!(god || clear_flag || want_dump || easy || mana)) g_des_player_chr = 0;
 +      else {
-+          const uint32_t toc = vm_read32((uint32_t)ctx->gpr[2] - 0x7884);
++          const uint32_t toc = vm_read32((uint32_t)ctx->gpr[2] - 0x7888);
 +          const uint32_t pp = toc ? vm_read32(toc - 0x7F0C) : 0;
 +          const uint32_t obj = pp ? vm_read32(pp) : 0;
 +          uint32_t chr = 0;
@@ -755,7 +755,7 @@ diff -ruN a/recompiled/ppu_recomp_011.cpp b/recompiled/ppu_recomp_011.cpp
 +                     map_id[n] = (ar << 24) | (bl << 16); point[n] = (uint32_t)pt; n++;
 +                     e = strchr(e, ';'); if (e) e++; } }
 +      if (next < n && ps3_qpc_us() >= t_at[next]) {
-+        const uint32_t p0 = vm_read32((uint32_t)ctx->gpr[2] - 0x7B44);
++        const uint32_t p0 = vm_read32((uint32_t)ctx->gpr[2] - 0x7B48);
 +        const uint32_t p1 = vm_read32(p0 - 0x7FFC), mgr = p1 ? vm_read32(p1) : 0;
 +        if (mgr) { vm_write32(mgr + 0x8, map_id[next]); vm_write32(mgr + 0xC, point[next]); vm_write8(mgr + 0x4, 1);
 +                   fprintf(stderr, "[des] warp request map %08X point %d (stage manager %08X)\n",
@@ -1120,7 +1120,7 @@ diff -ruN a/recompiled/ppu_recomp_016.cpp b/recompiled/ppu_recomp_016.cpp
 +      if (lg2 < 0) { const char* e = getenv("DES_MLOOK_LOG"); lg2 = e && e[0] == '2'; }
 +      if (lg2 && (n2++ % 15) == 0) { float p0, y0, o[2] = {0, 0}; uint32_t v;
 +          v = vm_read32(cam + 0x130); memcpy(&p0, &v, 4); v = vm_read32(cam + 0x134); memcpy(&y0, &v, 4);
-+          const uint32_t a = vm_read32((uint32_t)ctx->gpr[2] - 0x6FCC), b = a ? vm_read32(a - 0x8000) : 0;
++          const uint32_t a = vm_read32((uint32_t)ctx->gpr[2] - 0x6FD0), b = a ? vm_read32(a - 0x8000) : 0;
 +          const uint32_t c = b ? vm_read32(b) : 0, opt = c ? vm_read32(c + 0x28) : 0;
 +          if (opt) { o[0] = vm_read8(opt + 0x2A); o[1] = vm_read8(opt + 0x2B); }
 +          fprintf(stderr, "[mlook2] pitch=%.4f yaw=%.4f invX=%g invY=%g\n", p0, y0, o[0], o[1]); } }
@@ -1129,7 +1129,7 @@ diff -ruN a/recompiled/ppu_recomp_016.cpp b/recompiled/ppu_recomp_016.cpp
 +    static double sens = -1;
 +    if (sens < 0) { const char* e = getenv("PAD_MOUSE_LOOK_SENS"); sens = e ? atof(e) : 0.0012; if (sens <= 0) sens = 0.0012; }
 +    float sx = 1.0f, sy = 1.0f;
-+    { const uint32_t a = vm_read32((uint32_t)ctx->gpr[2] - 0x6FCC);
++    { const uint32_t a = vm_read32((uint32_t)ctx->gpr[2] - 0x6FD0);
 +      const uint32_t b = a ? vm_read32(a - 0x8000) : 0;
 +      const uint32_t c = b ? vm_read32(b) : 0;
 +      const uint32_t opt = c ? vm_read32(c + 0x28) : 0;
