@@ -232,6 +232,11 @@ Pictures with text (NOW LOADING, YOU DIED, area titles) are still English.
 
 ## Mods
 
+- **Mods folder:** put mods as you download them from Nexus Mods (`.zip`, `.7z` or `.rar`) in `mods\` and play
+  the normal game; no unpacking. They are played through `game_mods\`, a hard-link copy of `game\` (your game
+  files are never changed): take an archive out to undo it. Archives load in name order, and the later one wins
+  a file both change. Archives with programs in them (randomisers), RPCS3 patches and ReShade presets are not
+  used, and the start-up messages say why. `DES_MODS=0` plays without mods. See `mods\README.txt`.
 - **PC Remaster** by fromsoftserve (Nexus Mods, Demon's Souls mod 106): download its zip and run
   `.venv\Scripts\python tools\install_remaster.py "path\to\the mod.zip" --apply`. It makes `game_remaster/`
   from hard links (no extra space); pick it under *Game*.

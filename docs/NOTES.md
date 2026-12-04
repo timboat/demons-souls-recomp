@@ -4295,6 +4295,51 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       original game)" group (Windows group box, Linux frame, macOS section), apart from the port's own settings,
       since both change how the original game plays. Same ini keys and switches.
 
+166. **Mods folder: Nexus mod archives dropped in mods/ are played as they are (tools/make_mods.py; 2026-11-30, RTX 3070 PC, Linux via Proton):**
+    - Asked for: the player drops the .zip / .7z / .rar from Nexus Mods into mods/ and the game handles it -- no
+      unpacking or copying. 27 archives (19 mods) from the user's downloads were inventoried first: all file mods
+      for the USA layout (drawparam, gameparamna, parts, map MSB + models, menu / font TPFs, msg, mtd, facegen,
+      event scripts), 20 of them .rar; one ReShade preset and one Windows randomiser program; no EBOOT patches.
+    - tools/make_mods.py (standard library + souls_formats): each archive is unpacked once into mods/.cache/<name-
+      size-mtime>/ -- .zip with zipfile, .7z / .rar with bsdtar (Windows 10+ tar.exe, macOS tar) or 7z / unrar.
+      The listing is checked before anything is written (no absolute or '..' names, no links or devices, 4 GB a
+      file / 16 GB in all, 200k files), files are created exclusively, and the unpacked tree is walked again with
+      lstat. An archive with a program in it (.exe .dll .bat .sh .py ...) is refused whole: nothing is ever run.
+    - Matching: the first path folder that is a top folder of the game's USRDIR (any case) starts the game path
+      ("Files/map/...", "PS3_GAME/USRDIR/menu/..."); a file with none is taken when its name or path end names
+      exactly one game file (Monk's gameparamna at the root, Open Nexus's mapstudio/x.msb). backup/, Original/,
+      recovery/ ... are the mod's own originals (kept as its base, never played); readmes and files of kinds the
+      game has none of are left out (Warpmod's 25 .patch files: said so); a file equal to the game's is dropped;
+      a new file must go in a folder the game has (else "made for another release?"). The same file under several
+      folders = versions of the mod (Warpmod's 4): the first, or mods/choices.txt "<archive> = <folder>".
+    - game_mods/ = hard links to game/ (link_tree as boss rush) + the archives in name order, a later one winning
+      a file both change (reported). Every placed file is unlinked first and checked not to share game/'s inode;
+      MODS_BUILT.json lists what was placed, so a rebuild removes it first (taking an archive out restores the
+      game's file, a mod's new files go). Rebuilt only when the archives, choices, the tool or a translation
+      change. A loose file changed without its .dcx twin gets the .dcx written (fixed DCX writer, fix 61), an event
+      script .luabnd.dcx its .sdat name (a plain DCX there is fine).
+    - Textures (TPF) are merged by texture name when archives share a file, an archive ships its original, or it
+      changes a region texture: from the game's file, each archive puts in only the textures it changed against its
+      own original (else the game's). The USA and Europe discs differ only in menu.tpf Logo_03 (+ Logo_04 in
+      Europe) over every menu / font / other TPF, so those are kept as the player's disc has them unless the
+      archive's own original shows a change. Royal HUD (made from the Europe menu.tpf) on the USA disc no longer
+      brings the Europe publisher logo, and Royal HUD + Soul values + Gray outline stack. TPF writer: names after
+      the table, data on 128-byte boundaries, the size field padded or not as the game's file, the file's own
+      filler bytes kept -- all 533 game TPFs read and written back byte for byte.
+    - PLAY.bat, linux/play.sh, mac/play.sh, linux/native/play.sh: with DES_GAME=game (not boss rush, co-op, the
+      PC Remaster or model copies) and an archive in mods/, game_mods is played ("- with mods" in the title);
+      exit 3 = no archives (plain game), another failure = said, plain game. DES_MODS=0 off. mods/README.txt;
+      update.py KEEP and build.py's skip list have mods and game_mods.
+    - Sandbox (US disc, Proton, own saves, one archive a run; "[fs] open" lines say which files the game read):
+      every one of the 15 file mods loads with 0 failed opens and reaches the baseline's point. Seen on screen:
+      Boletaria Reborn (tutorial light), Golden Nexus and Nexus Reimagined (the Nexus, via DES_WARP_AT=90:1,0,999),
+      Modern Loading Screens, Removed Armor Restrictions (armour in the Nexus scene), HemEnv; Royal HUD + 3 HUD mods
+      merged: the Royal HUD on the tutorial HUD, logos and title as the plain game. Not seen in short runs: Free
+      Leveling / Monk's (level-up menu, shop), Open Nexus Pantheon, Soul values' icon, Warpmod's warps, HD
+      Equipment / HD Font / Gray outline / DoF (no clear difference at test size). Bad archives (path traversal,
+      absolute, backslash, symlink in .zip and .7z, hidden .bat, damaged, not an archive) are all refused.
+    - Not done: PARAM / MSG merging by row (two param mods: the later wins the whole file), Warpmod's .patch
+      files, Android (no Python there), bsdtar's .rar reading on Windows (not tested).
 209. **Native Linux / macOS: Storm King beach missing rocks -- fix 64 again, in the draw engine (2026-11-16, user report
     after a full boss rush on the Steam Deck: "missing level geometry in the storm king fight")**
     - rsx_draw_engine.c (Vulkan and Metal) queued a draw's DRAW_ARRAYS / DRAW_INDEX_ARRAY packets in
