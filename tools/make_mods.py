@@ -44,7 +44,7 @@ import souls_formats as sf   # noqa: E402
 USR = os.path.join('PS3_GAME', 'USRDIR')
 STAMP = 'MODS_BUILT.json'
 REPORT = 'MODS_INSTALLED.txt'
-VERSION = 2                                  # bump when the matching rules change: every archive is read again
+VERSION = 3                                  # bump when the matching rules change: every archive is read again
 ARCHIVES = ('.zip', '.7z', '.rar')
 MAX_TOTAL = 16 << 30                         # unpacked size of one archive
 MAX_FILE = 4 << 30
@@ -455,7 +455,14 @@ def import_archive(game, path, cache):
         for rel, p in files:                     # keep only what a version uses
             if rel not in used:
                 os.remove(p)
-        if not m['versions']:
+        us_only = [n for n in notes if 'made for the USA / Europe disc' in n]
+        if us_only and m['versions']:
+            # half a mod: its maps / parts would point at item and object rows that only its gameparamna has
+            # (Removed Armor Restrictions, The Nexus Reimagined on the Asian / Japanese discs)
+            m['versions'] = {}
+            m['refused'] = ('made for the USA / Europe disc: its gameparamna cannot be used on this disc, and the '
+                            'rest of it needs it (%d file%s left out)' % (len(us_only), '' if len(us_only) == 1 else 's'))
+        elif not m['versions']:
             m['refused'] = ('a ReShade preset (a picture filter for RPCS3), not a game file mod' if reshade
                             else 'no Demon\'s Souls game files in it that differ from yours')
     except Refused as e:

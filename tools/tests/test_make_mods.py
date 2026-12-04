@@ -138,6 +138,16 @@ check('asia: na_english left out', 'no folder msg/na_english' in log, log)
 check('asia: nothing usable -> plain game (exit 3)', rc == 3, log)
 check('asia: no gameparamna placed', not os.path.exists(os.path.join(out, USR, 'PARAM', 'GAMEPARAM', 'gameparamna.parambnd.dcx')))
 
+# 7b. a US param mod that also changes shared files (maps, parts): refused as a whole on the Asian disc, since
+# the shared files would point at rows only its gameparamna has (Removed Armor Restrictions, Nexus Reimagined)
+d, mods, out = fresh('t7b')
+zipfrom(os.path.join(mods, 'D_half.zip'), {'Files/param/gameparam/gameparamna.parambnd.dcx': dcx,
+                                           'Files/PARAM/GAMEPARAM/moveparam.param': mod_move})
+rc, log = run(ASIA, mods, out)
+check('asia: half-usable US mod refused whole', 'NOT USED - made for the USA / Europe disc' in log and rc == 3, log)
+rc, log = run(USA, mods, out)
+check('usa: the same mod is used', rc == 0 and 'D_half.zip: 2 files' in log, log)
+
 # 8. a shared param mod on the Asian disc works
 d, mods, out = fresh('t8')
 amove = open(real(ASIA, P_MOVE), 'rb').read()[:-4] + b'ASIA'
