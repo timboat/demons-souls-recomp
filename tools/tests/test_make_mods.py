@@ -1,4 +1,4 @@
-"""Tests for tools/make_mods.py on Windows: made-up archives against real game trees (read only), no game run.
+"""Tests for tools/make_mods.py (Windows, or Linux / macOS with 7z on PATH): made-up archives against real game trees (read only), no game run.
 python tools/tests/test_make_mods.py <repo> <usa game dir> <asia 1.04 game dir> <work dir>"""
 import hashlib, io, json, os, shutil, subprocess, sys, zipfile
 
@@ -6,6 +6,13 @@ REPO, USA, ASIA, WORK = [os.path.abspath(a) for a in sys.argv[1:5]]
 TOOL = os.path.join(REPO, 'tools', 'make_mods.py')
 USR = os.path.join('PS3_GAME', 'USRDIR')
 TAR = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'tar.exe')
+
+
+def make7z(archive, stage, top):
+    """<archive>.7z holding <stage>/<top>: Windows' tar.exe (bsdtar) there, 7z elsewhere (Linux, macOS)."""
+    if os.name == 'nt':
+        return subprocess.run([TAR, '--format', '7zip', '-cf', archive, '-C', stage, top], capture_output=True, text=True)
+    return subprocess.run(['7z', 'a', '-bd', archive, top], cwd=stage, capture_output=True, text=True)
 fails = []
 
 
@@ -104,9 +111,8 @@ d, mods, out = fresh('t6')
 st = os.path.join(d, 'stage')
 os.makedirs(os.path.join(st, 'PARAM', 'GAMEPARAM'))
 open(os.path.join(st, 'PARAM', 'GAMEPARAM', 'moveparam.param'), 'wb').write(mod_move)
-r = subprocess.run([TAR, '--format', '7zip', '-cf', os.path.join(mods, 'C_move.7z'), '-C', st, 'PARAM'],
-                   capture_output=True, text=True)
-check('7z: made by tar.exe', r.returncode == 0, r.stderr)
+r = make7z(os.path.join(mods, 'C_move.7z'), st, 'PARAM')
+check('7z: archive made', r.returncode == 0, r.stderr)
 rc, log = run(USA, mods, out)
 check('7z: builds via bsdtar', rc == 0 and 'unpacking C_move.7z' in log, log)
 check('7z: modded file', open(os.path.join(out, USR, 'PARAM', 'GAMEPARAM', 'moveparam.param'), 'rb').read() == mod_move)
@@ -176,7 +182,7 @@ st = os.path.join(d, 'stage7')
 os.makedirs(os.path.join(st, 'PARAM', 'GAMEPARAM'))
 open(os.path.join(st, 'PARAM', 'GAMEPARAM', 'talkparam.param'), 'wb').write(mod_talk)
 open(os.path.join(st, 'PARAM', 'x.exe'), 'wb').write(b'MZ')
-subprocess.run([TAR, '--format', '7zip', '-cf', os.path.join(mods, 'bad7_prog.7z'), '-C', st, 'PARAM'])
+make7z(os.path.join(mods, 'bad7_prog.7z'), st, 'PARAM')
 open(os.path.join(mods, 'bad8_fake.rar'), 'wb').write(b'Rar!\x1a\x07\x00 broken')
 rc, log = run(USA, mods, out)
 for n in ('bad1_traversal.zip', 'bad2_abs.zip', 'bad3_prog.zip', 'bad4_notzip.zip', 'bad5_link.zip',

@@ -106,6 +106,14 @@ class Refused(Exception):
     pass
 
 
+class ReadFail(Refused):
+    """A tool could not read the archive (another tool may)."""
+
+
+class NoTool(Refused):
+    """Nothing installed can unpack this kind of archive: not remembered, so installing one is enough."""
+
+
 def check_name(name):
     n = name.replace('\\', '/')
     if not n or '\0' in n or n.startswith('/') or re.match(r'^[A-Za-z]:', n) or len(n) > 400:
@@ -165,6 +173,12 @@ def find_tool(names):
         p = shutil.which(n)
         if p:
             return p
+    if os.name == 'nt':                          # 7-Zip's installer does not put it on PATH
+        for env in ('ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)'):
+            for n in names:
+                p = os.path.join(os.environ.get(env, ''), '7-Zip', n + '.exe')
+                if os.environ.get(env) and os.path.isfile(p):
+                    return p
     return None
 
 
@@ -188,8 +202,8 @@ def bsdtar():
 def run(cmd, what):
     r = subprocess.run(cmd, capture_output=True, timeout=3600, stdin=subprocess.DEVNULL)
     if r.returncode != 0:
-        raise Refused('%s could not read it (%s)' % (what, (r.stderr or r.stdout).decode('utf-8', 'replace')
-                                                     .strip().splitlines()[-1:] or 'error'))
+        last = (r.stderr or r.stdout).decode('utf-8', 'replace').strip().splitlines()[-1:] or ['error']
+        raise ReadFail('%s could not read it (%s)' % (what, last[0]))
     return r.stdout.decode('utf-8', 'replace')
 
 
@@ -240,24 +254,38 @@ def list_unrar(tool, archive):
 
 
 def unpack_external(archive, out):
-    tool = bsdtar()
-    if tool:
-        check_listing(list_bsdtar(tool, archive))
-        run([tool, '-xf', archive, '-C', out, '--no-same-owner', '--no-same-permissions'], 'bsdtar')
-        return
-    if archive.lower().endswith('.rar'):
-        tool = find_tool(('unrar',))
-        if tool:
-            check_listing(list_unrar(tool, archive))
-            run([tool, 'x', '-o-', '-idq', '-ol-', '--', archive, out + os.sep], 'unrar')
+    """bsdtar, then unrar (.rar), then 7-Zip: the next one is tried when one cannot read the archive (Ubuntu
+    24.04's bsdtar 3.7.2 fails on some RAR4 archives, e.g. Boletaria Reborn v2.1). A safety refusal is final."""
+    rar = archive.lower().endswith('.rar')
+    tries = []
+    t = bsdtar()
+    if t:
+        tries.append(('bsdtar', lambda: check_listing(list_bsdtar(t, archive)),
+                      lambda: run([t, '-xf', archive, '-C', out, '--no-same-owner', '--no-same-permissions'], 'bsdtar')))
+    u = find_tool(('unrar',)) if rar else None
+    if u:
+        tries.append(('unrar', lambda: check_listing(list_unrar(u, archive)),
+                      lambda: run([u, 'x', '-o-', '-idq', '-ol-', '--', archive, out + os.sep], 'unrar')))
+    z = find_tool(('7z', '7zz', '7za'))
+    if z and (not rar or 'Rar' in run([z, 'i'], '7-Zip')):
+        tries.append(('7-Zip', lambda: check_listing(list_7z(z, archive)),
+                      lambda: run([z, 'x', '-y', '-snl-', '-o' + out, '--', archive], '7-Zip')))
+    errors = []
+    for name, listing, extract in tries:
+        try:
+            listing()
+            extract()
             return
-    tool = find_tool(('7z', '7zz', '7za'))
-    if tool and (not archive.lower().endswith('.rar') or 'Rar' in run([tool, 'i'], '7-Zip')):
-        check_listing(list_7z(tool, archive))
-        run([tool, 'x', '-y', '-snl-', '-o' + out, '--', archive], '7-Zip')
-        return
-    raise Refused('nothing here can unpack %s files: install bsdtar (libarchive-tools), or 7-Zip and unrar' %
-                  os.path.splitext(archive)[1])
+        except ReadFail as e:
+            errors.append(str(e))
+            for n in os.listdir(out):            # what the failed tool left behind
+                p = os.path.join(out, n)
+                shutil.rmtree(p) if os.path.isdir(p) and not os.path.islink(p) else os.remove(p)
+    ext = os.path.splitext(archive)[1]
+    if errors:
+        raise NoTool('%s; %s' % ('; '.join(errors), '7-Zip (7-zip.org) can read more %s files: install it and '
+                                 'start again' % ext if rar or ext == '.7z' else 'the archive may be damaged'))
+    raise NoTool('nothing here can unpack %s files: install bsdtar (libarchive-tools), or 7-Zip and unrar' % ext)
 
 
 def unpack(archive, out):
@@ -349,6 +377,21 @@ def match(game, files):
         versions.setdefault(prefix, {})[key] = real
     for u in unknown:
         notes.append('%s: matches no single game file - left out' % u)
+    # Warpmod-style mXX.patch files: a mod manager's recipe for script/mXX.luabnd.dcx.sdat (the disc's encrypted
+    # file -> a plain DCX). When the archive also has that script file next to it, the patch adds nothing.
+    have = {rel.lower() for rel, _ in files}
+    covered = []
+    for rel in other.get('.patch', []):
+        d, _, f = rel.replace('\\', '/').rpartition('/')
+        m = re.match(r'(m\d\d)\.patch$', f.lower())
+        if m and ((d + '/' if d else '') + 'script/' + m.group(1) + '.luabnd.dcx.sdat').lower() in have:
+            covered.append(rel)
+    if covered:
+        other['.patch'] = [r for r in other['.patch'] if r not in covered]
+        if not other['.patch']:
+            del other['.patch']
+        notes.append('%d .patch file%s left out: each one only recreates a script/mXX.luabnd.dcx.sdat file this '
+                     'archive already has, so nothing is missing' % (len(covered), '' if len(covered) == 1 else 's'))
     for ext, rels in sorted(other.items()):
         notes.append('%d %s file%s left out: the game does not read them (a mod manager of its own may be needed '
                      'for this part)' % (len(rels), ext, '' if len(rels) == 1 else 's'))
@@ -379,7 +422,7 @@ def import_archive(game, path, cache):
     if os.path.isfile(mpath):
         try:
             m = json.load(open(mpath, encoding='utf-8'))
-            if m.get('version') == VERSION and m.get('game') == gid:
+            if m.get('version') == VERSION and m.get('game') == gid and not m.get('retry'):
                 return m
         except (OSError, ValueError):
             pass
@@ -417,6 +460,8 @@ def import_archive(game, path, cache):
                             else 'no Demon\'s Souls game files in it that differ from yours')
     except Refused as e:
         m['refused'] = str(e)
+        if isinstance(e, NoTool):
+            m['retry'] = True                    # looked at again on the next start (a tool may be installed by then)
     except (OSError, zipfile.BadZipFile, subprocess.SubprocessError, ValueError) as e:
         m['refused'] = 'could not be read (%s)' % e
     if 'refused' in m:
