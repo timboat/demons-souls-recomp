@@ -4457,6 +4457,32 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
     - **For the next release's notes (user, 2026-12-04):** credit erikomis for making the new Mac launcher
       (mac/launcher, the Tauri app). No release was made for this.
     - Checked on the MacBook: cargo test, tsc --noEmit, the app build. Not seen: the real app window.
+216. **Mods folder: fix 214's follow-ups and the full test of the flash-drive mods (2026-12-04, RTX 3070 PC,
+    Linux; user: "airtight before release" and "we need it merged with main").** Fix 214 (4090 PC): the "up to date"
+    check now matches (tuples vs JSON lists), the stamp holds game/.update so 1.04 rebuilds game_mods, US-only
+    gameparamna / talkparamna on Asia / Japan are left out with the reason; tools/tests/test_make_mods.py.
+    - Tested through linux/play.sh (its make_mods step) under Proton, headless, own saves, US disc; every archive
+      alone, all 27 at once (1005 files from 25 mods), a 13-mod set for 290 s in the Nexus: no crash, no failed
+      opens, the mods' files read. On screen: Boletaria Reborn (all 4), Disable DoF (sharp background through the
+      tutorial arch), HD Font (crisper at 1440p, DES_RES_SCALE=2), Monk's (Former Royal's Wife's armour tab lit),
+      Removed Armor Restrictions (its Plate set picked up; worn sets change model), Royal HUD, Modern Loading
+      Screens, Nexus Reimagined. Gray outline removal: the seam between loading-screen pieces turns dark, it does
+      not go. Not seen: Free Leveling's level-up screen, Warpmod's archstone menu (no prompt in the plain game
+      either after DES_WARP_AT), Pantheon's layout, a face close-up. The README lists them.
+    - Take-out puts the game's file back (a hard link again). DES_MODS=0 -> game, co-op -> game_coop, boss rush ->
+      game_bossrush with mods present. Asia 1.04: Boletaria Reborn works. Native Linux (linux/native/play.sh):
+      game_mods played. Asia and Japan 1.04 --list agree.
+    - Unpacking: Ubuntu 24.04's bsdtar 3.7.2 cannot read the 4 Boletaria Reborn .rar files ("Unsupported block
+      header size"; the other 16 .rar are fine). make_mods tries bsdtar, then unrar, then 7-Zip (also from
+      Program Files\7-Zip on Windows); a safety refusal stays final. "No tool can read it" is not cached any more
+      (it was: installing 7-Zip changed nothing). Windows' tar.exe is libarchive too: not checked there.
+    - Asia / Japan: a US param mod that also changes maps or parts (Removed Armor Restrictions, Nexus Reimagined)
+      is not used at all: without its gameparamna its maps placed armour whose item rows did not exist. VERSION 3.
+    - Saves: in the headless runs the game never wrote a save (not even Quit Game in a plain run), so "remove a
+      mod, load the save" could not be shown. make_mods copies the saves to gamedata/mod_backups/<date time>/
+      (savedata + WHY.txt, newest 10) whenever the set of mods changes, all taken out included.
+    - Warpmod's mXX.patch files only recreate its script/mXX.luabnd.dcx.sdat files (checked byte for byte): said.
+    - tests: 56/56 on Linux (7z builds the .7z off Windows), half-mod and backup tests added.
 
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor

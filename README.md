@@ -237,6 +237,33 @@ Pictures with text (NOW LOADING, YOU DIED, area titles) are still English.
   files are never changed): take an archive out to undo it. Archives load in name order, and the later one wins
   a file both change. Archives with programs in them (randomisers), RPCS3 patches and ReShade presets are not
   used, and the start-up messages say why. `DES_MODS=0` plays without mods. See `mods\README.txt`.
+  Your saves are copied to `gamedata\mod_backups\` whenever the set of mods changes.
+
+  **Tested mods** (Nexus Mods, Demon's Souls; USA disc unless said; 2026-12-04):
+
+  | Mod (Nexus mod no.) | Status |
+  |---|---|
+  | Boletaria Reborn v2.1, all 4 versions (11) | Works (pick one). Also on Asia. Its `.rar` needs 7-Zip or unrar on Linux |
+  | Boletaria Reborn v2 Golden Nexus (11) | Works |
+  | Disable Depth of Field (1) | Works; replaces Boletaria Reborn's depth-of-field files |
+  | Free Leveling (100) | Loads (it makes levelling up cost 0 souls; the level-up screen was not tried); USA / Europe only |
+  | Monk's Head Wrapping Shop (15) | Works (Former Royal's Wife sells it); USA / Europe only |
+  | Removed Armor Restrictions (77) | Works; also changes how worn armour looks. USA / Europe only |
+  | HD Equipment v1.2 (141) | Works (sharper at higher resolutions) |
+  | Enhanced Face Textures (112) | Loads |
+  | HD Font (7) | Works (sharper text at higher resolutions); USA / Europe only |
+  | HemEnv Lighting (70) | Works |
+  | Modern Loading Screens (71) | Works |
+  | Royal HUD, all 6 versions (57) | Works (pick one); stacks with the other HUD mods |
+  | Soul values (51) | Works; stacks with the HUD mods |
+  | Gray outline removal (8) | Partly: the line around loading screens turns dark instead of going away |
+  | Open Nexus Pantheon (18) | Loads |
+  | The Nexus Reimagined 0.2.4 WIP (136) | Works; USA / Europe only |
+  | Warpmod (32) | Loads (its archstone warps were not tried); `mods\choices.txt` picks the version |
+  | DeS Randomiser (22), Demon's Souls Remastered ReShade preset (42) | Not supported (a program / a picture filter) |
+
+  Free Leveling, Monk's and Removed Armor Restrictions all change the same param file: only the last one in name
+  order counts.
 - **PC Remaster** by fromsoftserve (Nexus Mods, Demon's Souls mod 106): download its zip and run
   `.venv\Scripts\python tools\install_remaster.py "path\to\the mod.zip" --apply`. It makes `game_remaster/`
   from hard links (no extra space); pick it under *Game*.
