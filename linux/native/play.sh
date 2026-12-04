@@ -90,6 +90,20 @@ if [ -n "${DES_COOP:-}" ]; then
   export PSNR_RECONNECT=1
   unset DES_COOP_MAILBOX
 fi
+# Mods (mods/README.txt), as in PLAY.bat: mod archives (.zip / .7z / .rar from Nexus Mods) put in mods/ are played
+# through game_mods, which tools/make_mods.py builds from game/ (hard links) and the archives -- again only after a
+# change in mods/. game/ is never changed. Only with the normal game; DES_MODS=0 plays without them. make_mods.py
+# exits 3 when mods/ has no archives.
+if [ "${DES_MODS:-}" != 0 ] && [ "$DES_GAME" = game ] && [ -d "$D/mods" ]; then
+  MO_PY="$D/.venv/bin/python"
+  [ -x "$MO_PY" ] || MO_PY=python3
+  "$MO_PY" "$D/tools/make_mods.py"
+  case $? in
+    0) DES_GAME=game_mods ;;
+    3) ;;
+    *) echo "Mods: game_mods could not be made (the messages above say why). Playing without mods this time." >&2 ;;
+  esac
+fi
 EBOOT="$D/$DES_GAME/PS3_GAME/USRDIR/EBOOT.elf"
 [ -f "$EBOOT" ] || die "no $DES_GAME/PS3_GAME/USRDIR/EBOOT.elf. Run linux/native/build.sh first."
 
@@ -97,6 +111,7 @@ export PS3_TITLE="Demon's Souls (ps3recomp)"
 [ "$DES_GAME" = game_remaster ] && PS3_TITLE="Demon's Souls (ps3recomp) - PC Remaster mod"
 [ "${DES_BOSS_RUSH:-}" = 1 ] && PS3_TITLE="Demon's Souls (ps3recomp) - Boss rush"
 [ "$DES_GAME" = game_coop ] && PS3_TITLE="Demon's Souls (ps3recomp) - Co-op"
+[ "$DES_GAME" = game_mods ] && PS3_TITLE="Demon's Souls (ps3recomp) - with mods"
 LOGS=${DES_LOG_DIR:-$D/logs}
 export PS3_HDD0_ROOT="${PS3_HDD0_ROOT:-$D/hdd0}" PS3_HDD1_ROOT="${PS3_HDD1_ROOT:-$D/hdd1}" PS3_DEV_FLASH="${PS3_DEV_FLASH:-$D/no_flash}"
 # The game copies files it read from the disc into its HDD1 cache and trusts them on the next run; that cache
