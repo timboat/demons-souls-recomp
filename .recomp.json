@@ -1,0 +1,25 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Demon's Souls",
+  "wikidata": "Q1153708",
+  "system": "PS3",
+  "type": "recomp",
+  "status": "released",
+  "targets": ["Windows", "Linux", "Steam Deck", "macOS"],
+  "toolchain": "ps3recomp",
+  "approach": "PPU and SPU code statically recompiled to C/C++, run on a PS3 runtime with Direct3D 12, Vulkan or Metal rendering; built from the player's own disc image.",
+  "original": [
+    {"region": "USA", "revision": "1.00", "serial": "BLUS-30443"},
+    {"region": "Europe", "revision": "1.00", "serial": "BLES-00932"},
+    {"region": "Asia", "revision": "1.00 or 1.04", "serial": "BCAS-20071"},
+    {"region": "Japan", "revision": "1.00 or 1.04", "serial": "BCJS-30022"}
+  ],
+  "maintainers": [
+    {"name": "timboat", "link": "https://github.com/timboat"}
+  ],
+  "links": [
+    {"label": "Discord", "url": "https://discord.gg/aNVrZTHdz"},
+    {"label": "Development log", "url": "https://github.com/timboat/demons-souls-recomp/blob/main/docs/NOTES.md"}
+  ],
+  "notes": "The whole game is playable with sound, music and movies. Four discs supported; seamless co-op is experimental; Android is in an early phase."
+}
