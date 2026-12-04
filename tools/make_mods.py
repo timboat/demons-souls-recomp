@@ -338,6 +338,14 @@ def match(game, files):
             if parent and parent not in game.dirs:
                 notes.append('%s: the game has no folder %s (made for another release?) - left out' % (rel, parent))
                 continue
+            # gameparamna / talkparamna: the USA / Europe discs' own files; the Asian and Japanese discs have
+            # none and read gameparam / talkparam, so the file would sit there unread
+            m = re.match(r'(.+)na(\.[a-z.]+)$', base)
+            twin = (parent + '/' if parent else '') + m.group(1) + m.group(2) if m else None
+            if twin in game.files:
+                notes.append('%s: made for the USA / Europe disc (this disc reads %s instead) - left out'
+                             % (rel, game.files[twin]))
+                continue
         versions.setdefault(prefix, {})[key] = real
     for u in unknown:
         notes.append('%s: matches no single game file - left out' % u)
@@ -580,7 +588,7 @@ def merge_tpf(game, logical, layers):
 def link_tree(src, dst):
     for d, ds, fs in os.walk(src):
         if d == src:   # a translation's backup of the original files is not part of the game
-            ds[:] = [x for x in ds if not x.endswith('_backup')]
+            ds[:] = [x for x in ds if not x.endswith('_backup') and x != '.disc_files']   # nor the update's
         t = os.path.join(dst, os.path.relpath(d, src))
         os.makedirs(t, exist_ok=True)
         for f in fs:
@@ -654,6 +662,8 @@ def build(game_dir, mods_dir, dst, list_only=False):
         cdir = os.path.join(cache, archive_id(os.path.join(mods_dir, a)))
         if 'refused' in m:
             report.append('%s: NOT USED - %s' % (a, m['refused']))
+            for n in m.get('notes', []):   # why its files were left out (another release ...)
+                report.append('    ' + n)
             continue
         v, vnote = pick_version(m, choices)
         files = m['versions'][v]
@@ -722,6 +732,9 @@ def build(game_dir, mods_dir, dst, list_only=False):
 
     stamp = {'tool': hashlib.sha256(open(os.path.abspath(__file__), 'rb').read()).hexdigest(),
              'game': game_id(game), 'mods': active,
+             # update 1.04 (tools/ps3_update.py) replaces files of game/: links made before it hold the old ones
+             'update': sha1(os.path.join(game_dir, '.update')) if os.path.isfile(os.path.join(game_dir, '.update'))
+             else None,
              'translation': sorted(d for d in os.listdir(game_dir) if d.endswith('_backup'))}
     sp = os.path.join(dst, STAMP)
     old = {}
@@ -730,6 +743,7 @@ def build(game_dir, mods_dir, dst, list_only=False):
             old = json.load(open(sp, encoding='utf-8'))
         except (OSError, ValueError):
             old = {}
+    stamp = json.loads(json.dumps(stamp))       # as it reads back (tuples are lists there)
     if {k: old.get(k) for k in stamp} == stamp and os.path.isfile(os.path.join(dst, USR, 'EBOOT.elf')):
         log('game_mods is up to date')
         return dst
