@@ -4404,6 +4404,15 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       mac setup_steps DES_UPDATE 0 / unset / 1 with the marker, install.rs tests (5, stand-alone crate), tsc +
       vite build. Not here: lib.rs compile (Rust 1.86 too old for the Tauri crate), the Mac app window.
 
+215. **Mac app (mac/launcher): English by default (2026-12-04, user: "make it default to english").** A new install
+    opened in Brazilian Portuguese. lib.rs Settings::default ui_lang "pt-BR" -> "en"; i18n.ts starts in English and
+    an unknown value falls to English; index.html lang and the language list's order. Portuguese stays in the
+    sidebar ("App language"), and a launcher.json that already says pt-BR keeps it. erikomis's code, changed on
+    the MacBook at the user's request.
+    - **For the next release's notes (user, 2026-12-04):** credit erikomis for making the new Mac launcher
+      (mac/launcher, the Tauri app). No release was made for this.
+    - Checked on the MacBook: cargo test, tsc --noEmit, the app build. Not seen: the real app window.
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:

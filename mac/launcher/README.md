@@ -8,8 +8,8 @@ player's own extracted game files (`game/PS3_GAME/ICON0.PNG`, `PIC1.PNG`), and t
 plain flame drawn by `scripts/make_icon.py`.
 
 It is the Resistance 2 port's launcher adapted to this game, by way of the PES 2013 one (its in-app
-install flow, trophy list and picture controls). The UI is in Brazilian Portuguese by default, with
-English in the sidebar. The Windows build has its own launcher (`project/launcher/`); this one is
+install flow, trophy list and picture controls). The UI is in English by default, with
+Brazilian Portuguese in the sidebar. The Windows build has its own launcher (`project/launcher/`); this one is
 macOS only.
 
 Everything it runs is the repository's own scripts (see `docs/MACOS.md`):

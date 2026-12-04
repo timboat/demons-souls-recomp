@@ -333,8 +333,8 @@ fn saves_live_under_gamedata() {
 
 #[test]
 fn trophy_language() {
-    assert_eq!(trophy_lang(&Settings::default()), "pt");
-    assert_eq!(trophy_lang(&Settings { ui_lang: "en".into(), ..Default::default() }), "en");
+    assert_eq!(trophy_lang(&Settings::default()), "en");
+    assert_eq!(trophy_lang(&Settings { ui_lang: "pt-BR".into(), ..Default::default() }), "pt");
     assert_eq!(trophy_lang(&Settings { game_lang: "FR".into(), ..Default::default() }), "fr");
 }
 

@@ -1,4 +1,4 @@
-// UI strings. pt-BR is the default; English is the fallback for missing keys.
+// UI strings. English is the default, and the fallback for keys pt-BR lacks.
 
 export type Lang = "pt-BR" | "en";
 
@@ -1192,10 +1192,10 @@ const ptBR: Partial<Record<Key, string>> = {
   "settings.gameWindowIconHint": "A própria janela do jogo mostra o ICON0.PNG dos seus arquivos do jogo no Dock e no seletor de apps, em vez de um ícone genérico (PS3_WINDOW_ICON).",
 };
 
-let current: Lang = "pt-BR";
+let current: Lang = "en";
 
 export function setLang(l: Lang) {
-  current = l === "en" ? "en" : "pt-BR";
+  current = l === "pt-BR" ? "pt-BR" : "en";
   document.documentElement.lang = current;
 }
 

@@ -63,7 +63,7 @@ const SOURCES_BRANCH: &str = "main";
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
-    /// Launcher UI language: "pt-BR" or "en".
+    /// Launcher UI language: "en" (the default) or "pt-BR".
     pub ui_lang: String,
     /// The port folder: a checkout with port/build_mac and game/. Empty = found on its own.
     pub port_dir: String,
@@ -166,7 +166,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            ui_lang: "pt-BR".into(),
+            ui_lang: "en".into(),
             port_dir: String::new(),
             game_lang: String::new(),
             fps: "60".into(),
