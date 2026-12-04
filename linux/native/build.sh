@@ -94,7 +94,7 @@ for s in $steps; do
   Fedora: sudo dnf install clang lld cmake ninja-build SDL2-devel glslang-devel spirv-tools-devel vulkan-loader-devel ffmpeg-free-devel python3 git
   On SteamOS: make the build container once (docs/LINUX_NATIVE.md) and run this again."
       fi
-      ls /usr/include/libavcodec/avcodec.h /usr/include/*/libavcodec/avcodec.h >/dev/null 2>&1 ||
+      [ -e /usr/include/libavcodec/avcodec.h ] || ls /usr/include/*/libavcodec/avcodec.h >/dev/null 2>&1 ||
         echo "  no FFmpeg headers (libavcodec): the game runs, but its movies are skipped"
       echo "  $(clang --version | head -n 1), cmake $(cmake --version | head -n 1 | cut -d' ' -f3), ninja $(ninja --version), $($PY --version 2>&1)"
     fi ;;
