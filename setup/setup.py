@@ -920,7 +920,7 @@ def choose_folder():
     """Windows, a fresh copy of the kit (nothing set up here yet): where to install. The game files and the build
     go in the kit's own folder, so another folder means copying the kit there (a few MB now, before anything is
     big) and going on with SETUP.bat there. Enter keeps this folder. True: it goes on elsewhere, stop here.
-    DS_INSTALL_HERE=1 or DS_ASSUME_YES=1 (tests): no question."""
+    DS_INSTALL_HERE=1 or DS_ASSUME_YES=1 (tests): no question (DS_ASK_FOLDER=1: asked even then)."""
     if os.name != 'nt':
         return False
     if os.path.isfile(MOVED):
@@ -930,7 +930,8 @@ def choose_folder():
             say(f'The install was moved to {dest} (MOVED_TO.txt): running SETUP there.')
             start_setup_in(dest)
             return True
-    if os.environ.get('DS_INSTALL_HERE') == '1' or os.environ.get('DS_ASSUME_YES') == '1':
+    if os.environ.get('DS_INSTALL_HERE') == '1' or (os.environ.get('DS_ASSUME_YES') == '1'
+                                                     and os.environ.get('DS_ASK_FOLDER') != '1'):   # tests
         return False
     if any(os.path.exists(os.path.join(ROOT, d)) for d in ('game', 'port', 'gamedata', 'game_remaster')):
         return False   # set up here already (or started): it stays
