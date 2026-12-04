@@ -139,6 +139,8 @@ interface Prereqs {
   brewMissing: string[];
   needGb: number;
   installDir: string;
+  /** installDir is the port folder in use: the install goes there and can't be moved. */
+  destFixed: boolean;
   /** game/ is extracted there already: the disc image is not needed. */
   extracted: boolean;
   /** The sources are there already (nothing to clone). */
@@ -151,6 +153,8 @@ interface InstallInputs {
   key: string;
   /** the Asian / Japanese discs' update 1.04 is not installed (install.rs Inputs.no_update) */
   noUpdate: boolean;
+  /** the folder chosen under "Install into" ("" = the app's data folder; install.rs dest_root) */
+  dest: string;
 }
 interface ReportInfo {
   dir: string;
@@ -1220,6 +1224,14 @@ function renderInstall() {
   upd.checked = !inp.noUpdate;
   upd.disabled = live || installBusy;
   card.querySelectorAll<HTMLButtonElement>("[data-pick]").forEach((b) => (b.disabled = live || installBusy));
+  const dest = $("inst-dest");
+  dest.textContent = f ? tilde(f.installDir) : "";
+  dest.title = f ? (f.destFixed ? t("inst.destFixed") : f.installDir) : "";
+  const fixed = !f || f.destFixed;
+  card.querySelector<HTMLButtonElement>("[data-pick=dest]")!.disabled = live || installBusy || fixed;
+  const reset = $<HTMLButtonElement>("inst-dest-reset");
+  show(reset, !fixed && !!inp.dest);
+  reset.disabled = live || installBusy;
   const pill = $("inst-pill");
   pill.className = "pill " + (installOutcome === "done" ? "" : "warm");
   show(pill, live || installOutcome === "done");
@@ -1272,11 +1284,13 @@ function installError(): { text: string; detail: string } {
 async function pickInput(k: string) {
   let p: string | string[] | null;
   if (k === "folder") p = await open({ directory: true, title: t("inst.iso") });
+  else if (k === "dest") p = await open({ directory: true, title: t("inst.dest"), defaultPath: settings.install.dest || undefined });
   else if (k === "key") p = await open({ title: t("inst.key"), filters: [{ name: "DKEY", extensions: ["dkey", "key", "txt"] }] });
   else p = await open({ title: t("inst.iso"), filters: [{ name: t("disc.imageFilter"), extensions: ["iso", "ISO", "zip", "ZIP"] }] });
   if (typeof p !== "string") return;
-  settings.install = { ...settings.install, [k === "key" ? "key" : "iso"]: p };
-  persist();
+  settings.install = { ...settings.install, [k === "key" ? "key" : k === "dest" ? "dest" : "iso"]: p };
+  // the install folder shown comes from the backend (check_prereqs), once the setting is saved
+  persist(k === "dest" ? () => void refreshInstallFacts() : undefined);
   renderInstall();
 }
 
@@ -1406,6 +1420,10 @@ $("inst-key").addEventListener("change", () => {
 $("inst-update").addEventListener("change", () => {
   settings.install = { ...settings.install, noUpdate: !$<HTMLInputElement>("inst-update").checked };
   persist();
+});
+$("inst-dest-reset").addEventListener("click", () => {
+  settings.install = { ...settings.install, dest: "" };
+  persist(() => void refreshInstallFacts());
 });
 $("inst-redump").addEventListener("click", () => invoke("open_url", { url: "http://redump.org/disc/16199/" }));
 $("inst-cancel").addEventListener("click", async () => {

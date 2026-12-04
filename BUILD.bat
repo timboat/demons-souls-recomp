@@ -30,7 +30,15 @@ if exist "deps\mingit\cmd\git.exe" set "PATH=%CD%\deps\mingit\cmd;%PATH%"
 rem The Python that made .venv may have been removed or upgraded since ("No Python at ..."): then make
 rem .venv again with the Python installed now.
 ".venv\Scripts\python.exe" -c "" >nul 2>nul || call :remake_venv || exit /b 1
+rem An Asian / Japanese setup from before update 1.04 was supported: asked once whether to install it (exit code 3:
+rem yes; then the setup installs it, decrypts and recompiles, and builds).
+".venv\Scripts\python.exe" setup\setup.py --offer-update
+if errorlevel 3 goto :update104
 ".venv\Scripts\python.exe" setup\build.py %*
+exit /b %errorlevel%
+
+:update104
+".venv\Scripts\python.exe" setup\setup.py --with-update
 exit /b %errorlevel%
 
 :remake_venv

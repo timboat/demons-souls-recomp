@@ -50,6 +50,26 @@ pub struct Inputs {
     /// The Asian and Japanese discs' official update 1.04 is NOT to be installed (DES_UPDATE=0 for
     /// mac/setup_steps.py). Off by default: those discs get their update, as on a PS3.
     pub no_update: bool,
+    /// The folder the player chose to install into ("Install into"). Empty: the launcher's data
+    /// folder. See `dest_root`.
+    pub dest: String,
+}
+
+/// The folder an install makes inside the one the player chose.
+pub const DEST_NAME: &str = "demons-souls-recomp";
+
+/// Where an install into the folder `chosen` goes: `chosen` itself when it is a checkout of the sources
+/// already, else `chosen/demons-souls-recomp`, so a drive or a folder with other things in it can be
+/// picked (install.zsh never clones into, or removes, the chosen folder itself). None: none chosen.
+pub fn dest_root(chosen: &str) -> Result<Option<PathBuf>, String> {
+    if chosen.trim().is_empty() {
+        return Ok(None);
+    }
+    let p = plain_absolute("the install folder", chosen)?;
+    if p.join("mac/install.sh").is_file() {
+        return Ok(Some(p));
+    }
+    Ok(Some(p.join(DEST_NAME)))
 }
 
 fn plain_absolute(what: &str, p: &str) -> Result<PathBuf, String> {
@@ -189,6 +209,22 @@ mod tests {
         assert_eq!(e["DES_UPDATE"], "1");
         let n = Checked { no_update: true, ..c };
         assert_eq!(n.env(Path::new("/d"), "u", "b").into_iter().find(|(k, _)| k == "DES_UPDATE").unwrap().1, "0");
+    }
+
+    #[test]
+    fn install_folder() {
+        assert_eq!(dest_root("").unwrap(), None);
+        assert_eq!(dest_root("  ").unwrap(), None);
+        assert!(dest_root("games").unwrap_err().contains("plain absolute"));
+        assert!(dest_root("/a/../b").unwrap_err().contains("plain absolute"));
+        let d = tmp("dest");
+        // a folder with other things in it, or a drive: a folder of its own inside
+        assert_eq!(dest_root(&d.to_string_lossy()).unwrap(), Some(d.join(DEST_NAME)));
+        // a checkout of the sources: that one
+        fs::create_dir_all(d.join("mac")).unwrap();
+        fs::write(d.join("mac/install.sh"), "").unwrap();
+        assert_eq!(dest_root(&d.to_string_lossy()).unwrap(), Some(d.clone()));
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

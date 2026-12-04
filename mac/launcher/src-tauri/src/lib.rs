@@ -50,8 +50,8 @@ const PLAY_SH: &str = "mac/play.sh";
 const REBUILD_SH: &str = "mac/rebuild.sh";
 const INSTALL_SH: &str = "mac/install.sh";
 /// The repository "Install the game" clones when there is no checkout yet: the port's own repository,
-/// retaining this fork's Metal features (DES_SOURCES_URL / DES_SOURCES_BRANCH override both).
-const SOURCES_URL: &str = "https://github.com/erikomis/demons-souls-recomp.git";
+/// where the macOS build is merged (DES_SOURCES_URL / DES_SOURCES_BRANCH override both).
+const SOURCES_URL: &str = "https://github.com/timboat/demons-souls-recomp.git";
 const SOURCES_BRANCH: &str = "main";
 
 // ---------------------------------------------------------------------------
@@ -528,10 +528,18 @@ fn port_root(s: &Settings) -> Option<PathBuf> {
     find_port_dirs_now().into_iter().next().map(|b| PathBuf::from(b.root))
 }
 
+/// The port folder in use, when it has mac/install.sh: "Install the game" works there, and the
+/// install folder can't be changed.
+fn fixed_target(s: &Settings) -> Option<PathBuf> {
+    port_root(s).filter(|r| r.join(INSTALL_SH).is_file())
+}
+
 /// Where "Install the game" works: the port folder in use when it has mac/install.sh, else the
-/// sources it clones into the data folder.
+/// folder the player chose (install::dest_root), else the sources it clones into the data folder.
 fn install_target(s: &Settings) -> PathBuf {
-    port_root(s).filter(|r| r.join(INSTALL_SH).is_file()).unwrap_or_else(cloned_sources)
+    fixed_target(s)
+        .or_else(|| install::dest_root(&s.install.dest).ok().flatten())
+        .unwrap_or_else(cloned_sources)
 }
 
 // ---------------------------------------------------------------------------
@@ -1727,6 +1735,8 @@ pub struct Prereqs {
     /// The space an install asks for, and where it would go.
     need_gb: u64,
     install_dir: String,
+    /// install_dir is the port folder in use (it has mac/install.sh): the player can't move it.
+    dest_fixed: bool,
     /// game/ is extracted there already (the disc image is not needed any more).
     extracted: bool,
     /// The sources are there already (no clone).
@@ -1790,6 +1800,7 @@ async fn check_prereqs() -> Prereqs {
         p.need_gb = install::NEED_GB;
         let target = install_target(&st);
         p.install_dir = s(&target);
+        p.dest_fixed = fixed_target(&st).is_some();
         p.sources = target.join(INSTALL_SH).is_file();
         p.sources_url = format!("{} ({})", sources_url(), sources_branch());
         p.extracted = game_root(&target).join(".extracted").is_file();
@@ -1902,6 +1913,8 @@ fn start_install(app: AppHandle, state: State<'_, AppState>, inputs: install::In
         return Err("brew".into());
     }
     let mut st = load_settings_file();
+    install::dest_root(&inputs.dest)?;
+    st.install = inputs.clone();
     let target = install_target(&st);
     let checked = install::check(&inputs, game_root(&target).join(".extracted").is_file())?;
     if let Some(gb) = free_gb(&existing_parent(&target)) {

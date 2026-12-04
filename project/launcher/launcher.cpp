@@ -253,6 +253,33 @@ static bool game_present(int g) { return exists(g_root + L"\\" + GAME_DIRS[g] + 
 static wstring exe_path() { return at(L"port\\build_opt\\DemonsSoulsRecomp.exe"); }
 static wstring pending_marker() { return at(L"update_pending.txt"); }
 
+// SETUP.bat installed the game in another folder (setup.py choose_folder: its first line, UTF-8) and this
+// folder is the copy it came from: start the launcher there with this one's arguments. True: it was started.
+static bool follow_move() {
+    if (exists(exe_path())) return false;   // built here after all: this folder is the one in use
+    HANDLE f = CreateFileW(at(L"MOVED_TO.txt").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    char v[1024] = {};
+    DWORD n = 0;
+    ReadFile(f, v, sizeof v - 1, &n, nullptr);
+    CloseHandle(f);
+    std::string line(v, n);
+    if (line.size() >= 3 && (unsigned char)line[0] == 0xEF && (unsigned char)line[1] == 0xBB && (unsigned char)line[2] == 0xBF)
+        line.erase(0, 3);
+    line = line.substr(0, line.find_first_of("\r\n"));
+    while (!line.empty() && (line.back() == ' ' || line.back() == '\\')) line.pop_back();
+    if (line.empty()) return false;
+    wstring dir = widen(line), exe = dir + L"\\DemonsSoulsLauncher.exe";
+    if (!exists(exe) || !_wcsicmp(dir.c_str(), g_root.c_str())) return false;
+    int argc = 0;
+    wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    wstring args;
+    for (int i = 1; i < argc; ++i) args += (i > 1 ? L" \"" : L"\"") + wstring(argv[i]) + L"\"";
+    LocalFree(argv);
+    return (INT_PTR)ShellExecuteW(nullptr, L"open", exe.c_str(), args.empty() ? nullptr : args.c_str(), dir.c_str(),
+                                  SW_SHOWNORMAL) > 32;
+}
+
 // The refresh rate of the main screen (PLAY.bat asks Windows the same thing).
 static int refresh_hz() {
     DEVMODEW dm{};
@@ -426,6 +453,10 @@ static void show_crash(HWND w, DWORD code) {
 // Checks before a start; false = a message was shown.
 static bool can_play(HWND w, const Settings& s) {
     if (!exists(exe_path())) {
+        if (follow_move()) {   // SETUP.bat moved the install: its launcher is open now
+            if (w) PostMessageW(w, WM_CLOSE, 0, 0);
+            return false;
+        }
         if (MessageBoxW(w, L"DemonsSoulsRecomp.exe is not built yet (port\\build_opt).\n\n"
                            L"SETUP.bat builds it from your disc image. Run SETUP.bat now?",
                         L"Demon's Souls", MB_ICONWARNING | MB_YESNO) == IDYES)
@@ -2589,6 +2620,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
                     L"Demon's Souls", MB_ICONERROR);
         return 1;
     }
+    if (follow_move()) return 0;   // the game was installed in another folder (MOVED_TO.txt): that launcher
     g_ini = at(L"launcher.ini");
     load_settings();
 

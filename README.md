@@ -42,8 +42,8 @@ keeps its own saves.
 - **Europe** is tested through Proton (setup, the tutorial at 30 and 60 fps, the French text). Not tested yet:
   boss rush, the PC Remaster mod, and the native Linux, macOS and Android builds.
 - **Asia and Japan** are earlier builds of the game, with their own patches (`patches/asia/`, `patches/japan/`).
-  Tested through Proton: setup, the tutorial at 30 and 60 fps, the languages, the start of boss rush. Not there
-  yet: co-op. Not tested yet: the native Linux, macOS and Android builds. On Japan, boss rush's prompts are in
+  Tested through Proton: setup, the tutorial at 30 and 60 fps, the languages, the start of boss rush. Co-op
+  works with update 1.04 (below), not on the disc's 1.00. Not tested yet: the native Linux, macOS and Android builds. On Japan, boss rush's prompts are in
   English, and Cross confirms as on the other discs.
 - **Update 1.04 (Asia and Japan):** these two discs have an official update, 1.04, that their players use. SETUP
   installs it over the disc's files and builds the updated game: it finds the update's `.pkg` next to the disc
@@ -53,7 +53,9 @@ keeps its own saves.
   the disc's 1.00. The native macOS and Linux installs take it too: their installer windows have an "update
   1.04" box (ticked by default); by hand, `DES_UPDATE=0` keeps 1.00. The boss rush, co-op and PC Remaster
   copies follow the update. Tested through Proton on both discs: setup with the download, the tutorial at 30 and
-  60 fps, the languages, the button icons, boss rush. Not tested yet on 1.04: co-op, native macOS / Linux.
+  60 fps, the languages, the button icons, boss rush, co-op, PRESS ENTER on the title. Native Linux on both discs
+  (and DES_UPDATE=0 on Asia). Not tested yet: native macOS on these discs. A "no" to the update is remembered
+  (`game/.no_update`); `SETUP.bat --with-update` installs it later.
 
 ## What you need
 
@@ -84,13 +86,16 @@ Each release has one download per system: `-Windows.zip`, `-Linux.zip` (plus the
    **[release](https://github.com/timboat/demons-souls-recomp/releases/latest)** and unpack it, e.g. to
    `C:\Games\DemonsSouls`.
 2. Start **`DemonsSoulsLauncher.exe`**, press **PLAY**, and answer **Yes** to run `SETUP.bat`.
+   SETUP first asks where to install: **Enter** keeps this folder; another folder (another drive, say) gets a copy
+   of the port and SETUP goes on there. The launcher in the first folder then opens the one there.
 3. Drag your disc image into the window and press Enter. If it needs the disc key, SETUP opens Redump's page:
    copy the "Disc Key" line and paste it with **Ctrl+V**. **Enter** takes the suggested answer to anything else.
 4. Wait for **All done** (10–40 minutes; the compile is the long part), then press **PLAY**.
 
 If something fails, fix what it says and run SETUP.bat again: finished steps are skipped. The compiler's output
 is in `logs\build_last.txt`. **Updating:** **Check for updates** in the launcher downloads the newest release,
-rebuilds what changed and reopens; game files, saves and settings are kept.
+rebuilds what changed and reopens; game files, saves and settings are kept. An Asian or Japanese setup made
+before update 1.04 support is asked once, then, whether to install the update (it then recompiles the game).
 
 <details><summary>What SETUP does</summary>
 
@@ -145,7 +150,8 @@ A native arm64 build on Metal, by erikomis. It plays smoothly but is behind on s
    `DES_ISO="/path/to/image.iso" mac/install.sh` (a Redump image also needs `DES_KEY=<32 hex digits or the .dkey>`).
    After a failure, run it again: it continues where it stopped.
 3. Play with `mac/play.sh`. There is no on-screen keyboard yet: `DES_NAME=<name> mac/play.sh` names your
-   character. `mac/launcher/` has a desktop app that does all of this without a terminal.
+   character. `mac/launcher/` has a desktop app that does all of this without a terminal; its **Install into**
+   picks the folder (another drive, for example; the default is `~/Library/Application Support/demons-souls-recomp`).
 
 Controls and what is still missing: [docs/MACOS.md](docs/MACOS.md).
 

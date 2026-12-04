@@ -4377,7 +4377,32 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
     in lifted-code-asia104.patch and lifted-code-japan104.patch kept USA's offsets; now +4 (the comments keep
     USA's numbers). Second-level offsets from those bases (-0x7F0C, -0x7E70, -0x8000) are unchanged. 3070, Asia
     1.04 rebuilt: netmgr valid, guest joins and follows the host into Boletaria, both see "Testeur"; warp and
-    DES_WHERE work on Asia and Japan. Co-op on Japan not run.
+    DES_WHERE work on Asia and Japan. Co-op on Japan not run. Later the same day (3070): Japan 1.04 co-op PASS,
+    native Linux Japan 1.04 and Asia DES_UPDATE=0 PASS, PRESS ENTER on Asia + Japan 1.04 PASS (user, real window).
+
+213. **Choose the install folder (Windows + the Mac app); the Mac app clones this repository again; existing Asian /
+    Japanese setups are offered 1.04 (2026-12-03, user).**
+    - Windows: setup.py choose_folder, first thing on a fresh copy (no game/, port/, gamedata/ yet): Enter keeps the
+      folder; another one gets a copy of the kit (not .venv / logs; a folder with other things in it gets a
+      DemonsSouls folder inside), MOVED_TO.txt here names it, and SETUP.bat goes on there in a new console
+      (`cmd /c call <bat> args`: quotes survive). DemonsSoulsLauncher.exe follows MOVED_TO.txt (follow_move: at
+      start, and on Play when nothing is built here). DS_INSTALL_HERE=1 / DS_ASSUME_YES=1: no question.
+    - Mac app: Install into (install.rs dest_root: the chosen folder when it is a checkout, else
+      <chosen>/demons-souls-recomp), shown from check_prereqs (installDir, destFixed when a port folder is in use).
+      SOURCES_URL was erikomis's fork since 0d98c73 (2026-11-12): 4 commits behind main (no 1.04), its only extras a
+      .recomp.json and README lines. Back to timboat/demons-souls-recomp.
+    - Updates: BUILD.bat runs `setup.py --offer-update` first: an Asian / Japanese 1.00 setup without
+      game/.no_update is asked once (exit 3: yes -> `setup.py --with-update`, which downloads without asking again,
+      decrypts, relifts (the 1.04 lift args differ, so patch_sync relifts) and builds). A "no" anywhere is now
+      remembered on Windows too (game/.no_update); --no-update writes it; --with-update removes it. No tty or
+      closed input: no question. Every caller of BUILD.bat has a window (the launcher's update script,
+      rebuild_window.bat, a double-click).
+    - Checked here: choose_folder cases on kit copies (Popen stubbed: move, Enter, already set up, inside, bad drive,
+      & in path, an existing kit, MOVED_TO rerun), a real `cmd /c call` into a path with spaces, the launcher (built
+      with VS 2022) forwarding --play to a stub in a moved-to folder (BOM'd MOVED_TO.txt), offer_update yes / no /
+      remembered / closed input on a hard-linked Asia 1.00 copy, BUILD.bat's three exits with a stub Python,
+      mac setup_steps DES_UPDATE 0 / unset / 1 with the marker, install.rs tests (5, stand-alone crate), tsc +
+      vite build. Not here: lib.rs compile (Rust 1.86 too old for the Tauri crate), the Mac app window.
 
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor

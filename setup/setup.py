@@ -5,7 +5,8 @@ output is already there, so after a failure just fix the cause and run SETUP.bat
 update of this repo, steps 3 and 5 re-apply the patches that changed (setup/patch_sync.py).
 
   1. extract the game files from the disc image          -> game/
-     (Asian / Japanese disc: + its official update 1.04, tools/ps3_update.py; --no-update keeps 1.00)
+     (Asian / Japanese disc: + its official update 1.04, tools/ps3_update.py; --no-update keeps 1.00 and is
+      remembered, game/.no_update; --with-update installs it after all)
   2. decrypt EBOOT.BIN (SELF -> ELF), with the PS3 keys   -> game/PS3_GAME/USRDIR/EBOOT.elf
      from RPCS3's public source (RPCS3 itself if that fails)
   3. fetch ps3recomp at the tested commit + our patches   -> deps/ps3recomp
@@ -15,7 +16,9 @@ update of this repo, steps 3 and 5 re-apply the patches that changed (setup/patc
   6. build DemonsSoulsRecomp.exe                          -> port/build_opt (setup/build.py)
 
 usage: SETUP.bat [image.iso | image.zip | dumped disc folder] [--key HEX | --key file.dkey]
-                 [--rpcs3 path\\to\\rpcs3.exe] [--jobs N] [--update UPDATE.pkg | --no-update]
+                 [--rpcs3 path\\to\\rpcs3.exe] [--jobs N] [--update UPDATE.pkg | --no-update | --with-update]
+
+Windows, a fresh copy: it first asks where to install (another folder: the kit is copied there, choose_folder).
 
 On Linux the same steps run from linux/setup.sh or the AppImage (docs/LINUX.md); step 2's fallback
 is RPCS3's Linux AppImage and step 6 cross-compiles the Windows exe (setup/build.py).
@@ -286,6 +289,13 @@ def step_update(args, cfg, auto=False):
         set_region(upd)
         say(f'  game update 1.04 installed (Demon\'s Souls {R["name"]})')
         return
+    no = os.path.join(GAME, '.no_update')   # the player chose 1.00 (remembered; mac/setup_steps.py too)
+    if args.get('with_update') and os.path.isfile(no):
+        os.remove(no)
+    if args.get('no_update') and not os.path.isfile(no) and not auto:
+        keep_100(no)
+    if os.path.isfile(no) and not args.get('no_update'):
+        args = dict(args, no_update=True, no_update_why=f'you chose 1.00 before; {SETUP_NAME} --with-update installs it')
     if args.get('no_update') or os.environ.get('DS_NO_UPDATE') == '1':
         say('  game update 1.04: not installed (' + (args.get('no_update_why') or '--no-update')
             + '); the disc\'s version 1.00 is built')
@@ -301,11 +311,12 @@ def step_update(args, cfg, auto=False):
         say(f'  Demon\'s Souls {R["name"]} has an official update, version 1.04 (48 MB), that players of this disc')
         say('  use (a PS3 installs it when the disc goes in). Sony still serves it to anyone from its update server;')
         say('  it only works with the disc. This port builds the updated game when it is there.')
-        if auto:
+        if auto or args.get('with_update'):   # --with-update: the player said yes already (BUILD.bat's question)
             say('  downloading it from Sony\'s update server...')
         elif ask('  Download the update from Sony\'s update server now? [Y/n] ').lower() == 'n':
-            say('  Going on with the disc\'s version 1.00. (Put the update\'s .pkg in the updates folder and run'
-                f' {SETUP_NAME} again to update later.)')
+            keep_100(no)
+            say(f'  Going on with the disc\'s version 1.00 (remembered: {SETUP_NAME} --with-update installs the update'
+                ' later).')
             return
         try:
             pkg = ps3_update.download(tid, os.path.join(ROOT, 'updates'))
@@ -332,6 +343,42 @@ def step_update(args, cfg, auto=False):
         import install_remaster
         n, _, k = install_remaster.refresh(ROOT)
         say(f'  game_remaster (PC Remaster mod): {n} files now the updated game\'s, the mod\'s {k} kept')
+
+
+def keep_100(no):
+    """Remember that the player keeps the disc's 1.00: not asked again (game/.no_update, as on the Mac / Linux)."""
+    try:
+        with open(no, 'w', encoding='utf-8') as f:
+            f.write('The disc\'s version 1.00 is kept: the official update 1.04 is not installed. '
+                    'SETUP.bat --with-update (DES_UPDATE=1 on the Mac / native Linux) installs it.\n')
+    except OSError:
+        pass
+
+
+def offer_update():
+    """BUILD.bat, before it builds: an Asian / Japanese setup made before the update support still has the disc's
+    1.00. Asks once whether to install update 1.04 (a "no" is remembered). Exit code 3: yes, BUILD.bat runs the
+    setup then (it installs the update, decrypts the new EBOOT, recompiles and builds); 0: build as before."""
+    upd = R.get('update')
+    if not upd or not sys.stdin or not sys.stdin.isatty() or os.environ.get('DS_ASSUME_YES') == '1':
+        return 0
+    no = os.path.join(GAME, '.no_update')
+    if (region.with_update(REGION, GAME) == upd or os.path.isfile(no) or os.environ.get('DS_NO_UPDATE') == '1'
+            or not os.path.isfile(os.path.join(GAME, '.extracted'))):
+        return 0
+    say(f'Demon\'s Souls {R["name"]}: this disc has an official update, version 1.04, that the port supports now.')
+    say('  Its players have it on a PS3, and co-op works on it. Installing it downloads 48 MB from Sony\'s update')
+    say('  server, then recompiles and builds the updated game (about as long as the first setup).')
+    say('  Your saves stay as they are.')
+    try:
+        a = ask('  Install update 1.04 now? [Y/n] ')
+    except SystemExit:   # no answer (input closed; NUL counts as a console on Windows): build as before
+        return 0
+    if a.lower() == 'n':
+        keep_100(no)
+        say(f'  Keeping 1.00 (not asked again; {SETUP_NAME} --with-update installs it later).\n')
+        return 0
+    return 3
 
 
 def fetch_update_keys():
@@ -849,8 +896,104 @@ def long_path_warning():
         sys.exit(1)
 
 
+MOVED = os.path.join(ROOT, 'MOVED_TO.txt')   # where choose_folder copied this kit (DemonsSoulsLauncher.exe follows it)
+NEED_GB = 14                                 # README "What you need": the game files, the build, the tools
+KIT_NAME = 'DemonsSouls'                     # the folder made inside a chosen folder that has other things in it
+
+
+def is_kit(d):
+    return os.path.isfile(os.path.join(d, 'SETUP.bat')) and os.path.isfile(os.path.join(d, 'setup', 'setup.py'))
+
+
+def start_setup_in(dest):
+    """SETUP.bat in dest, in a window of its own, with this run's arguments (the disc image dragged in, say).
+    'call' first: cmd /c keeps the quotes of a path with spaces then."""
+    subprocess.Popen(['cmd', '/c', 'call', os.path.join(dest, 'SETUP.bat')] + sys.argv[1:], cwd=dest,
+                     creationflags=subprocess.CREATE_NEW_CONSOLE)
+    say(f'\nSetup goes on in the new window, in {dest}.')
+    say(f'From now on play from there: {os.path.join(dest, "DemonsSoulsLauncher.exe")}')
+    say('(the launcher in this folder opens that one). This folder is not needed any more: you can delete it.')
+
+
+def choose_folder():
+    """Windows, a fresh copy of the kit (nothing set up here yet): where to install. The game files and the build
+    go in the kit's own folder, so another folder means copying the kit there (a few MB now, before anything is
+    big) and going on with SETUP.bat there. Enter keeps this folder. True: it goes on elsewhere, stop here.
+    DS_INSTALL_HERE=1 or DS_ASSUME_YES=1 (tests): no question."""
+    if os.name != 'nt':
+        return False
+    if os.path.isfile(MOVED):
+        with open(MOVED, encoding='utf-8') as f:
+            dest = f.readline().strip()
+        if dest and is_kit(dest):
+            say(f'The install was moved to {dest} (MOVED_TO.txt): running SETUP there.')
+            start_setup_in(dest)
+            return True
+    if os.environ.get('DS_INSTALL_HERE') == '1' or os.environ.get('DS_ASSUME_YES') == '1':
+        return False
+    if any(os.path.exists(os.path.join(ROOT, d)) for d in ('game', 'port', 'gamedata', 'game_remaster')):
+        return False   # set up here already (or started): it stays
+    def free_gb(d):
+        while d and not os.path.isdir(d):
+            d = os.path.dirname(d) if os.path.dirname(d) != d else ''
+        try:
+            return shutil.disk_usage(d).free / 2**30 if d else None
+        except OSError:
+            return None
+    here_free = free_gb(ROOT)
+    say('Where to install: the game files and the build go in this folder')
+    say(f'  {ROOT}' + (f'  ({here_free:.0f} GB free there; about {NEED_GB} GB are needed)' if here_free is not None else ''))
+    while True:
+        t = ask('  Press Enter to install here, or type (or drag in) another folder, for example D:\\Games: ')
+        if not t:
+            return False
+        dest = os.path.abspath(os.path.expandvars(os.path.expanduser(t)))
+        if os.path.normcase(dest) == os.path.normcase(ROOT):
+            return False
+        if os.path.normcase(dest).startswith(os.path.normcase(ROOT) + os.sep):
+            say('  That folder is inside this one: choose another.')
+            continue
+        drive = os.path.splitdrive(dest)[0]
+        if not drive or not os.path.isdir(drive + os.sep):
+            say(f'  {dest}: no such drive.')
+            continue
+        if os.path.isdir(dest) and os.listdir(dest) and not is_kit(dest):
+            dest = os.path.join(dest, KIT_NAME)   # D:\Games -> D:\Games\DemonsSouls
+            if os.path.isdir(dest) and os.listdir(dest) and not is_kit(dest):
+                say(f'  {dest} already has other files in it: choose another folder.')
+                continue
+        if any(c in dest for c in '[]&'):
+            say(f'  {dest}: the build tools cannot handle [ ] or & in a path: choose another folder.')
+            continue
+        gb = free_gb(dest)
+        if gb is not None and gb < NEED_GB:
+            if ask(f'  Only {gb:.0f} GB free there; about {NEED_GB} GB are needed. Use it anyway? [y/N] ').lower() != 'y':
+                continue
+        if len(dest) > 100:
+            say(f'  NOTE: a long path ({len(dest)} characters) may hit Windows\' 260-character limit in the build.')
+        break
+    if is_kit(dest):
+        say(f'  {dest} has the port already: SETUP goes on there (nothing copied).')
+    else:
+        say(f'  copying the port to {dest} ...')
+        skip_top = {'.venv', 'logs', 'MOVED_TO.txt'}   # .venv can't move (SETUP.bat makes it again there)
+        def ignore(d, names):
+            top = os.path.normcase(os.path.abspath(d)) == os.path.normcase(ROOT)
+            return [n for n in names if n == '__pycache__' or (top and n in skip_top)]
+        shutil.copytree(ROOT, dest, ignore=ignore, dirs_exist_ok=True)
+    with open(MOVED, 'w', encoding='utf-8') as f:
+        f.write(dest + '\n\nSETUP.bat installed the game in the folder above (the first line), not here: '
+                       'play from there. DemonsSoulsLauncher.exe in this folder opens the one there.\n')
+    start_setup_in(dest)
+    return True
+
+
 def main():
     build.no_quickedit()   # a click in the window must not pause the setup
+    if sys.argv[1:] == ['--offer-update']:
+        sys.exit(offer_update())
+    if choose_folder():
+        return
     long_path_warning()
     args, a = {}, sys.argv[1:]
     while a:
@@ -859,6 +1002,8 @@ def main():
             args[x[2:]] = a.pop(0)
         elif x == '--no-update':
             args['no_update'] = True
+        elif x == '--with-update':
+            args['with_update'] = True
         elif x in ('-h', '--help'):
             say(__doc__); return
         else:
