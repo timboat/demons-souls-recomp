@@ -702,7 +702,36 @@ def twins(game, plan):
     return extra
 
 
-def build(game_dir, mods_dir, dst, list_only=False):
+SAVES_REL = os.path.join('dev_hdd0', 'home', '00000001', 'savedata')
+KEEP_BACKUPS = 10
+
+
+def backup_saves(gamedata, why):
+    """Copy the saves (<gamedata>/dev_hdd0/.../savedata) to <gamedata>/mod_backups/<date time>/ before playing with
+    another set of mods: a mod that adds items or changes params leaves them in the save, and a save made with
+    it may not load the same without it. The newest KEEP_BACKUPS stay."""
+    if not gamedata:
+        return
+    src = os.path.join(gamedata, SAVES_REL)
+    if not os.path.isdir(src) or not os.listdir(src):
+        return
+    import time
+    root = os.path.join(gamedata, 'mod_backups')
+    name = time.strftime('%Y-%m-%d_%H-%M-%S')
+    dst = os.path.join(root, name)
+    n = 1
+    while os.path.exists(dst):
+        n += 1
+        dst = os.path.join(root, '%s_%d' % (name, n))
+    shutil.copytree(src, os.path.join(dst, 'savedata'))
+    with open(os.path.join(dst, 'WHY.txt'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write(why + '\n\nTo go back: put this savedata folder in place of %s (with the game closed).\n' % src)
+    for old in sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)))[:-KEEP_BACKUPS]:
+        shutil.rmtree(os.path.join(root, old), ignore_errors=True)
+    log('mods changed: your saves were copied to %s first' % dst)
+
+
+def build(game_dir, mods_dir, dst, list_only=False, gamedata=None):
     game = Game(game_dir)
     cache = os.path.join(mods_dir, '.cache')
     os.makedirs(cache, exist_ok=True)
@@ -799,6 +828,9 @@ def build(game_dir, mods_dir, dst, list_only=False):
     if {k: old.get(k) for k in stamp} == stamp and os.path.isfile(os.path.join(dst, USR, 'EBOOT.elf')):
         log('game_mods is up to date')
         return dst
+    if old.get('mods') != stamp['mods']:
+        backup_saves(gamedata, 'Mods before: %s\nMods now: %s' % (
+            ', '.join(m[0] for m in old.get('mods') or []) or 'none', ', '.join(m[0] for m in stamp['mods'])))
     if os.path.isfile(sp):
         os.remove(sp)
     # what the last build put in: take it out, so game/'s own file is linked back (or a mod's new file is gone)
@@ -842,19 +874,43 @@ def main():
     ap.add_argument('--game', default=os.path.join(ROOT, 'game'))
     ap.add_argument('--mods', default=os.path.join(ROOT, 'mods'))
     ap.add_argument('--out', default=os.path.join(ROOT, 'game_mods'))
+    ap.add_argument('--saves', help='gamedata folder whose saves are backed up when the mods change '
+                    '(default: gamedata/ next to game_mods/, only for the default --out)')
     a = ap.parse_args()
     if not os.path.isdir(os.path.join(a.game, USR)):
         sys.exit('no game/ yet -- run the setup first')
     if os.path.realpath(a.out) == os.path.realpath(a.game):
         sys.exit('--out must not be the game folder')
+    # the saves are backed up when the set of mods changes -- only for the real game_mods (or --saves given)
+    # (PS3_GAMEDATA_ROOT when the player moved them, as the Mac launcher allows; a Wine path Z:\... is not one here)
+    gamedata = a.saves
+    if not gamedata and os.path.realpath(a.out) == os.path.realpath(os.path.join(ROOT, 'game_mods')):
+        env = os.environ.get('PS3_GAMEDATA_ROOT', '')
+        gamedata = env if env and os.path.isdir(env) else os.path.join(ROOT, 'gamedata')
+
+    def plain_again():
+        # mods were played and now none are: back the saves up once, and forget that set
+        sp = os.path.join(a.out, STAMP)
+        if os.path.isfile(sp):
+            try:
+                had = json.load(open(sp, encoding='utf-8')).get('mods') or []
+            except (OSError, ValueError):
+                had = []
+            if had:
+                backup_saves(gamedata, 'Mods before: %s\nMods now: none (the plain game)' % ', '.join(m[0] for m in had))
+            os.remove(sp)
+        sys.exit(3)                              # the launchers then run the plain game
+
     if not mod_archives(a.mods):
         cache = os.path.join(a.mods, '.cache')
         if os.path.isdir(cache):                 # every archive taken out: their unpacked files go too
             shutil.rmtree(cache, ignore_errors=True)
         log('no mod archives in %s' % a.mods)
-        sys.exit(3)                              # the launchers then run the plain game
-    if build(a.game, a.mods, a.out, list_only=a.list) is None and not a.list:
+        if not a.list:
+            plain_again()
         sys.exit(3)
+    if build(a.game, a.mods, a.out, list_only=a.list, gamedata=gamedata) is None and not a.list:
+        plain_again()
 
 
 if __name__ == '__main__':

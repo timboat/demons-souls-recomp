@@ -19,8 +19,14 @@ lists what came from which archive. The messages at start say when an archive is
   maps (MSB), text (msg), event scripts. Not with RPCS3 patches, ReShade presets or mod programs (randomisers):
   run such a program yourself on a copy and put what it makes in a .zip here.
 - Mods are made for the USA / Europe discs (msg/na_english, gameparamna ...); on the Asia and Japan discs files
-  for folders the game does not have are left out, and you are told.
+  for folders the game does not have are left out, and you are told. A mod whose maps or parts need its own
+  gameparamna (new armour, new objects) is not used there at all.
 - Not used with boss rush, co-op, the PC Remaster copy or your imported models.
+- Saves: whenever the set of mods changes (one added, one taken out, all taken out), your saves are first copied
+  to gamedata/mod_backups/<date time>/ (the newest 10 are kept; WHY.txt says which mods were in and out). A mod
+  that adds items or changes params leaves them in your save: if a save made with mods does not load as you
+  expect without them, put the mods back, or copy that backup's savedata folder back with the game closed.
 
 .7z and .rar need bsdtar (built into Windows 10 and later as tar.exe, and macOS) or, on Linux, bsdtar
-(libarchive-tools) or 7-Zip and unrar. .cache/ here holds the unpacked files; it is rebuilt when needed.
+(libarchive-tools) or 7-Zip and unrar. When one cannot read an archive the next is tried; some .rar files (the
+Boletaria Reborn ones) need 7-Zip (7-zip.org) or unrar, which is used once installed. .cache/ here holds the unpacked files; it is rebuilt when needed.

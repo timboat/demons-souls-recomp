@@ -235,5 +235,31 @@ zipfrom(os.path.join(mods, 'Mod \u00e9 [v2] & co.zip'), {'PARAM/GAMEPARAM/talkpa
 rc, log = run(USA, mods, out)
 check('odd names: builds', rc == 0 and os.path.isfile(os.path.join(out, 'MODS_BUILT.json')), log)
 
+# 15. saves backed up when the set of mods changes (first mod, another added, all taken out), not when it is the same
+d, mods, out = fresh('t15')
+gd = os.path.join(d, 'gamedata')
+sv = os.path.join(gd, 'dev_hdd0', 'home', '00000001', 'savedata', 'BLUS30443DEMONSS005')
+os.makedirs(sv)
+open(os.path.join(sv, 'USER.DAT'), 'wb').write(b'save')
+bk = os.path.join(gd, 'mod_backups')
+count = lambda: len(os.listdir(bk)) if os.path.isdir(bk) else 0
+zipfrom(os.path.join(mods, 'A_talk.zip'), {'PARAM/GAMEPARAM/talkparam.param': mod_talk})
+rc, log = run(USA, mods, out, '--saves', gd)
+check('backup: first mod -> saves copied', rc == 0 and count() == 1 and 'saves were copied' in log, log)
+rc, log = run(USA, mods, out, '--saves', gd)
+check('backup: same mods -> none', rc == 0 and count() == 1, log)
+zipfrom(os.path.join(mods, 'B_move.zip'), {'PARAM/GAMEPARAM/moveparam.param': mod_move})
+rc, log = run(USA, mods, out, '--saves', gd)
+check('backup: mod added -> copied', rc == 0 and count() == 2, log)
+for n in os.listdir(mods):
+    if n.endswith('.zip'):
+        os.remove(os.path.join(mods, n))
+rc, log = run(USA, mods, out, '--saves', gd)
+check('backup: all taken out -> copied, exit 3', rc == 3 and count() == 3, log)
+rc, log = run(USA, mods, out, '--saves', gd)
+check('backup: still none -> no more copies', rc == 3 and count() == 3, log)
+b = sorted(os.listdir(bk))[0]
+check('backup: holds the save', open(os.path.join(bk, b, 'savedata', 'BLUS30443DEMONSS005', 'USER.DAT'), 'rb').read() == b'save')
+
 print('\n%d failed' % len(fails) + (': ' + ', '.join(fails) if fails else ''))
 sys.exit(1 if fails else 0)
