@@ -909,7 +909,8 @@ def start_setup_in(dest):
     """SETUP.bat in dest, in a window of its own, with this run's arguments (the disc image dragged in, say).
     'call' first: cmd /c keeps the quotes of a path with spaces then."""
     subprocess.Popen(['cmd', '/c', 'call', os.path.join(dest, 'SETUP.bat')] + sys.argv[1:], cwd=dest,
-                     creationflags=subprocess.CREATE_NEW_CONSOLE)
+                     creationflags=subprocess.CREATE_NEW_CONSOLE,
+                     env=dict(os.environ, DS_INSTALL_HERE='1'))   # the copy there is fresh too: don't ask again
     say(f'\nSetup goes on in the new window, in {dest}.')
     say(f'From now on play from there: {os.path.join(dest, "DemonsSoulsLauncher.exe")}')
     say('(the launcher in this folder opens that one). This folder is not needed any more: you can delete it.')
