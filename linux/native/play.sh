@@ -37,7 +37,7 @@ D=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$D"
 die() { echo "error: $*" >&2; exit 1; }
 
-BUILD=$D/port/build_linux
+BUILD=${DES_BUILD:-$D/port/build_linux}   # DES_BUILD: another build folder (a build.sh DES_BUILD=... build)
 BIN=${DES_EXE:-$BUILD/DemonsSoulsRecomp}
 [ -x "$BIN" ] || die "the native Linux build is not there yet ($BIN). Build it first: linux/native/build.sh"
 
