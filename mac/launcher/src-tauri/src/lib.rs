@@ -12,9 +12,11 @@
 //! default settings Play's environment is exactly what `mac/play.sh` alone would do.
 
 mod app_icon;
+mod coop;
 mod input_map;
 mod install;
 mod mods;
+mod platform;
 mod play_shortcut;
 mod report;
 mod saves;
@@ -38,17 +40,9 @@ use std::thread;
 use std::time::UNIX_EPOCH;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-const TITLE_ID: &str = "BLUS30443";
-/// The game and its window host, under the port folder.
-const GAME_EXE: &str = "DemonsSoulsRecomp";
-const WINDOW_EXE: &str = "DemonsSoulsRecomp_window";
-const BUILD_DIR: &str = "port/build_mac";
 /// The decrypted executable the game runs.
 const ELF_REL: &str = "game/PS3_GAME/USRDIR/EBOOT.elf";
-/// What Play starts, under the port folder.
-const PLAY_SH: &str = "mac/play.sh";
-const REBUILD_SH: &str = "mac/rebuild.sh";
-const INSTALL_SH: &str = "mac/install.sh";
+// The build folder, the game, the play / install / rebuild scripts: per system, see platform.rs.
 /// The repository "Install the game" clones when there is no checkout yet: the port's own repository,
 /// where the macOS build is merged (DES_SOURCES_URL / DES_SOURCES_BRANCH override both).
 const SOURCES_URL: &str = "https://github.com/timboat/demons-souls-recomp.git";
@@ -161,6 +155,20 @@ pub struct Settings {
     pub auto_update_check: bool,
     /// What the Install card was given last (install.rs), so a second press continues with it.
     pub install: install::Inputs,
+    /// What Play runs: "game" (the normal game), "game_remaster" (the PC Remaster copy), "game_mod"
+    /// (your imported models), "bossrush" (DES_BOSS_RUSH=1, game_bossrush and its own saves).
+    pub game_copy: String,
+    /// Boss rush: souls multiplier (DES_BR_SOULS; "1" = the game's own).
+    pub br_souls: String,
+    /// DES_GOD, DES_EASY, DES_OMNIROLL, DES_MANA_REGEN: read by the port's own code.
+    pub god_mode: bool,
+    pub easy_mode: bool,
+    pub omniroll: bool,
+    pub mana_regen: bool,
+    /// Co-op: "off", "host" or "join" (DES_COOP; not with boss rush), and the host's join code or
+    /// address for Join (DES_COOP_JOIN).
+    pub coop: String,
+    pub coop_join: String,
 }
 
 impl Default for Settings {
@@ -218,23 +226,27 @@ impl Default for Settings {
             save_backups_keep: 10,
             auto_update_check: true,
             install: install::Inputs::default(),
+            game_copy: "game".into(),
+            br_souls: "1".into(),
+            god_mode: false,
+            easy_mode: false,
+            omniroll: false,
+            mana_regen: false,
+            coop: "off".into(),
+            coop_join: String::new(),
         }
     }
 }
 
 fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+    platform::home()
 }
 
 /// The launcher's own folder: launcher.json, the controls file, backups, reports, the sources an
 /// install clones. The key file tools/fetch_keys.py writes is in its `keys/`, which the launcher
 /// never reads.
 fn data_root() -> PathBuf {
-    if cfg!(target_os = "macos") {
-        home().join("Library/Application Support/demons-souls-recomp")
-    } else {
-        std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local/share")).join("demons-souls-recomp")
-    }
+    platform::data_root()
 }
 
 fn settings_path() -> PathBuf {
@@ -259,7 +271,8 @@ fn input_map_path() -> PathBuf {
 
 /// The port's own layout, which play.sh uses when the launcher passes no PS3_INPUT_MAP.
 fn base_input_map(port: Option<&Path>) -> Option<PathBuf> {
-    port.map(|p| p.join("mac/input.toml")).filter(|p| p.is_file())
+    let rel = platform::base_input_map()?;
+    port.map(|p| p.join(rel)).filter(|p| p.is_file())
 }
 
 /// The controls file as Play passes it (see `launch_env`): the launcher's when there is one. The
@@ -399,7 +412,7 @@ fn game_info(port: Option<&Path>) -> GameInfo {
         d.title = v.get("TITLE").cloned().unwrap_or_default();
         d.title_id = v.get("TITLE_ID").cloned().unwrap_or_default();
         d.app_ver = v.get("APP_VER").or(v.get("VERSION")).cloned().unwrap_or_default();
-        d.ours = d.title_id == TITLE_ID;
+        d.ours = saves::TITLE_IDS.contains(&d.title_id.as_str());
         d.root = Some(s(&g));
     }
     d
@@ -447,22 +460,24 @@ pub struct Builds {
 
 fn resolve_builds(root: &Path) -> Builds {
     let file = |p: PathBuf| Some(p).filter(|p| p.is_file());
-    let eboot = file(root.join(BUILD_DIR).join(GAME_EXE));
-    let window = file(root.join(BUILD_DIR).join(WINDOW_EXE));
+    let bd = platform::build_dir();
+    let eboot = file(root.join(bd).join(platform::game_file()));
+    let window = platform::window_file().and_then(|w| file(root.join(bd).join(w)));
     let eboot_elf = file(root.join(ELF_REL));
-    let play_sh = file(root.join(PLAY_SH));
+    let play_sh = file(root.join(platform::play_script()));
     let mut missing = Vec::new();
-    for (what, v) in [
-        (format!("{BUILD_DIR}/{GAME_EXE}"), eboot.is_some()),
-        (format!("{BUILD_DIR}/{WINDOW_EXE}"), window.is_some()),
-        (ELF_REL.to_string(), eboot_elf.is_some()),
-        (PLAY_SH.to_string(), play_sh.is_some()),
-    ] {
+    let mut need = vec![(format!("{bd}/{}", platform::game_file()), eboot.is_some())];
+    if let Some(w) = platform::window_file() {
+        need.push((format!("{bd}/{w}"), window.is_some()));
+    }
+    need.push((ELF_REL.to_string(), eboot_elf.is_some()));
+    need.push((platform::play_script().to_string(), play_sh.is_some()));
+    for (what, v) in need {
         if !v {
             missing.push(what);
         }
     }
-    let rebuild_sh = file(root.join(REBUILD_SH));
+    let rebuild_sh = file(root.join(platform::rebuild_script()));
     let o = |p: &Option<PathBuf>| p.as_deref().map(s);
     Builds {
         root: s(root),
@@ -479,7 +494,7 @@ fn resolve_builds(root: &Path) -> Builds {
 
 /// A checkout of this port: mac/play.sh starts DemonsSoulsRecomp, and the setup is there.
 fn is_port_checkout(p: &Path) -> bool {
-    p.join("setup/setup.py").is_file() && fs::read_to_string(p.join(PLAY_SH)).is_ok_and(|t| t.contains(GAME_EXE))
+    platform::is_port_checkout(p)
 }
 
 /// The repository this launcher was built from: mac/launcher/src-tauri/../../.. .
@@ -497,7 +512,15 @@ fn find_port_dirs_now() -> Vec<Builds> {
         cands.push(PathBuf::from(r));
     }
     cands.extend(own_repo());
+    // the folder the launcher sits in and the ones above it (a Windows release: next to PLAY.bat)
+    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+        cands.extend(dir.ancestors().take(5).map(Path::to_path_buf));
+    }
     cands.push(cloned_sources());
+    // a kit Windows SETUP copied to the folder the player chose (setup.py choose_folder): MOVED_TO.txt
+    // in the old one says where; that one is the install
+    let moved: Vec<PathBuf> = cands.iter().filter_map(|c| moved_to(c)).collect();
+    cands.extend(moved);
     for base in ["Desktop", "Developer", "Documents", "Projects", "src", "code", "git", "Games", ""] {
         let dir = home().join(base);
         let Ok(it) = fs::read_dir(&dir) else { continue };
@@ -519,6 +542,13 @@ fn find_port_dirs_now() -> Vec<Builds> {
     v
 }
 
+/// MOVED_TO.txt's folder (its first line, UTF-8, a BOM allowed), when `dir` has one.
+fn moved_to(dir: &Path) -> Option<PathBuf> {
+    let t = fs::read_to_string(dir.join("MOVED_TO.txt")).ok()?;
+    let line = t.trim_start_matches('\u{feff}').lines().next()?.trim().trim_end_matches(['\\', '/']).to_string();
+    Some(PathBuf::from(line)).filter(|p| !p.as_os_str().is_empty() && p.is_dir())
+}
+
 /// The port folder in use: the setting, else the best one found.
 fn port_root(s: &Settings) -> Option<PathBuf> {
     let p = s.port_dir.trim();
@@ -531,7 +561,7 @@ fn port_root(s: &Settings) -> Option<PathBuf> {
 /// The port folder in use, when it has mac/install.sh: "Install the game" works there, and the
 /// install folder can't be changed.
 fn fixed_target(s: &Settings) -> Option<PathBuf> {
-    port_root(s).filter(|r| r.join(INSTALL_SH).is_file())
+    port_root(s).filter(|r| r.join(platform::install_script()).is_file())
 }
 
 /// Where "Install the game" works: the port folder in use when it has mac/install.sh, else the
@@ -626,15 +656,17 @@ fn tool_path() -> std::ffi::OsString {
     if let Some(p) = std::env::var_os("PATH") {
         parts.extend(std::env::split_paths(&p));
     }
-    parts.extend(["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(PathBuf::from));
+    if !cfg!(windows) {
+        parts.extend(["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(PathBuf::from));
+    }
     let mut seen = std::collections::HashSet::new();
     parts.retain(|p| seen.insert(p.clone()));
     std::env::join_paths(parts).unwrap_or_else(|_| std::env::var_os("PATH").unwrap_or_default())
 }
 
-/// The native build runs on macOS (Metal) only.
+/// The port builds and runs on macOS (Metal), Linux (Vulkan) and Windows (D3D12): see platform.rs.
 fn host_supported() -> bool {
-    cfg!(target_os = "macos") || std::env::var_os("DES_ANY_HOST").is_some_and(|v| !v.is_empty())
+    true
 }
 
 fn require_supported_host() -> Result<(), String> {
@@ -686,6 +718,26 @@ fn brew_prefix() -> PathBuf {
 fn ffmpeg_found(s: &Settings) -> Option<PathBuf> {
     if !s.ffmpeg_avcodec.trim().is_empty() {
         return Some(PathBuf::from(s.ffmpeg_avcodec.trim())).filter(|p| p.is_file());
+    }
+    match platform::OS {
+        platform::Os::Mac => {}
+        // the system's libavcodec, loaded at run time (linux/native/play.sh)
+        platform::Os::Linux => {
+            return ["/usr/lib/x86_64-linux-gnu", "/usr/lib64", "/usr/lib", "/usr/local/lib", "/usr/lib/aarch64-linux-gnu"]
+                .iter()
+                .filter_map(|d| fs::read_dir(d).ok())
+                .flat_map(|it| it.flatten().map(|e| e.path()))
+                .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("libavcodec.so.")));
+        }
+        // the DLLs next to the game (the setup puts them there when it has them)
+        platform::Os::Windows => {
+            let st = load_settings_file();
+            let dir = port_root(&st)?.join(platform::build_dir());
+            return fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| p.file_name().is_some_and(|n| {
+                let n = n.to_string_lossy().to_ascii_lowercase();
+                n.starts_with("avcodec") && n.ends_with(".dll")
+            }));
+        }
     }
     for lib in [brew_prefix().join("lib"), PathBuf::from("/usr/local/lib")] {
         let mut v: Vec<PathBuf> = fs::read_dir(&lib)
@@ -752,8 +804,9 @@ fn process_running(name: &str) -> bool {
 }
 #[cfg(windows)]
 fn process_running(name: &str) -> bool {
-    let _ = name;
-    false
+    let mut cmd = Command::new("tasklist");
+    cmd.args(["/NH", "/FI", &format!("IMAGENAME eq {name}")]);
+    command_stdout(no_console(&mut cmd)).is_some_and(|o| o.to_ascii_lowercase().contains(&name.to_ascii_lowercase()))
 }
 
 fn shell_quote(v: &str) -> String {
@@ -809,11 +862,38 @@ fn launch_env(s: &Settings, port: Option<&Path>, input: &InputEnv, features: &Fe
     if let Some(n) = valid_name(&s.char_name) {
         env.push(("DES_NAME".into(), n));
     }
-    if valid_window_size(&s.window_size) && s.window_size != "1280x720" {
+    if platform::OS == platform::Os::Mac && valid_window_size(&s.window_size) && s.window_size != "1280x720" {
         env.push(("DES_SIZE".into(), s.window_size.clone()));
     }
     if s.verbose_log {
         env.push(("DES_LOG".into(), "1".into()));
+    }
+    // the game copy, boss rush, co-op and the port's own gameplay options (every play script reads
+    // DES_GAME / DES_BOSS_RUSH / DES_COOP; the game reads the rest)
+    let br = s.game_copy == "bossrush";
+    if br {
+        env.push(("DES_BOSS_RUSH".into(), "1".into()));
+        let souls = s.br_souls.trim();
+        if !souls.is_empty() && souls != "1" && souls.chars().all(|c| c.is_ascii_digit()) {
+            env.push(("DES_BR_SOULS".into(), souls.into()));
+        }
+    } else if matches!(s.game_copy.as_str(), "game_remaster" | "game_mod") {
+        env.push(("DES_GAME".into(), s.game_copy.clone()));
+    }
+    for (on, k) in [(s.god_mode, "DES_GOD"), (s.easy_mode, "DES_EASY"), (s.omniroll, "DES_OMNIROLL"), (s.mana_regen, "DES_MANA_REGEN")] {
+        if on {
+            env.push((k.into(), "1".into()));
+        }
+    }
+    if !br && matches!(s.coop.as_str(), "host" | "join") {
+        env.push(("DES_COOP".into(), s.coop.clone()));
+        if s.coop == "join" && !s.coop_join.trim().is_empty() {
+            env.push(("DES_COOP_JOIN".into(), s.coop_join.trim().to_string()));
+        }
+    }
+    // PLAY.bat / linux/native/play.sh: borderless full screen on the window's monitor
+    if platform::OS != platform::Os::Mac && matches!(s.window_mode.as_str(), "fullscreen" | "borderless") {
+        env.push(("DES_FULLSCREEN".into(), "1".into()));
     }
     let mut set = |k: &str, v: String| {
         if features.contains(k) {
@@ -878,7 +958,7 @@ fn launch_env(s: &Settings, port: Option<&Path>, input: &InputEnv, features: &Fe
         set("PS3_UPSCALE", "metalfx".into());
     }
     // the window (its size is DES_SIZE above, mac/play.sh's --size)
-    if matches!(s.window_mode.as_str(), "fullscreen" | "borderless") {
+    if platform::OS == platform::Os::Mac && matches!(s.window_mode.as_str(), "fullscreen" | "borderless") {
         set("PS3_WINDOW_MODE", s.window_mode.clone());
     }
     let display = s.display.trim();
@@ -956,14 +1036,21 @@ fn launch_env(s: &Settings, port: Option<&Path>, input: &InputEnv, features: &Fe
     env
 }
 
-/// The program and arguments: [caffeinate -i] /bin/sh mac/play.sh.
+/// The program and arguments: macOS [caffeinate -i] /bin/sh mac/play.sh; Linux /bin/bash
+/// linux/native/play.sh; Windows cmd /d /c PLAY.bat.
 fn launch_argv(s: &Settings, b: &Builds) -> Result<Vec<String>, String> {
-    let play = b.play_sh.clone().ok_or_else(|| format!("{PLAY_SH} is missing in {}", b.root))?;
+    let play = b.play_sh.clone().ok_or_else(|| format!("{} is missing in {}", platform::play_script(), b.root))?;
     let mut argv = Vec::new();
-    if s.keep_awake && Path::new("/usr/bin/caffeinate").is_file() {
-        argv.extend(["/usr/bin/caffeinate".to_string(), "-i".to_string()]);
+    match platform::OS {
+        platform::Os::Mac => {
+            if s.keep_awake && Path::new("/usr/bin/caffeinate").is_file() {
+                argv.extend(["/usr/bin/caffeinate".to_string(), "-i".to_string()]);
+            }
+            argv.extend(["/bin/sh".to_string(), play]);
+        }
+        platform::Os::Linux => argv.extend(["/bin/bash".to_string(), play]),
+        platform::Os::Windows => argv.extend(["cmd".to_string(), "/d".to_string(), "/c".to_string(), play]),
     }
-    argv.extend(["/bin/sh".to_string(), play]);
     Ok(argv)
 }
 
@@ -1008,13 +1095,18 @@ fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<boo
         return Err("the game is already running".into());
     }
     // one game at a time, on this Mac: a terminal or another session may own it
-    if process_running(GAME_EXE) {
+    if process_running(platform::game_process()) {
         return Err("other-running".into());
     }
     if state.rebuild.lock().unwrap().is_some() {
         return Err("an install or a rebuild is running".into());
     }
     let s = load_settings_file();
+    if s.coop == "join" && s.game_copy != "bossrush" {
+        if let Some(bad) = coop::join_problem(&s.coop_join) {
+            return Err(bad);
+        }
+    }
     let root = port_root(&s).ok_or("no port folder: pick it in Advanced > Install / rebuild")?;
     let b = resolve_builds(&root);
     if !b.ok {
@@ -1022,7 +1114,7 @@ fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<boo
     }
     let g = game_info(Some(&root));
     if g.root.is_some() && !g.ours {
-        return Err(format!("{}: not {TITLE_ID} ({})", game_root(&root).display(), g.title_id));
+        return Err(format!("{}: not Demon's Souls ({})", game_root(&root).display(), g.title_id));
     }
     let data = data_root();
     fs::create_dir_all(&data).map_err(|e| format!("{}: {e}", data.display()))?;
@@ -1056,6 +1148,8 @@ fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<boo
         .env_remove("PS3RECOMP_HOST_SURFACES")
         .env_remove("PS3RECOMP_WINDOW_STATE")
         .env_remove("PS3_ARGV")
+        // PLAY.bat: no pause at the end, the launcher shows the log
+        .env("DES_LAUNCHER", "1")
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(out2);
@@ -1143,6 +1237,8 @@ pub struct Status {
     data_root: String,
     host_supported: bool,
     os: String,
+    /// "macOS", "Linux", "Windows", as the window shows it.
+    os_name: String,
     app_bundle: Option<String>,
     finder_icon: bool,
     version: String,
@@ -1161,11 +1257,11 @@ async fn get_status(app: AppHandle, state: State<'_, AppState>) -> Result<Status
     let st = tauri::async_runtime::spawn_blocking(move || {
         let root = port_root(&s);
         let builds = root.as_deref().map(resolve_builds);
-        let features = builds.as_ref().map(|b| build_features(b, &app2.state::<AppState>().features)).unwrap_or_default();
+        let features = builds.as_ref().map(|b| shown_features(b, &app2.state::<AppState>().features)).unwrap_or_default();
         let (icon, pic1) = game_art(root.as_deref());
         sync_app_icon(&app2);
         let bundle = app_icon::app_bundle().filter(|_| cfg!(target_os = "macos"));
-        let orun = !game_running && process_running(GAME_EXE);
+        let orun = !game_running && process_running(platform::game_process());
         Status {
             builds,
             game: game_info(root.as_deref()),
@@ -1179,6 +1275,7 @@ async fn get_status(app: AppHandle, state: State<'_, AppState>) -> Result<Status
             data_root: self::s(&data_root()),
             host_supported: host_supported(),
             os: std::env::consts::OS.into(),
+            os_name: platform::os_name().into(),
             finder_icon: bundle.as_deref().is_some_and(app_icon::has_finder_icon),
             app_bundle: bundle.map(|b| self::s(&b)),
             version: env!("CARGO_PKG_VERSION").into(),
@@ -1334,6 +1431,17 @@ fn feature_set(b: &Builds, cache: &Mutex<FeatureCache>) -> Features {
     build_features(b, cache).into_iter().collect()
 }
 
+/// What the build supports as the window shows it: the markers, plus what the system's play script
+/// does itself (Linux / Windows: full screen is play.sh's / PLAY.bat's DES_FULLSCREEN, not the Metal
+/// host's PS3_WINDOW_MODE).
+fn shown_features(b: &Builds, cache: &Mutex<FeatureCache>) -> Vec<String> {
+    let mut v = build_features(b, cache);
+    if platform::OS != platform::Os::Mac && !v.iter().any(|f| f == "PS3_WINDOW_MODE") {
+        v.push("PS3_WINDOW_MODE".into());
+    }
+    v
+}
+
 fn mtime_of(m: &fs::Metadata) -> u64 {
     m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0)
 }
@@ -1404,6 +1512,12 @@ fn parse_screens(json: &str) -> Vec<String> {
 
 /// The screens in the system's order (NSScreen.screens: the first has the menu bar), by the names
 /// PS3_DISPLAY matches.
+/// Co-op Host: this PC's join code on the local network (a friend on the same network types it).
+#[tauri::command]
+fn coop_lan_code() -> Option<String> {
+    coop::lan_ip().map(coop::encode)
+}
+
 #[tauri::command]
 async fn list_screens() -> Vec<String> {
     if !cfg!(target_os = "macos") {
@@ -1744,8 +1858,19 @@ pub struct Prereqs {
     sources_url: String,
 }
 
+#[cfg(windows)]
 fn free_gb(p: &Path) -> Option<u64> {
-    let out = command_stdout(Command::new("/bin/df").arg("-k").arg(p))?;
+    // the drive of `p`: PowerShell's Get-PSDrive gives its free bytes
+    let drive = s(p).chars().next().filter(|c| c.is_ascii_alphabetic())?;
+    let mut cmd = Command::new("powershell");
+    cmd.args(["-NoProfile", "-Command", &format!("(Get-PSDrive {drive}).Free")]);
+    let bytes: u64 = command_stdout(no_console(&mut cmd))?.trim().parse().ok()?;
+    Some(bytes >> 30)
+}
+
+#[cfg(not(windows))]
+fn free_gb(p: &Path) -> Option<u64> {
+    let out = command_stdout(Command::new("df").arg("-k").arg(p))?;
     let kb: u64 = out.lines().nth(1)?.split_whitespace().nth(3)?.parse().ok()?;
     Some(kb / (1024 * 1024))
 }
@@ -1775,20 +1900,23 @@ async fn check_prereqs() -> Prereqs {
     tauri::async_runtime::spawn_blocking(|| {
         let st = load_settings_file();
         let mut p = Prereqs { supported: host_supported(), clt: clt_installed(), ..Default::default() };
+        let mac = platform::OS == platform::Os::Mac;
         let mut add = |c: CheckItem| p.checks.push(c);
         if !p.supported {
             return p;
         }
         let root = port_root(&st);
         let b = root.as_deref().map(resolve_builds);
-        add(if p.clt {
-            CheckItem::new("ok", "xcode-clt", "cltOk", "installed")
-        } else {
-            CheckItem::new("fail", "xcode-clt", "cltMissing", "not installed (Apple's installer: the compiler and git)")
-        });
-        let missing = install::brew_missing(&brew_prefix());
-        p.brew = find_brew().is_some();
-        for (formula, _) in install::BREW_NEEDS {
+        if mac {
+            add(if p.clt {
+                CheckItem::new("ok", "xcode-clt", "cltOk", "installed")
+            } else {
+                CheckItem::new("fail", "xcode-clt", "cltMissing", "not installed (Apple's installer: the compiler and git)")
+            });
+        }
+        let missing = if mac { install::brew_missing(&brew_prefix()) } else { Vec::new() };
+        p.brew = mac && find_brew().is_some();
+        for (formula, _) in install::BREW_NEEDS.iter().filter(|_| mac) {
             let name = formula.trim_end_matches("@3.12");
             add(if !missing.contains(formula) {
                 CheckItem::new("ok", name, "brewOk", "installed (Homebrew)")
@@ -1801,17 +1929,17 @@ async fn check_prereqs() -> Prereqs {
         let target = install_target(&st);
         p.install_dir = s(&target);
         p.dest_fixed = fixed_target(&st).is_some();
-        p.sources = target.join(INSTALL_SH).is_file();
+        p.sources = target.join(platform::install_script()).is_file();
         p.sources_url = format!("{} ({})", sources_url(), sources_branch());
         p.extracted = game_root(&target).join(".extracted").is_file();
         if let Some(r) = &root {
             let g = game_info(Some(r));
             add(match (&g.root, g.ours, g.extracted) {
                 (Some(d), true, true) => CheckItem::at("ok", "game", Path::new(d)),
-                (Some(_), false, _) => CheckItem::new("fail", "game", "gameNotOurs", format!("game/ holds {}, not {TITLE_ID}", g.title_id)).var("id", &g.title_id),
+                (Some(_), false, _) => CheckItem::new("fail", "game", "gameNotOurs", format!("game/ holds {}, not Demon's Souls", g.title_id)).var("id", &g.title_id),
                 _ => CheckItem::new("warn", "game", "gameMissing", "no game files yet: Install the game extracts them from your disc image").path(&game_root(r)),
             });
-            let py = r.join(".venv/bin/python");
+            let py = platform::venv_python(r);
             add(if py.is_file() { CheckItem::at("ok", "venv", &py) } else { CheckItem::new("warn", "venv", "venvMissing", "not made yet: the install makes it").path(&py) });
             let tk = r.join("deps/ps3recomp");
             add(if tk.join(".ds_patched").is_file() {
@@ -1899,18 +2027,20 @@ fn install_log() -> PathBuf {
 #[tauri::command]
 fn start_install(app: AppHandle, state: State<'_, AppState>, inputs: install::Inputs) -> Result<String, String> {
     require_supported_host()?;
-    if state.game.lock().unwrap().is_some() || process_running(GAME_EXE) {
+    if state.game.lock().unwrap().is_some() || process_running(platform::game_process()) {
         return Err("the game is running: close it first".into());
     }
     let mut slot = state.rebuild.lock().unwrap();
     if slot.is_some() {
         return Err("an install or a rebuild is already running".into());
     }
-    if !clt_installed() {
-        return Err("clt".into());
-    }
-    if !install::brew_missing(&brew_prefix()).is_empty() {
-        return Err("brew".into());
+    if platform::OS == platform::Os::Mac {
+        if !clt_installed() {
+            return Err("clt".into());
+        }
+        if !install::brew_missing(&brew_prefix()).is_empty() {
+            return Err("brew".into());
+        }
     }
     let mut st = load_settings_file();
     install::dest_root(&inputs.dest)?;
@@ -1927,9 +2057,8 @@ fn start_install(app: AppHandle, state: State<'_, AppState>, inputs: install::In
     fs::create_dir_all(data_root()).map_err(|e| format!("{}: {e}", data_root().display()))?;
     st.install = inputs;
     write_settings(&st)?;
-    let mut cmd = Command::new("/usr/bin/nice");
-    cmd.args(["-n", "10", "/bin/zsh", "-c", install::SCRIPT])
-        .current_dir(data_root())
+    let mut cmd = install::command(&target, &checked)?;
+    cmd.current_dir(data_root())
         .env("PATH", tool_path())
         .env("TERM", "dumb")
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -1949,7 +2078,7 @@ fn start_install(app: AppHandle, state: State<'_, AppState>, inputs: install::In
     }
     own_process_group(&mut cmd);
     let log = fs::File::create(install_log()).ok();
-    let child = cmd.spawn().map_err(|e| format!("zsh: {e}"))?;
+    let child = cmd.spawn().map_err(|e| format!("install: {e}"))?;
     *slot = Some(child.id());
     drop(slot);
     let first = format!("$ install   # into {}", target.display());
@@ -2006,6 +2135,10 @@ fn stream_child_logged(app: &AppHandle, mut child: std::process::Child, event: &
             if let Some(f) = l1.lock().unwrap().as_mut() {
                 let _ = writeln!(f, "{line}");
             }
+            // Windows' setup.py says "=== [n/6] ...": the progress bar follows "==> <step>"
+            if let Some(step) = platform::windows_step(&line).filter(|_| platform::OS == platform::Os::Windows) {
+                let _ = a1.emit(&format!("{event}-line"), format!("==> {step}"));
+            }
             let _ = a1.emit(&format!("{event}-line"), line);
         }
     });
@@ -2014,6 +2147,10 @@ fn stream_child_logged(app: &AppHandle, mut child: std::process::Child, event: &
         for line in BufReader::new(stderr).lines().map_while(Result::ok) {
             if let Some(f) = l2.lock().unwrap().as_mut() {
                 let _ = writeln!(f, "{line}");
+            }
+            // Windows' setup.py says "=== [n/6] ...": the progress bar follows "==> <step>"
+            if let Some(step) = platform::windows_step(&line).filter(|_| platform::OS == platform::Os::Windows) {
+                let _ = a2.emit(&format!("{event}-line"), format!("==> {step}"));
             }
             let _ = a2.emit(&format!("{event}-line"), line);
         }
@@ -2032,10 +2169,47 @@ fn stream_child_logged(app: &AppHandle, mut child: std::process::Child, event: &
 /// come first (both are quick once done).
 const STEPS: &[&str] = &["decrypt", "toolkit", "lift", "build"];
 
-/// The rebuild, as a zsh script run in the port folder.
-fn rebuild_script(steps: &[String]) -> String {
+/// The rebuild's steps as the script takes them: deps venv and the chosen ones (macOS, Linux).
+fn rebuild_steps(steps: &[String]) -> Vec<&'static str> {
     let want: Vec<&str> = STEPS.iter().copied().filter(|s| steps.is_empty() || steps.iter().any(|x| x == s)).collect();
-    format!("set -e\nexec /bin/zsh {REBUILD_SH} deps venv {}\n", want.join(" "))
+    let mut v = vec!["deps", "venv"];
+    v.extend(want);
+    v
+}
+
+/// The rebuild, as a zsh script run in the port folder (macOS).
+fn rebuild_script(steps: &[String]) -> String {
+    format!("set -e\nexec /bin/zsh {} {}\n", platform::rebuild_script(), rebuild_steps(steps).join(" "))
+}
+
+/// The rebuild's command: macOS nice zsh -c <script>; Linux nice bash build.sh <steps>; Windows
+/// BUILD.bat [--jobs N] (it builds whatever changed; the steps are setup.py's own).
+fn rebuild_command(root: &Path, steps: &[String], jobs: Option<u32>) -> Command {
+    match platform::OS {
+        platform::Os::Mac => {
+            let mut cmd = Command::new("/usr/bin/nice");
+            cmd.args(["-n", "10", "/bin/zsh", "-c", &rebuild_script(steps)]);
+            cmd
+        }
+        platform::Os::Linux => {
+            let argv = platform::script_argv(root, platform::rebuild_script(), &rebuild_steps(steps));
+            let mut cmd = Command::new("nice");
+            cmd.arg("-n").arg("10").args(&argv);
+            cmd
+        }
+        platform::Os::Windows => {
+            let j = jobs.filter(|j| *j > 0).map(|j| j.to_string());
+            let mut args: Vec<&str> = Vec::new();
+            if let Some(j) = &j {
+                args.extend(["--jobs", j.as_str()]);
+            }
+            let argv = platform::script_argv(root, platform::rebuild_script(), &args);
+            let mut cmd = Command::new(&argv[0]);
+            cmd.args(&argv[1..]).env("DS_ASSUME_YES", "1");
+            no_console(&mut cmd);
+            cmd
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -2051,7 +2225,7 @@ fn start_rebuild(app: AppHandle, state: State<'_, AppState>, req: RebuildRequest
     if let Some(bad) = req.steps.iter().find(|s| !STEPS.contains(&s.as_str())) {
         return Err(format!("{bad}: not a step ({})", STEPS.join(" ")));
     }
-    if state.game.lock().unwrap().is_some() || process_running(GAME_EXE) {
+    if state.game.lock().unwrap().is_some() || process_running(platform::game_process()) {
         return Err("the game is running: close it before rebuilding".into());
     }
     let mut slot = state.rebuild.lock().unwrap();
@@ -2060,12 +2234,11 @@ fn start_rebuild(app: AppHandle, state: State<'_, AppState>, req: RebuildRequest
     }
     let st = load_settings_file();
     let root = port_root(&st).ok_or("no port folder")?;
-    if !root.join(REBUILD_SH).is_file() {
-        return Err(format!("{}: no {REBUILD_SH}", root.display()));
+    if !root.join(platform::rebuild_script()).is_file() {
+        return Err(format!("{}: no {}", root.display(), platform::rebuild_script()));
     }
-    let mut cmd = Command::new("/usr/bin/nice");
-    cmd.args(["-n", "10", "/bin/zsh", "-c", &rebuild_script(&req.steps)])
-        .current_dir(&root)
+    let mut cmd = rebuild_command(&root, &req.steps, req.jobs);
+    cmd.current_dir(&root)
         .env("PATH", tool_path())
         .env("TERM", "dumb")
         .env_remove("DES_ROOT")
@@ -2077,11 +2250,11 @@ fn start_rebuild(app: AppHandle, state: State<'_, AppState>, req: RebuildRequest
         cmd.env("JOBS", j.to_string());
     }
     own_process_group(&mut cmd);
-    let child = cmd.spawn().map_err(|e| format!("zsh: {e}"))?;
+    let child = cmd.spawn().map_err(|e| format!("{}: {e}", platform::rebuild_script()))?;
     *slot = Some(child.id());
     drop(slot);
     let shown = if req.steps.is_empty() { STEPS.join(" ") } else { req.steps.join(" ") };
-    let _ = app.emit("rebuild-line", format!("$ cd {} && {REBUILD_SH} deps venv {shown}", root.display()));
+    let _ = app.emit("rebuild-line", format!("$ cd {} && {} deps venv {shown}", root.display(), platform::rebuild_script()));
     stream_child(&app, child, "rebuild", |s| &s.rebuild);
     Ok(())
 }
@@ -2176,7 +2349,8 @@ fn open_url(url: String) -> Result<(), String> {
     if !URL_ALLOWED.iter().any(|p| url.starts_with(p)) || url.chars().any(|c| c.is_whitespace() || c == '"') {
         return Err(format!("{url}: not a link this app opens"));
     }
-    Command::new("open").arg(&url).spawn().map(|_| ()).map_err(|e| e.to_string())
+    let mut cmd = Command::new(platform::opener());
+    no_console(&mut cmd).arg(&url).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// Show a folder or file in Finder (never opens an .app: that would run it).
@@ -2205,11 +2379,28 @@ fn reveal_target(p: &Path) -> Result<(PathBuf, bool), String> {
 
 fn reveal_unix(p: PathBuf) -> Result<(), String> {
     let (target, select) = reveal_target(&p)?;
-    let mut cmd = Command::new("open");
-    if select {
-        cmd.arg("-R");
+    let mut cmd = Command::new(platform::opener());
+    match platform::OS {
+        platform::Os::Mac => {
+            if select {
+                cmd.arg("-R");
+            }
+            cmd.arg(&target);
+        }
+        // xdg-open has no "select": a file's folder is opened
+        platform::Os::Linux => {
+            let at = if select { target.parent().map(Path::to_path_buf).unwrap_or(target) } else { target };
+            cmd.arg(at);
+        }
+        platform::Os::Windows => {
+            if select {
+                cmd.arg(format!("/select,{}", target.display()));
+            } else {
+                cmd.arg(&target);
+            }
+        }
     }
-    cmd.arg(&target).spawn().map(|_| ()).map_err(|e| e.to_string())
+    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 fn game_log_path(state: &State<'_, AppState>) -> PathBuf {
@@ -2323,7 +2514,7 @@ fn shader_cache_info() -> ShaderCacheInfo {
 /// The translated shaders (PS3RECOMP_MSL_CACHE): made again as the game meets them.
 #[tauri::command]
 fn shader_cache_clear(state: State<'_, AppState>) -> Result<ShaderCacheInfo, String> {
-    if state.game.lock().unwrap().is_some() || process_running(GAME_EXE) {
+    if state.game.lock().unwrap().is_some() || process_running(platform::game_process()) {
         return Err("the game is running: close it before clearing the shader cache".into());
     }
     if let Some(d) = msl_cache_dir(&load_settings_file()) {
@@ -2376,7 +2567,7 @@ fn session_exit(dir: &Path, status: Option<std::process::ExitStatus>, started: u
     }
     let diag = home().join("Library/Logs/DiagnosticReports");
     for _ in 0..20 {
-        if let Some(p) = report::find_crash_report(&diag, &[GAME_EXE, WINDOW_EXE], started) {
+        if let Some(p) = report::find_crash_report(&diag, &[platform::game_process(), "DemonsSoulsRecomp_window"], started) {
             if fs::copy(&p, dir.join(report::CRASH)).is_ok() {
                 session_event(dir, "crash-report", &format!("file={}", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
             }
@@ -2406,6 +2597,11 @@ fn system_info(b: &Builds, root: &Path, env: &[(String, String)], argv: &[String
     line("report", &utc_text(now));
     line("launcher", env!("CARGO_PKG_VERSION"));
     line("os", &format!("{} {}", std::env::consts::OS, std::env::consts::ARCH));
+    if cfg!(target_os = "linux") {
+        line("linux", &command_line("uname", &["-sr"]));
+        let pretty = fs::read_to_string("/etc/os-release").ok().and_then(|t| t.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim_matches('"').to_string()))).unwrap_or_default();
+        line("distribution", &pretty);
+    }
     if cfg!(target_os = "macos") {
         line("macos", &format!("{} ({})", command_line("sw_vers", &["-productVersion"]), command_line("sw_vers", &["-buildVersion"])));
         line("model", &command_line("sysctl", &["-n", "hw.model"]));
@@ -2537,7 +2733,7 @@ fn report_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 
 fn game_busy(state: &AppState) -> bool {
-    state.game.lock().unwrap().is_some() || process_running(GAME_EXE)
+    state.game.lock().unwrap().is_some() || process_running(platform::game_process())
 }
 
 const BUSY: &str = "the game is running: close it before changing saves";
@@ -2545,7 +2741,7 @@ const BUSY: &str = "the game is running: close it before changing saves";
 /// Run `f` on the saves' folders. Never while the game runs.
 fn with_saves<T>(state: &State<'_, AppState>, f: impl FnOnce(&saves::Locations) -> Result<T, String>) -> Result<T, String> {
     let game = state.game.lock().unwrap();
-    if game.is_some() || process_running(GAME_EXE) {
+    if game.is_some() || process_running(platform::game_process()) {
         return Err(BUSY.into());
     }
     let loc = locations(&load_settings_file())?;
@@ -2692,6 +2888,7 @@ pub fn run() {
             save_input_map,
             reset_input_map,
             list_screens,
+            coop_lan_code,
             list_mods,
             get_status,
             find_port_dirs,

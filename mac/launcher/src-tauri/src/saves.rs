@@ -30,6 +30,8 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 pub const TITLE_ID: &str = "BLUS30443";
+/// The discs the port runs: USA, Europe, Asia, Japan (their saves are <id>DEMONSS005...).
+pub const TITLE_IDS: &[&str] = &["BLUS30443", "BLES00932", "BCAS20071", "BCJS30022"];
 /// The PS3 user the port's cellSaveData writes under.
 pub const PORT_USER: &str = "00000001";
 const MANIFEST: &str = "backup.json";
@@ -83,8 +85,7 @@ impl Side {
 /// A save folder of this game, with a name that is safe to join onto a path.
 pub fn valid_slot(name: &str) -> bool {
     name.len() <= 64
-        && name.len() > TITLE_ID.len()
-        && name.starts_with(TITLE_ID)
+        && TITLE_IDS.iter().any(|id| name.len() > id.len() && name.starts_with(id))
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask, open } from "@tauri-apps/plugin-dialog";
-import { CONSOLE_LANGS, Key, Lang, lang, setLang, t, translateDom } from "./i18n";
+import { CONSOLE_LANGS, Key, Lang, currentOs, lang, setLang, setOs, t, translateDom } from "./i18n";
 import { initControls, renderControls, showControls } from "./controls";
 import { PICK_IDS, RebuildProgress } from "./progress";
 import { initSaves, refresh as refreshSaves, render as renderSaves } from "./saves";
@@ -20,6 +20,14 @@ export interface Settings {
   movies: boolean;
   charName: string;
   skipIntro: boolean;
+  gameCopy: string;
+  brSouls: string;
+  godMode: boolean;
+  easyMode: boolean;
+  omniroll: boolean;
+  manaRegen: boolean;
+  coop: string;
+  coopJoin: string;
   windowSize: string;
   windowMode: string;
   display: string;
@@ -107,6 +115,7 @@ interface Status {
   dataRoot: string;
   hostSupported: boolean;
   os: string;
+  osName: string;
   appBundle: string | null;
   finderIcon: boolean;
   version: string;
@@ -473,6 +482,15 @@ function bindSettings() {
   bindCheck("pad-log", "padLog");
   bindCheck("video", "movies");
   bindCheck("skip-intro", "skipIntro");
+  bindSelect("game-copy", "gameCopy");
+  bindSelect("br-souls", "brSouls");
+  bindSelect("coop", "coop");
+  bindText("coop-join", "coopJoin");
+  bindCheck("god-mode", "godMode");
+  bindCheck("easy-mode", "easyMode");
+  bindCheck("omniroll", "omniroll");
+  bindCheck("mana-regen", "manaRegen");
+  syncers.push(renderPlayMode);
   bindCheck("verbose-log", "verboseLog");
   bindCheck("update-auto", "autoUpdateCheck");
   bindCheck("mouse-on", "mouse");
@@ -589,6 +607,14 @@ const DEFAULTS: Partial<Settings> = {
   fps: "60",
   movies: true,
   skipIntro: false,
+  gameCopy: "game",
+  brSouls: "1",
+  godMode: false,
+  easyMode: false,
+  omniroll: false,
+  manaRegen: false,
+  coop: "off",
+  coopJoin: "",
   windowSize: "",
   windowMode: "windowed",
   display: "",
@@ -721,6 +747,7 @@ async function refreshStatus() {
   const s = await invoke<Status>("get_status");
   if (seq !== statusSeq) return;
   status = s;
+  if (s.os !== currentOs()) applyOs(s);
   gameRunning = s.gameRunning;
   rebuildRunning = s.rebuildRunning || rebuildRunning;
   $("app-version").textContent = `v${s.version}`;
@@ -730,6 +757,39 @@ async function refreshStatus() {
   renderGame();
   renderFeatures();
   refreshSteam();
+}
+
+/** Game > Play mode: boss rush's souls only with boss rush; co-op not with boss rush; Join's code box
+ *  only with Join; Host shows this PC's join code on its network. */
+let coopCode: string | null | undefined;
+function renderPlayMode() {
+  const br = settings.gameCopy === "bossrush";
+  show($("br-souls-row"), br);
+  $<HTMLSelectElement>("coop").disabled = br;
+  show($("coop-join-row"), !br && settings.coop === "join");
+  const host = !br && settings.coop === "host";
+  if (host && coopCode === undefined) {
+    coopCode = null;
+    invoke<string | null>("coop_lan_code").then((c) => {
+      coopCode = c;
+      renderPlayMode();
+    }).catch(() => {});
+  }
+  $("coop-code").textContent = host && coopCode ? " " + t("settings.coopCode", { code: coopCode }) : "";
+}
+
+/** The system the launcher runs on: its words (i18n forOs), and the rows only one system has
+ *  (data-os="macos" etc., a space-separated list) shown there alone. */
+function applyOs(s: Status) {
+  setOs(s.os);
+  document.documentElement.dataset.os = s.os;
+  document.querySelectorAll<HTMLElement>("[data-os]").forEach((el) => {
+    if (el === document.documentElement) return;
+    el.classList.toggle("hidden", !(el.dataset.os ?? "").split(/\s+/).includes(s.os));
+  });
+  const sub = document.querySelector<HTMLElement>(".brand-sub");
+  if (sub) sub.textContent = `recomp · ${s.osName}`;
+  translateDom();
 }
 
 const TITLE_ID = "BLUS30443";
@@ -1195,7 +1255,7 @@ let cltWait = 0;
 /** The card shows on macOS while nothing is built, or while an install runs or
  * has just ended. */
 function installCard(): boolean {
-  if (!status || !status.hostSupported || status.os !== "macos") return false;
+  if (!status || !status.hostSupported) return false;
   return !status.builds?.ok || (progress.kind === "install" && (rebuildRunning || installOutcome !== ""));
 }
 

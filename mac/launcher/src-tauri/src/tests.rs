@@ -32,9 +32,14 @@ fn env_lines() {
 fn builds_and_argv() {
     let root = tmp("builds");
     let b = resolve_builds(&root);
-    assert!(!b.ok && b.missing.len() == 4 && b.rebuild_sh.is_none());
+    let need = if platform::window_file().is_some() { 4 } else { 3 };
+    assert!(!b.ok && b.missing.len() == need && b.rebuild_sh.is_none());
     assert!(launch_argv(&Settings::default(), &b).is_err());
-    for f in ["port/build_mac/DemonsSoulsRecomp", "port/build_mac/DemonsSoulsRecomp_window", ELF_REL, PLAY_SH, REBUILD_SH] {
+    let bd = platform::build_dir();
+    let mut files = vec![format!("{bd}/{}", platform::game_file())];
+    files.extend(platform::window_file().map(|w| format!("{bd}/{w}")));
+    files.extend([ELF_REL.to_string(), platform::play_script().to_string(), platform::rebuild_script().to_string()]);
+    for f in files {
         let p = root.join(f);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, b"x").unwrap();
@@ -43,10 +48,16 @@ fn builds_and_argv() {
     assert!(b.ok, "{:?}", b.missing);
     assert!(b.rebuild_sh.is_some());
     let mut st = Settings { keep_awake: false, ..Default::default() };
-    assert_eq!(launch_argv(&st, &b).unwrap(), vec!["/bin/sh".to_string(), s(&root.join(PLAY_SH))]);
+    let play = s(&root.join(platform::play_script()));
+    let want: Vec<String> = match platform::OS {
+        platform::Os::Mac => vec!["/bin/sh".into(), play],
+        platform::Os::Linux => vec!["/bin/bash".into(), play],
+        platform::Os::Windows => vec!["cmd".into(), "/d".into(), "/c".into(), play],
+    };
+    assert_eq!(launch_argv(&st, &b).unwrap(), want);
     st.keep_awake = true;
     let argv = launch_argv(&st, &b).unwrap();
-    if Path::new("/usr/bin/caffeinate").is_file() {
+    if platform::OS == platform::Os::Mac && Path::new("/usr/bin/caffeinate").is_file() {
         assert_eq!(&argv[..2], ["/usr/bin/caffeinate", "-i"]);
     }
     fs::remove_dir_all(&root).unwrap();
@@ -56,16 +67,17 @@ fn builds_and_argv() {
 fn a_checkout_is_recognised() {
     let root = tmp("checkout");
     assert!(!is_port_checkout(&root));
-    fs::create_dir_all(root.join("mac")).unwrap();
+    let play = root.join(platform::play_script());
+    fs::create_dir_all(play.parent().unwrap()).unwrap();
     fs::create_dir_all(root.join("setup")).unwrap();
     fs::write(root.join("setup/setup.py"), "").unwrap();
-    fs::write(root.join(PLAY_SH), "#!/bin/sh\n# another game's\n").unwrap();
-    assert!(!is_port_checkout(&root), "a play.sh that is not this port's");
-    fs::write(root.join(PLAY_SH), "BIN=\"$D/port/build_mac/DemonsSoulsRecomp\"\n").unwrap();
+    fs::write(&play, "#!/bin/sh\n# another game's\n").unwrap();
+    assert!(!is_port_checkout(&root), "a play script that is not this port's");
+    fs::write(&play, "BIN=\"$D/port/build/DemonsSoulsRecomp\"\n").unwrap();
     assert!(is_port_checkout(&root));
     // the repository the launcher is built from
     let own = own_repo().expect("mac/launcher sits in the port's checkout");
-    assert!(own.join("mac/play.sh").is_file());
+    assert!(own.join(platform::play_script()).is_file());
     fs::remove_dir_all(&root).unwrap();
 }
 
@@ -92,7 +104,10 @@ fn game_files_from_the_extracted_disc() {
     assert_eq!(i.image.as_deref(), Some("/x/Demon's Souls (USA).iso"));
     assert_eq!(game_art(Some(&root)).0, Some(g.join("ICON0.PNG")));
     assert!(game_art(Some(&root)).1.is_none());
+    // Europe, Asia and Japan are this game too; another title is not
     fs::write(g.join("PARAM.SFO"), sfo("BLES00932")).unwrap();
+    assert!(game_info(Some(&root)).ours);
+    fs::write(g.join("PARAM.SFO"), sfo("BLUS30187")).unwrap();
     assert!(!game_info(Some(&root)).ours);
     fs::remove_dir_all(&root).unwrap();
 }
@@ -139,7 +154,6 @@ fn launch_env_maps_the_settings() {
         ("DES_MOVIES", "0"),
         ("DES_NAME", "Ostrava"),
         ("DES_SKIP_INTRO", "1"),
-        ("DES_SIZE", "1920x1080"),
         ("DES_LOG", "1"),
         ("PS3_LANG", "pt-BR"),
         ("PS3_AA", "smaa"),
@@ -161,6 +175,8 @@ fn launch_env_maps_the_settings() {
     ] {
         assert_eq!(e.get(k).map(String::as_str), Some(want), "{k}");
     }
+    // the window size is the macOS window host's --size; elsewhere the game's own window
+    assert_eq!(e.get("DES_SIZE").is_some(), platform::OS == platform::Os::Mac);
     // the movies are off, so their libraries are not passed; the extra variables come last
     assert!(!e.contains_key("PS3RECOMP_FFMPEG_AVCODEC"));
     assert_eq!(v.iter().filter(|(k, _)| k == "DES_FPS").map(|(_, v)| v.as_str()).collect::<Vec<_>>(), ["30", "60"]);
@@ -290,7 +306,7 @@ fn feature_markers_in_a_build() {
 #[test]
 #[ignore]
 fn real_build_features() {
-    let exe = own_repo().unwrap().join(BUILD_DIR).join(GAME_EXE);
+    let exe = own_repo().unwrap().join(platform::build_dir()).join(platform::game_file());
     let t = std::time::Instant::now();
     let found = scan_markers(&exe);
     println!("{:.1} s: {found:?}", t.elapsed().as_secs_f64());
@@ -311,13 +327,16 @@ fn window_sizes() {
 
 #[test]
 fn rebuild_script_steps() {
-    assert_eq!(rebuild_script(&[]), "set -e\nexec /bin/zsh mac/rebuild.sh deps venv decrypt toolkit lift build\n");
-    assert_eq!(rebuild_script(&["build".into()]), "set -e\nexec /bin/zsh mac/rebuild.sh deps venv build\n");
-    assert_eq!(rebuild_script(&["lift".into(), "toolkit".into()]), "set -e\nexec /bin/zsh mac/rebuild.sh deps venv toolkit lift\n");
-    // every step the launcher offers is one mac/rebuild.sh has
-    let sh = fs::read_to_string(own_repo().unwrap().join(REBUILD_SH)).unwrap();
-    for s in STEPS {
-        assert!(sh.contains(&format!("    {s})")), "{s}");
+    let rb = platform::rebuild_script();
+    assert_eq!(rebuild_script(&[]), format!("set -e\nexec /bin/zsh {rb} deps venv decrypt toolkit lift build\n"));
+    assert_eq!(rebuild_script(&["build".into()]), format!("set -e\nexec /bin/zsh {rb} deps venv build\n"));
+    assert_eq!(rebuild_steps(&["lift".into(), "toolkit".into()]), vec!["deps", "venv", "toolkit", "lift"]);
+    // every step the launcher offers is one the system's script has (mac/rebuild.sh, linux/native/build.sh)
+    if platform::OS != platform::Os::Windows {
+        let sh = fs::read_to_string(own_repo().unwrap().join(rb)).unwrap();
+        for s in STEPS {
+            assert!(sh.contains(&format!("{s})")), "{s}");
+        }
     }
 }
 
@@ -378,7 +397,6 @@ fn window_picture_and_mods_reach_the_environment() {
     };
     let e: BTreeMap<String, String> = launch_env(&st, Some(&port), &InputEnv::default(), &all_features()).into_iter().collect();
     for (k, v) in [
-        ("PS3_WINDOW_MODE", "borderless"),
         ("PS3_DISPLAY", "DELL U2720Q"),
         ("PS3_VSYNC", "0"),
         ("DES_RES_SCALE", "1.5"),
@@ -391,6 +409,12 @@ fn window_picture_and_mods_reach_the_environment() {
         ("PS3_MODS", "HD UI,Warm"),
     ] {
         assert_eq!(e.get(k).map(String::as_str), Some(v), "{k}");
+    }
+    // borderless: the Metal host's PS3_WINDOW_MODE on macOS, PLAY.bat's / play.sh's DES_FULLSCREEN elsewhere
+    if platform::OS == platform::Os::Mac {
+        assert_eq!(e["PS3_WINDOW_MODE"], "borderless");
+    } else {
+        assert_eq!(e["DES_FULLSCREEN"], "1");
     }
     assert_eq!(e["PS3_WINDOW_ICON"], s(&icon), "the file: play.sh sets no PS3_VFS_ROOT for \"game\"");
     assert!(e["PS3_MODS_DIR"].ends_with("demons-souls-recomp/mods"));
@@ -412,4 +436,42 @@ fn window_picture_and_mods_reach_the_environment() {
 fn screen_names() {
     assert_eq!(parse_screens("[\"Built-in Retina Display\",\"DELL U2720Q\"]\n"), vec!["Built-in Retina Display", "DELL U2720Q"]);
     assert!(parse_screens("oops").is_empty());
+}
+
+/// Game > Play mode: the game copy, boss rush, co-op and the port's gameplay options.
+#[test]
+fn play_mode_reaches_the_environment() {
+    let f = Features::new();
+    let env = |s: &Settings| -> BTreeMap<String, String> { launch_env(s, None, &InputEnv::default(), &f).into_iter().collect() };
+    let base = env(&Settings::default());
+    for k in ["DES_GAME", "DES_BOSS_RUSH", "DES_BR_SOULS", "DES_COOP", "DES_COOP_JOIN", "DES_GOD", "DES_EASY", "DES_OMNIROLL", "DES_MANA_REGEN"] {
+        assert!(!base.contains_key(k), "{k} with the defaults");
+    }
+    let mut s = Settings { game_copy: "game_remaster".into(), god_mode: true, omniroll: true, coop: "join".into(), coop_join: " amber-tiger-lake-moon ".into(), ..Default::default() };
+    let e = env(&s);
+    assert_eq!(e["DES_GAME"], "game_remaster");
+    assert_eq!(e["DES_GOD"], "1");
+    assert_eq!(e["DES_OMNIROLL"], "1");
+    assert_eq!(e["DES_COOP"], "join");
+    assert_eq!(e["DES_COOP_JOIN"], "amber-tiger-lake-moon");
+    // boss rush: its own copy, the souls, and no co-op
+    s.game_copy = "bossrush".into();
+    s.br_souls = "5".into();
+    let e = env(&s);
+    assert_eq!(e["DES_BOSS_RUSH"], "1");
+    assert_eq!(e["DES_BR_SOULS"], "5");
+    assert!(!e.contains_key("DES_GAME") && !e.contains_key("DES_COOP"));
+}
+
+#[test]
+fn moved_kit_is_followed() {
+    let root = tmp("moved");
+    let dest = root.join("there");
+    fs::create_dir_all(&dest).unwrap();
+    fs::write(root.join("MOVED_TO.txt"), format!("\u{feff}{}\\\r\n", dest.display())).unwrap();
+    assert_eq!(moved_to(&root), Some(dest.clone()));
+    fs::write(root.join("MOVED_TO.txt"), "/nowhere/at/all\n").unwrap();
+    assert_eq!(moved_to(&root), None);
+    assert_eq!(moved_to(&dest), None);
+    fs::remove_dir_all(&root).unwrap();
 }

@@ -59,7 +59,7 @@ const en = {
   "block.noPort": "No port folder found. Install the game below, or point the launcher at a checkout of the port (Advanced > Install / rebuild).",
   "block.buildsAct": "Install / rebuild",
   "block.notOurs": "Those are not Demon's Souls' files",
-  "block.notOursText": "{dir} is {id}, not BLUS30443 (Demon's Souls, USA).",
+  "block.notOursText": "{dir} is {id}, not Demon's Souls (USA BLUS30443, Europe BLES00932, Asia BCAS20071 or Japan BCJS30022).",
   "sec.window": "Window",
   "sec.image": "Image quality",
   "sec.shaders": "Shaders",
@@ -125,10 +125,10 @@ const en = {
   "sc.off": "Off.",
   "sc.clear": "Clear",
   "sc.cleared": "cleared",
-  "disc.lead": "The files extracted from your own disc image (BLUS-30443) into the port's game/ folder, which the game reads. Install the game makes them; nothing from the game ships with the app.",
+  "disc.lead": "The files extracted from your own disc image (USA, Europe, Asia or Japan) into the port's game/ folder, which the game reads. Install the game makes them; nothing from the game ships with the app.",
   "disc.none": "No game files yet",
   "disc.notMounted": "not extracted",
-  "disc.notOurs": "not BLUS30443",
+  "disc.notOurs": "not Demon's Souls",
   "disc.fromImage": "Extracted from {img}.",
   "disc.imageFilter": "Disc image",
   "saves.title": "Saves",
@@ -477,7 +477,7 @@ const en = {
   "inst.err.disk": "The disk is full. Free some space and press Try again.",
   "inst.err.toolkit": "The ps3recomp toolkit could not be downloaded or patched. Check the internet connection and press Try again.",
   "inst.err.venv": "Python 3.10+ or its packages are missing (the packages come from the internet). Check the connection and press Try again.",
-  "inst.err.game": "The game files could not be extracted: check that the image is Demon's Souls (USA, BLUS-30443) and that it is where you chose it.",
+  "inst.err.game": "The game files could not be extracted: check that the image is Demon's Souls (USA, Europe, Asia or Japan) and that it is where you chose it.",
   "inst.err.decrypt": "The EBOOT could not be decrypted. Check the internet connection (the keys are downloaded once) and press Try again.",
   "inst.err.lift": "Converting the game's code failed. Press Try again; if it fails the same way, keep the log.",
   "inst.err.build": "Compiling the game failed. Press Try again (it continues from the files already compiled); if it fails the same way, keep the log.",
@@ -497,6 +497,31 @@ const en = {
   "home.st.movies": "Movies",
   "home.st.moviesOn": "on (FFmpeg)",
   "home.st.noFfmpeg": "skipped: no FFmpeg (brew install ffmpeg)",
+  "sec.playMode": "Play mode",
+  "settings.gameCopy": "Game",
+  "settings.gameCopyHint": "What Play runs: the game, the PC Remaster mod's copy (tools/install_remaster.py), your imported models (tools/flver_tool.py) or boss rush, each with its own copy of the game files made from yours (DES_GAME, DES_BOSS_RUSH). Boss rush keeps its own saves.",
+  "settings.gameCopy.game": "The game",
+  "settings.gameCopy.remaster": "PC Remaster mod",
+  "settings.gameCopy.models": "My models",
+  "settings.gameCopy.bossrush": "Boss rush",
+  "settings.brSouls": "Boss rush souls",
+  "settings.brSoulsHint": "Souls from bosses in boss rush, times this (DES_BR_SOULS).",
+  "settings.coop": "Co-op",
+  "settings.coopHint": "Play with a friend (docs/COOP.md): one hosts, the other joins with the host's join code. Co-op has its own copy of your saves. Not with boss rush.",
+  "settings.coop.off": "Off",
+  "settings.coop.host": "Host",
+  "settings.coop.join": "Join",
+  "settings.coopJoin": "Host's join code",
+  "settings.coopJoinHint": "The code the host's launcher shows (four words), or the host's address (DES_COOP_JOIN).",
+  "settings.coopCode": "Your join code on this network: {code}. Over the internet, give your public address's code (your router must forward the game's ports, docs/COOP.md).",
+  "settings.god": "God mode",
+  "settings.godHint": "You take no damage (DES_GOD). F9 in the game turns it on and off.",
+  "settings.easy": "Easy mode",
+  "settings.easyHint": "Attacks that hit you take half the HP (DES_EASY). F7 in the game turns it on and off.",
+  "settings.omniroll": "OmniRoll",
+  "settings.omnirollHint": "Locked on, you roll where the stick points instead of in four directions (the OmniRoll mod by hamzafallahi, DES_OMNIROLL).",
+  "settings.mana": "Mana regeneration",
+  "settings.manaHint": "Your MP comes back slowly over time (QoL Fixes, DES_MANA_REGEN).",
   "sec.character": "Character",
   "settings.anisoOff": "Off (default)",
   "settings.fps": "Frame rate",
@@ -524,7 +549,7 @@ const en = {
   "prereq.name.spirv-cross": "SPIRV-Cross",
   "prereq.name.ffmpeg": "FFmpeg",
   "prereq.name.movies": "Movies (FFmpeg)",
-  "prereq.msg.gameNotOurs": "game/ holds {id}, not BLUS30443",
+  "prereq.msg.gameNotOurs": "game/ holds {id}, not Demon's Souls",
   "prereq.msg.gameMissing": "not extracted yet: Install the game extracts them from your disc image",
   "prereq.msg.ffmpegMissing": "no FFmpeg: the game runs without its movies (brew install ffmpeg)",
   "inst.into": "Into {dir}.",
@@ -546,7 +571,7 @@ const en = {
   "inst.err.sources": "The port's sources could not be downloaded (git clone). Check the internet connection and press Try again.",
   "inst.err.deps": "A build tool is missing: see the log for the brew install line, then press Try again.",
   "inst.err.key": "This image is encrypted (a Redump dump) and needs its disc key: give the 32 hex digits or the .dkey file, then press Try again.",
-  "inst.err.eboot": "The decrypted EBOOT is not the one the port is made for (Demon's Souls USA BLUS-30443 version 1.00, as on the disc). Another region or an updated EBOOT will not work.",
+  "inst.err.eboot": "The decrypted EBOOT is not the one the port is made for (Demon's Souls version 1.00 as on the disc, or 1.04 for Asia and Japan). Another region or an updated EBOOT will not work.",
   "settings.windowMode": "Display mode",
   "settings.windowModeHint": "Window, macOS fullscreen or borderless (PS3_WINDOW_MODE).",
   "settings.windowed": "Window",
@@ -655,7 +680,7 @@ const ptBR: Partial<Record<Key, string>> = {
   "block.noPort": "Nenhuma pasta do port encontrada. Instale o jogo abaixo, ou aponte o launcher para um checkout do port (Avançado > Instalar / recompilar).",
   "block.buildsAct": "Instalar / recompilar",
   "block.notOurs": "Esses não são os arquivos do Demon's Souls",
-  "block.notOursText": "{dir} é {id}, não BLUS30443 (Demon's Souls, EUA).",
+  "block.notOursText": "{dir} é {id}, não Demon's Souls (EUA BLUS30443, Europa BLES00932, Ásia BCAS20071 ou Japão BCJS30022).",
   "sec.window": "Janela",
   "sec.image": "Qualidade de imagem",
   "sec.shaders": "Shaders",
@@ -721,10 +746,10 @@ const ptBR: Partial<Record<Key, string>> = {
   "sc.off": "Desligado.",
   "sc.clear": "Limpar",
   "sc.cleared": "limpo",
-  "disc.lead": "Os arquivos extraídos da sua própria imagem do disco (BLUS-30443) para a pasta game/ do port, que o jogo lê. O Instalar o jogo os cria; nada do jogo vem com o app.",
+  "disc.lead": "Os arquivos extraídos da sua própria imagem do disco (EUA, Europa, Ásia ou Japão) para a pasta game/ do port, que o jogo lê. O Instalar o jogo os cria; nada do jogo vem com o app.",
   "disc.none": "Ainda sem arquivos do jogo",
   "disc.notMounted": "não extraídos",
-  "disc.notOurs": "não é BLUS30443",
+  "disc.notOurs": "não é Demon's Souls",
   "disc.fromImage": "Extraídos de {img}.",
   "disc.imageFilter": "Imagem de disco",
   "saves.title": "Saves",
@@ -1073,7 +1098,7 @@ const ptBR: Partial<Record<Key, string>> = {
   "inst.err.disk": "O disco está cheio. Libere espaço e aperte Tentar de novo.",
   "inst.err.toolkit": "O toolkit ps3recomp não pôde ser baixado ou receber o patch. Confira a internet e aperte Tentar de novo.",
   "inst.err.venv": "Falta o Python 3.10+ ou os pacotes dele (os pacotes vêm da internet). Confira a conexão e aperte Tentar de novo.",
-  "inst.err.game": "Os arquivos do jogo não puderam ser extraídos: confira se a imagem é o Demon's Souls (EUA, BLUS-30443) e se está onde você escolheu.",
+  "inst.err.game": "Os arquivos do jogo não puderam ser extraídos: confira se a imagem é o Demon's Souls (EUA, Europa, Ásia ou Japão) e se está onde você escolheu.",
   "inst.err.decrypt": "O EBOOT não pôde ser descriptografado. Confira a internet (as chaves são baixadas uma vez) e aperte Tentar de novo.",
   "inst.err.lift": "A conversão do código do jogo falhou. Aperte Tentar de novo; se falhar igual, guarde o log.",
   "inst.err.build": "A compilação do jogo falhou. Aperte Tentar de novo (continua dos arquivos já compilados); se falhar igual, guarde o log.",
@@ -1093,6 +1118,31 @@ const ptBR: Partial<Record<Key, string>> = {
   "home.st.movies": "Vídeos",
   "home.st.moviesOn": "ligados (FFmpeg)",
   "home.st.noFfmpeg": "pulados: sem FFmpeg (brew install ffmpeg)",
+  "sec.playMode": "Modo de jogo",
+  "settings.gameCopy": "Jogo",
+  "settings.gameCopyHint": "O que Jogar inicia: o jogo, a cópia do mod PC Remaster (tools/install_remaster.py), seus modelos importados (tools/flver_tool.py) ou o boss rush, cada um com sua própria cópia dos arquivos do jogo feita a partir dos seus (DES_GAME, DES_BOSS_RUSH). O boss rush tem seus próprios saves.",
+  "settings.gameCopy.game": "O jogo",
+  "settings.gameCopy.remaster": "Mod PC Remaster",
+  "settings.gameCopy.models": "Meus modelos",
+  "settings.gameCopy.bossrush": "Boss rush",
+  "settings.brSouls": "Almas no boss rush",
+  "settings.brSoulsHint": "As almas dos chefes no boss rush, vezes este valor (DES_BR_SOULS).",
+  "settings.coop": "Cooperativo",
+  "settings.coopHint": "Jogue com um amigo (docs/COOP.md): um hospeda, o outro entra com o código do anfitrião. O cooperativo tem sua própria cópia dos seus saves. Não com o boss rush.",
+  "settings.coop.off": "Desligado",
+  "settings.coop.host": "Hospedar",
+  "settings.coop.join": "Entrar",
+  "settings.coopJoin": "Código do anfitrião",
+  "settings.coopJoinHint": "O código que o launcher do anfitrião mostra (quatro palavras), ou o endereço do anfitrião (DES_COOP_JOIN).",
+  "settings.coopCode": "Seu código nesta rede: {code}. Pela internet, dê o código do seu endereço público (o roteador precisa encaminhar as portas do jogo, docs/COOP.md).",
+  "settings.god": "Modo deus",
+  "settings.godHint": "Você não toma dano (DES_GOD). F9 no jogo liga e desliga.",
+  "settings.easy": "Modo fácil",
+  "settings.easyHint": "Ataques que te acertam tiram metade do HP (DES_EASY). F7 no jogo liga e desliga.",
+  "settings.omniroll": "OmniRoll",
+  "settings.omnirollHint": "Com a mira travada, você rola para onde o analógico aponta em vez de em quatro direções (o mod OmniRoll de hamzafallahi, DES_OMNIROLL).",
+  "settings.mana": "Regeneração de mana",
+  "settings.manaHint": "Seu MP volta aos poucos (QoL Fixes, DES_MANA_REGEN).",
   "sec.character": "Personagem",
   "settings.anisoOff": "Desligada (padrão)",
   "settings.fps": "Taxa de quadros",
@@ -1120,7 +1170,7 @@ const ptBR: Partial<Record<Key, string>> = {
   "prereq.name.spirv-cross": "SPIRV-Cross",
   "prereq.name.ffmpeg": "FFmpeg",
   "prereq.name.movies": "Vídeos (FFmpeg)",
-  "prereq.msg.gameNotOurs": "a game/ tem {id}, não BLUS30443",
+  "prereq.msg.gameNotOurs": "a game/ tem {id}, não Demon's Souls",
   "prereq.msg.gameMissing": "ainda não extraídos: o Instalar o jogo os extrai da sua imagem do disco",
   "prereq.msg.ffmpegMissing": "sem FFmpeg: o jogo roda sem os vídeos (brew install ffmpeg)",
   "inst.into": "Em {dir}.",
@@ -1142,7 +1192,7 @@ const ptBR: Partial<Record<Key, string>> = {
   "inst.err.sources": "As fontes do port não puderam ser baixadas (git clone). Confira a internet e aperte Tentar de novo.",
   "inst.err.deps": "Falta uma ferramenta de compilação: veja no log a linha do brew install e aperte Tentar de novo.",
   "inst.err.key": "Esta imagem é criptografada (um dump da Redump) e precisa da chave do disco: informe os 32 dígitos hex ou o arquivo .dkey e aperte Tentar de novo.",
-  "inst.err.eboot": "O EBOOT descriptografado não é o que o port espera (Demon's Souls EUA BLUS-30443 versão 1.00, como no disco). Outra região ou um EBOOT atualizado não funcionam.",
+  "inst.err.eboot": "O EBOOT descriptografado não é o que o port espera (Demon's Souls versão 1.00 como no disco, ou 1.04 para Ásia e Japão). Outra região ou um EBOOT atualizado não funcionam.",
   "settings.windowMode": "Modo de exibição",
   "settings.windowModeHint": "Janela, tela cheia do macOS ou sem bordas (PS3_WINDOW_MODE).",
   "settings.windowed": "Janela",
@@ -1203,8 +1253,84 @@ export function lang(): Lang {
   return current;
 }
 
+/** The system the launcher runs on (Status.os: "macos", "linux", "windows"). The texts are written for
+ *  the Mac; on Linux and Windows `forOs` swaps the Mac's words for that system's. */
+let os = "macos";
+
+export function setOs(o: string) {
+  os = o || "macos";
+}
+
+export function currentOs(): string {
+  return os;
+}
+
+const OS_WORDS: Record<string, { en: [RegExp, string][]; pt: [RegExp, string][] }> = {
+  linux: {
+    en: [
+      [/Finder/g, "the file manager"],
+      [/port\/build_mac/g, "port/build_linux"],
+      [/Window, macOS fullscreen or borderless \(PS3_WINDOW_MODE\)/g, "Window or borderless full screen (DES_FULLSCREEN)"],
+      [/ \(brew install ffmpeg\)/g, " (install your distribution's FFmpeg, libavcodec)"],
+      [/\(macOS 13\+, /g, "("],
+      [/mac\/play\.sh/g, "linux/native/play.sh"],
+      [/mac\/rebuild\.sh/g, "linux/native/build.sh"],
+      [/mac\/install\.sh/g, "linux/native/build.sh"],
+      [/mac\/input\.toml/g, "linux/native/input.toml"],
+      [/the Mac's/g, "this computer's"],
+      [/your Mac's model, macOS version/g, "your computer, Linux version"],
+      [/(this|the) Mac/g, "this computer"],
+      [/The Mac build/g, "This build"],
+      [/ \(macOS\)/g, ""],
+    ],
+    pt: [
+      [/Finder/g, "gerenciador de arquivos"],
+      [/mac\/play\.sh/g, "linux/native/play.sh"],
+      [/mac\/rebuild\.sh/g, "linux/native/build.sh"],
+      [/mac\/install\.sh/g, "linux/native/build.sh"],
+      [/mac\/input\.toml/g, "linux/native/input.toml"],
+      [/(d|n)?o Mac/g, (m: string) => m.replace("Mac", "computador")] as unknown as [RegExp, string],
+      [/ \(macOS\)/g, ""],
+    ],
+  },
+  windows: {
+    en: [
+      [/Show in Finder/g, "Show in Explorer"],
+      [/port\/build_mac\/DemonsSoulsRecomp/g, "port\\build_opt\\DemonsSoulsRecomp.exe"],
+      [/port\/build_mac/g, "port\\build_opt"],
+      [/Window, macOS fullscreen or borderless \(PS3_WINDOW_MODE\)/g, "Window or borderless full screen (DES_FULLSCREEN)"],
+      [/ \(brew install ffmpeg\)/g, ""],
+      [/Finder/g, "Explorer"],
+      [/mac\/play\.sh/g, "PLAY.bat"],
+      [/mac\/rebuild\.sh/g, "BUILD.bat"],
+      [/mac\/install\.sh/g, "SETUP.bat"],
+      [/the Mac's/g, "this PC's"],
+      [/your Mac's model, macOS version/g, "your PC, Windows version"],
+      [/(this|the) Mac/g, "this PC"],
+      [/The Mac build/g, "This build"],
+      [/ \(macOS\)/g, ""],
+    ],
+    pt: [
+      [/Mostrar no Finder/g, "Mostrar no Explorador"],
+      [/Finder/g, "Explorador"],
+      [/mac\/play\.sh/g, "PLAY.bat"],
+      [/mac\/rebuild\.sh/g, "BUILD.bat"],
+      [/mac\/install\.sh/g, "SETUP.bat"],
+      [/(d|n)?o Mac/g, (m: string) => m.replace("Mac", "PC")] as unknown as [RegExp, string],
+      [/ \(macOS\)/g, ""],
+    ],
+  },
+};
+
+function forOs(s: string): string {
+  const w = OS_WORDS[os];
+  if (!w) return s;
+  for (const [re, to] of current === "pt-BR" ? w.pt : w.en) s = s.replace(re, to as never);
+  return s;
+}
+
 export function t(key: Key, vars: Record<string, string | number> = {}): string {
-  const s = (current === "pt-BR" ? ptBR[key] : undefined) ?? en[key] ?? key;
+  const s = forOs((current === "pt-BR" ? ptBR[key] : undefined) ?? en[key] ?? key);
   return s.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ""));
 }
 
