@@ -112,8 +112,10 @@ fi
 if [ "${DES_MODS:-}" != 0 ] && [ "$DES_GAME" = game ] && [ -d "$D/mods" ]; then
   MO_PY="$D/.venv/bin/python"
   [ -x "$MO_PY" ] || MO_PY=python3
-  "$MO_PY" "$D/tools/make_mods.py"
-  case $? in
+  # (set -e is on: without the || a "no archives" exit 3 ended this script before the game started, NOTES fix 218)
+  MO_RC=0
+  "$MO_PY" "$D/tools/make_mods.py" || MO_RC=$?
+  case $MO_RC in
     0) DES_GAME=game_mods ;;
     3) ;;
     *) echo "Mods: game_mods could not be made (the messages above say why). Playing without mods this time." >&2 ;;

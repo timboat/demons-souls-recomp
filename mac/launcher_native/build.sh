@@ -24,7 +24,8 @@ xcrun clang -fobjc-arc -O2 -Wall -Wno-deprecated-declarations -arch arm64 -mmaco
 # the flame mac/launcher/scripts/make_icon.py draws (not game art)
 icon="$root/mac/launcher/src-tauri/icons/icon.icns"
 [ -f "$icon" ] && cp "$icon" "$tmp/app/Contents/Resources/icon.icns"
-version=$(tr -d ' \n\r' < "$root/VERSION" 2>/dev/null || true)
+version=
+[ -f "$root/VERSION" ] && version=$(tr -d ' \n\r' < "$root/VERSION")   # a git checkout has none
 version=${${version#v}:-0}
 cat > "$tmp/app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

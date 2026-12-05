@@ -32,10 +32,21 @@ for p in /usr/local/bin /opt/homebrew/bin; do
 done
 export PATH
 
+# A Conda Python is passed over: the cryptography package the venv needs does not install or load against its
+# OpenSSL (NOTES fix 218). It is used only when it is the only one; PY=<python> chooses another.
 if [ -z "$PY" ]; then
+    conda_py=
     for c in python3.14 python3.13 python3.12 python3.11 python3.10; do
-        command -v $c >/dev/null && { PY=$(command -v $c); break; }
+        for p in ${(f)"$(whence -ap $c 2>/dev/null)"}; do
+            [ -x "$p" ] || continue
+            if "$p" -c 'import os, sys; sys.exit(0 if os.path.isdir(os.path.join(sys.base_prefix, "conda-meta")) else 1)' 2>/dev/null; then
+                conda_py=${conda_py:-$p}
+            else
+                PY=$p; break 2
+            fi
+        done
     done
+    PY=${PY:-$conda_py}
 fi
 
 # Homebrew's prefix (for SDL2 and the FFmpeg the movies use at run time).

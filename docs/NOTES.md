@@ -4523,6 +4523,28 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       70.6 -> 71.2 fps (all on vs all off, noise). Not tested: a real Windows PC (Proton compiles the HLSL with
       vkd3d-shader, Windows with d3dcompiler_47), the Steam Deck, the launchers' windows on screen (both build).
 
+218. **macOS: the game did not start with an empty mods/ folder; the install picked a Conda Python (2026-12-05,
+    the MacBook's pre-release check of main 6f0adc5).**
+    - mac/play.sh runs under `set -e` until the game starts, so tools/make_mods.py's exit 3 ("no archives in
+      mods/") ended the script before the game: every Mac checkout since fix 166 put mods/ (with its README.txt)
+      there, so mac/play.sh and both launchers' Play started nothing. The exit code is now taken with `||`.
+    - mac/env.sh took the newest python3.1x on PATH; with Miniconda that is Conda's, and the venv step then fails
+      (pip builds cryptography from source and that fails) or the game step does (ImportError
+      `_EVP_DigestSqueeze`, seen here on 2026-11-08). A Python with conda-meta in its base prefix is now passed
+      over when another 3.10+ is there; PY=<python> still chooses.
+    - mac/launcher_native/build.sh printed "no such file or directory: VERSION" in a git checkout (the redirect
+      failed before 2>/dev/null applied). The file is tested first.
+    - Checked on the MacBook (M2 Pro), in a scratch folder, not the user's install: install.zsh cloned
+      timboat main into <folder>/demons-souls-recomp, then deps, venv (python.org 3.12 by PY=), decrypt check,
+      toolkit, lift and build in 6 minutes; mac/play.sh with the fix reached the game's first screen (frame
+      dump); a copied save ran 100 s in Boletarian Palace 1-1 (frame dump, no assert in the log); a test mod
+      (the game's own menu.msgbnd.dcx recompressed) as .zip and as .7z built game_mods and the run's title said
+      "with mods"; with the archives taken out make_mods exits 3 and the plain game is used. mac/launcher: 71
+      cargo tests, tsc, the app build, check_bundle clean.
+    - Not checked: the game step from a disc image (the images here are Redump's and no disc key was given; an
+      extracted game/ was cloned in), the env.sh change in a full install run (only which Python it picks),
+      a real Nexus mod and a .rar, the app windows on screen, the fps.
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:
