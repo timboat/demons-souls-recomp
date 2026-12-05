@@ -139,7 +139,7 @@
               <label class="opt-label" for="q-fps-rate" data-i18n="settings.fps">Taxa de quadros</label>
               <select id="q-fps-rate" class="fps-select"></select>
             </div>
-            <div class="opt compact">
+            <div class="opt compact" data-os="macos">
               <label class="opt-label" for="q-window-size" data-i18n="settings.windowSize">Tamanho da janela</label>
               <select id="q-window-size" class="size-select"></select>
             </div>
@@ -147,7 +147,7 @@
               <span class="opt-label" data-i18n="settings.showFpsShort">Contador de fps</span>
               <span class="switch"><input id="q-fps" type="checkbox" /><i></i></span>
             </label>
-            <label class="opt compact">
+            <label class="opt compact" data-os="macos">
               <span class="opt-label" data-i18n="settings.keepAwakeShort">Manter o Mac acordado</span>
               <span class="switch"><input id="q-awake" type="checkbox" /><i></i></span>
             </label>
@@ -206,7 +206,7 @@
               <option value="borderless" data-i18n="settings.borderless">Tela cheia sem bordas</option>
             </select>
           </div>
-          <div class="opt">
+          <div class="opt" data-os="macos">
             <span class="opt-text"><label class="opt-label" for="window-size" data-i18n="settings.windowSize">Tamanho da janela</label><span class="hint" data-i18n="settings.windowSizeHint"></span></span>
             <select id="window-size" class="size-select"></select>
           </div>
@@ -222,7 +222,7 @@
             <span class="opt-text"><span class="opt-label" data-i18n="settings.gameWindowIcon"></span><span class="hint" data-i18n="settings.gameWindowIconHint"></span></span>
             <span class="switch"><input id="game-window-icon" type="checkbox" /><i></i></span>
           </label>
-          <label class="opt">
+          <label class="opt" data-os="macos">
             <span class="opt-text"><span class="opt-label" data-i18n="settings.gameIcon"></span><span class="hint" data-i18n="settings.gameIconHint"></span></span>
             <span class="switch"><input id="game-icon" type="checkbox" /><i></i></span>
           </label>
@@ -361,7 +361,7 @@
             <span class="opt-text"><span class="opt-label" data-i18n="settings.showFps"></span><span class="hint" data-i18n="settings.showFpsHint"></span></span>
             <span class="switch"><input id="show-fps" type="checkbox" /><i></i></span>
           </label>
-          <label class="opt">
+          <label class="opt" data-os="macos">
             <span class="opt-text"><span class="opt-label" data-i18n="settings.keepAwake"></span><span class="hint" data-i18n="settings.keepAwakeHint"></span></span>
             <span class="switch"><input id="keep-awake" type="checkbox" /><i></i></span>
           </label>
@@ -395,6 +395,51 @@
           <div class="row toolbar">
             <button id="disc-open" class="link" data-i18n="disc.open">Mostrar no Finder</button>
           </div>
+        </section>
+
+        <section class="section">
+          <h2 data-i18n="sec.playMode">Play mode</h2>
+          <div class="opt">
+            <span class="opt-text"><label class="opt-label" for="game-copy" data-i18n="settings.gameCopy">Game</label><span class="hint" data-i18n="settings.gameCopyHint"></span></span>
+            <select id="game-copy">
+              <option value="game" data-i18n="settings.gameCopy.game">The game</option>
+              <option value="game_remaster" data-i18n="settings.gameCopy.remaster">PC Remaster mod</option>
+              <option value="game_mod" data-i18n="settings.gameCopy.models">My models</option>
+              <option value="bossrush" data-i18n="settings.gameCopy.bossrush">Boss rush</option>
+            </select>
+          </div>
+          <div class="opt" id="br-souls-row">
+            <span class="opt-text"><label class="opt-label" for="br-souls" data-i18n="settings.brSouls">Boss rush souls</label><span class="hint" data-i18n="settings.brSoulsHint"></span></span>
+            <select id="br-souls"><option value="1">x1</option><option value="2">x2</option><option value="3">x3</option><option value="5">x5</option><option value="10">x10</option></select>
+          </div>
+          <div class="opt">
+            <span class="opt-text"><label class="opt-label" for="coop" data-i18n="settings.coop">Co-op</label><span class="hint" data-i18n="settings.coopHint"></span><span id="coop-code" class="hint"></span></span>
+            <select id="coop">
+              <option value="off" data-i18n="settings.coop.off">Off</option>
+              <option value="host" data-i18n="settings.coop.host">Host</option>
+              <option value="join" data-i18n="settings.coop.join">Join</option>
+            </select>
+          </div>
+          <div class="opt" id="coop-join-row">
+            <span class="opt-text"><label class="opt-label" for="coop-join" data-i18n="settings.coopJoin">Host's join code</label><span class="hint" data-i18n="settings.coopJoinHint"></span></span>
+            <input id="coop-join" type="text" spellcheck="false" placeholder="amber-tiger-lake-moon" />
+          </div>
+          <label class="opt">
+            <span class="opt-text"><span class="opt-label" data-i18n="settings.god">God mode</span><span class="hint" data-i18n="settings.godHint"></span></span>
+            <span class="switch"><input id="god-mode" type="checkbox" /><i></i></span>
+          </label>
+          <label class="opt">
+            <span class="opt-text"><span class="opt-label" data-i18n="settings.easy">Easy mode</span><span class="hint" data-i18n="settings.easyHint"></span></span>
+            <span class="switch"><input id="easy-mode" type="checkbox" /><i></i></span>
+          </label>
+          <label class="opt">
+            <span class="opt-text"><span class="opt-label" data-i18n="settings.omniroll">OmniRoll</span><span class="hint" data-i18n="settings.omnirollHint"></span></span>
+            <span class="switch"><input id="omniroll" type="checkbox" /><i></i></span>
+          </label>
+          <label class="opt">
+            <span class="opt-text"><span class="opt-label" data-i18n="settings.mana">Mana regeneration</span><span class="hint" data-i18n="settings.manaHint"></span></span>
+            <span class="switch"><input id="mana-regen" type="checkbox" /><i></i></span>
+          </label>
         </section>
 
         <section class="section">
@@ -597,7 +642,7 @@
           <div class="row sub-row"><button id="rumble-test" data-i18n="settings.rumbleTest">Testar</button><span id="rumble-test-msg" class="small muted"></span></div>
         </section>
 
-        <section class="section">
+        <section class="section" data-os="macos">
           <h2 data-i18n="controls.notesTitle">No Mac</h2>
           <p class="hint" data-i18n="controls.pairing"></p>
         </section>

@@ -9,8 +9,30 @@ plain flame drawn by `scripts/make_icon.py`.
 
 It is the Resistance 2 port's launcher adapted to this game, by way of the PES 2013 one (its in-app
 install flow, trophy list and picture controls). The UI is in English by default, with
-Brazilian Portuguese in the sidebar. The Windows build has its own launcher (`project/launcher/`); this one is
-macOS only.
+Brazilian Portuguese in the sidebar.
+
+**Linux and Windows too (2026-12-04):** the same app runs the Linux native (Vulkan) build and the Windows
+(D3D12) build. `src-tauri/src/platform.rs` holds what differs per system:
+
+| | macOS | Linux | Windows |
+|---|---|---|---|
+| build | `port/build_mac` | `port/build_linux` | `port/build_opt` |
+| Play | `mac/play.sh` | `linux/native/play.sh` | `PLAY.bat` (DES_LAUNCHER=1) |
+| Install | `install.zsh` + `mac/install.sh` | `install_linux.sh` + `linux/native/build.sh` | the kit's `SETUP.bat` |
+| Rebuild | `mac/rebuild.sh <steps>` | `linux/native/build.sh <steps>` | `BUILD.bat [--jobs N]` |
+| launcher data | `~/Library/Application Support/demons-souls-recomp` | `~/.local/share/demons-souls-recomp` | `%APPDATA%\demons-souls-recomp` |
+
+Mac-only rows (keep awake, window size, the Dock / Finder icons, Command Line Tools / Homebrew) carry
+`data-os="macos"` and are hidden elsewhere; the texts swap the Mac's words for the system's (`i18n.ts`
+`forOs`). Controls a build does not read grey out as before (the Metal picture options on Vulkan /
+D3D12). Game > Play mode adds what the Windows and Linux launchers had: the game copy (PC Remaster, your
+models, boss rush with its souls), co-op Host / Join (the host's join code on its network), god mode, easy
+mode, OmniRoll and mana regeneration (DES_GAME, DES_BOSS_RUSH, DES_BR_SOULS, DES_COOP, DES_COOP_JOIN,
+DES_GOD, DES_EASY, DES_OMNIROLL, DES_MANA_REGEN). The four discs (USA, Europe, Asia, Japan) are accepted.
+
+Linux builds need WebKitGTK (`libwebkit2gtk-4.1-dev` and Tauri's usual packages); `npm run tauri build`
+makes a .deb and an AppImage (`tauri.linux.conf.json`), on Windows an NSIS installer
+(`tauri.windows.conf.json`; WebView2 is fetched by its bootstrapper when missing).
 
 Everything it runs is the repository's own scripts (see `docs/MACOS.md`):
 

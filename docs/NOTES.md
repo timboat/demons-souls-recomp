@@ -4523,6 +4523,28 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       70.6 -> 71.2 fps (all on vs all off, noise). Not tested: a real Windows PC (Proton compiles the HLSL with
       vkd3d-shader, Windows with d3dcompiler_47), the Steam Deck, the launchers' windows on screen (both build).
 
+218. **The Mac launcher (mac/launcher, erikomis's Tauri app) on Linux and Windows too (2026-12-04, RTX 3070 PC; user:
+    "have you seen the mac launcher? ours needs to look like it" -> "port the Mac app").** src-tauri/src/platform.rs
+    holds what differs per system (build folder, game file, play / install / rebuild script, data folder, how a
+    script starts); lib.rs goes through it: Linux runs linux/native/play.sh and linux/native/build.sh
+    (install_linux.sh clones the sources first, like install.zsh), Windows PLAY.bat (DES_LAUNCHER=1),
+    SETUP.bat (DS_ASSUME_YES, DS_INSTALL_HERE, the image / key / update as its arguments) and BUILD.bat; Windows'
+    "=== [n/6]" lines are turned into the "==> <step>" lines the progress bar follows. Window mode on Linux /
+    Windows is DES_FULLSCREEN (the scripts'); Windows' tasklist and PowerShell for "is the game running" and the
+    free space; reveal / open with xdg-open or explorer /select; FFmpeg found as libavcodec.so / avcodec*.dll.
+    The launcher also looks in its own folder and those above it and follows Windows SETUP's MOVED_TO.txt.
+    - All four discs are accepted (game files, saves): BLUS30443, BLES00932, BCAS20071, BCJS30022.
+    - Game > Play mode: game copy (PC Remaster, your models, boss rush + souls), co-op Host / Join (join code
+      from the LAN address, the game's own 256 words), god, easy, OmniRoll, mana regeneration: the variables the
+      Windows and Linux launchers set.
+    - Mac-only rows are data-os="macos"; i18n forOs swaps "Finder", "the Mac", mac/play.sh ... per system.
+    - Checked on the 3070 (Linux): cargo test 76/76, tsc, the app in a virtual display (Home, Graphics, Game,
+      Advanced), Play from the app (--play) started the native build (Asia 1.00 copy) at 60 fps through
+      linux/native/play.sh with its mods step, a release .deb (4 MB). Windows: cargo check for
+      x86_64-pc-windows-gnu clean; not run on Windows (no Windows here). Not done: Steam shortcuts and the play
+      shortcut on Linux / Windows (hidden there), the internet join code (UPnP; the LAN one only), the Proton
+      route on Linux (linux/play.sh), and shipping the app in place of DemonsSoulsLauncher.exe / launcher.py.
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:

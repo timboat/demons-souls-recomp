@@ -1,7 +1,7 @@
 [package]
 name = "demons-souls-launcher"
 version = "0.1.0"
-description = "Launcher for the Demon's Souls static-recompilation port on macOS: install from your disc, settings, saves, play"
+description = "Launcher for the Demon's Souls static-recompilation port (macOS, Linux, Windows): install from your disc, settings, saves, play"
 license = "MIT"
 edition = "2021"
 publish = false
