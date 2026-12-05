@@ -83,6 +83,28 @@ DEFAULTS = {
     'coop_join': '',           # Join: the host's join code or address (DES_COOP_JOIN, passed as typed)
     'language': 'en',          # an id from translations/translations.py list (en, fr, ar, ...)
 }
+# The picture options (libs/video/rsx_post_fx.h): the same variables and values as the Windows launcher's
+# "Picture filters" and the Mac launcher's Graphics page. (setting, label, variable, ((shown, value), ...), default
+# value); 'off' = unset (off, or the game's own). A colour LUT file (PS3_LUT=/path/lut.png) or a gamma override
+# (PS3_DISPLAY_GAMMA) can be set in the environment play.sh is started with.
+PICS = (
+    ('pic_aa', 'Anti-aliasing', 'PS3_AA', (('Off', 'off'), ('FXAA', 'fxaa'), ('SMAA', 'smaa')), 'off'),
+    ('pic_sharpen', 'Sharpen', 'PS3_SHARPEN',
+     (('Off', 'off'), ('Light', '0.25'), ('Medium', '0.50'), ('Strong', '0.75'), ('Maximum', '1.00')), 'off'),
+    ('pic_vibrance', 'Vibrance', 'PS3_VIBRANCE',
+     (('Much less', '-0.50'), ('Less', '-0.25'), ('Off', 'off'), ('More', '0.25'), ('Much more', '0.50')), 'off'),
+    ('pic_contrast', 'Contrast', 'PS3_CONTRAST',
+     (('Lower', '0.90'), ('Off', 'off'), ('Higher', '1.10'), ('Much higher', '1.20')), 'off'),
+    ('pic_grade', 'Colour grade', 'PS3_LUT_PRESET',
+     (('Off', 'off'), ('Warm', 'warm'), ('Cool', 'cool'), ('Film', 'film'), ('Vivid', 'vivid')), 'off'),
+    ('pic_vignette', 'Vignette', 'PS3_VIGNETTE',
+     (('Off', 'off'), ('Light', '0.25'), ('Medium', '0.50'), ('Strong', '0.75')), 'off'),
+    ('pic_grain', 'Film grain', 'PS3_GRAIN', (('Off', 'off'), ('Light', '0.25'), ('Medium', '0.50'), ('Strong', '0.75')), 'off'),
+    ('pic_aniso', 'Texture filtering', 'PS3_ANISO',
+     (("The game's", 'off'), ('2x', '2'), ('4x', '4'), ('8x', '8'), ('16x', '16')), 'off'),
+)
+for _p in PICS:
+    DEFAULTS[_p[0]] = _p[4]
 STEPS = ['deps', 'venv', 'game', 'decrypt', 'toolkit', 'lift', 'build']
 
 
@@ -462,6 +484,10 @@ def play_env(c, lang_env=None):
             e['DES_COOP_JOIN'] = c['coop_join'].strip()
     if DECK:
         e['DES_GPU_CLOCK'] = c['gpu_clock'] or '800'
+    for key, _label, var, choices, _d in PICS:
+        e.pop(var, None)
+        if c.get(key, 'off') in [val for _s, val in choices if val != 'off']:
+            e[var] = c[key]
     return e
 
 
@@ -866,6 +892,19 @@ def main_window(steam=False):
                      ('omniroll', 'Locked-on rolls follow the stick (the OmniRoll mod by hamzafallahi)'),
                      ('mana', 'Mana regen: MP comes back over time (3 a second)')):
         ttk.Checkbutton(qol, text=txt, variable=v[key]).pack(anchor='w')
+
+    # --- picture filters (PICS): two columns of label + dropdown; the setting keeps the value, the box the label --
+    pic = ttk.LabelFrame(body, text='Picture filters', padding=10)
+    pic.pack(fill='x', pady=(10, 0))
+    for i, (key, label, _var, choices, d) in enumerate(PICS):
+        shown = dict((val, s) for s, val in choices)
+        lv = tk.StringVar(value=shown.get(conf.get(key, d), shown[d]))
+        v[key] = tk.StringVar(value=conf.get(key, d) if conf.get(key, d) in shown else d)
+        ttk.Label(pic, text=label).grid(row=i // 2, column=(i % 2) * 2, sticky='w', pady=2, padx=(0 if i % 2 == 0 else 16, 6))
+        box = ttk.Combobox(pic, textvariable=lv, values=[s for s, _val in choices], width=12, state='readonly')
+        box.grid(row=i // 2, column=(i % 2) * 2 + 1, sticky='w')
+        box.bind('<<ComboboxSelected>>',
+                 lambda _e, lv=lv, key=key, back=dict(choices): v[key].set(back.get(lv.get(), 'off')))
 
     def current():
         c = dict(conf)

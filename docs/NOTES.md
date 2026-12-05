@@ -4484,6 +4484,45 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
     - Warpmod's mXX.patch files only recreate its script/mXX.luabnd.dcx.sdat files (checked byte for byte): said.
     - tests: 56/56 on Linux (7z builds the .7z off Windows), half-mod and backup tests added.
 
+217. **The Mac launcher's picture options on Windows (D3D12) and Linux (Vulkan) (2026-12-04, RTX 3070 PC; the user
+    asked for the Mac session's brief to be ported: one settings file, the same picture on all three).** The Mac app
+    (mac/launcher, by erikomis) has a Graphics page whose switches only rsx_metal_backend.m read. Now the other two
+    backends read the same names, ranges and defaults: PS3_AA=fxaa|smaa, PS3_SHARPEN, PS3_VIBRANCE, PS3_CONTRAST,
+    PS3_LUT / PS3_LUT_PRESET / PS3_LUT_STRENGTH, PS3_VIGNETTE, PS3_GRAIN, PS3_DISPLAY_GAMMA, PS3_ANISO.
+    - libs/video/rsx_post_fx.h (new, shared): option parsing (clamped; a non-number = the default and one line; an
+      unknown AA / preset name = off and one line), the four LUT presets (Metal's eng_lut_grade, as is), the LUT file
+      through stb_image (libs/codec), and the shaders as HLSL ported line for line from kEngHelperMSL: CAS sharpen,
+      vibrance, contrast, LUT, vignette, grain, gamma in one pass, and FXAA 3.11 preset 29. D3D12 compiles it with
+      D3DCompile, Vulkan with glslang (rsx_hlsl_to_spirv, `#define RSX_POST_VK`: push constants, `main` wrappers;
+      glslang only takes [[vk::push_constant]] on a cbuffer -- on a plain global struct it silently made a uniform
+      block, and the first Vulkan run was all white). SMAA: third_party/smaa/smaa_hlsl.h, generated from the same
+      SMAA.hlsl + smaa_passes.hlsl the Mac uses (gen_smaa_hlsl.py: samplers on fixed registers).
+    - Where: D3D12 rsx_live_draw_present (ld_post_apply), Vulkan vk_eng_present (vk_post_apply), both paths. The
+      presented surface goes through FXAA / SMAA into texture A and / or the filter pass into B, at the surface's own
+      size, and the usual copy / box / bilinear into the window reads A or B instead (so the internal resolution
+      scale still downsamples as before). The overlays (boss rush timer) are drawn after: never filtered. Nothing on
+      = no pass at all. PS3_ANISO: D3D12 already had LD_ANISO (fix 149), PS3_ANISO is its other name (LD_ANISO wins);
+      Vulkan gets samplerAnisotropy on mipmapped linear samplers (Metal's rule), the feature enabled only when asked.
+    - The video out's gamma: this present never applied the title's cellVideoOutSetGamma (Metal does).
+      PS3_DISPLAY_GAMMA is applied; the title's own value only with LD_TITLE_GAMMA=1, so the default picture is
+      unchanged. Turning it on by default is the user's call.
+    - Launchers: Windows Advanced page "Picture filters" (8 dropdowns: AA, sharpen, vibrance, contrast, colour grade,
+      vignette, grain, texture filtering; launcher.ini keeps the values the game reads), linux/native/launcher.py the
+      same. A LUT file and a gamma override go in Extra settings. Not ported: PS3_WINDOW_MODE / PS3_DISPLAY /
+      PS3_VSYNC (DES_FULLSCREEN, LD_PRESENT_INTERVAL / DES_VRR and PS3RECOMP_VK_PRESENT_MODE already do it, and the
+      Windows frame pacing should not get a second vsync switch) and PS3_UPSCALE (MetalFX is Apple's; FSR 1 would be
+      the equivalent, not started).
+    - Tests (headless; D3D12 under Proton, Vulkan native; Latria 4-2): test dumps of the frame before and after
+      (LD_PRESENT_DUMP=<prefix> LD_PRESENT_DUMP_AT=<frames>, VK_POST_DUMP=<prefix> VK_POST_DUMP_EVERY=<n>) checked
+      against a C version of the same math. All off and all-bad-values: byte-identical to the game's frame (both
+      backends). The filter chain (sharpen 0.6, vibrance 0.5, contrast 1.2, film LUT 0.8, vignette 0.7, gamma 1.2):
+      every value within 1/255 of the reference, D3D12 and Vulkan. FXAA: 99.9% within 1 (a few edge pixels where a
+      bilinear rounding flips a branch). A ReShade LUT file at DES_RES_SCALE=2 (box downsample): within 1. Grain:
+      the expected +-15 spread. SMAA (D3D12 1x and 1.5x, Vulkan): runs, changes only edges (1-3% of values).
+      Windowed native (the direct present) with everything on: 200 s clean. Cost: Vulkan 74.6 -> 73.7 fps, D3D12
+      70.6 -> 71.2 fps (all on vs all off, noise). Not tested: a real Windows PC (Proton compiles the HLSL with
+      vkd3d-shader, Windows with d3dcompiler_47), the Steam Deck, the launchers' windows on screen (both build).
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:

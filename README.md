@@ -179,6 +179,7 @@ shortcut). Without the launcher, set the switches before running `PLAY.bat`.
 | *QoL Fixes: OmniRoll* | `DES_OMNIROLL=1` | locked on, you roll where the stick points instead of in 4 directions ([mods](#mods)) |
 | *Dump textures* | `LD_TEX_DUMP=1` | saves every texture drawn, for texture packs |
 | *Smooth GPU power* | `LD_GPU_WARM=2` (1-4) | only if your PC switches off while the port runs: keeps the GPU's power draw steady |
+| *Picture filters* (Advanced) | `PS3_AA=fxaa\|smaa`, `PS3_SHARPEN=0-1`, `PS3_VIBRANCE=-1-1`, `PS3_CONTRAST=0.5-1.5`, `PS3_LUT_PRESET=warm\|cool\|film\|vivid`, `PS3_VIGNETTE=0-1`, `PS3_GRAIN=0-1`, `PS3_ANISO=2-16` | anti-aliasing (FXAA or SMAA), sharpening (AMD CAS), colour and texture filtering; the same switches on Windows, Linux and the Mac. Your own ReShade-style LUT: `PS3_LUT=<file.png>` (1024x32), `PS3_LUT_STRENGTH=0-1`; a gamma override: `PS3_DISPLAY_GAMMA=0.5-1.5` |
 
 Also: `DES_MOVIES=0` skips movies, `DES_FULLSCREEN=1` starts fullscreen, `DES_CUT_BLEND=0` restores the 30 fps
 cutscene camera. Saves go to `gamedata/`, logs to `logs/`.

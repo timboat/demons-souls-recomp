@@ -89,8 +89,43 @@ struct Settings {
     wstring coop_join;        // DES_COOP_JOIN: the host's join code or address, kept for the next session
     wstring lang = L"en";     // language: a translations\translations.py choice id (NOTES fix 162)
     wstring extra;            // NAME=value NAME=value ...
+    int pic[8] = {0, 0, 2, 1, 0, 0, 0, 0};   // PICS: each picture option's choice (its def)
 };
 static Settings g_set;
+
+// The picture options (Advanced page, "Picture"): the same variables and values as the Mac launcher's Graphics
+// page (libs/video/rsx_post_fx.h reads them on Windows and Linux, rsx_metal_backend.m on the Mac). One dropdown
+// each; vals[i] is what the game gets, nullptr = unset (off, or the game's own). A colour LUT file (PS3_LUT=) and
+// a gamma override (PS3_DISPLAY_GAMMA=) go in Extra settings.
+struct PicOpt {
+    const wchar_t* ini; const wchar_t* label; const wchar_t* env;
+    const wchar_t* names[6]; const wchar_t* vals[6]; int n, def; const wchar_t* tip;
+};
+static const PicOpt PICS[8] = {
+    {L"pic_aa", L"Anti-aliasing", L"PS3_AA", {L"Off", L"FXAA", L"SMAA"}, {nullptr, L"fxaa", L"smaa"}, 3, 0,
+     L"Smooths jagged edges after the frame is drawn. FXAA: cheapest, a little softer (Sharpen goes well with it). "
+     L"SMAA: sharper on text and fine detail, a little more GPU work."},
+    {L"pic_sharpen", L"Sharpen", L"PS3_SHARPEN", {L"Off", L"Light", L"Medium", L"Strong", L"Maximum"},
+     {nullptr, L"0.25", L"0.50", L"0.75", L"1.00"}, 5, 0,
+     L"Contrast-adaptive sharpening (AMD FidelityFX CAS): crisper detail without bright halos."},
+    {L"pic_vibrance", L"Vibrance", L"PS3_VIBRANCE", {L"Much less", L"Less", L"Off", L"More", L"Much more"},
+     {L"-0.50", L"-0.25", nullptr, L"0.25", L"0.50"}, 5, 2,
+     L"More (or less) colour, mostly in dull colours, so skin and sky do not blow out."},
+    {L"pic_contrast", L"Contrast", L"PS3_CONTRAST", {L"Lower", L"Off", L"Higher", L"Much higher"},
+     {L"0.90", nullptr, L"1.10", L"1.20"}, 4, 1, L"Contrast around mid-grey."},
+    {L"pic_grade", L"Colour grade", L"PS3_LUT_PRESET", {L"Off", L"Warm", L"Cool", L"Film", L"Vivid"},
+     {nullptr, L"warm", L"cool", L"film", L"vivid"}, 5, 0,
+     L"A built-in colour grade. Your own ReShade-style LUT (a 1024x32 PNG): PS3_LUT=C:\\path\\lut.png in Extra "
+     L"settings, with this Off."},
+    {L"pic_vignette", L"Vignette", L"PS3_VIGNETTE", {L"Off", L"Light", L"Medium", L"Strong"},
+     {nullptr, L"0.25", L"0.50", L"0.75"}, 4, 0, L"Darker corners."},
+    {L"pic_grain", L"Film grain", L"PS3_GRAIN", {L"Off", L"Light", L"Medium", L"Strong"},
+     {nullptr, L"0.25", L"0.50", L"0.75"}, 4, 0, L"Moving film grain."},
+    {L"pic_aniso", L"Texture filtering", L"PS3_ANISO", {L"The game's", L"2x", L"4x", L"8x", L"16x"},
+     {nullptr, L"2", L"4", L"8", L"16"}, 5, 0,
+     L"Anisotropic filtering: sharper textures on floors and walls seen at a slant. The game's = what it asks for "
+     L"(up to 16x on some textures). Higher costs a little GPU time."},
+};
 static const int BR_SOULS_CHOICES[] = {1, 2, 3, 5, 10};
 enum { BR_SOULS_N = (int)(sizeof BR_SOULS_CHOICES / sizeof *BR_SOULS_CHOICES) };
 
@@ -214,6 +249,14 @@ static void load_settings() {
     else s.gpu_warm = warm != 0;
     GetPrivateProfileStringW(L"launcher", L"language", L"en", buf, 2048, g_ini.c_str());
     s.lang = buf[0] ? buf : L"en";
+    for (int i = 0; i < 8; i++) {   // the picture options: their value, back to the dropdown's choice
+        const PicOpt& p = PICS[i];
+        GetPrivateProfileStringW(L"launcher", p.ini, L"", buf, 64, g_ini.c_str());
+        s.pic[i] = p.def;
+        if (buf[0])
+            for (int k = 0; k < p.n; k++)
+                if (!_wcsicmp(buf, p.vals[k] ? p.vals[k] : L"off")) s.pic[i] = k;
+    }
     load_keys();
 }
 
@@ -233,6 +276,11 @@ static void save_settings() {
     ini_put(L"dump_textures", s.dump);
     ini_put(L"keys_by_letter", s.by_letter);
     ini_put(L"pin_cores", s.pin);
+    for (int i = 0; i < 8; i++) {
+        const PicOpt& p = PICS[i];
+        const int k = std::clamp(s.pic[i], 0, p.n - 1);
+        WritePrivateProfileStringW(L"launcher", p.ini, p.vals[k] ? p.vals[k] : L"off", g_ini.c_str());
+    }
     ini_put(L"no_rebuild", s.no_rebuild);
     ini_put(L"skip_intro", s.skip_intro);
     ini_put(L"omniroll", s.omniroll);
@@ -365,6 +413,7 @@ static wstring game_env(const Settings& s, const LangEnv* lang) {
     wstring keys = pad_keys_env();
     env(L"PAD_KEYS", keys.empty() ? nullptr : keys.c_str());
     envif(L"DES_AFFINITY", !s.pin, L"0");
+    for (int i = 0; i < 8; i++) env(PICS[i].env, PICS[i].vals[std::clamp(s.pic[i], 0, PICS[i].n - 1)]);
     envif(L"DES_NO_REBUILD", s.no_rebuild, L"1");
     envif(L"DES_SKIP_INTRO", s.skip_intro, L"1");
     envif(L"DES_OMNIROLL", s.omniroll, L"1");
@@ -528,6 +577,7 @@ enum {
     ID_POWERSAVE,
     ID_COOP, ID_COOP_LBL, ID_COOP_JOIN, ID_COOP_ADDR, ID_COOP_HINT, ID_COOP_NETLBL, ID_COOP_NET, ID_COOP_NETNOTE,
     ID_COOP_LANLBL, ID_COOP_COPY,
+    ID_PIC0 = 600, ID_PIC_LBL0 = 620,   // the picture options (PICS): 8 dropdowns, 8 labels
     ID_F_SAVES = 200, ID_F_LOGS, ID_F_PERF, ID_F_REPLACE, ID_F_DUMP, ID_F_CAPTURES, ID_F_MODELS, ID_F_ROOT,
 };
 static const UINT WM_GAME_DONE = WM_APP + 1, WM_UPDATE_CHECKED = WM_APP + 2;
@@ -975,6 +1025,10 @@ static void read_controls() {
     s.dump = checked(ID_DUMP);
     s.by_letter = checked(ID_LETTER);
     s.pin = checked(ID_PIN);
+    for (int i = 0; i < 8; i++) {
+        const int k = (int)SendMessageW(item(ID_PIC0 + i), CB_GETCURSEL, 0, 0);
+        if (k >= 0 && k < PICS[i].n) s.pic[i] = k;
+    }
     s.no_rebuild = checked(ID_NOREBUILD);
     s.skip_intro = checked(ID_SKIPINTRO);
     s.omniroll = checked(ID_OMNIROLL);
@@ -1013,6 +1067,7 @@ static void write_controls() {
     check(ID_DUMP, s.dump);
     check(ID_LETTER, s.by_letter);
     check(ID_PIN, s.pin);
+    for (int i = 0; i < 8; i++) SendMessageW(item(ID_PIC0 + i), CB_SETCURSEL, std::clamp(s.pic[i], 0, PICS[i].n - 1), 0);
     check(ID_NOREBUILD, s.no_rebuild);
     check(ID_SKIPINTRO, s.skip_intro);
     check(ID_OMNIROLL, s.omniroll);
@@ -2358,7 +2413,19 @@ static void create_controls() {
     adv_(add(WC_BUTTONW, L"Dump textures (for texture packs)", BS_AUTOCHECKBOX | WS_TABSTOP, ID_DUMP, L, y, 280, 22,
              L"Saves every texture the game draws to textures\\dump, for texture packs. Replacements in "
              L"textures\\replace always load. May stutter a little in new areas."));
-    y += 36;
+    y += 34;
+    // The picture options: two columns of label + dropdown
+    g_sections.push_back({L"Picture filters", L, y, FW, true});
+    y += 28;
+    for (int i = 0; i < 8; i++) {
+        const PicOpt& p = PICS[i];
+        const int x = (i & 1) ? A2 : L, yy = y + (i / 2) * 30;
+        adv_(label(p.label, x, yy + 3, 110, 20, ID_PIC_LBL0 + i));
+        HWND cb = adv_(add(WC_COMBOBOXW, nullptr, CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, ID_PIC0 + i, x + 112, yy, 150,
+                           200, p.tip));
+        for (int k = 0; k < p.n; k++) SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)p.names[k]);
+    }
+    y += 4 * 30 + 8;
     adv_(label(L"Extra settings", L, y + 3, 92, 20, 904));
     adv_(add(WC_EDITW, nullptr, WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, ID_EXTRA, X, y, FW - (X - L), 22,
              L"For testing, or when asked in an issue: NAME=value pairs separated by spaces, e.g. LD_PSO_ASYNC=0 "
@@ -2373,7 +2440,8 @@ static void create_controls() {
     y += 54;
     struct Link { int id; const wchar_t* text; int w; const wchar_t* tip; };
     const Link links[] = {
-        {ID_ADV, L"Advanced", 92, L"Shadows, recording, CPU pinning, texture dumps, keys and Extra settings."},
+        {ID_ADV, L"Advanced", 92, L"Shadows, picture options (anti-aliasing, sharpening, colour), recording, CPU "
+                                  L"pinning, texture dumps, keys and Extra settings."},
         {ID_CONTROLS, L"Controls", 92, L"Change the keyboard and mouse keys. The game's button prompts follow them."},
         {ID_FOLDERS, L"Folders \u25b4", 92, L"Saves, logs, recordings, texture and model folders."},
         {ID_UPDATE, L"Check for Updates", 136,
