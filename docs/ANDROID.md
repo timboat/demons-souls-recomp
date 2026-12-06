@@ -65,6 +65,24 @@ the second half. `HITCH_MS=100` and the 5 s `[fps]` lines, read from the game lo
    `VK_PRESENT_DIRECT=0` brings the old present back. Linux has the same wait (2 ms a frame on an RTX 3070,
    title screen; `VK_SYNC_STATS=1` prints it as `[vk-present]`), not changed there: untried on the Deck.
 
+### Frame rates above 30 (`DES_FPS` in `files/des.ini`)
+
+`DES_FPS=60`, `unlimited`, or a whole number 31-240 (as PLAY.bat / mac/play.sh: vblanks at twice the rate, the
+game's clock scaled). For 60 and a custom rate the window tells Android its frame rate (`ANativeWindow_setFrameRate`,
+fixed source), so the panel runs at a multiple of it: Android otherwise holds a game at 60 Hz
+(`ro.surface_flinger.game_default_frame_rate_override=60` on the Pixel), where 40 fps would alternate one and two
+refreshes a frame; with the hint the Pixel's panel runs at 120 Hz, three refreshes a frame.
+
+| Tutorial walk, Pixel 10 Pro XL | Tunnel | The light-pillar scene (~300 draws a frame) |
+|---|---|---|
+| `DES_FPS=30` (default) | 30.0 | 29.5-30.1 |
+| `DES_FPS=40` | 39.9-40.0 | 39.4-40.0 (36-38 on the way in) |
+| `DES_FPS=60` | 59.5-60.1 | 49-59 at first; 42-47 standing in it for 4 minutes |
+
+At 60 the heavy scene is GPU-bound: the GPU clock sat at its 1,094 MHz top for half the samples, and the render
+thread waited for frame slots (4.3 ms a frame) and for the deferred exposure read-back (2.4 ms, ~60 a second).
+4 minutes at 60: battery 28.9 -> 31.2 C, thermal status 0, no clock caps. No hitches of 100 ms+ at any rate.
+
 Also measured: the game's own code uses about 2.5 cores in this walk (simpleperf, user-space samples:
 `adb shell simpleperf record --app io.github.timboat.desrecomp -e cpu-clock:u`); no thread is near a full
 core, the busiest being the SPU sound synthesis (0.64), mostly on the mid cores. Thermal status 0 throughout.

@@ -207,10 +207,29 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
     def("DES_SKIP_INTRO", "1");
     def("PS3_VERBOSE", "0");
     clear_unset_markers();
+    // DES_FPS: 30 (the console's), 60 (the 60 fps patch), unlimited, or a whole number 31-240 -- as PLAY.bat's
+    // custom rate and mac/play.sh: vblanks at twice the rate, the game's clock scaled to match (at most
+    // 200 %), DES_MAX_FPS above 60. For 60 and a custom rate the window also tells Android its frame rate
+    // (DES_ANDROID_FRAME_RATE, rsx_vulkan_backend.c), so 40 fps gets a 120 Hz panel.
     if (const char* fps = getenv("DES_FPS")) {
-        if (!strcmp(fps, "60")) { def("DES_60FPS", "1"); def("PS3_VBLANK_HZ", "120"); def("PS3_CLOCK_SCALE", "200"); }
-        else if (!strcmp(fps, "unlimited")) {
+        if (!strcmp(fps, "60")) {
+            def("DES_60FPS", "1"); def("PS3_VBLANK_HZ", "120"); def("PS3_CLOCK_SCALE", "200");
+            def("DES_ANDROID_FRAME_RATE", "60");
+        } else if (!strcmp(fps, "unlimited")) {
             def("DES_60FPS", "1"); def("PS3_VBLANK_HZ", "480"); def("PS3_CLOCK_SCALE", "200"); def("DES_MAX_FPS", "240");
+        } else if (strcmp(fps, "30") != 0) {
+            const int n = atoi(fps);
+            if (n >= 31 && n <= 240) {
+                char v[16];
+                def("DES_60FPS", "1");
+                snprintf(v, sizeof v, "%d", n * 2); def("PS3_VBLANK_HZ", v);
+                const int cs = (n * 100 + 15) / 30;
+                snprintf(v, sizeof v, "%d", cs > 200 ? 200 : cs); def("PS3_CLOCK_SCALE", v);
+                if (n > 60) { snprintf(v, sizeof v, "%d", n); def("DES_MAX_FPS", v); }
+                snprintf(v, sizeof v, "%d", n); def("DES_ANDROID_FRAME_RATE", v);
+            } else {
+                fprintf(stderr, "[android] DES_FPS=%s: use 30, 60, unlimited or a whole number 31-240; 30 it is\n", fps);
+            }
         }
     }
     if (getenv("PS3RECOMP_SPIRV_CACHE")) mkdirs(getenv("PS3RECOMP_SPIRV_CACHE"));
