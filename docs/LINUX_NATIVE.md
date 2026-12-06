@@ -60,6 +60,8 @@ run at 55-56 standing and walking; Boletaria drops to around 48 in a fight (abov
 
 ## Install (one click)
 
+Run these commands from a terminal in your desktop session as your regular user.
+
 ```sh
 git clone https://github.com/timboat/demons-souls-recomp
 demons-souls-recomp/linux/native/install.sh

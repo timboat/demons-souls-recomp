@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Demon's Souls native Linux build: the one-click installer window (linux/native/installer.py).
 # Gets Tk for Python first when it is missing (one password prompt), then opens the window.
+if (( EUID == 0 )); then
+  printf 'Run the installer from your desktop session as your regular user: %q\n' "$0" >&2
+  exit 1
+fi
+
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PY=${PY:-$(command -v python3)}
 [ -n "$PY" ] || { echo "Python 3 is needed (python3)."; exit 1; }
