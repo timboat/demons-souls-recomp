@@ -158,6 +158,11 @@ shows a frame or so late instead of the game stalling; the launcher's "Compile n
 `DES_GPU_CLOCK=<MHz>|auto` (default 800; restored to automatic when the game exits). The saves are in
 `gamedata/`, the same folder the Proton build uses. Logs: `logs/last_run_err.txt`.
 
+Present options (experimental, off by default; GTX 980 + i7-7700K, 1-1 test scene, +2% each, 56.1-56.6 vs 55.1 fps): `PS3RECOMP_VK_ASYNC_PRESENT=1`
+finishes each present (GPU wait, window blit) on a thread of its own so the RSX thread goes on to the next frame;
+`PS3RECOMP_VK_UNSPLIT_PRESENT=1` uses the direct present the Android build uses (no copy-out, no wait). The frame rate in that
+scene is the same with `DES_FPS=unlimited`: the limit is the game's own thread chain, not the present.
+
 **Controls:** a controller through SDL (DualSense, DualShock 4, Xbox, the Deck's own). Keyboard and mouse
 use the Windows layout (`linux/native/input.toml`, editable): click in the window to give the mouse to the
 camera; Esc releases it and opens the game's menu. **F11** or **Alt+Enter** switches between full screen

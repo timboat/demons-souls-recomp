@@ -28041,7 +28041,7 @@ index 8507deb..a6a6edb 100644
  #define RSX_VERTEX_TYPE_SF             3  /* half-float (float16) */
  #define RSX_VERTEX_TYPE_UB             4  /* unsigned byte */
 diff --git a/libs/video/rsx_vulkan_backend.c b/libs/video/rsx_vulkan_backend.c
-index db64302e..5f1b5a1c 100644
+index db64302e..be7d2308 100644
 --- a/libs/video/rsx_vulkan_backend.c
 +++ b/libs/video/rsx_vulkan_backend.c
 @@ -20,10 +20,12 @@
@@ -33540,8 +33540,15 @@ index db64302e..5f1b5a1c 100644
          rsx_set_backend(&s_vulkan_backend);
      VK_LOG("%s path\n", s_vk.eng_active ? "register-file draw engine" : "vtable");
      VK_LOG("offscreen target %ux%u ready, depth format %d (%s)\n",
-@@ -3977,8 +8245,14 @@ void rsx_vulkan_backend_shutdown(void)
+@@ -3973,12 +8241,21 @@ int rsx_vulkan_backend_init(u32 width, u32 height, const char* title)
+     return 0;
+ }
+ 
++static void vk_apf_stop(void);
++
+ void rsx_vulkan_backend_shutdown(void)
  {
++    vk_apf_stop();                         /* the async-present thread, if any */
      rsx_vulkan_backend_present_finish();   /* a host that began one and quit */
      if (rsx_get_backend() == &s_vulkan_backend) rsx_set_backend(NULL);
 +    if (g_rsx_engine_method_observer == vk_occ_method) g_rsx_engine_method_observer = NULL;
@@ -33555,7 +33562,7 @@ index db64302e..5f1b5a1c 100644
      if (s_vk.windowed && s_vk.swapchain && s_vk.presented && s_vk.hold_seconds > 0.0) {
          VK_LOG("holding the last frame on screen for %.1f s "
                 "(Esc or closing the window ends it early)\n", s_vk.hold_seconds);
-@@ -3991,6 +8265,11 @@ void rsx_vulkan_backend_shutdown(void)
+@@ -3991,6 +8268,11 @@ void rsx_vulkan_backend_shutdown(void)
      if (s_vk.windowed || s_vk.window) vk_window_drop(NULL);
      if (s_vk.device) {
          vk_device_idle();
@@ -33567,7 +33574,7 @@ index db64302e..5f1b5a1c 100644
          vk_guest_shutdown();
          for (int i = 0; i < VK_PIPELINE_SLOTS; i++)
              if (s_vk.pipelines[i]) pvkDestroyPipeline(s_vk.device, s_vk.pipelines[i], NULL);
-@@ -4010,11 +8289,20 @@ void rsx_vulkan_backend_shutdown(void)
+@@ -4010,11 +8292,20 @@ void rsx_vulkan_backend_shutdown(void)
          vk_destroy_image(&s_vk.color);
          vk_destroy_buffer(&s_vk.vertices);
          vk_destroy_buffer(&s_vk.readback);
@@ -33589,7 +33596,7 @@ index db64302e..5f1b5a1c 100644
          pvkDestroyDevice(s_vk.device, NULL);
      }
      if (s_vk.instance && pvkDestroyInstance) pvkDestroyInstance(s_vk.instance, NULL);
-@@ -4030,17 +8318,39 @@ int rsx_vulkan_backend_pump_messages(void)
+@@ -4030,17 +8321,109 @@ int rsx_vulkan_backend_pump_messages(void)
      if (!s_vk.windowed) return 0;
      int quit = 0;
      SDL_Event e;
@@ -33610,23 +33617,94 @@ index db64302e..5f1b5a1c 100644
      return quit ? -1 : 0;
  }
  
++/* PS3RECOMP_VK_ASYNC_PRESENT=1: the second half of the present (wait for the GPU, read the centre pixel,
++ * blit into the window, vkQueuePresentKHR) runs on a thread of its own, so the thread that walks the RSX
++ * FIFO goes straight on to the next frame instead of sleeping in vkWaitForFences until the GPU has finished
++ * this one. At most one present is in flight: the next present_begin completes a still-pending one itself
++ * (vk_present_record_begin -> vk_present_complete_locked, under present_mu), so a slow GPU still throttles
++ * the walker, one frame later. Native Linux, GTX 980: +2.3% (55.0 -> 56.1 fps in the 1-1 test scene). */
++static struct {
++    pthread_t       th;
++    pthread_mutex_t mu;
++    pthread_cond_t  cv;
++    int             started, pending, quit, mode;   /* mode: -1 unread, 0 off, 1 on */
++} s_apf = { .mode = -1 };
++
++static void* vk_apf_main(void* arg)
++{
++    (void)arg;
++    pthread_mutex_lock(&s_apf.mu);
++    for (;;) {
++        while (!s_apf.pending && !s_apf.quit) pthread_cond_wait(&s_apf.cv, &s_apf.mu);
++        if (s_apf.quit) break;
++        s_apf.pending = 0;
++        pthread_mutex_unlock(&s_apf.mu);
++        rsx_vulkan_backend_present_finish();
++        pthread_mutex_lock(&s_apf.mu);
++    }
++    pthread_mutex_unlock(&s_apf.mu);
++    return NULL;
++}
++
++static int vk_apf_on(void)
++{
++    if (s_apf.mode < 0) {
++        const char* e = getenv("PS3RECOMP_VK_ASYNC_PRESENT");
++        s_apf.mode = (e && e[0] && e[0] != '0') ? 1 : 0;
++        if (s_apf.mode) {
++            pthread_mutex_init(&s_apf.mu, NULL);
++            pthread_cond_init(&s_apf.cv, NULL);
++            if (pthread_create(&s_apf.th, NULL, vk_apf_main, NULL) == 0) s_apf.started = 1;
++            else s_apf.mode = 0;
++            VK_LOG("async present %s\n", s_apf.mode ? "on" : "off (thread failed)");
++        }
++    }
++    return s_apf.mode;
++}
++
++static void vk_apf_stop(void)
++{
++    if (!s_apf.started) return;
++    pthread_mutex_lock(&s_apf.mu);
++    s_apf.quit = 1;
++    pthread_cond_signal(&s_apf.cv);
++    pthread_mutex_unlock(&s_apf.mu);
++    pthread_join(s_apf.th, NULL);
++    s_apf.started = 0;
++}
++
  void rsx_vulkan_backend_present(void)
  {
+-    rsx_vulkan_backend_present_begin();
 +#if defined(__ANDROID__)
++    const int unsplit = 1;
++#else
++    /* PS3RECOMP_VK_UNSPLIT_PRESENT=1: the Android path below on Linux too. */
++    static int unsplit = -1;
++    if (unsplit < 0) { const char* e = getenv("PS3RECOMP_VK_UNSPLIT_PRESENT"); unsplit = e && e[0] && e[0] != '0'; }
++#endif
++    if (unsplit) {
 +    /* One call, both halves on this thread: nothing runs between them, so the present need not be the
 +     * split one, and the engine's direct present (vk_eng_present_direct: the surface blitted straight into
 +     * the swapchain image, no copy-out, no wait) can take it. As the split present every frame waited for
 +     * the GPU to finish it (the copy-out fence) before the game could go on: 14 ms a frame on a Pixel 10's
 +     * PowerVR (2 ms on an RTX 3070), which put a 30 fps frame past its 33 ms. VK_PRESENT_DIRECT=0 is the
-+     * read-back present as before. Not yet on Linux: measured there, not tried on the Deck. */
++     * read-back present as before. */
 +    if (!s_vk.device) return;
 +    if (s_vk.eng_active) rsx_draw_engine_present();
 +    else                 vk_cb_present(&s_vk, 0);
-+    rsx_vulkan_backend_present_finish();
-+#else
-     rsx_vulkan_backend_present_begin();
      rsx_vulkan_backend_present_finish();
-+#endif
++    return;
++    }
++    rsx_vulkan_backend_present_begin();
++    if (vk_apf_on()) {
++        pthread_mutex_lock(&s_apf.mu);
++        s_apf.pending = 1;
++        pthread_cond_signal(&s_apf.cv);
++        pthread_mutex_unlock(&s_apf.mu);
++    } else {
++        rsx_vulkan_backend_present_finish();
++    }
  }
  
  void rsx_vulkan_backend_present_begin(void)
