@@ -157,8 +157,9 @@ Controls and what is still missing: [docs/MACOS.md](docs/MACOS.md).
 
 ### Android (experimental)
 
-An arm64 APK you build yourself from your disc, on a Linux PC or a Mac. It plays at 30 fps on a Pixel 10 Pro XL
-with a controller or touch controls; the AYN Thor is untested (on hold for now). **Never share the APK:** it
+An arm64 APK you build yourself from your disc, on a Linux PC or a Mac. It plays at a steady 30 fps on a Pixel 10
+Pro XL with a controller or touch controls; 40 fps holds there too (`DES_FPS=40` in the phone's `des.ini`), and 60
+runs at 60 in lighter areas and the mid-40s in heavy ones. The AYN Thor is untested (on hold for now). **Never share the APK:** it
 contains the game's code. Guide: [docs/ANDROID.md](docs/ANDROID.md).
 
 ## Play
