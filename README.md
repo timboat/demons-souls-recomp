@@ -118,7 +118,7 @@ The game as a Linux program drawn with Vulkan, no Proton. On the Steam Deck five
 
 1. `git clone https://github.com/timboat/demons-souls-recomp` (the release's Linux ZIP works too, but the
    launcher's Update button needs the clone). On a Steam Deck, do the setup in desktop mode.
-2. Run `demons-souls-recomp/linux/native/install.sh`. Its window asks for your disc image and disc key, then
+2. Run `demons-souls-recomp/linux/native/install.sh` as your regular user. Its window asks for your disc image and disc key, then
    **Install** does the rest: missing build tools come from your package manager after one password prompt
    (Arch, Debian / Ubuntu, Fedora; on SteamOS a build container), then the build. Run it again after a failure.
 3. Play from the applications menu or `python3 linux/native/launcher.py`. The launcher keeps your settings,
