@@ -1,11 +1,12 @@
-# Android (arm64) — experimental, not playable yet
+# Android (arm64) — experimental
 
 The game built as an arm64-v8a Android shared library (`libmain.so`) and run by SDL2's `SDLActivity`,
 drawn by the same Vulkan backend as the native Linux build ([LINUX_NATIVE.md](LINUX_NATIVE.md)). Built
 on a Linux PC or a Mac with the NDK; the APK is made from your own disc and stays on your machines, debug-signed.
 **Never publish the APK**: it contains the game's lifted code.
 
-**Status (2026-11-16):** builds and packs (M0); runs in game on a Pixel 10 Pro XL at 30 fps (M1/M2 and past).
+**Status (2026-12-05):** runs in game on a Pixel 10 Pro XL at a steady 30 fps, with no hitches walking through the
+tutorial (once its pipeline cache is warm: see Performance).
 
 ## First device run: Pixel 10 Pro XL
 
@@ -36,6 +37,37 @@ driver "PowerVR D-Series Vulkan Driver" 25.3@6908880 (conformance 1.4.5.0).
   `=1` turns it on elsewhere), and background / foreground handling: an SDL event watch releases the
   swapchain and VkSurface on SDL_APP_WILLENTERBACKGROUND and makes them again on DIDENTERFOREGROUND, and
   cellAudio drops what it mixes meanwhile and clears SDL's queue on the way back.
+
+## Performance: the tutorial walk (2026-12-05, Pixel 10 Pro XL)
+
+The test: load the tutorial save (RooRoo), then hold the left stick forward for 60 s (injected touches on the
+on-screen stick: `adb shell input motionevent DOWN/MOVE/UP`); the narration scene and its light pillar come in
+the second half. `HITCH_MS=100` and the 5 s `[fps]` lines, read from the game log.
+
+| 60 s walk | Average fps | Worst 5 s | Hitches of 100 ms+ | Time lost to them |
+|---|---|---|---|---|
+| Before | 24.8 | 21.4 | 21 (worst 1,096 ms) | 7.4 s |
+| + the pipeline cache on disk | 27.0 | 23.6 | 2 (worst 119 ms) | 0.2 s |
+| + the direct present | **29.9** | **28.8** | **0** | **0** |
+
+1. **Pipelines compiled again every launch.** PowerVR's driver keeps no disk cache of compiled pipelines
+   (Mesa's and NVIDIA's do, on Linux): each one took 58 ms (worst 129 ms) every launch, as hitches while
+   walking, and vk-warm rebuilt its 245 recorded pipelines at every start (8.4 s of CPU) for nothing. Now the
+   backend keeps its own VkPipelineCache in `cache/spirv/vkpipelines.<vendor>-<device>-<driver>.bin`, saved
+   every 10 s while it grows, when the app leaves the screen and at exit (`RSX_VK_PIPELINE_CACHE`; on by
+   default on Android). A cached pipeline builds in 0.2 ms; vk-warm's probe then finds them warm and stops.
+   The first launch after an install or a driver update still compiles (vk-warm fills the cache then).
+2. **Every frame waited for the GPU.** The game presents through `rsx_vulkan_backend_present()`, which was
+   the split present (begin + finish): the frame copied out to a read-back buffer and the GPU waited for
+   (14 ms a frame on average, worst 31 ms), then blitted to the window. Frames came in 20 ms / 62 ms pairs
+   (2 frames every 5 vblanks: ~24 fps where it should be 30). On Android the one-call present now takes the
+   engine's direct present (straight into the swapchain image, no wait): frames even at ~33 ms.
+   `VK_PRESENT_DIRECT=0` brings the old present back. Linux has the same wait (2 ms a frame on an RTX 3070,
+   title screen; `VK_SYNC_STATS=1` prints it as `[vk-present]`), not changed there: untried on the Deck.
+
+Also measured: the game's own code uses about 2.5 cores in this walk (simpleperf, user-space samples:
+`adb shell simpleperf record --app io.github.timboat.desrecomp -e cpu-clock:u`); no thread is near a full
+core, the busiest being the SPU sound synthesis (0.64), mostly on the mid cores. Thermal status 0 throughout.
 
 ## Build
 
@@ -137,7 +169,8 @@ adb shell cat /sdcard/Android/data/io.github.timboat.desrecomp/files/logs/last_r
     use libfiber.
   - `rsx_vulkan_backend.c`: BC1-3 (DXT) textures when the device can sample those three formats, even if
     it reports `textureCompressionBC` false (PowerVR); a Vulkan 1.1 instance on Android, and the device's
-    vendor / device id and driver name / version string in the log (the driver line on Android only).
+    vendor / device id and driver name / version string in the log (the driver line on Android only); the
+    pipeline cache on disk and the direct one-call present (Performance, above).
   - The toolkit's CMake stops when glslang is missing on Android (the game would draw black).
 - `timespec_get` needs API 29, the minimum here (`ANDROID_PLATFORM=29`).
 
