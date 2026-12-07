@@ -37327,7 +37327,7 @@ index 79bffe7..4011536 100644
  }
  #endif
 diff --git a/runtime/spu/spu_coherency.c b/runtime/spu/spu_coherency.c
-index ed2bcf5..ae9ce6a 100644
+index ed2bcf58..a29ead81 100644
 --- a/runtime/spu/spu_coherency.c
 +++ b/runtime/spu/spu_coherency.c
 @@ -18,6 +18,7 @@
@@ -37409,7 +37409,61 @@ index ed2bcf5..ae9ce6a 100644
  void spu_lockline_unlock(void) { _InterlockedExchange(&g_lockline, 0); }
  #elif defined(_WIN32)
  /* Non-MSVC Windows keeps the plain spin, without a pthread dependency. */
-@@ -135,9 +188,123 @@ static unsigned char s_coh_bitmap[SPU_COH_BITMAP_SZ];
+@@ -59,6 +112,7 @@ void spu_lockline_lock(void)   { while (atomic_flag_test_and_set_explicit(&g_loc
+ void spu_lockline_unlock(void) { atomic_flag_clear_explicit(&g_lockline, memory_order_release); }
+ #else
+ #include <pthread.h>
++#include <sched.h>
+ #include <time.h>
+ /* Every SPU reservation and every PPU coherent store takes this one lock, so
+  * it is acquired very often and held very briefly (a line copy and a short
+@@ -91,6 +145,37 @@ static inline void spu_lockline_relax(void)
+     __builtin_ia32_pause();
+ #endif
+ }
++#if defined(__linux__)
++/* Linux: the lock itself is a word (one exchange to take it, a plain release store to drop it) instead of a
++ * pthread mutex. A coherent PPU store -- Demon's Souls' HighGraphics pushes ~41k SPU commands a frame, each one a
++ * store to the dispatcher's control line -- took trylock + unlock here, two locked operations and two calls;
++ * 2.3 M/s of them were ~7% of that thread. Contention is handled as before for 20 us (backed-off retries), then
++ * the waiter yields instead of parking, so a preempted owner still gets its core. SPU_LOCKLINE_MUTEX=1 is not
++ * kept: the mutex build below is the macOS one. */
++static volatile int g_lockline_word;
++static void spu_lockline_lock_slow(void)
++{
++    const uint64_t give_up = spu_lockline_now_ns() + 20000u;
++    for (unsigned backoff = 16;; backoff = backoff < 1024u ? backoff * 2u : backoff) {
++        for (unsigned i = 0; i < backoff; ++i) spu_lockline_relax();
++        if (!__atomic_load_n(&g_lockline_word, __ATOMIC_RELAXED) &&
++            !__atomic_exchange_n(&g_lockline_word, 1, __ATOMIC_ACQUIRE)) return;
++        if (spu_lockline_now_ns() >= give_up) break;
++    }
++    for (unsigned n = 0;; n++) {
++        if (!__atomic_load_n(&g_lockline_word, __ATOMIC_RELAXED) &&
++            !__atomic_exchange_n(&g_lockline_word, 1, __ATOMIC_ACQUIRE)) return;
++        if ((n & 63u) == 63u) { struct timespec ts = { 0, 50000 }; nanosleep(&ts, NULL); }
++        else sched_yield();
++    }
++}
++void spu_lockline_lock(void)
++{
++    if (!__atomic_exchange_n(&g_lockline_word, 1, __ATOMIC_ACQUIRE)) return;
++    spu_lockline_lock_slow();
++}
++void spu_lockline_unlock(void) { __atomic_store_n(&g_lockline_word, 0, __ATOMIC_RELEASE); }
++#else
+ void spu_lockline_lock(void)
+ {
+     if (!pthread_mutex_trylock(&g_lockline)) return;
+@@ -103,6 +188,7 @@ void spu_lockline_lock(void)
+     if (pthread_mutex_lock(&g_lockline)) abort();
+ }
+ void spu_lockline_unlock(void) { if (pthread_mutex_unlock(&g_lockline)) abort(); }
++#endif   /* __linux__ */
+ #endif
+ 
+ /* ===========================================================================
+@@ -135,9 +221,123 @@ static unsigned char s_coh_bitmap[SPU_COH_BITMAP_SZ];
  typedef struct spu_coh_entry {
      spu_context* ctx;
      struct spu_coh_entry* next;
@@ -37533,7 +37587,7 @@ index ed2bcf5..ae9ce6a 100644
  
  unsigned long g_spu_lr_raise = 0;
  
-@@ -156,7 +323,15 @@ void spu_coh_reserve(spu_context* ctx, uint32_t ea)
+@@ -156,7 +356,15 @@ void spu_coh_reserve(spu_context* ctx, uint32_t ea)
  
      if (!ctx) return;
      for (spu_coh_entry* entry = s_coh_ctxs; entry; entry = entry->next)
@@ -37550,7 +37604,7 @@ index ed2bcf5..ae9ce6a 100644
      spu_coh_entry* entry = (spu_coh_entry*)malloc(sizeof(*entry));
      if (!entry) {
          fprintf(stderr, "[spu-coh] cannot register reservation holder %p\n", (void*)ctx);
-@@ -165,8 +340,10 @@ void spu_coh_reserve(spu_context* ctx, uint32_t ea)
+@@ -165,8 +373,10 @@ void spu_coh_reserve(spu_context* ctx, uint32_t ea)
      }
      entry->ctx = ctx;
      entry->next = s_coh_ctxs;
@@ -37561,7 +37615,7 @@ index ed2bcf5..ae9ce6a 100644
  }
  
  void spu_coh_watch_add(spu_coh_watch* watch, uint32_t ea,
-@@ -180,6 +357,7 @@ void spu_coh_watch_add(spu_coh_watch* watch, uint32_t ea,
+@@ -180,6 +390,7 @@ void spu_coh_watch_add(spu_coh_watch* watch, uint32_t ea,
      watch->opaque = opaque;
      watch->next = s_coh_watches;
      s_coh_watches = watch;
@@ -37569,7 +37623,7 @@ index ed2bcf5..ae9ce6a 100644
  }
  
  void spu_coh_watch_remove(spu_coh_watch* watch)
-@@ -188,12 +366,16 @@ void spu_coh_watch_remove(spu_coh_watch* watch)
+@@ -188,12 +399,16 @@ void spu_coh_watch_remove(spu_coh_watch* watch)
          if (*link != watch) continue;
          *link = watch->next;
          watch->next = NULL;
@@ -37586,7 +37640,7 @@ index ed2bcf5..ae9ce6a 100644
      for (spu_coh_watch* w = s_coh_watches; w; w = w->next)
          if (w->line == line) w->wake(w->opaque);
  }
-@@ -221,9 +403,11 @@ void spu_coh_unregister(spu_context* ctx)
+@@ -221,9 +436,11 @@ void spu_coh_unregister(spu_context* ctx)
          if ((*link)->ctx != ctx) continue;
          spu_coh_entry* entry = *link;
          *link = entry->next;
@@ -37598,7 +37652,7 @@ index ed2bcf5..ae9ce6a 100644
      __atomic_store_n(&ctx->coh_listed, 0, __ATOMIC_RELAXED);
      spu_lockline_unlock();
  }
-@@ -246,6 +430,7 @@ void spu_coh_forget_range(uintptr_t lo, uintptr_t hi)
+@@ -246,6 +463,7 @@ void spu_coh_forget_range(uintptr_t lo, uintptr_t hi)
                  fprintf(stderr, "[spu-coh] leaked ctx %p (img=%d) dropped at thread exit\n",
                          (void*)c, entry->ctx->image_id);
              *link = entry->next;
@@ -37606,7 +37660,7 @@ index ed2bcf5..ae9ce6a 100644
              free(entry);
          } else {
              link = &entry->next;
-@@ -275,6 +460,9 @@ int spu_coh_is_reserved(uint32_t addr)
+@@ -275,6 +493,9 @@ int spu_coh_is_reserved(uint32_t addr)
   * reference is not enough: ld64 only lets those stay unresolved for dylib
   * symbols). link.exe/lld-link: the linker's own default (see ppu_gcm_pump in
   * ppu_loader.cpp). */
@@ -37616,7 +37670,7 @@ index ed2bcf5..ae9ce6a 100644
  #if defined(_MSC_VER)
  void ppu_resv_break_line(uint32_t ea);
  void ppu_resv_break_line_absent(uint32_t ea) { (void)ea; }
-@@ -343,6 +531,7 @@ int spu_coh_reserve_fast(spu_context* ctx, uint32_t ea)
+@@ -343,6 +564,7 @@ int spu_coh_reserve_fast(spu_context* ctx, uint32_t ea)
      __atomic_store_n(&ctx->resv_valid, 0, __ATOMIC_RELAXED);
      __atomic_store_n(&ctx->resv_ea, ea, __ATOMIC_RELAXED);
      __atomic_store_n(&ctx->resv_valid, 1, __ATOMIC_RELAXED);
@@ -37624,7 +37678,7 @@ index ed2bcf5..ae9ce6a 100644
      __atomic_thread_fence(__ATOMIC_SEQ_CST);
      return 1;
  }
-@@ -353,30 +542,100 @@ void spu_coh_notify_write_except(uint32_t ea, const void* self)
+@@ -353,30 +575,100 @@ void spu_coh_notify_write_except(uint32_t ea, const void* self)
      ppu_resv_break_line(ea);
      spu_coh_writer_fence();
      spu_coh_wake_watches(line);
@@ -37733,7 +37787,7 @@ index ed2bcf5..ae9ce6a 100644
              /* SPU_PUTLLC_WHY=1: name the agent that killed it. A PUTLLC that
               * always fails for "no reservation" is useless without knowing who
               * took it away -- a peer SPU, or the PPU committing to the line. */
-@@ -395,6 +654,17 @@ void spu_coh_notify_write(uint32_t ea)
+@@ -395,6 +687,17 @@ void spu_coh_notify_write(uint32_t ea)
      }
  }
  
@@ -42021,10 +42075,20 @@ index 8b976c0..e759fa7 100644
      { static int _n=0, st = -1; if (st < 0) st = getenv("SEMTID") ? 1 : 0;
        if (st && _n < 60000)
 diff --git a/runtime/syscalls/sys_timer.c b/runtime/syscalls/sys_timer.c
-index 3a02281..4d3e299 100644
+index 3a022815..6aaf6c40 100644
 --- a/runtime/syscalls/sys_timer.c
 +++ b/runtime/syscalls/sys_timer.c
-@@ -64,6 +64,25 @@ int lv2_deadline_passed(int64_t deadline)
+@@ -8,6 +8,9 @@
+ #include "sys_timer.h"
+ #include "sys_ppu_thread.h"   /* ppu_thread_note_block */
+ #include <time.h>
++#ifndef _WIN32
++#include <sched.h>
++#endif
+ #include "sys_event.h"
+ #include "../memory/vm.h"
+ #include <stdlib.h>   /* getenv -- an implicit decl returns int, truncating the pointer */
+@@ -64,6 +67,25 @@ int lv2_deadline_passed(int64_t deadline)
   * polled. Overflow-safe split multiply (rem < qpf, so
   * rem * 79.8e6 < ~8e14 << 2^63).
   * -----------------------------------------------------------------------*/
@@ -42050,7 +42114,7 @@ index 3a02281..4d3e299 100644
  uint64_t ppu_timebase_now(void)
  {
  #ifdef _WIN32
-@@ -73,6 +92,7 @@ uint64_t ppu_timebase_now(void)
+@@ -73,6 +95,7 @@ uint64_t ppu_timebase_now(void)
      QueryPerformanceCounter(&now);
      if (!t0) t0 = now.QuadPart;   /* benign race: same anchor either way */
      uint64_t d = (uint64_t)(now.QuadPart - t0);
@@ -42058,7 +42122,7 @@ index 3a02281..4d3e299 100644
      uint64_t q = (uint64_t)s_qpc_freq.QuadPart;
      return (d / q) * PS3_TIMEBASE_FREQ + (d % q) * PS3_TIMEBASE_FREQ / q;
  #else
-@@ -134,6 +154,82 @@ static void write_be64(uint32_t addr, uint64_t val)
+@@ -134,6 +157,82 @@ static void write_be64(uint32_t addr, uint64_t val)
   *
   * r3 = microseconds
   * -----------------------------------------------------------------------*/
@@ -42141,7 +42205,7 @@ index 3a02281..4d3e299 100644
  int64_t sys_timer_usleep(ppu_context* ctx)
  {
      uint64_t usec = LV2_ARG_U64(ctx, 0);
-@@ -244,18 +340,32 @@ int64_t sys_timer_usleep(ppu_context* ctx)
+@@ -244,18 +343,32 @@ int64_t sys_timer_usleep(ppu_context* ctx)
          ppu_log_host_chain("usleep1ms"); } }
  
  #ifdef _WIN32
@@ -42179,7 +42243,47 @@ index 3a02281..4d3e299 100644
      } else if (usec > 0) {
          /* Sub-millisecond sleep. Sleep()/waitable timers round up to the
           * ~0.5-1 ms scheduler quantum, far too coarse for a guest that relies
-@@ -363,6 +473,8 @@ int64_t sys_time_get_current_time(ppu_context* ctx)
+@@ -277,10 +390,35 @@ int64_t sys_timer_usleep(ppu_context* ctx)
+     }
+ #else
+     if (usec > 0) {
+-        struct timespec ts;
+-        ts.tv_sec  = (time_t)(usec / 1000000);
+-        ts.tv_nsec = (long)((usec % 1000000) * 1000);
+-        nanosleep(&ts, NULL);
++        /* PS3_USLEEP_SPIN_US=<n> (default 0 = off): waits under n us spin on the clock instead of
++         * nanosleep, as Windows does under 200 us. A guest poll loop like HighGraphics' usleep(30) on the
++         * SPU dispatcher's done word otherwise sleeps ~80-130 us a round (50 us timer slack plus the
++         * C-state exit), 23 rounds a frame in Boletaria 1-1. */
++        static int spin_us = -1;
++        if (spin_us < 0) { const char* e = getenv("PS3_USLEEP_SPIN_US"); spin_us = e ? atoi(e) : 0; if (spin_us < 0) spin_us = 0; }
++        if (usec < (uint64_t)spin_us) {
++            struct timespec t0, t1;
++            clock_gettime(CLOCK_MONOTONIC, &t0);
++            const int64_t end = (int64_t)t0.tv_sec * 1000000000ll + t0.tv_nsec + (int64_t)usec * 1000;
++            for (;;) {
++                for (int i = 0; i < 32; i++) {
++#if defined(__x86_64__) || defined(__i386__)
++                    __builtin_ia32_pause();
++#elif defined(__aarch64__)
++                    __asm__ __volatile__("yield");
++#endif
++                }
++                clock_gettime(CLOCK_MONOTONIC, &t1);
++                const int64_t now = (int64_t)t1.tv_sec * 1000000000ll + t1.tv_nsec;
++                if (now >= end) break;
++                if (now - ((int64_t)t0.tv_sec * 1000000000ll + t0.tv_nsec) > 100000) sched_yield();
++            }
++        } else {
++            struct timespec ts;
++            ts.tv_sec  = (time_t)(usec / 1000000);
++            ts.tv_nsec = (long)((usec % 1000000) * 1000);
++            nanosleep(&ts, NULL);
++        }
+     }
+ #endif
+ 
+@@ -363,6 +501,8 @@ int64_t sys_time_get_current_time(ppu_context* ctx)
      LARGE_INTEGER now;
      QueryPerformanceCounter(&now);
  

@@ -147,7 +147,7 @@ for s in $steps; do
     mkdir -p "$DES_ROOT/hdd0" "$DES_ROOT/hdd1" "$DES_ROOT/no_flash" "$DES_ROOT/logs"
     if [ -n "$BOX" ]; then
       echo "  compiling in the distrobox container '$BOX'"
-      distrobox enter "$BOX" -- env DES_DISTROBOX= DES_BUILD="$DES_BUILD" DES_LTO="${DES_LTO:-}" DES_PGO="${DES_PGO:-}" \
+      distrobox enter "$BOX" -- env DES_DISTROBOX= DES_BUILD="$DES_BUILD" DES_LTO="${DES_LTO:-}" DES_PGO="${DES_PGO:-}" DES_PGO_GEN="${DES_PGO_GEN:-}" \
         JOBS="${JOBS:-}" DES_NESTED=1 bash "$here/build.sh" build | grep --line-buffered -v '^==> ' || exit 1
       echo "$BOX" >"$DES_BUILD/.distrobox"
     else
@@ -161,6 +161,12 @@ for s in $steps; do
       if [ -n "${DES_PGO:-}" ]; then
         [ -f "$DES_PGO" ] || fail "DES_PGO=$DES_PGO: no such profile"
         flags="$flags -fprofile-use=$DES_PGO -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin"
+      fi
+      # DES_PGO_GEN=<dir>: an instrumented build that records a profile (run it with
+      # LLVM_PROFILE_FILE="<dir>/%m%c.profraw", the %c writes it continuously so even a killed game keeps it, then
+      # llvm-profdata merge -o port/pgo/des.profdata <dir>/*.profraw). Not for playing: it is slower.
+      if [ -n "${DES_PGO_GEN:-}" ]; then
+        flags="$flags -fprofile-instr-generate"; lflags="$lflags -fprofile-instr-generate"
       fi
       # DS_AVX2: the SPU and VMX helpers' AVX2 / FMA paths, on CPUs that have them (every x86-64 since ~2013;
       # the Steam Deck's too). DES_AVX2=0 builds for an older CPU.

@@ -111,6 +111,18 @@ On a CPU with all of x86-64-v3 (AVX2, BMI1/2, FMA, F16C, LZCNT, MOVBE: every AVX
 build targets it, about 3.7% faster on the Deck; float results are unchanged (`-ffp-contract=off`).
 `DES_MARCH=0` builds for plain x86-64 + AVX2 instead.
 
+**Making a PGO profile** (the profile is built from the disc's code, 40 MB, so it stays out of the repo): an
+instrumented build, one run through the scene you want fast, then the merge.
+```sh
+DES_BUILD=$PWD/port/build_linux_pgogen DES_PGO_GEN=$PWD/logs/pgo linux/native/build.sh build
+# play 2-3 minutes of the scene (tools/bench_native.sh loads a save by scripted button presses) with
+#   DES_BUILD=$PWD/port/build_linux_pgogen LLVM_PROFILE_FILE=$PWD/logs/pgo/des_%p.profraw
+# then end the game with SIGTERM (not kill -9: the profile is written at exit); it runs at about half speed
+mkdir -p port/pgo && llvm-profdata merge -o port/pgo/des.profdata logs/pgo/des_*.profraw
+linux/native/build.sh build        # picks port/pgo/des.profdata up by itself
+```
+On a GTX 980 + i7-7700K the Boletarian Palace 1-1 scene went from 55.0 to 55.6 fps with it (+1%).
+
 ### SteamOS: the build container
 
 SteamOS has no compiler, so the compile runs in a distrobox container named `des-build`; `build.sh` finds

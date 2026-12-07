@@ -137,6 +137,14 @@ export DES_DISPQ_BATCH="${DES_DISPQ_BATCH:-1}" SPU_DISPQ_WAIT="${SPU_DISPQ_WAIT:
 # every frame that took 100 ms or more ([hitch], with the time to line it up with a profile).
 export AUDIO_RATE="${AUDIO_RATE:-1}" DES_STEP_STATS="${DES_STEP_STATS:-1}" EVT_BACKLOG="${EVT_BACKLOG:-1}"
 export HITCH_MS="${HITCH_MS:-100}"
+# The present: the direct one (the frame blitted straight into the swap chain image, no copy-out to the CPU, no wait
+# for the GPU: +2% on a GTX 980; the Steam Deck stays on the read-back present until it is measured there).
+# A Wayland session: FIFO throttled the game to 20 fps on an NVIDIA GPU (the compositor's frame callbacks), so
+# mailbox (no tearing either) unless PS3RECOMP_VK_PRESENT_MODE is set.
+[ -z "$DECK" ] && export PS3RECOMP_VK_UNSPLIT_PRESENT="${PS3RECOMP_VK_UNSPLIT_PRESENT:-1}"
+if [ "${XDG_SESSION_TYPE:-}" = wayland ] && [ "${SDL_VIDEODRIVER:-wayland}" = wayland ] && [ -z "$DECK" ]; then
+  export PS3RECOMP_VK_PRESENT_MODE="${PS3RECOMP_VK_PRESENT_MODE:-mailbox}"
+fi
 if [ -n "$DECK" ]; then
   # 4 cores share 15 W with the GPU: idle SPUs back off and then sleep (linux/play.sh has the measurements).
   export SPU_IDLE_PAUSE="${SPU_IDLE_PAUSE:-128}" SPU_IDLE_SLEEP_US="${SPU_IDLE_SLEEP_US:-50}"
