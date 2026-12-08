@@ -175,6 +175,12 @@ finishes each present (GPU wait, window blit) on a thread of its own so the RSX 
 `PS3RECOMP_VK_UNSPLIT_PRESENT=1` uses the direct present the Android build uses (no copy-out, no wait). The frame rate in that
 scene is the same with `DES_FPS=unlimited`: the limit is the game's own thread chain, not the present.
 
+Hot cores (`DES_HOTCORES=0` turns them off; off on the Steam Deck by default): HighGraphics, the SPU command dispatcher and
+the RSX thread each run on a CPU of their own, on three different physical cores, and every other thread is kept off those
+three CPUs (their SMT siblings stay free for the rest). It needs at least 6 usable CPUs on 4 physical cores. Boletarian
+Palace 1-1 on an i7-7700K + GTX 980: 56.8 -> 59.1 fps (3 pairs), frame p95 20.3 -> 18.8 ms. Squeezing everything else onto
+two CPUs is worse (47 fps), and idle-class spinner threads to keep the cores awake are far worse (39 fps).
+
 **Controls:** a controller through SDL (DualSense, DualShock 4, Xbox, the Deck's own). Keyboard and mouse
 use the Windows layout (`linux/native/input.toml`, editable): click in the window to give the mouse to the
 camera; Esc releases it and opens the game's menu. **F11** or **Alt+Enter** switches between full screen

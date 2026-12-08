@@ -141,6 +141,9 @@ export HITCH_MS="${HITCH_MS:-100}"
 # for the GPU: +2% on a GTX 980; the Steam Deck stays on the read-back present until it is measured there).
 # A Wayland session: FIFO throttled the game to 20 fps on an NVIDIA GPU (the compositor's frame callbacks), so
 # mailbox (no tearing either) unless PS3RECOMP_VK_PRESENT_MODE is set.
+# Hot cores (HighGraphics, the SPU dispatcher and the RSX thread each on a CPU of their own, the rest kept off
+# them: +4% on a 4-core / 8-thread i7-7700K). Not on the Steam Deck until it is measured there.
+[ -n "$DECK" ] && export DES_HOTCORES="${DES_HOTCORES:-0}"
 [ -z "$DECK" ] && export PS3RECOMP_VK_UNSPLIT_PRESENT="${PS3RECOMP_VK_UNSPLIT_PRESENT:-1}"
 if [ "${XDG_SESSION_TYPE:-}" = wayland ] && [ "${SDL_VIDEODRIVER:-wayland}" = wayland ] && [ -z "$DECK" ]; then
   export PS3RECOMP_VK_PRESENT_MODE="${PS3RECOMP_VK_PRESENT_MODE:-mailbox}"

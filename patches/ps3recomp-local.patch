@@ -34938,7 +34938,7 @@ index 35052c6..f44e444 100644
  #define VMX_FUN(name, expr, flush_in, nanmode) \
  VMX_INL void name(VMX_D, VMX_B, uint32_t vscr) { const uint8_t* b = (const uint8_t*)b_; uint8_t r[16]; \
 diff --git a/runtime/ppu/tests/boot_main.cpp b/runtime/ppu/tests/boot_main.cpp
-index a55afb0..e8928cd 100644
+index a55afb05..0a686abe 100644
 --- a/runtime/ppu/tests/boot_main.cpp
 +++ b/runtime/ppu/tests/boot_main.cpp
 @@ -42,6 +42,11 @@
@@ -35247,7 +35247,26 @@ index a55afb0..e8928cd 100644
  }
  
  /* ---- Guest-PC sampling profiler (PS3_GUEST_PROF=1) -----------------------
-@@ -485,17 +664,53 @@ static DWORD WINAPI vblank_ticker(LPVOID)
+@@ -446,6 +625,9 @@ static DWORD WINAPI guest_prof_thread(LPVOID)
+ 
+ extern "C" const char* cellGame_get_title(void);   /* PARAM.SFO TITLE, for the caption */
+ 
++#if defined(__linux__)
++extern "C" void ps3_hot_thread_rsx(void);   /* sys_ppu_thread.c: Linux hot cores */
++#endif
+ static DWORD WINAPI vblank_ticker(LPVOID)
+ {
+     /* Window caption: $PS3_TITLE wins, else the TITLE field PARAM.SFO already
+@@ -479,23 +661,62 @@ static DWORD WINAPI vblank_ticker(LPVOID)
+         rsx_ok = (rsx_backend_init(rsx_w, rsx_h, _title) == 0);
+     }
+     fprintf(stderr, "[rsx] backend init %s\n", rsx_ok ? "OK -- window open" : "FAILED");
++#if defined(__linux__)
++    ps3_hot_thread_rsx();   /* Linux hot cores: this thread gets a CPU of its own */
++#endif
+     unsigned last_flip = 0;
+     /* The game's frame pacing (vblank/flip handlers -> display frame counter) must
+      * advance at ~60Hz regardless of how long present() blocks. On a hidden/occluded
       * window DXGI Present throttles hard, which previously stalled these ticks and
       * paced the game's main loop to ~0.5fps. Drive the ticks off REAL elapsed time
       * and catch up in a bounded burst so present latency never slows the game. */
@@ -35305,7 +35324,7 @@ index a55afb0..e8928cd 100644
              cellGcmTickVBlank();
              cellGcmTickFlip();
              /* Present a pending flip BEFORE draining further: the flip fires
-@@ -503,18 +718,47 @@ static DWORD WINAPI vblank_ticker(LPVOID)
+@@ -503,18 +724,47 @@ static DWORD WINAPI vblank_ticker(LPVOID)
               * right now is exactly the completed frame. Presenting on a raw
               * flip-count change after the drain raced the guest's next-frame
               * writes and showed empty or mixed batches. */
@@ -35360,7 +35379,7 @@ index a55afb0..e8928cd 100644
              fired++;
          }
          if (fired >= 240) next_tick = now;   /* fell too far behind -> resync */
-@@ -523,10 +767,7 @@ static DWORD WINAPI vblank_ticker(LPVOID)
+@@ -523,10 +773,7 @@ static DWORD WINAPI vblank_ticker(LPVOID)
           * at 16ms per fence wave's six passes paced the guest to ~7 fps.
           * The real RSX writes those fences in microseconds. */
          if (rsx_ok) {
@@ -35372,7 +35391,7 @@ index a55afb0..e8928cd 100644
              cellGcm_rsx_process_fifo();
          }
          /* YDKJ_INJECT_Q3: the main thread polls q3 (load/state-complete) each frame but
-@@ -538,7 +779,17 @@ static DWORD WINAPI vblank_ticker(LPVOID)
+@@ -538,7 +785,17 @@ static DWORD WINAPI vblank_ticker(LPVOID)
              if(++s_q3 % 8 == 0){ int r=sys_event_queue_inject(qid, 0x1234, 0, 0, 0);
                static int _n=0; if(_n++<12) fprintf(stderr,"[INJQ3] injected q%u event rc=%d\n",qid,r); } }
          if (rsx_ok) {
@@ -35390,7 +35409,7 @@ index a55afb0..e8928cd 100644
              if (getenv("YDKJ_PACETRACE")) {
                  static ULONGLONG s_win=0; static int s_pf=0, s_pres=0; static ULONGLONG s_presms=0;
                  s_pf += fired; s_pres++;
-@@ -934,45 +1185,45 @@ static DWORD WINAPI debug_console(LPVOID param)
+@@ -934,45 +1191,45 @@ static DWORD WINAPI debug_console(LPVOID param)
              dump_threads("console", self);
          } else if (!strcmp(verb, "find32") && sscanf(cmd, "%*s %x", &a) == 1) {
              /* find32 <hex>: every aligned big-endian u32 equal to <hex> in committed
@@ -35465,7 +35484,7 @@ index a55afb0..e8928cd 100644
          } else if (!strcmp(verb, "prof") && sscanf(cmd, "%*s %u %u", &a, &b) >= 1) {
              dbg_prof((DWORD)a, b ? b : 5);
          } else if (!strcmp(verb, "hle")) {
-@@ -1083,8 +1334,96 @@ static LONG WINAPI vm_commit_veh(EXCEPTION_POINTERS* ep)
+@@ -1083,8 +1340,96 @@ static LONG WINAPI vm_commit_veh(EXCEPTION_POINTERS* ep)
  }
  #endif
  
@@ -35562,7 +35581,7 @@ index a55afb0..e8928cd 100644
      /* <PPU ELF> [--username NAME] [--psnr host[:port]], flags in any order. */
      const char* elf = NULL;
      const char* username = NULL;
-@@ -1106,6 +1445,7 @@ int main(int argc, char** argv)
+@@ -1106,6 +1451,7 @@ int main(int argc, char** argv)
  
  #ifdef _WIN32
  #pragma comment(lib, "winmm.lib")
@@ -35570,7 +35589,7 @@ index a55afb0..e8928cd 100644
      timeBeginPeriod(1);   /* 1ms timer resolution: the default ~15.6ms granularity
                             * inflates every sub-15ms wait (the game's event polls,
                             * usleeps) and throttled the whole title. */
-@@ -1136,8 +1476,26 @@ int main(int argc, char** argv)
+@@ -1136,8 +1482,26 @@ int main(int argc, char** argv)
      /* Reserve the full 4 GB guest space; pages commit on first touch via the VEH. */
      AddVectoredExceptionHandler(1, guard_report_veh);  /* diagnose 0x80000001 silent deaths */
      AddVectoredExceptionHandler(1, vm_commit_veh);
@@ -35598,7 +35617,7 @@ index a55afb0..e8928cd 100644
  #else
      vm_base = (uint8_t*)calloc(1, 0xE0000000u);
      ppu_vm_size = 0xE0000000u;
-@@ -1242,7 +1600,8 @@ int main(int argc, char** argv)
+@@ -1242,7 +1606,8 @@ int main(int argc, char** argv)
  #ifdef _WIN32
      fprintf(stderr, "[boot] MAIN guest thread tid=%lu\n", (unsigned long)GetCurrentThreadId());
  #endif
@@ -39764,7 +39783,7 @@ index f04fda63..5a808252 100644
 +
  #endif /* SPU_HELPERS_H */
 diff --git a/runtime/spu/spu_workload.c b/runtime/spu/spu_workload.c
-index 3ce8d0d6..38f2b29f 100644
+index 3ce8d0d6..140e97fe 100644
 --- a/runtime/spu/spu_workload.c
 +++ b/runtime/spu/spu_workload.c
 @@ -5,9 +5,18 @@
@@ -39802,17 +39821,9 @@ index 3ce8d0d6..38f2b29f 100644
      return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8)  |  (uint32_t)p[3];
  }
  
--int spu_elf_load_to_ls(const uint8_t* image, size_t image_size, uint8_t* ls, uint32_t* entry_out)
 +/* Validate every load segment before writing any byte of local store. */
 +static int spu_elf_headers_valid(const uint8_t* image, size_t available)
- {
--    if (!image || !ls || image_size < 0x34) return 0;
--
--    /* ELF ident: 0x7F 'E' 'L' 'F', ELFCLASS32 (1), ELFDATA2MSB (2). */
--    if (!(image[0] == 0x7F && image[1] == 'E' && image[2] == 'L' && image[3] == 'F'))
--        return 0;
--    if (image[4] != 1 /*ELFCLASS32*/ || image[5] != 2 /*ELFDATA2MSB*/)
--        return 0;
++{
 +    if (!image || available < 0x34 || memcmp(image, "\177ELF", 4) ||
 +        image[4] != 1 || image[5] != 2) return 0;
 +    const uint32_t entry = rd_be32(image + 0x18);
@@ -39832,7 +39843,17 @@ index 3ce8d0d6..38f2b29f 100644
 +    }
 +    return loaded;
 +}
- 
++
+ int spu_elf_load_to_ls(const uint8_t* image, size_t image_size, uint8_t* ls, uint32_t* entry_out)
+ {
+-    if (!image || !ls || image_size < 0x34) return 0;
+-
+-    /* ELF ident: 0x7F 'E' 'L' 'F', ELFCLASS32 (1), ELFDATA2MSB (2). */
+-    if (!(image[0] == 0x7F && image[1] == 'E' && image[2] == 'L' && image[3] == 'F'))
+-        return 0;
+-    if (image[4] != 1 /*ELFCLASS32*/ || image[5] != 2 /*ELFDATA2MSB*/)
+-        return 0;
+-
 -    uint32_t e_entry     = rd_be32(image + 0x18);
 -    uint32_t e_phoff     = rd_be32(image + 0x1C);
 -    uint16_t e_phentsize = rd_be16(image + 0x2A);
@@ -39858,8 +39879,6 @@ index 3ce8d0d6..38f2b29f 100644
 -        if (p_filesz) memcpy(ls + p_vaddr, image + p_offset, p_filesz);
 -        if (p_memsz > p_filesz)
 -            memset(ls + p_vaddr + p_filesz, 0, p_memsz - p_filesz);
-+int spu_elf_load_to_ls(const uint8_t* image, size_t image_size, uint8_t* ls, uint32_t* entry_out)
-+{
 +    if (!ls || !spu_elf_headers_valid(image, image_size)) return 0;
 +    const uint32_t off = rd_be32(image + 0x1C);
 +    const uint16_t stride = rd_be16(image + 0x2A), count = rd_be16(image + 0x2C);
@@ -40332,7 +40351,7 @@ index 3ce8d0d6..38f2b29f 100644
              spu_serial_release();
              if (j->taskset_ea) spu_taskset_task_exited(j->taskset_ea, j->taskid);
          }
-@@ -998,23 +1280,252 @@ static void spu_async_run(spu_async_job* j)
+@@ -998,23 +1280,255 @@ static void spu_async_run(spu_async_job* j)
      free(j);
  }
  
@@ -40570,6 +40589,9 @@ index 3ce8d0d6..38f2b29f 100644
 +static void* spu_async_thread(void* p)
 +{
 +    ps3_thread_name("spu job");
++#if defined(__linux__)
++    { extern void ps3_hot_unpin(void); ps3_hot_unpin(); }   /* a thread a hot-core thread created inherited its one CPU */
++#endif
 +    uintptr_t lo, hi;
 +    spu_self_stack(&lo, &hi);
 +    spu_pool_worker w = { .cv_ready = 0, .job = NULL, .next = NULL };
@@ -40592,7 +40614,7 @@ index 3ce8d0d6..38f2b29f 100644
  #endif
  
  int spu_workload_dispatch_job(const uint8_t* image, uint32_t image_size,
-@@ -1067,7 +1578,7 @@ int spu_workload_dispatch_job(const uint8_t* image, uint32_t image_size,
+@@ -1067,7 +1581,7 @@ int spu_workload_dispatch_job(const uint8_t* image, uint32_t image_size,
       * lock, and it starved the guest threads competing for that lock badly
       * enough to change what the title does (see ps3_log.h). Milestones stay;
       * the per-job pair is verbose-only. */
@@ -40601,7 +40623,7 @@ index 3ce8d0d6..38f2b29f 100644
      if (verbose) {
          fprintf(stderr, "[spurs-job] dispatch HIT fp=0x%016llX image=%d job=0x%08X\n",
                  (unsigned long long)fp, image_id, job_ea);
-@@ -1113,7 +1624,6 @@ int spu_workload_dispatch_job(const uint8_t* image, uint32_t image_size,
+@@ -1113,7 +1627,6 @@ int spu_workload_dispatch_job(const uint8_t* image, uint32_t image_size,
   *     the guest bit is set under the same lock the waiter checks it).
   * The bitset is guest state (SPU-visible); the host lock/condvar exist only
   * to block and wake the task's host thread. */
@@ -40609,7 +40631,7 @@ index 3ce8d0d6..38f2b29f 100644
  #include "spu_coherency.h"
  
  #ifdef _WIN32
-@@ -1124,63 +1634,102 @@ static pthread_mutex_t s_sig_lock = PTHREAD_MUTEX_INITIALIZER;
+@@ -1124,63 +1637,102 @@ static pthread_mutex_t s_sig_lock = PTHREAD_MUTEX_INITIALIZER;
  static pthread_cond_t  s_sig_cv   = PTHREAD_COND_INITIALIZER;
  #endif
  
@@ -40628,24 +40650,6 @@ index 3ce8d0d6..38f2b29f 100644
 - * loop re-checks its own predicate. Add a lock only if this ever needs to be
 - * authoritative rather than a hint. */
 -void spu_taskset_signal_task(uint32_t taskset_ea, uint32_t taskId);  /* defined below */
--
--#define SPU_PARKED_MAX 64
--static volatile uint64_t s_parked[SPU_PARKED_MAX];   /* (taskset<<32)|(taskId+1), 0 = free */
--static volatile uint32_t s_parked_obj[SPU_PARKED_MAX];  /* LS[0x2FD0] wait object, 0 = unknown */
--/* Bounds for spu_taskset_line_committed, which runs after every successful
-- * PUTLLC/PUTLLUC on every SPU. Both are hints in the same racy sense as the
-- * table, but err only towards visiting more:
-- *  - s_parked_count: entries published and not yet removed. Raised after the
-- *    key is stored and lowered only by the remove that clears that key, so a
-- *    task that is parked is always counted. (Two adds racing for one free slot
-- *    lose a key and leave the count one high for good; that costs scans, not
-- *    wakes.)
-- *  - s_parked_hw: one past the highest slot ever used. Raised before the key
-- *    is stored and never lowered, so every parked task is below it whatever
-- *    else is being parked or unparked at the same time. Slots are taken
-- *    first-free, so it stays at the peak number of tasks parked at once. */
--static volatile int s_parked_count;
--static volatile int s_parked_hw;
 +static uint64_t s_sig_epoch; // Protected by s_sig_lock, including the wait snapshot.
 +static void spu_signal_lock(void)
 +{
@@ -40683,7 +40687,24 @@ index 3ce8d0d6..38f2b29f 100644
 +#endif
 +    spu_signal_unlock();
 +}
-+
+ 
+-#define SPU_PARKED_MAX 64
+-static volatile uint64_t s_parked[SPU_PARKED_MAX];   /* (taskset<<32)|(taskId+1), 0 = free */
+-static volatile uint32_t s_parked_obj[SPU_PARKED_MAX];  /* LS[0x2FD0] wait object, 0 = unknown */
+-/* Bounds for spu_taskset_line_committed, which runs after every successful
+- * PUTLLC/PUTLLUC on every SPU. Both are hints in the same racy sense as the
+- * table, but err only towards visiting more:
+- *  - s_parked_count: entries published and not yet removed. Raised after the
+- *    key is stored and lowered only by the remove that clears that key, so a
+- *    task that is parked is always counted. (Two adds racing for one free slot
+- *    lose a key and leave the count one high for good; that costs scans, not
+- *    wakes.)
+- *  - s_parked_hw: one past the highest slot ever used. Raised before the key
+- *    is stored and never lowered, so every parked task is below it whatever
+- *    else is being parked or unparked at the same time. Slots are taken
+- *    first-free, so it stays at the peak number of tasks parked at once. */
+-static volatile int s_parked_count;
+-static volatile int s_parked_hw;
 +/* Parked identities and pending wake latches share one lock. Never hold it
 + * while acquiring lock-line or s_sig_lock: DMA notifications arrive with the
 + * lock-line lock already held. Snapshots are signalled after releasing it. */
@@ -40762,7 +40783,7 @@ index 3ce8d0d6..38f2b29f 100644
  }
  
  /* Event bits owed to a task, keyed by the OBJECT it waits on (flag - 0x80).
-@@ -1190,30 +1739,40 @@ void spu_taskset_parked_del(uint32_t taskset_ea, uint32_t taskId)
+@@ -1190,30 +1742,40 @@ void spu_taskset_parked_del(uint32_t taskset_ea, uint32_t taskId)
   * path was never parked for the Set to target. So the Set only RECORDS what is
   * owed, and the WAIT_SIGNAL handler writes it into guest memory just before it
   * hands control back -- at which point the guest cannot yet have read it. */
@@ -40819,7 +40840,7 @@ index 3ce8d0d6..38f2b29f 100644
  }
  
  /* A direction-2 Set that finds NOBODY parked yet is a lost wakeup: the task
-@@ -1221,44 +1780,62 @@ uint16_t spu_ef_bits_take(uint32_t obj)
+@@ -1221,44 +1783,62 @@ uint16_t spu_ef_bits_take(uint32_t obj)
   * one pending wake per taskset; the next task to park consumes it instead of
   * sleeping. One bit, not a counter -- SPURS signals are latched, not queued, so
   * two Sets before a park must not buy two passes through the wait. */
@@ -40905,7 +40926,7 @@ index 3ce8d0d6..38f2b29f 100644
  }
  
  /* Set or clear a task's bit in the guest `signalled` bitset from a host thread.
-@@ -1298,15 +1875,26 @@ static void spu_signalled_update(uint32_t taskset_ea, uint32_t taskId, int set)
+@@ -1298,15 +1878,26 @@ static void spu_signalled_update(uint32_t taskset_ea, uint32_t taskId, int set)
  static void spu_taskset_wake_written(void* opaque)
  {
      (void)opaque;
@@ -40941,7 +40962,7 @@ index 3ce8d0d6..38f2b29f 100644
  }
  
  /* Deliver a signal to a task (callable from any PPU/host thread). */
-@@ -1317,14 +1905,14 @@ void spu_taskset_signal_task(uint32_t taskset_ea, uint32_t taskId)
+@@ -1317,14 +1908,14 @@ void spu_taskset_signal_task(uint32_t taskset_ea, uint32_t taskId)
       * lock-line and take s_sig_lock, so lock-line must never nest inside it. */
      spu_signalled_update(taskset_ea, taskId, 1);
      spu_taskset_wake_written(NULL);
@@ -40960,7 +40981,7 @@ index 3ce8d0d6..38f2b29f 100644
            extern unsigned long long ps3_ms_now(void);
            const uintptr_t c = (uintptr_t)__builtin_return_address(0);
            for (int i = 0; i < 32; i++) {
-@@ -1357,26 +1945,15 @@ void spu_taskset_signal_task(uint32_t taskset_ea, uint32_t taskId)
+@@ -1357,26 +1948,15 @@ void spu_taskset_signal_task(uint32_t taskset_ea, uint32_t taskId)
   * re-checks. */
  void spu_taskset_line_committed(uint32_t line)
  {
@@ -40995,7 +41016,7 @@ index 3ce8d0d6..38f2b29f 100644
  }
  
  /* WAIT_SIGNAL from the task side (runs ON the task's host thread, called by
-@@ -1389,12 +1966,19 @@ int spu_taskset_wait_signal(uint32_t taskset_ea, uint32_t taskId)
+@@ -1389,12 +1969,19 @@ int spu_taskset_wait_signal(uint32_t taskset_ea, uint32_t taskId)
       * per round) -- decisive for "is the Bink decode CPU-bound". TLS: each
       * task runs on its own host thread. */
      static _Thread_local unsigned long long s_wait_exit_ms;
@@ -41019,7 +41040,7 @@ index 3ce8d0d6..38f2b29f 100644
      /* LBP_SYNC_ACK: taskset sync-lane bookkeeping. On real SPURS the taskset
       * POLICY MODULE advances the per-SPU progress lanes (sync+0x40+16*row:
       * ticket u16 @+0, consumer lanes @+2..) as tasks are processed; our HLE
-@@ -1442,46 +2026,56 @@ int spu_taskset_wait_signal(uint32_t taskset_ea, uint32_t taskId)
+@@ -1442,46 +2029,56 @@ int spu_taskset_wait_signal(uint32_t taskset_ea, uint32_t taskId)
      spu_lockline_lock();
      spu_coh_watch_add(&watch, taskset_ea + CSTS_SIGNALLED, spu_taskset_wake_written, NULL);
      spu_lockline_unlock();
@@ -41102,7 +41123,7 @@ index 3ce8d0d6..38f2b29f 100644
  int spu_workload_dispatch_async(const uint8_t* image, uint32_t image_size,
                                  uint32_t args_ea)
  {
-@@ -1529,7 +2123,18 @@ int spu_workload_dispatch_async(const uint8_t* image, uint32_t image_size,
+@@ -1529,7 +2126,18 @@ int spu_workload_dispatch_async(const uint8_t* image, uint32_t image_size,
       * the next CreateTask overwriting the single-slot globals -- with two audio
       * tasks that made both run task 1's descriptor. */
      { extern uint32_t g_ydkj_real_taskset_ea, g_ydkj_real_taskid;
@@ -41122,7 +41143,7 @@ index 3ce8d0d6..38f2b29f 100644
      /* Mark the task running NOW, not when its thread starts: in that gap another
       * task's exit saw it ready-but-not-running and started it a second time
       * (Twisted Metal's level-load inflate tasks each ran twice, concurrently). */
-@@ -1548,7 +2153,7 @@ int spu_workload_dispatch_async(const uint8_t* image, uint32_t image_size,
+@@ -1548,7 +2156,7 @@ int spu_workload_dispatch_async(const uint8_t* image, uint32_t image_size,
          if ((j->r3[0] >> 16) == 0x40) j->have_r3 = 1;   /* valid marker */
      }
  
@@ -41131,7 +41152,7 @@ index 3ce8d0d6..38f2b29f 100644
          "[spu_workload] dispatch HIT (async) fp=0x%016llX args=0x%08X image=%d -> spawning thread\n",
          (unsigned long long)fp, args_ea, image_id);
      if (args_ea) { extern uint8_t* vm_base; const uint8_t* c = vm_base + args_ea;
-@@ -1577,20 +2182,29 @@ int spu_workload_dispatch_async(const uint8_t* image, uint32_t image_size,
+@@ -1577,20 +2185,29 @@ int spu_workload_dispatch_async(const uint8_t* image, uint32_t image_size,
                  fprintf(stderr, "\n");
              } } }
  
@@ -41162,7 +41183,7 @@ index 3ce8d0d6..38f2b29f 100644
      pthread_t th;
      pthread_attr_t attr;
      pthread_attr_init(&attr);
-@@ -1603,8 +2217,71 @@ int spu_workload_dispatch_async(const uint8_t* image, uint32_t image_size,
+@@ -1603,8 +2220,71 @@ int spu_workload_dispatch_async(const uint8_t* image, uint32_t image_size,
       * beats never dispatching at all. */
      if (prc != 0)
          prc = pthread_create(&th, NULL, spu_async_thread, j);
@@ -41778,10 +41799,10 @@ index f076ef8..c6691d5 100644
       * so that directory is the booted game tree: <root>/game/<id>/X is
       * <boot>/PS3_GAME/X when the former does not exist. Simpsons Arcade reads
 diff --git a/runtime/syscalls/sys_ppu_thread.c b/runtime/syscalls/sys_ppu_thread.c
-index 41d5721..8aac96e 100644
+index 41d5721c..ffc2fb29 100644
 --- a/runtime/syscalls/sys_ppu_thread.c
 +++ b/runtime/syscalls/sys_ppu_thread.c
-@@ -169,6 +169,190 @@ static void wait_first_block(const ppu_thread_info* t, uint64_t tid)
+@@ -169,6 +169,323 @@ static void wait_first_block(const ppu_thread_info* t, uint64_t tid)
              (unsigned long long)tid, t->name, t->priority, PRIO_START_TIMEOUT_MS);
  }
  
@@ -41919,6 +41940,136 @@ index 41d5721..8aac96e 100644
 +#endif
 +}
 +
++#if defined(__linux__)
++/* ---------------------------------------------------------------------------
++ * Hot cores on Linux (DES_HOTCORES=0 = off; on by default with >= 6 usable logical CPUs on >= 4 physical cores)
++ *
++ * Demon's Souls' frame is the same hand-off chain as on Windows (fix 132 above): HighGraphics, the SPU
++ * command dispatcher and the RSX thread. Left to the scheduler they share cores with the rest of the ~60
++ * guest threads and every wake-up lands on a cold core (the idle states cost 70-200 us to leave here). Each
++ * gets a logical CPU of a physical core of its own, and every other thread is kept off those three CPUs
++ * (their SMT siblings stay free for the rest): the Boletarian Palace 1-1 test on a GTX 980 + i7-7700K went
++ * from 57.3 to 59.3-60.0 fps with it, frame p95 20.3 -> 18.8 ms, in alternating windows of one run
++ * (hg+dispatcher only: 59.5; with the RSX thread 59.8; everything squeezed onto two other CPUs: 46.9).
++ * Slots: 0 = HighGraphics, 1 = dispatcher (entry of its native chain), 2 = the RSX / vblank thread. A janitor
++ * thread takes the hot CPUs off every other thread's mask about ten times a second, so a thread a hot one
++ * created (it inherits the single-CPU mask), or a slot that moved to another thread, needs no hook of its own.
++ * -----------------------------------------------------------------------*/
++#include <sched.h>
++#include <dirent.h>
++#include <pthread.h>
++#include <time.h>
++#include <unistd.h>
++#include <sys/syscall.h>
++enum { HOTL_SLOTS = 3 };
++static pthread_mutex_t s_hotl_lock = PTHREAD_MUTEX_INITIALIZER;
++static int       s_hotl_state;                     /* 0 untried, 1 on, -1 off */
++static int       s_hotl_cpu[HOTL_SLOTS];
++static pid_t     s_hotl_tid[HOTL_SLOTS];
++static cpu_set_t s_hotl_hot, s_hotl_rest;
++static int       s_hotl_janitor;
++static PPU_TLS int t_hotl_slot = -1;
++
++static int hotl_init(void)
++{
++    const char* e = getenv("DES_HOTCORES");
++    if (e && e[0] == '0') return 0;
++    cpu_set_t avail;
++    if (sched_getaffinity(0, sizeof avail, &avail)) return 0;
++    int cores[CPU_SETSIZE], ncore = 0, nlog = 0;   /* a core = the lowest CPU of its sibling list */
++    for (int c = 0; c < CPU_SETSIZE; c++) {
++        if (!CPU_ISSET(c, &avail)) continue;
++        nlog++;
++        char p[96]; snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/topology/thread_siblings_list", c);
++        FILE* f = fopen(p, "r"); int first = c;
++        if (f) { int v; if (fscanf(f, "%d", &v) == 1) first = v; fclose(f); }
++        if (first == c) cores[ncore++] = c;
++    }
++    if (nlog < 6 || ncore < 4) {
++        fprintf(stderr, "[hotcores] %d usable CPUs on %d physical cores: left to the scheduler\n", nlog, ncore);
++        return 0;
++    }
++    CPU_ZERO(&s_hotl_hot);
++    for (int s = 0; s < HOTL_SLOTS; s++) { s_hotl_cpu[s] = cores[ncore - 1 - s]; CPU_SET(s_hotl_cpu[s], &s_hotl_hot); }
++    CPU_ZERO(&s_hotl_rest);
++    for (int c = 0; c < CPU_SETSIZE; c++) if (CPU_ISSET(c, &avail) && !CPU_ISSET(c, &s_hotl_hot)) CPU_SET(c, &s_hotl_rest);
++    fprintf(stderr, "[hotcores] HighGraphics -> cpu %d, SPU dispatcher -> cpu %d, RSX thread -> cpu %d; every other thread "
++                    "off them (DES_HOTCORES=0 = off)\n", s_hotl_cpu[0], s_hotl_cpu[1], s_hotl_cpu[2]);
++    return 1;
++}
++
++/* every thread of the process that is not a hot one and may run on a hot CPU goes to the rest set */
++static void hotl_sweep(void)
++{
++    DIR* d = opendir("/proc/self/task");
++    if (!d) return;
++    struct dirent* de;
++    while ((de = readdir(d))) {
++        const pid_t tid = (pid_t)atoi(de->d_name);
++        if (tid <= 0) continue;
++        int hot = 0;
++        for (int s = 0; s < HOTL_SLOTS; s++) if (s_hotl_tid[s] == tid) hot = 1;
++        if (hot) continue;
++        cpu_set_t cur;
++        if (sched_getaffinity(tid, sizeof cur, &cur)) continue;
++        cpu_set_t both; CPU_AND(&both, &cur, &s_hotl_hot);
++        if (!CPU_COUNT(&both)) continue;
++        cpu_set_t nu; CPU_AND(&nu, &cur, &s_hotl_rest);
++        sched_setaffinity(tid, sizeof nu, CPU_COUNT(&nu) ? &nu : &s_hotl_rest);
++    }
++    closedir(d);
++}
++static void* hotl_janitor(void* a)
++{
++    (void)a;
++    for (;;) {
++        struct timespec ts = { 0, 20 * 1000 * 1000 };
++        nanosleep(&ts, NULL);
++        pthread_mutex_lock(&s_hotl_lock);
++        hotl_sweep();
++        pthread_mutex_unlock(&s_hotl_lock);
++    }
++    return NULL;
++}
++static void hotl_claim(int slot)
++{
++    pthread_mutex_lock(&s_hotl_lock);
++    if (!s_hotl_state) s_hotl_state = hotl_init() ? 1 : -1;
++    if (s_hotl_state > 0) {
++        const pid_t me = (pid_t)syscall(SYS_gettid);
++        for (int s = 0; s < HOTL_SLOTS; s++) if (s != slot && s_hotl_tid[s] == me) s_hotl_tid[s] = 0;   /* one slot a thread */
++        s_hotl_tid[slot] = me;
++        cpu_set_t m; CPU_ZERO(&m); CPU_SET(s_hotl_cpu[slot], &m);
++        sched_setaffinity(0, sizeof m, &m);
++        hotl_sweep();
++        if (!s_hotl_janitor) {
++            pthread_t th;
++            if (!pthread_create(&th, NULL, hotl_janitor, NULL)) { pthread_detach(th); s_hotl_janitor = 1; }
++        }
++        static int said; if (said++ < 8) fprintf(stderr, "[hotcores] slot %d (%s) now on host thread %d, cpu %d\n", slot,
++            slot == 0 ? "HighGraphics" : slot == 1 ? "dispatcher" : "RSX", (int)me, s_hotl_cpu[slot]);
++    }
++    t_hotl_slot = slot;
++    pthread_mutex_unlock(&s_hotl_lock);
++}
++/* a new thread created by a pinned one has inherited its single-CPU mask: back to the rest set at once */
++void ps3_hot_unpin(void);
++void ps3_hot_unpin(void)
++{
++    if (s_hotl_state <= 0) return;
++    const pid_t me = (pid_t)syscall(SYS_gettid);
++    for (int s = 0; s < HOTL_SLOTS; s++) if (s_hotl_tid[s] == me) return;
++    cpu_set_t cur; if (sched_getaffinity(0, sizeof cur, &cur)) return;
++    cpu_set_t both; CPU_AND(&both, &cur, &s_hotl_hot);
++    if (!CPU_COUNT(&both)) return;
++    cpu_set_t nu; CPU_AND(&nu, &cur, &s_hotl_rest);
++    sched_setaffinity(0, sizeof nu, CPU_COUNT(&nu) ? &nu : &s_hotl_rest);
++}
++/* slot 2 = the RSX / vblank thread (boot_main.cpp), which has no slot of its own in the Windows code above */
++void ps3_hot_thread_rsx(void);
++void ps3_hot_thread_rsx(void) { if (t_hotl_slot != 2) hotl_claim(2); }
++#endif
++
 +void ps3_hot_thread(int slot)
 +{
 +    if (slot < 0 || slot >= HOT_SLOTS) return;
@@ -41964,6 +42115,9 @@ index 41d5721..8aac96e 100644
 +    t_hot_gen  = __atomic_load_n(&s_hot_gen[slot], __ATOMIC_RELAXED);
 +    ReleaseSRWLockExclusive(&s_hot_lock);
 +#else
++#if defined(__linux__)
++    if (t_hotl_slot != slot) hotl_claim(slot);
++#endif
 +    t_hot_slot = slot;
 +    t_hot_gen  = __atomic_load_n(&s_hot_gen[slot], __ATOMIC_RELAXED);
 +#endif
@@ -41972,16 +42126,19 @@ index 41d5721..8aac96e 100644
  /* ---------------------------------------------------------------------------
   * Host thread entry point
   * -----------------------------------------------------------------------*/
-@@ -180,6 +364,8 @@ static void* ppu_host_thread_proc(void* param)
+@@ -180,6 +497,11 @@ static void* ppu_host_thread_proc(void* param)
  {
      ppu_thread_info* info = (ppu_thread_info*)param;
      ps3_thread_name("ppu %s", info->name);
++#if defined(__linux__)
++    ps3_hot_unpin();
++#endif
 +    { extern void ps3_perf_watch_thread(const char*); ps3_perf_watch_thread(info->name); }   /* DES_PERF_STACK_THREADS */
 +    if (!strcmp(info->name, "HighGraphics")) ps3_hot_thread(0);   /* fix 132: Demon's Souls' render thread */
  
  #ifdef _WIN32
      /* Reserve stack for the STACK_OVERFLOW handler, same as main() does for the
-@@ -269,6 +455,7 @@ static void* ppu_host_thread_proc(void* param)
+@@ -269,6 +591,7 @@ static void* ppu_host_thread_proc(void* param)
  
      /* Signal anyone waiting for join */
  #ifdef _WIN32
