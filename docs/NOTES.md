@@ -4545,6 +4545,152 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       extracted game/ was cloned in), the env.sh change in a full install run (only which Python it picks),
       a real Nexus mod and a .rar, the app windows on screen, the fps.
 
+219. **Android on the AYN Thor Max (Snapdragon 8 Gen 2, Adreno 740, Android 13): 7.5 -> 30 fps in game
+    (2026-12-09, 4090 PC builds, game runs on the Thor).** The APK reached PRESS START on its first launch (30.0 fps,
+    the Thor's built-in pad is SDL's "Odin Controller" on port 0) and loaded a PC save into the Nexus, but in game it
+    ran at 7.5 fps, game time 0.25 s per real s, with the CPU 590/800% idle and thermal status 0.
+    - Vulkan (adb shell cmd gpu vkjson): Qualcomm driver 676.53 (12/27/23), Vulkan 1.3.128; textureCompressionBC 1,
+      BC1-7 sampleable; depthBounds, independentBlend, occlusionQueryPrecise, shaderClipDistance, 16x aniso all on;
+      depth D32S8. Every gate of the backend passes on the feature bits: nothing to change there.
+    - simpleperf (--app, task-clock --trace-offcpu; the APK is debuggable, no root): the vblank ticker spent 85% in
+      vkWaitForFences under present_guest_frame: GPU-bound. Not ZPASS (RSX_ENGINE_OCCLUSION=0: same 7.7 fps, and it
+      breaks the lens flare fix 38), not fill (DES_RES_SCALE=2: same 7.6 fps). VK_SYNC_STATS does not cover the
+      present's wait (it printed nothing).
+    - Cause: every vertex program cleared r[32] / o[16] (and v[16]) and every fragment program r[48] / h[48] with an
+      [unroll] for loop. Android's glslang is built without SPIRV-Tools (ENABLE_OPT=OFF, android/build_deps.sh), so
+      nothing unrolls the loop; Qualcomm's compiler then sees the arrays indexed by a loop counter and keeps them in
+      scratch memory, and every register access of the program goes through it (per vertex: no change with pixels).
+    - Fix (patches/ps3recomp-local.patch, rsx_vp_decompiler.c vp_emit_clear, rsx_fp_decompiler.c fp_emit_clear): on
+      __ANDROID__ the clears are written out as one statement per element (r[0]=(float4)0; ...). The same program;
+      elsewhere the HLSL text, and so every shader cache key, is byte-identical. Thor, the Nexus: 30.0 fps locked,
+      game time 1.000, the picture unchanged, GPU 16-19% busy at 401 MHz, the process 250% CPU, thermal status 0.
+    - DES_FPS=60 (des.ini): 59.5 standing, 29-53 when the Nexus filled up (up to 474 draws), the process 437% CPU and
+      the GPU 36%: CPU-bound there, so 30 stays the Android default. No thread is pinned (nothing calls
+      SetThreadAffinityMask; another recomp hit 89 C / 13 W on the prime core).
+    - Windows build host (Git Bash), first time: NDK 30.0.14904198 builds it (the docs had 28). android/push_game.sh
+      did not work from Windows (Git Bash rewrote the phone's /sdcard paths; "folder/." became "./" parts on the
+      phone) and on Android 13 adb push cannot make folders under another app's Android/data ("remote secure_mkdirs
+      failed: Operation not permitted", even ones the shell had just made) nor write into the app's own folders
+      ("remote fchown failed"): the game now goes to /sdcard/.desrecomp_stage and the phone's shell moves it in
+      (8.5 GB in 4.5 min at 30 MB/s); a save is pushed the same way and cp'd in (docs/ANDROID.md).
+    - The launcher icon: android/make_icon.py builds an adaptive icon from the disc's own PIC1.PNG (the dragon) and
+      ICON0.PNG's logo (keyed by brightness) into android/app/build/game-res at APK build time; build.gradle gives it
+      to the debug / release builds (their resources win over SDL's icon in src/main). Game art: never in git.
+
+220. **Android on the Thor: the hitches walking into 1-1 are the Pixel's two fixes (2026-12-09; the user played and saw
+    them).** The user's session was still the DES_FPS=60 test run of fix 219 (des.ini is read at launch): 29-57 fps
+    and frames of 0.3-2.2 s in Boletaria. Both causes are the ones the Pixel branch found (eddfee2): no VkPipelineCache
+    (Qualcomm's Android driver keeps no disk cache either: every pipeline variant compiled again every session at its
+    first draw, 1-80 ms each, 60-64 in one burst in 1-1) and the split present, whose copy-out waited for the GPU
+    every frame (85% of the vblank thread in vkWaitForFences). The Thor got its own copy of the two fixes first (a kept
+    cache, written by a thread every 10 s; _present without the split); when the branches met the Pixel's were kept
+    and the copy dropped. Measured with the copy on the Thor, 1-1 walk, cache warm: in-game frames of 40 ms or more
+    87 -> 73, of 60 ms or more 15 -> 9; cached pipelines build in 0.3-1.3 ms instead of up to 80 ms, vk-warm's 677 known
+    pipelines in 0.5 s. Left: frames of 40-50 ms about once or twice a second in busy 1-1 views, the game's own step
+    running over 33 ms (CPU-bound: ~25 ms a step in the 60 fps run): CPU work on the lifted code, not the renderer. A
+    first visit to an area still compiles its new pipelines; every visit after that is cached.
+221. **Android: synth2's native resampler and mixer on arm64, and the Thor's Nintendo button layout (2026-12-09, AYN
+    Thor Max; the user asked for more speed and the PlayStation button positions).**
+    - Profile (simpleperf, 30 s of walking in 1-1, ~3.2 cores busy in all): the audio synthesiser's thread (SPU
+      image 0010, "spu _synth2") was 16% of all samples, 0.5 of a core: spu0010_resample_run 6.3% and the mix loop
+      func_000063C8 5.6%. Both have native fast paths (NOTES fixes 143 and the "synth2 native mixer"), but gated on
+      x86-64 + FMA / AVX2, so arm64 ran the lifted loops with the exact-SPU-float emulation. The rest of the profile
+      is flat (no function above 2%; PPU lifted code 33%, SPU job threads 26%, clock_gettime 3.3% from the
+      dispatcher's spin, TLS resolver 2%).
+    - Port (patches/lifted-code.patch, spu_0010 file; the other regions' patches were made from the old one and do
+      not have it: regenerate them with their tools to get it there, nothing breaks without): FPCR with RMode = RZ
+      (bits 23:22) and FZ (bit 24) stands for MXCSR's RZ | FTZ | DAZ; scalar fmul / fmadd for vmulss / vfmadd231ss in
+      the resampler (the same loop, arch-neutral mode / mul / fma helpers) and two NEON fmla for the AVX2 vfmadd213ps
+      in the mixer (spu0010_mix_native's arm64 body; the exact-pass escape for |r| >= FLT_MAX / Inf / NaN and the
+      clearing of exponent-0 results as there). Every asm is volatile with a "memory" clobber on the FPCR writes, no
+      float types inside the window.
+    - Checked on the Thor against the lifted functions with the existing check modes, in 1-1 with the music playing
+      (SYNTH2_MIX_CHECK=1 / SYNTH2_RESAMPLE_CHECK=1 in des.ini): the mixer 1.10 M calls, 69 M native passes, 0
+      mismatches (0 exact-pass escapes); the resampler 1.36 M calls, 34 M passes, all native, 0 mismatches. Controls:
+      SYNTH2_MIX_CHECK=2 (native at round-to-nearest) reports ~39,000 mismatches in the same scene, and
+      SYNTH2_RESAMPLE_CHECK=2 reports its dead-lane mismatches at once, so the checks do see an error. (In a silent
+      scene the mixer control reports none: all-zero samples; the title screen is silent.)
+    - Result: synth2 thread 2.1k -> 1.0k samples/s (resample 6.3% -> 2.4%, mix 5.6% -> 1.0% of the process); the whole
+      process in a 60 s walk 3.27 -> 2.87 / 3.10 cores. The game thread's frames are not on this path, so the 40-50 ms
+      frames (about one a second in busy 1-1 views, a 33 ms budget) hardly change: measured 58 / 48 frames >= 40
+      ms in 60 s of walking for the new build against 51 / 53 / 60 before: noise.
+    - What did not help (measured, not guessed): pinning the game's threads to the performance cores (72 / 89 frames
+      >= 40 ms against 61 / 71 / 82 unpinned: the threads already sit there, 5% of samples are on the small cores);
+      SPU_DISPQ_SPIN_US=20 (-3% CPU, same hitches); the sdcard's FUSE layer (reading 300 map files: the same time
+      from /sdcard and from /data). A walk of 40-50 ms frames is the game's CPU work (PPU / SPU lifted code on arm64),
+      a long list of 1-3% items. Not done: the VMX float fast paths of ppu_vmx.h are x86-only (arm64 runs the scalar
+      forms), the Android -O2 unit list (patches' DS_PPU_O2_UNITS was chosen from x86 profiles), initial-exec TLS for
+      libmain.so (risky under dlopen: its TLS is 51 KB), a cheaper dispatcher spin.
+    - Test method (4090 PC, the game on the Thor): des.ini DES_GOD=1, HITCH_MS=40, DES_WARP_AT=55:2,0,999, a
+      PAD_STICK_SEQ of eight-second walk / turn legs; counts of in-game frames >= 40 ms in the 100-160 s window and
+      the process's utime + stime over it. The screen must stay on (adb shell svc power stayon usb, put back with
+      svc power stayon false): with the display off the app pauses and the run stops (the first, wrong, numbers of
+      this session came from runs the screen timeout had cut short).
+    - Buttons: the Thor's pad is Nintendo-laid-out (A right, B bottom, X top, Y left) and Android names the buttons
+      by those letters, so SDL's A (cross) landed on the right button, where a PlayStation pad has circle, and X
+      (square) on the top one (triangle). cellPad.c pad_sdl_is_nintendo(): for a controller whose name contains "Odin"
+      (the AYN handhelds' built-in pad; an Xbox pad on the same handheld and a Switch pad, which SDL already swaps,
+      are left alone) the SDL buttons A<->B and X<->Y are swapped before the map: right = circle, bottom = cross, top =
+      triangle, left = square. PS3_PAD_NINTENDO=1 / 0 forces it for every pad / none. Logged at connect ("Nintendo
+      layout: A/B and X/Y swapped"). Checked: the log line on the Thor; the buttons themselves are the user's to try.
+
+222. **Android: the hitches when destructibles break (barrels, barricades, crates, carts), and the panel at 120 Hz
+    (2026-12-09, AYN Thor Max; the user played 3 minutes of breaking things with a recording running).**
+    - Recording (simpleperf task-clock 1 kHz -g, 188 s) + HITCH_MS=40 + RSX_ENGINE_PIPE_TIME in the Boletaria 1-1 run:
+      629 in-game frames >= 40 ms, 144 >= 60, 7 >= 100, none >= 200 (a scripted walk is 50-90 >= 40, ~1 >= 70).
+    - Not file loading: 3% of the >= 60 ms frames had a disc file opened since the previous frame, 2% of >= 40.
+    - Not mainly pipelines: the kept pipeline cache (fix 220) covered nearly all; three first-time variants compiled in
+      36-46 ms each (an effect or debris shader first seen), which is why 9 of the 15 frames >= 80 ms had new engine
+      pipelines. The cache file grew 6.2 -> 6.6 MB, so a repeat of the same breaking does not compile them again.
+    - Physics: during the >= 60 ms frames (9.1 s of the 188 s) the Havok PPU thread ran 163 -> 308 ms of CPU a second,
+      SPU images 6 / 7 / 5 (Havok solver / narrowphase / collision queries, in the "spu job" threads) 3.7x / 2.9x /
+      1.9x, the kernel (futex / scheduling) +40%; the whole process 3.24 -> 3.36 cores (the machine is not saturated: the
+      dependency chain between the Havok thread and its SPU jobs is what stretches). The extra SPU time is spread over
+      dozens of lifted functions (none above 6 ms a second): no single hot spot, and the SPU float helpers already have
+      their NEON paths (spu_helpers.h). SPURS itself looks healthy: no queue backlog or stall lines in any log.
+    - Tried without effect: the SPU sources at -O3 (spu-job CPU 0.31 / 0.56 cores against 0.44 / 0.50 at -O2: the scene
+      to scene noise is bigger than any gain; not kept).
+    - Display: the panel has 60 and 120 Hz modes and the system gave the game 60. A frame that runs late is on screen
+      until the next vsync: at 60 Hz a 40 ms frame is shown for 50 ms, at 120 Hz for 41.7. DeSActivity now asks for the
+      120 Hz mode of the same resolution for its window only (preferredDisplayModeId; DES_DISPLAY_HZ=<n> in des.ini for
+      another rate, 0 = the system's choice; nothing changes on a panel without that mode). SurfaceFlinger's present
+      times over 60 s of walking: 60 Hz: 1719 frames, 54 shown 45-55 ms (3.1%), none longer; 120 Hz: 1704 frames, 145 shown
+      36-45 ms, 11 at 45-55, 14 longer (the same walk's real long frames: the late frame's extra time is half as
+      long, but more frames count as late). Average frame 33.3 / 33.5 ms. The panel's power draw at 120 Hz is not measured.
+
+223. **Android: what is left of the Havok hitches, measured and not worth doing (2026-12-09, AYN Thor Max; the user:
+    "better but still not perfect" after the 120 Hz mode).** Nothing here is in the code; it is what was tried.
+    - NEON versions of ppu_vmx.h's vmaddfp / vnmsubfp / vaddfp / vsubfp (the x86 SSE4.1 + FMA fast path of fix 54, which
+      arm64 does not have): written, bit-exact against the scalar forms over 80 M random vectors (zeros, denormals,
+      infinities, NaN payloads, FLT_MAX, underflowing and overflowing products; NJ on and off; run on the Thor), 3.9x
+      the scalar throughput and 1.3x its latency per op (3.6 / 12.1 against 13.8 / 16.2 ns). In the game: the four
+      wrappers are 3.4% of the samples in a 1-1 walk, and the PPU threads' CPU is the same with and without
+      (PPU_VMX_FAST=0 on the same build: 1.12 / 1.07 cores against 1.13 / 1.06). arm64 has a hardware fmadd, so the
+      scalar forms are not the library calls they were on x86. Reverted.
+    - Which PPU code the Havok thread runs (the hot functions of the spike frames): units 105, 106, 107 and 092
+      (0x0122xxxx-0x0128xxxx, 010Axxxx), all built at -O1 (DS_PPU_O2_UNITS is the x86 list: 013-016, 040, 056, 061,
+      074, 075, 116, 126). On the user's recording the -O1 units with the most samples are 120 (2.9% of all samples),
+      092, 105, 106, 090, 107; PPU lifted code is 38% of all samples, 31% of it already in -O2 units. -O2 for those
+      units would be worth a percent or two overall: not built.
+    - Pinning, the dispatcher spin, SPU -O3 and the file system: fix 221 / 222.
+    - Left, in order of expected size: profile-guided optimisation of the lifted code (clang -fprofile-instr-generate
+      build on the device, a recording of a walk and a fight, -fprofile-use: the usual 10-20% on branchy code, a big
+      build job); a smaller physics load (fewer debris pieces: a change of the game); initial-exec TLS (2%, risky under
+      dlopen); a cheaper dispatcher spin (a few %).
+
+224. **Android: the Linux "hot cores" of main (50e2e9a) pinned threads to the Thor's prime core; off on Android
+    (2026-12-09, found merging the Thor work with the Pixel branch's and main's).** sys_ppu_thread.c's hot-core block is
+    `#if defined(__linux__)`, which Android is, and it switches on with >= 6 usable CPUs on >= 4 "physical cores":
+    HighGraphics, the SPU dispatcher and the RSX thread each got one of the LAST three CPUs (here 7 = the prime core,
+    6, 5) and every other thread was kept off them. On a phone those are not SMT siblings but its fastest cores, and
+    the other ~60 threads were squeezed onto the rest: 60 s of 1-1 walking went from 1.1 to 1.45 cores in the PPU threads,
+    2-4 frames of 50 ms or more to 45 (fps 17-26 for the first minute while vk-warm also rebuilt), and a thread was
+    pinned to the prime core, the thing that runs hot. hotl_init() now returns 0 on Android with one log line
+    ("[hotcores] Android: left to the scheduler"); DES_HOTCORES=1 turns it on. Walking 1-1 with it off, cache warm:
+    8 and 19 frames >= 40 ms in 60 s, 30.0 fps, 2.9-3.2 cores. The same merge dropped the Thor's own copies of the
+    pipeline cache and the direct present (fix 220): the Pixel branch's are in main. main's other Linux changes
+    (the lock-line spin word, PS3_USLEEP_SPIN_US default 0) were not a problem in the same walk.
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:

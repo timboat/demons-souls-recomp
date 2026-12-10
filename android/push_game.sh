@@ -17,15 +17,40 @@ PKG=io.github.timboat.desrecomp
 DST=/sdcard/Android/data/$PKG/files
 SRC=$(cd "${1:-$DES_ROOT/game}" && pwd)
 fail() { echo "ERROR: $*" >&2; exit 1; }
+# Git Bash / MSYS2 turn every argument that looks like a Unix path into a Windows one -- the phone's
+# /sdcard/... included. Keep them as written, and hand adb the PC side as a Windows path ourselves.
+if [ "$DES_HOST_OS" = windows ]; then
+  export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
+  winp() { cygpath -m "$1"; }
+else
+  winp() { printf '%s\n' "$1"; }
+fi
 [ -f "$SRC/PS3_GAME/USRDIR/EBOOT.elf" ] || fail "no $SRC/PS3_GAME/USRDIR/EBOOT.elf (the game and decrypt steps: $DES_LIFT_HINT)"
 "$ADB" get-state >/dev/null 2>&1 || fail "no device (adb devices; accept the USB debugging prompt on the phone)"
-"$ADB" shell mkdir -p "$DST/game"
+# adb push cannot make folders below an app's Android/data folder on Android 13 ("remote secure_mkdirs
+# failed: Operation not permitted"; AYN Thor), even ones the shell has just made. So the game goes to a
+# staging folder in /sdcard first and is moved in afterwards by the phone's shell (a rename, instant).
+STAGE=/sdcard/.desrecomp_stage/game
+"$ADB" shell mkdir -p "$STAGE" "$DST"
+if "$ADB" shell "[ -f '$DST/game/.desrecomp_pushed' ] && [ ! -e '$STAGE/PS3_GAME' ]"; then
+  # Moved in whole by an earlier run: copy in place (works as long as no new folders are needed).
+  STAGE=$DST/game
+fi
 
-echo "copying $SRC -> $DST/game (about 8 GB: 5-15 minutes over USB 3)"
+echo "copying $SRC -> $STAGE (about 8 GB: 5-15 minutes over USB 3)"
 # --sync: only files that are newer here than on the phone, so a second run continues an interrupted one.
-"$ADB" push --sync "$SRC/." "$DST/game/"
-"$ADB" push -q "$DES_ROOT/linux/native/input.toml" "$DST/input.toml"
-[ -f "$here/des.ini" ] && "$ADB" push -q "$here/des.ini" "$DST/des.ini"
+# Each entry of the folder on its own: Windows adb turns "folder/." into "./" path parts on the phone.
+for _e in "$SRC"/* "$SRC"/.[!.]*; do
+  [ -e "$_e" ] || continue
+  "$ADB" push --sync "$(winp "$_e")" "$STAGE/"
+done
+if [ "$STAGE" != "$DST/game" ]; then
+  "$ADB" shell "rm -rf '$DST/game' && mv '$STAGE' '$DST/game' && rmdir /sdcard/.desrecomp_stage &&
+               touch '$DST/game/.desrecomp_pushed'" ||
+    fail "could not move $STAGE to $DST/game"
+fi
+"$ADB" push -q "$(winp "$DES_ROOT/linux/native/input.toml")" "$DST/input.toml"
+[ -f "$here/des.ini" ] && "$ADB" push -q "$(winp "$here/des.ini")" "$DST/des.ini"
 # adb creates what it pushes as the shell user, folders drwxrws--- (group ext_data_rw): the app's own uid is
 # neither, and reads its folder straight from the disk (not through the FUSE layer), so it could not open
 # them (Permission denied on EBOOT.elf; Pixel 10, Android 17). Open them to everyone: only the app and adb

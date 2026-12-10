@@ -21,6 +21,10 @@ android {
     // android/build_apk.sh. Stored uncompressed and 16 KB aligned in the APK, loaded in place (no copy to
     // /data/app/.../lib).
     sourceSets.main.jniLibs.srcDirs = ['jniLibs']
+    // The launcher icon made from the disc's art by android/make_icon.py (build_apk.sh); a build type's
+    // resources win over main's, so it replaces SDL's icon there. Empty (SDL's icon) when not made.
+    sourceSets.debug.res.srcDirs += ['build/game-res']
+    sourceSets.release.res.srcDirs += ['build/game-res']
     packagingOptions {
         jniLibs { useLegacyPackaging false }
         doNotStrip '**/libmain.so'   // build_apk.sh strips its debug info and keeps the symbol table

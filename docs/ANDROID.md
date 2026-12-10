@@ -5,8 +5,36 @@ drawn by the same Vulkan backend as the native Linux build ([LINUX_NATIVE.md](LI
 on a Linux PC or a Mac with the NDK; the APK is made from your own disc and stays on your machines, debug-signed.
 **Never publish the APK**: it contains the game's lifted code.
 
-**Status (2026-12-05):** runs in game on a Pixel 10 Pro XL at a steady 30 fps, with no hitches walking through the
-tutorial (once its pipeline cache is warm: see Performance).
+**Status (2026-12-09):** runs in game on a Pixel 10 Pro XL at a steady 30 fps, with no hitches walking through the
+tutorial (once its pipeline cache is warm: see Performance), and on an AYN Thor Max (Adreno 740) at 30 fps with its
+built-in controls.
+
+## AYN Thor Max (2026-12-09)
+
+Snapdragon 8 Gen 2, Adreno 740, Android 13 (API 33), 16 GB, 4 KB pages, a fan. Qualcomm Vulkan driver 676.53
+(12/27/23), Vulkan 1.3.128. The APK built on Windows (below), the game data and a PC save pushed by adb.
+
+- The driver reports everything the backend asks for: `textureCompressionBC` (BC1-7 all sampleable), depthBounds,
+  independentBlend, occlusionQueryPrecise, shaderClipDistance, 16x anisotropy; depth D32S8.
+- First launch: PRESS START at 30.0 fps. The built-in controls are SDL's "Odin Controller", a game controller on the
+  game's pad port 0 (the touch controls hide).
+- In game it first ran at 7.5 fps, GPU-bound: the shaders cleared their register arrays with a loop, and without
+  SPIRV-Tools (Android's glslang) Qualcomm's compiler kept those arrays in scratch memory. On Android the decompilers
+  now write the clears out (NOTES fix 219): **30.0 fps locked in the Nexus**, game time 1.000 s per real second, the
+  GPU 16-19% busy at its 401 MHz step, the process ~250% CPU, thermal status 0, VmHWM ~900 MB.
+- `DES_FPS=60` in des.ini: 59.5 fps standing, 29-53 when the scene fills up (CPU-bound there, ~440% CPU). Not the
+  default. No thread is pinned to a core.
+- Audio on arm64 (NOTES fix 221): synth2's native resampler and mixer, x86-only before, now run on NEON / FPCR
+  round-toward-zero (checked bit for bit against the lifted code in the game): the process uses ~9% less CPU.
+- Breaking destructibles hitches (NOTES fix 222): Havok's physics (SPU images 6-8 and its PPU thread) costs 2-3x in
+  those frames; no hot spot to fix. The window asks for the panel's 120 Hz mode so a late frame is shown 1/120 s
+  after its deadline rather than 1/60 s (`DES_DISPLAY_HZ=0` in des.ini turns that off).
+- The Thor's pad is Nintendo-laid-out; the built-in "Odin Controller" gets A<->B and X<->Y swapped, so the buttons
+  are where a PlayStation pad has them (PS3_PAD_NINTENDO=0 / 1 forces it off / on for every pad).
+- Hitches in Boletaria (NOTES fix 220): Qualcomm's driver keeps no disk cache of compiled pipelines either, so
+  the Pixel's pipeline cache and direct present (Performance, below) are what the Thor needed too; they are in this
+  tree (an earlier copy of the same two fixes made on the Thor was dropped when the branches met). Left: frames of
+  40-50 ms now and then in busy 1-1 views, where the game's own step runs over 33 ms on these cores.
 
 ## First device run: Pixel 10 Pro XL
 
@@ -127,8 +155,10 @@ Gradle fetches itself (8.9), the Android Gradle plugin and `build-tools;34.0.0` 
 (~630 MB in `~/.gradle`). The compile is far slower than on the Linux PC below, likely for lack of memory
 (16 GB, 12 jobs); that is a guess, not a measurement.
 
-On Windows the scripts are meant to run under Git Bash (the SDK in `%LOCALAPPDATA%\Android\Sdk`); that
-path has never been run, and there is no `gradlew.bat` in the repository yet.
+On Windows the scripts run under Git Bash (the SDK in `%LOCALAPPDATA%\Android\Sdk`), from a checkout SETUP.bat
+lifted; done on 2026-12-09 for the Thor, with NDK 30.0.14904198, CMake + ninja on the PATH and a JDK 17
+(`export JAVA_HOME=...` when it is not set). `JOBS=8 android/build_so.sh`: 328 steps. There is no `gradlew.bat`;
+build_apk.sh runs the `gradlew` shell script, which works in Git Bash.
 
 M0, measured on a Ryzen 7 5800X (16 threads, 32 GB), NDK r28c, `CMAKE_BUILD_TYPE=Fast`, no LTO:
 
@@ -154,11 +184,22 @@ M0, measured on a Ryzen 7 5800X (16 threads, 32 GB), NDK r28c, `CMAKE_BUILD_TYPE
 - **Keys** (a keyboard, or adb): `input.toml`'s layout; `adb shell input keyevent --longpress KEYCODE_ENTER`
   is START (a plain keyevent is down and up within one event pump: the game never sees it).
 
+## Icon
+
+`build_apk.sh` makes the launcher icon from your disc's `PS3_GAME/PIC1.PNG` and `ICON0.PNG` (`android/make_icon.py`,
+needs Python with Pillow; `DES_GAME` names another game folder) into `android/app/build/game-res`, an adaptive icon
+the launcher masks to its own shape. Without them the APK keeps SDL's icon. Like the APK, it is never committed.
+
 ## Run
 
 Saves: `files/gamedata/dev_hdd0/home/00000001/savedata/BLUS30443DEMONSS005`. To bring one from the PC:
 `adb push <gamedata>/dev_hdd0/home/00000001/savedata/BLUS30443DEMONSS005 <files>/gamedata/dev_hdd0/home/00000001/savedata/`
 with the game stopped (`adb shell am force-stop io.github.timboat.desrecomp`).
+On Android 13 (the Thor) adb cannot write into the app's own folders ("remote fchown failed"): run the game once
+(it makes and opens up the folders), stop it, push the save to `/sdcard/.desrecomp_stage/` and copy it in with the
+phone's shell (`adb shell cp -r /sdcard/.desrecomp_stage/BLUS30443DEMONSS005 <files>/gamedata/dev_hdd0/home/00000001/savedata/`).
+Move the game's own fresh save folder aside first if it made one. `push_game.sh` stages the game the same way:
+adb push cannot make folders under Android/data there ("remote secure_mkdirs failed").
 
 `android/android_main.cpp` does what `linux/native/play.sh` does: the environment (the drives under the
 app's external files folder, the HDD1 cache wiped, the Vulkan renderer's settings), the logs in

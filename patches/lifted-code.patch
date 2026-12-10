@@ -5375,7 +5375,7 @@ diff -ruN a/spu/spu_0010_at_01818080/spu_recomp.c b/spu/spu_0010_at_01818080/spu
  loc_00000AC4:
          ctx->gpr[15] = spu_ls_read128(ctx, ctx->gpr[5]._u32[0] + ctx->gpr[4]._u32[0]);
          ctx->gpr[16] = spu_cbx(ctx->gpr[5], ctx->gpr[4]);
-@@ -1185,7 +1202,389 @@
+@@ -1185,7 +1202,402 @@
          { SPU_DIRECT(ctx, 0x1090, spu_0010_at_01818080_spu_func_00001090); }
  }
  
@@ -5447,7 +5447,7 @@ diff -ruN a/spu/spu_0010_at_01818080/spu_recomp.c b/spu/spu_0010_at_01818080/spu
 + * SYNTH2_RESAMPLE=0: lifted passes only; =1: the fix-143 loop only; unset / 2: native, then fix 143.
 + * SYNTH2_RESAMPLE_CHECK=1 / 2 (below) covers every pass of both: the replay runs the k passes
 + * through the lifted functions. Its tally also prints how many passes the native loop ran. */
-+#if defined(__x86_64__) && defined(__FMA__) && (defined(__clang__) || defined(__GNUC__)) && !defined(_MSC_VER)
++#if (defined(__x86_64__) && defined(__FMA__) && (defined(__clang__) || defined(__GNUC__)) && !defined(_MSC_VER)) ||     (defined(__aarch64__) && (defined(__clang__) || defined(__GNUC__)))
 +#define SPU0010_RS_NATIVE 1
 +static int spu0010_rs_native_on = -1;
 +static uint64_t spu0010_rs_native_passes;
@@ -5465,8 +5465,23 @@ diff -ruN a/spu/spu_0010_at_01818080/spu_recomp.c b/spu/spu_0010_at_01818080/spu
 + * (which DAZ would answer differently for an exponent-0 word) */
 +static inline uint32_t spu0010_rs_canon(uint32_t w) { __asm__("" : "+r"(w)); return (w & 0x7FFFFFFFu) ? w : 0u; }
 +/* the rounding-mode-sensitive ops: asm volatile, so they stay inside the RZ window */
++#if defined(__aarch64__)
++/* arm64 (NOTES fix 221): FPCR with RMode = round toward zero (bits 23:22) and FZ (bit 24, flushes denormal inputs
++ * like DAZ and tiny results like FTZ; under RZ tininess before / after rounding coincide) is MXCSR's RZ | FTZ |
++ * DAZ; fmul / fmadd (fused) are vmulss / vfmadd231ss. */
++#define SPU0010_RS_FPCR_RZ_FZ ((3u << 22) | (1u << 24))
++static inline float spu0010_rs_mul(float a, float b) { __asm__ volatile("fmul %s0, %s0, %s1" : "+w"(a) : "w"(b)); return a; }
++static inline float spu0010_rs_fma(float a, float b, float c) { __asm__ volatile("fmadd %s0, %s1, %s2, %s0" : "+w"(c) : "w"(a), "w"(b)); return c; }
++static inline uint32_t spu0010_rs_mode_save(void) { uint64_t v; __asm__ volatile("mrs %0, fpcr" : "=r"(v)); return (uint32_t)v; }
++static inline void spu0010_rs_mode_set(uint32_t v) { __asm__ volatile("msr fpcr, %0" :: "r"((uint64_t)v) : "memory"); }
++#define SPU0010_RS_MODE_RZ(csr) ((csr) | SPU0010_RS_FPCR_RZ_FZ)
++#else
 +static inline float spu0010_rs_mul(float a, float b) { __asm__ volatile("vmulss %1, %0, %0" : "+x"(a) : "x"(b)); return a; }
 +static inline float spu0010_rs_fma(float a, float b, float c) { __asm__ volatile("vfmadd231ss %2, %1, %0" : "+x"(c) : "x"(a), "x"(b)); return c; }
++static inline uint32_t spu0010_rs_mode_save(void) { uint32_t v; __asm__ volatile("stmxcsr %0" : "=m"(v)); return v; }
++static inline void spu0010_rs_mode_set(uint32_t v) { __asm__ volatile("ldmxcsr %0" :: "m"(v) : "memory"); }
++#define SPU0010_RS_MODE_RZ(csr) ((csr) | 0xE040u)   /* RC = toward zero, FTZ, DAZ */
++#endif
 +/* r83 as an advance leaves it: rotqby(LS quad at r68 + 0x10, r68), r68 = r80 + 4 * idx */
 +static inline u128 spu0010_rs_fifo(const spu_context* ctx, uint32_t r80, uint32_t idx) {
 +    const uint32_t r68 = r80 + 4u * idx;
@@ -5515,10 +5530,8 @@ diff -ruN a/spu/spu_0010_at_01818080/spu_recomp.c b/spu/spu_0010_at_01818080/spu
 +    const volatile uint32_t* const v_es = &ctx->event_status;
 +    const volatile uint32_t* const v_em = &ctx->event_mask;
 +    unsigned k = 0;
-+    uint32_t csr;
-+    __asm__ volatile("stmxcsr %0" : "=m"(csr));
-+    const uint32_t rz = csr | 0xE040u;                                /* RC = toward zero, FTZ, DAZ */
-+    __asm__ volatile("ldmxcsr %0" :: "m"(rz) : "memory");
++    const uint32_t csr = spu0010_rs_mode_save();
++    spu0010_rs_mode_set(SPU0010_RS_MODE_RZ(csr));                     /* round toward zero, flush to zero */
 +    for (; k < m; k++) {
 +        if (*v_ie && (*v_es & *v_em)) break;
 +        double np = dpos + dstep;
@@ -5549,7 +5562,7 @@ diff -ruN a/spu/spu_0010_at_01818080/spu_recomp.c b/spu/spu_0010_at_01818080/spu
 +        spu0010_rs_sw(ls, q90, idx + adv);                            /* same bytes when adv == 0 */
 +        idx += adv; nadv += adv; nfb0 += adv ^ 1u;
 +    }
-+    __asm__ volatile("ldmxcsr %0" :: "m"(csr) : "memory");
++    spu0010_rs_mode_set(csr);
 +    if (!k) return 0;
 +    spu0010_rs_native_passes += k;
 +    /* write-back: what the lifted statements of the last pass L leave */
@@ -5765,7 +5778,7 @@ diff -ruN a/spu/spu_0010_at_01818080/spu_recomp.c b/spu/spu_0010_at_01818080/spu
          ctx->gpr[23] = spu_shli(ctx->gpr[88], 2);
          ctx->gpr[26] = spu_ls_read128(ctx, ctx->gpr[80]._u32[0] + 0xA0);
          ctx->gpr[28] = spu_sfi(ctx->gpr[88], 511);
-@@ -3371,7 +3770,213 @@
+@@ -3371,7 +3783,213 @@
          { SPU_DIRECT(ctx, 0x2C20, spu_0010_at_01818080_spu_func_00002C20); }
  }
  
@@ -5979,7 +5992,7 @@ diff -ruN a/spu/spu_0010_at_01818080/spu_recomp.c b/spu/spu_0010_at_01818080/spu
  loc_00002C20:
          ctx->gpr[30] = spu_fa(ctx->gpr[9], ctx->gpr[5]);
          ctx->gpr[32] = spu_ls_read128(ctx, ctx->gpr[7]._u32[0] + 0x0);
-@@ -7215,7 +7820,181 @@
+@@ -7215,7 +7833,238 @@
          { SPU_DIRECT(ctx, 0x63C8, spu_0010_at_01818080_spu_func_000063C8); }
  }
  
@@ -6019,10 +6032,16 @@ diff -ruN a/spu/spu_0010_at_01818080/spu_recomp.c b/spu/spu_0010_at_01818080/spu
 + * pc), and compares the whole LS and all 128 registers (no exemptions); prints mismatches and a
 + * tally. SYNTH2_MIX_CHECK=2 runs the native passes at round to nearest: a control that must report
 + * mismatches. */
-+#if defined(__x86_64__) && defined(__AVX2__) && defined(__FMA__) && (defined(__clang__) || defined(__GNUC__)) && !defined(_MSC_VER)
++#if (defined(__x86_64__) && defined(__AVX2__) && defined(__FMA__) && (defined(__clang__) || defined(__GNUC__)) && !defined(_MSC_VER)) ||     (defined(__aarch64__) && (defined(__clang__) || defined(__GNUC__)))
 +#define SPU0010_MIX_NATIVE 1
++#if defined(__aarch64__)
++#include <arm_neon.h>
++#define SPU0010_MIX_RZ  ((3u << 22) | (1u << 24))   /* arm64 (NOTES fix 221): FPCR RMode = toward zero, FZ (= FTZ | DAZ) */
++#define SPU0010_MIX_RN  (1u << 24)                  /* the same at round to nearest: SYNTH2_MIX_CHECK=2's control */
++#else
 +#define SPU0010_MIX_RZ  0xFFC0u   /* all exceptions masked, round toward zero, FTZ, DAZ */
 +#define SPU0010_MIX_RN  0x9FC0u   /* the same at round to nearest: SYNTH2_MIX_CHECK=2's control */
++#endif
 +static int spu0010_mix_on = -1, spu0010_mix_check_on = -1;
 +static SPU_THREAD_LOCAL int spu0010_mix_busy;   /* the check's own lifted replays */
 +/* one pass exactly as the lifted body computes it (r48 / r47 / r46 and the two stores) */
@@ -6039,6 +6058,56 @@ diff -ruN a/spu/spu_0010_at_01818080/spu_recomp.c b/spu/spu_0010_at_01818080/spu
 +    spu_ls_write128(ctx, a6 + 0x1000u, r47);
 +    spu_ls_write128(ctx, a6 + 0xC00u, r46);
 +}
++#if defined(__aarch64__)
++/* k passes from ctx's r6 / r7, the arm64 version (NOTES fix 221): the same passes as the AVX2 loop below with NEON
++ * (two 4-lane fmla, the SPU's two fmas), FPCR = RZ | FZ in place of MXCSR (mode = the bits to set), the same
++ * exact-pass escape for |r| >= FLT_MAX / Inf / NaN and the same clearing of exponent-0 results. fmla is fused with
++ * one rounding, like vfmadd213ps; FZ flushes denormal inputs (DAZ) and tiny results (FTZ), and under RZ tininess
++ * before and after rounding coincide. The only floating-point instructions inside the window are the asm volatile
++ * fmlas (the lanes are integer vectors), so the compiler can neither move nor fold them. */
++static __attribute__((noinline)) uint32_t spu0010_mix_native(spu_context* ctx, uint32_t k, uint32_t mode, uint32_t* nexact)
++{
++    uint8_t* const ls = ctx->ls;
++    uint32_t a6 = ctx->gpr[6]._u32[0], a7 = ctx->gpr[7]._u32[0], i, ex = 0;
++    const uint32x4_t g1 = vld1q_u32(ctx->gpr[9]._u32);    /* the 0x1000 bus's gains */
++    const uint32x4_t g2 = vld1q_u32(ctx->gpr[10]._u32);   /* the 0xC00 bus's */
++    const uint32x4_t absm = vdupq_n_u32(0x7FFFFFFFu), lim = vdupq_n_u32(0x7F7FFFFEu);
++    const uint32x4_t em = vdupq_n_u32(0x7F800000u), zero = vdupq_n_u32(0u);
++    uint64_t csr64;
++    __asm__ volatile("mrs %0, fpcr" : "=r"(csr64));
++    const uint64_t csr = csr64, win = (csr & ~(uint64_t)((3u << 22) | (1u << 24))) | mode;
++    __asm__ volatile("msr fpcr, %0" :: "r"(win) : "memory");
++    for (i = 0; i < k; i++) {
++        const uint32_t q1 = (a6 + 0x1000u) & (SPU_LS_MASK & ~15u), qc = (a6 + 0xC00u) & (SPU_LS_MASK & ~15u);
++        uint32_t w; memcpy(&w, ls + (a7 & (SPU_LS_MASK & ~3u)), 4);                    /* r48 (splat) */
++        const uint32x4_t s = vdupq_n_u32(SPU_BSWAP32(w));
++        uint32x4_t r1 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(ls + q1)));           /* r50 */
++        uint32x4_t r2 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(ls + qc)));           /* r49 */
++        __asm__ volatile("fmla %0.4s, %1.4s, %2.4s" : "+w"(r1) : "w"(s), "w"(g1));     /* r47 = r50 + r48 * r9 */
++        __asm__ volatile("fmla %0.4s, %1.4s, %2.4s" : "+w"(r2) : "w"(s), "w"(g2));     /* r46 = r49 + r48 * r10 */
++        const uint32x4_t big = vorrq_u32(vcgtq_u32(vandq_u32(r1, absm), lim),
++                                         vcgtq_u32(vandq_u32(r2, absm), lim));          /* |r| >= FLT_MAX, Inf, NaN */
++        if (__builtin_expect(vmaxvq_u32(big) != 0, 0)) {
++            __asm__ volatile("msr fpcr, %0" :: "r"(csr) : "memory");
++            spu0010_mix_exact(ctx, a6, a7);
++            __asm__ volatile("msr fpcr, %0" :: "r"(win) : "memory");
++            ex++;
++        } else {
++            r1 = vbicq_u32(r1, vceqq_u32(vandq_u32(r1, em), zero));
++            r2 = vbicq_u32(r2, vceqq_u32(vandq_u32(r2, em), zero));
++            vst1q_u8(ls + q1, vrev32q_u8(vreinterpretq_u8_u32(r1)));                    /* r47 */
++            vst1q_u8(ls + qc, vrev32q_u8(vreinterpretq_u8_u32(r2)));                    /* r46 */
++        }
++        a6 += 16u; a7 += 4u;
++    }
++    __asm__ volatile("msr fpcr, %0" :: "r"(csr) : "memory");
++    for (int l = 0; l < 4; l++) {   /* i rounds of ai 16 / ai 4 / ai 1 */
++        ctx->gpr[6]._u32[l] += 16u * i; ctx->gpr[7]._u32[l] += 4u * i; ctx->gpr[8]._u32[l] += i;
++    }
++    if (nexact) *nexact = ex;
++    return i;
++}
++#else
 +/* k passes from ctx's r6 / r7 (both buses, lifted order); returns the passes done (always k) */
 +static __attribute__((noinline)) uint32_t spu0010_mix_native(spu_context* ctx, uint32_t k, uint32_t mode, uint32_t* nexact)
 +{
@@ -6082,6 +6151,7 @@ diff -ruN a/spu/spu_0010_at_01818080/spu_recomp.c b/spu/spu_0010_at_01818080/spu
 +    if (nexact) *nexact = ex;
 +    return i;
 +}
++#endif
 +static int spu0010_mix_check(spu_context* ctx, uint32_t k)
 +{
 +    static spu_context* sc;
@@ -6161,7 +6231,7 @@ diff -ruN a/spu/spu_0010_at_01818080/spu_recomp.c b/spu/spu_0010_at_01818080/spu
  loc_000063C8:
          ctx->gpr[8] = spu_ai(ctx->gpr[8], 1);
          ctx->gpr[52] = spu_ls_read128(ctx, ctx->gpr[7]._u32[0] + 0x0);
-@@ -7233,6 +8012,7 @@
+@@ -7233,6 +8082,7 @@
          spu_ls_write128(ctx, ctx->gpr[6]._u32[0] + 0xC00, ctx->gpr[46]);
          ctx->gpr[6] = spu_ai(ctx->gpr[6], 16);
          if (ctx->gpr[45]._u32[0] == 0) goto loc_000063C8;

@@ -22,6 +22,23 @@ if [ ! -f "$J/libmain.so" ] || [ "$DES_BUILD/libmain.so" -nt "$J/libmain.so" ]; 
   "$STRIP" --strip-debug -o "$J/libmain.so" "$DES_BUILD/libmain.so"
 fi
 cp -f "$PREFIX/lib/libSDL2.so" "$J/"
+# The launcher icon, from your own disc's PIC1.PNG / ICON0.PNG (android/make_icon.py): into app/build/game-res,
+# which app/build.gradle gives the debug and release builds as their resources (over SDL's icon in src/main).
+# Without the game folder or Pillow the APK keeps SDL's icon.
+ICON_OUT=$here/app/build/game-res
+rm -rf "$ICON_OUT"
+PY=${PYTHON:-}
+if [ -z "$PY" ]; then
+  for _p in "$DES_ROOT/.venv/bin/python3" "$DES_ROOT/.venv/Scripts/python.exe" python3 python; do
+    command -v "$_p" >/dev/null 2>&1 && "$_p" -c "import PIL" 2>/dev/null && { PY=$_p; break; }
+  done
+fi
+GAME_DIR=${DES_GAME:-$DES_ROOT/game}
+if [ -n "$PY" ] && [ -f "$GAME_DIR/PS3_GAME/PIC1.PNG" ] && [ -f "$GAME_DIR/PS3_GAME/ICON0.PNG" ]; then
+  "$PY" "$here/make_icon.py" "$GAME_DIR" "$ICON_OUT" || echo "warning: no game icon (make_icon.py failed): SDL's icon" >&2
+else
+  echo "warning: no game icon (needs Python with Pillow and $GAME_DIR/PS3_GAME/PIC1.PNG + ICON0.PNG): SDL's icon" >&2
+fi
 cd "$here"
 APK=$here/app/build/outputs/apk/debug/app-debug.apk
 # Gradle updates an APK in place, and a replaced 330 MB library leaves its old copy as dead space: start anew.

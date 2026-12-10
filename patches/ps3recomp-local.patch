@@ -5684,7 +5684,7 @@ index 0000000..d9edd4d
 +
 +#endif /* PS3RECOMP_VDEC_MF_H */
 diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
-index afdd93de..9c9182cd 100644
+index afdd93de..593a13dd 100644
 --- a/libs/input/cellPad.c
 +++ b/libs/input/cellPad.c
 @@ -9,6 +9,23 @@
@@ -5834,7 +5834,33 @@ index afdd93de..9c9182cd 100644
  #if PAD_BACKEND_SDL2
  /* PS3 port i's controller, by SDL instance id (-1 = none); the port keeps the
   * GUID of the last one it had so that pad gets the same port back. */
-@@ -171,6 +279,12 @@ static u32 pad_status_take(u32 port)
+@@ -107,6 +215,25 @@ static SDL_GameController* s_sdl_controllers[PAD_MAX_HOST_PORTS];
+ static SDL_JoystickID      s_sdl_ids[PAD_MAX_HOST_PORTS] = { -1, -1, -1, -1 };
+ static SDL_JoystickGUID    s_sdl_last_guid[PAD_MAX_HOST_PORTS];
+ static int                 s_sdl_had[PAD_MAX_HOST_PORTS];
++static int                 s_sdl_nintendo[PAD_MAX_HOST_PORTS];   /* A/B and X/Y are swapped: Nintendo's button layout */
++
++/* A pad with Nintendo's layout (A on the right, B at the bottom, X on top, Y on the left) reports its buttons
++ * by Android's / SDL's names, and SDL's A is the bottom button of an Xbox pad: here the right one, so cross
++ * landed on the circle's place and square on the triangle's (AYN Thor, "Odin Controller": the user's report).
++ * Swapping A<->B and X<->Y gives the PlayStation layout by position: right = circle, bottom = cross, top =
++ * triangle, left = square. Chosen at connect: PS3_PAD_NINTENDO=1 / 0 forces it on / off for every pad; by
++ * default it is on for the AYN handhelds' built-in pad (named "Odin ...") and for nothing else (a Switch pad
++ * is already swapped by SDL, an Xbox pad over Bluetooth on the same handheld is not Nintendo-laid-out). */
++static int pad_sdl_is_nintendo(SDL_GameController* gc)
++{
++    const char* e = getenv("PS3_PAD_NINTENDO");
++    if (e && *e) return *e != '0';
++    const char* name = SDL_GameControllerName(gc);
++    if (!name) return 0;
++    for (const char* q = name; *q; q++)
++        if ((q[0] | 32) == 'o' && (q[1] | 32) == 'd' && (q[2] | 32) == 'i' && (q[3] | 32) == 'n') return 1;
++    return 0;
++}
+ static unsigned long long  s_sdl_scan_ms;   /* last device-list scan (pad_now_ms) */
+ static int s_sdl_inited = 0;
+ #endif
+@@ -171,6 +298,12 @@ static u32 pad_status_take(u32 port)
   * PAD_RUMBLE_HOLD_MS. Large -> the host's low-frequency motor, small -> the
   * high-frequency one, which is how DualShock 4, DualSense and Xbox pads are
   * laid out too.
@@ -5847,7 +5873,7 @@ index afdd93de..9c9182cd 100644
   * -------------------------------------------------------------------------*/
  
  #define PAD_RUMBLE_HOLD_MS     1000   /* one SDL request lasts this long ... */
-@@ -179,16 +293,43 @@ static u32 pad_status_take(u32 port)
+@@ -179,16 +312,43 @@ static u32 pad_status_take(u32 port)
  typedef struct {
      u16 lo, hi;                 /* what the host motors were last asked for */
      unsigned long long sent_ms; /* when (pad_now_ms), 0 = nothing to renew */
@@ -5896,7 +5922,7 @@ index afdd93de..9c9182cd 100644
  }
  
  /* ---------------------------------------------------------------------------
-@@ -197,6 +338,43 @@ static void pad_rumble_levels(u8 small_on, u8 large, u16* lo, u16* hi)
+@@ -197,6 +357,43 @@ static void pad_rumble_levels(u8 small_on, u8 large, u16* lo, u16* hi)
  
  #if PAD_BACKEND_XINPUT
  
@@ -5940,7 +5966,7 @@ index afdd93de..9c9182cd 100644
  /* Deadzone for analog sticks (same as XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE) */
  #define PAD_STICK_DEADZONE  7849
  #define PAD_TRIGGER_THRESHOLD 30
-@@ -234,21 +412,41 @@ static int pad_xinput_load(void)
+@@ -234,21 +431,41 @@ static int pad_xinput_load(void)
      return 0;
  }
  
@@ -5996,7 +6022,7 @@ index afdd93de..9c9182cd 100644
  }
  
  /* Keyboard fallback for port 0.
-@@ -258,8 +456,8 @@ static u8 pad_xinput_stick_to_u8(short raw, short deadzone)
+@@ -258,8 +475,8 @@ static u8 pad_xinput_stick_to_u8(short raw, short deadzone)
   * it can be watched but not played. That is what The Simpsons Arcade Game hit:
   * it reached its attract loop and no input existed to start a game.
   *
@@ -6007,7 +6033,7 @@ index afdd93de..9c9182cd 100644
   * read only while a window of THIS process is in the foreground, so typing in
   * another application does not drive the game. Set PAD_NO_KEYBOARD=1 to
   * disable it entirely.
-@@ -268,8 +466,12 @@ static u8 pad_xinput_stick_to_u8(short raw, short deadzone)
+@@ -268,8 +485,12 @@ static u8 pad_xinput_stick_to_u8(short raw, short deadzone)
   * 1/2 = L2/R2, Enter = START, Tab = SELECT. The left stick mirrors the d-pad
   * so a title that reads the stick instead is playable too. */
  #ifdef _WIN32
@@ -6020,7 +6046,7 @@ index afdd93de..9c9182cd 100644
      HWND fg = GetForegroundWindow();
      if (!fg) return 0;
      DWORD pid = 0;
-@@ -277,23 +479,714 @@ static int pad_host_window_focused(void)
+@@ -277,23 +498,714 @@ static int pad_host_window_focused(void)
      return pid == GetCurrentProcessId();
  }
  
@@ -6748,7 +6774,7 @@ index afdd93de..9c9182cd 100644
      static const struct { int vk; u16 btn; } map[] = {
          { VK_UP,     CELL_PAD_CTRL_UP },      { VK_DOWN,  CELL_PAD_CTRL_DOWN },
          { VK_LEFT,   CELL_PAD_CTRL_LEFT },    { VK_RIGHT, CELL_PAD_CTRL_RIGHT },
-@@ -306,7 +1199,7 @@ static void pad_poll_keyboard(void)
+@@ -306,7 +1218,7 @@ static void pad_poll_keyboard(void)
  
      u16 btns = 0;
      for (unsigned i = 0; i < sizeof map / sizeof map[0]; i++)
@@ -6757,7 +6783,7 @@ index afdd93de..9c9182cd 100644
  
      hs->buttons   = btns;
      hs->connected = 1;
-@@ -317,10 +1210,100 @@ static void pad_poll_keyboard(void)
+@@ -317,10 +1229,100 @@ static void pad_poll_keyboard(void)
      hs->analog_rx = hs->analog_ry = 128;
      hs->trigger_l2 = (u8)((btns & CELL_PAD_CTRL_L2) ? 255 : 0);
      hs->trigger_r2 = (u8)((btns & CELL_PAD_CTRL_R2) ? 255 : 0);
@@ -6860,7 +6886,7 @@ index afdd93de..9c9182cd 100644
            fflush(stdout); } }
  }
  #endif
-@@ -334,28 +1317,44 @@ static void pad_poll_keyboard(void)
+@@ -334,28 +1336,44 @@ static void pad_poll_keyboard(void)
  #define PAD_EMPTY_RECHECK_MS 1000
  static unsigned long long s_pad_empty_until[PAD_MAX_HOST_PORTS];
  
@@ -6911,7 +6937,7 @@ index afdd93de..9c9182cd 100644
          XINPUT_GAMEPAD* gp = &state.Gamepad;
  
          /* Map XInput buttons to PS3 CELL_PAD_CTRL_* */
-@@ -377,33 +1376,57 @@ static void pad_poll_xinput(void)
+@@ -377,33 +1395,57 @@ static void pad_poll_xinput(void)
          if (gp->wButtons & XINPUT_GAMEPAD_A)              btns |= CELL_PAD_CTRL_CROSS;
          if (gp->wButtons & XINPUT_GAMEPAD_X)              btns |= CELL_PAD_CTRL_SQUARE;
  
@@ -6960,7 +6986,7 @@ index afdd93de..9c9182cd 100644
 +        t[i].press_l1       = (btns & CELL_PAD_CTRL_L1)       ? 255 : 0;
 +        t[i].press_r1       = (btns & CELL_PAD_CTRL_R1)       ? 255 : 0;
 +        act[i] = pad_xi_state_active(&t[i]);
-     }
++    }
 +
 +    const int p0 = follow ? pad_xi_pick_port0(s_xi_port0_slot, ok, act) : (ok[0] ? 0 : -1);
 +    if (p0 >= 0 && p0 != s_xi_port0_slot) {
@@ -6984,13 +7010,13 @@ index afdd93de..9c9182cd 100644
 +            vib.wRightMotorSpeed = (WORD)s_rumble[port].hi;
 +            p_xi_set_state((DWORD)map[port], &vib);
 +        }
-+    }
+     }
 +    for (int port = 0; port < PAD_MAX_HOST_PORTS; port++)
 +        s_host_state[port] = t[s_xi_slot_of_port[port]];
  }
  
  static void pad_init_backend(void)
-@@ -443,12 +1466,34 @@ static u8 pad_sdl_trigger_to_u8(int raw)
+@@ -443,12 +1485,34 @@ static u8 pad_sdl_trigger_to_u8(int raw)
      return (u8)val;
  }
  
@@ -7026,7 +7052,24 @@ index afdd93de..9c9182cd 100644
      const int on = r->lo || r->hi;
      SDL_GameControllerRumble(gc, r->lo, r->hi, on ? PAD_RUMBLE_HOLD_MS : 0);
      r->sent_ms = on ? pad_now_ms() : 0;
-@@ -541,6 +1586,14 @@ static void pad_sdl_hotplug(int force)
+@@ -524,12 +1588,14 @@ static void pad_sdl_scan(void)
+         s_sdl_ids[port] = id;
+         s_sdl_last_guid[port] = guid;
+         s_sdl_had[port] = 1;
++        s_sdl_nintendo[port] = pad_sdl_is_nintendo(gc);
+         memset(&s_rumble[port], 0, sizeof s_rumble[port]);   /* nothing left over from before */
+         SDL_GameControllerRumble(gc, 0, 0, 0);
+         const char* name = SDL_GameControllerName(gc);
+-        fprintf(stderr, "[cellPad] SDL controller %s on port %d: %s (instance %d)%s\n",
++        fprintf(stderr, "[cellPad] SDL controller %s on port %d: %s (instance %d)%s%s\n",
+                 back ? "reconnected" : "connected", port, name ? name : "?", (int)id,
+-                SDL_GameControllerHasRumble(gc) ? "" : " (no rumble)");
++                SDL_GameControllerHasRumble(gc) ? "" : " (no rumble)",
++                s_sdl_nintendo[port] ? " (Nintendo layout: A/B and X/Y swapped)" : "");
+     }
+ }
+ 
+@@ -541,6 +1607,14 @@ static void pad_sdl_hotplug(int force)
      int got;
      /* SDL_JOYAXISMOTION (0x600) up to the touch events (0x700): every
       * joystick and game controller event, which only this file uses. */
@@ -7041,7 +7084,7 @@ index afdd93de..9c9182cd 100644
      while ((got = SDL_PeepEvents(ev, 32, SDL_GETEVENT, SDL_JOYAXISMOTION, SDL_JOYAXISMOTION + 0xFF)) > 0)
          for (int i = 0; i < got; i++)
              if (ev[i].type == SDL_JOYDEVICEADDED || ev[i].type == SDL_JOYDEVICEREMOVED ||
-@@ -562,9 +1615,14 @@ static void pad_sdl_hotplug(int force)
+@@ -562,9 +1636,14 @@ static void pad_sdl_hotplug(int force)
  
  static void pad_poll_sdl2(void)
  {
@@ -7056,7 +7099,7 @@ index afdd93de..9c9182cd 100644
      for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) {
          SDL_GameController* gc = s_sdl_controllers[i];
          if (!gc) {
-@@ -575,43 +1633,59 @@ static void pad_poll_sdl2(void)
+@@ -575,43 +1654,65 @@ static void pad_poll_sdl2(void)
  
          s_host_state[i].connected = 1;
  
@@ -7095,6 +7138,12 @@ index afdd93de..9c9182cd 100644
 +        uint32_t in = 0;
 +        for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX && b < PIM_PAD_TRIGGER_LEFT; b++)
 +            if (SDL_GameControllerGetButton(gc, (SDL_GameControllerButton)b)) in |= 1u << b;
++        if (s_sdl_nintendo[i]) {   /* A<->B, X<->Y: see pad_sdl_is_nintendo */
++            const uint32_t ab = (in >> SDL_CONTROLLER_BUTTON_A) & 3u, xy = (in >> SDL_CONTROLLER_BUTTON_X) & 3u;
++            in &= ~((3u << SDL_CONTROLLER_BUTTON_A) | (3u << SDL_CONTROLLER_BUTTON_X));
++            in |= (((ab & 1u) << 1) | (ab >> 1)) << SDL_CONTROLLER_BUTTON_A;
++            in |= (((xy & 1u) << 1) | (xy >> 1)) << SDL_CONTROLLER_BUTTON_X;
++        }
 +        if (lt > 3000) in |= 1u << PIM_PAD_TRIGGER_LEFT;
 +        if (rt > 3000) in |= 1u << PIM_PAD_TRIGGER_RIGHT;
 +        uint32_t ctl = 0;
@@ -7145,7 +7194,7 @@ index afdd93de..9c9182cd 100644
  
          /* Pressure: SDL has digital buttons, so 0 or 255 */
          s_host_state[i].press_up       = (btns & CELL_PAD_CTRL_UP)       ? 255 : 0;
-@@ -629,6 +1703,7 @@ static void pad_poll_sdl2(void)
+@@ -629,6 +1730,7 @@ static void pad_poll_sdl2(void)
  
  static void pad_init_backend(void)
  {
@@ -7153,7 +7202,7 @@ index afdd93de..9c9182cd 100644
      if (!s_sdl_inited) {
          if (SDL_WasInit(SDL_INIT_GAMECONTROLLER) == 0) {
              /* The game is not always the focused app: on macOS its window
-@@ -643,6 +1718,17 @@ static void pad_init_backend(void)
+@@ -643,6 +1745,17 @@ static void pad_init_backend(void)
               * cared. SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=0 in the
               * environment still wins over this. */
              SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -7171,7 +7220,7 @@ index afdd93de..9c9182cd 100644
              SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
          }
          s_sdl_inited = 1;
-@@ -650,6 +1736,11 @@ static void pad_init_backend(void)
+@@ -650,6 +1763,11 @@ static void pad_init_backend(void)
      memset(s_sdl_controllers, 0, sizeof(s_sdl_controllers));
      for (int p = 0; p < PAD_MAX_HOST_PORTS; p++) s_sdl_ids[p] = -1;
  
@@ -7183,7 +7232,7 @@ index afdd93de..9c9182cd 100644
      /* Open any controllers already connected */
      pad_sdl_hotplug(1);
  }
-@@ -684,7 +1775,13 @@ static void pad_shutdown_backend(void)
+@@ -684,7 +1802,13 @@ static void pad_shutdown_backend(void)
  static unsigned long long pad_now_ms(void)
  {
  #ifdef _WIN32
@@ -7198,7 +7247,7 @@ index afdd93de..9c9182cd 100644
  #else
      struct timespec ts;
      clock_gettime(CLOCK_MONOTONIC, &ts);
-@@ -693,6 +1790,516 @@ static unsigned long long pad_now_ms(void)
+@@ -693,6 +1817,516 @@ static unsigned long long pad_now_ms(void)
  #endif
  }
  
@@ -7715,7 +7764,7 @@ index afdd93de..9c9182cd 100644
  static void pad_poll_backend(void)
  {
      static unsigned long long s_last_ms = 0;
-@@ -706,17 +2313,68 @@ static void pad_poll_backend(void)
+@@ -706,17 +2340,68 @@ static void pad_poll_backend(void)
      for (int _i = 0; _i < PAD_MAX_HOST_PORTS; _i++) s_data_fresh[_i] = 1;
  
  #if PAD_BACKEND_XINPUT
@@ -7786,7 +7835,7 @@ index afdd93de..9c9182cd 100644
  /* ---------------------------------------------------------------------------
   * API implementations
   * -----------------------------------------------------------------------*/
-@@ -735,6 +2393,7 @@ s32 cellPadInit(u32 max_connect)
+@@ -735,6 +2420,7 @@ s32 cellPadInit(u32 max_connect)
      if (max_connect == 0 || max_connect > 127)
          return CELL_PAD_ERROR_INVALID_PARAMETER;
  
@@ -7794,7 +7843,7 @@ index afdd93de..9c9182cd 100644
      s_pad_initialized = 1;
      s_max_connect = max_connect > CELL_PAD_MAX_PORT_NUM ? CELL_PAD_MAX_PORT_NUM : max_connect;
      memset(s_port_setting, 0, sizeof(s_port_setting));
-@@ -742,7 +2401,9 @@ s32 cellPadInit(u32 max_connect)
+@@ -742,7 +2428,9 @@ s32 cellPadInit(u32 max_connect)
          pad_host_release(&s_host_state[i]);
  
      pad_lock();
@@ -7804,7 +7853,7 @@ index afdd93de..9c9182cd 100644
      pad_unlock();
  
      /* Do an initial poll to detect connected controllers */
-@@ -765,7 +2426,9 @@ s32 cellPadEnd(void)
+@@ -765,7 +2453,9 @@ s32 cellPadEnd(void)
          return CELL_PAD_ERROR_NOT_OPENED;
  
      pad_lock();
@@ -7814,7 +7863,7 @@ index afdd93de..9c9182cd 100644
      pad_unlock();
  
      s_pad_initialized = 0;
-@@ -865,6 +2528,7 @@ skip_inject: ;
+@@ -865,6 +2555,7 @@ skip_inject: ;
          len = CELL_PAD_LEN_CHANGE_PRESS_ON;
  
      data->len = len;
@@ -7822,7 +7871,7 @@ index afdd93de..9c9182cd 100644
      /* Finalize this call's packet freshness before any injected hold budget
       * advances. len=0 drain reads still build the ordinary payload, but do
       * not consume a PAD_FILE report. See the emission contract below. */
-@@ -875,6 +2539,20 @@ skip_inject: ;
+@@ -875,6 +2566,20 @@ skip_inject: ;
              if (!s_data_fresh[port_no]) data->len = 0;   /* nothing new: end the drain */
              else                        s_data_fresh[port_no] = 0;
          }
@@ -7843,7 +7892,7 @@ index afdd93de..9c9182cd 100644
      }
      /* button[0] is reserved and 0 on hardware; button[1] carries the pad mode
       * in its high nibble (0x7) and len/2 in its low one. GH3 drops any packet
-@@ -947,13 +2625,33 @@ skip_inject: ;
+@@ -947,13 +2652,33 @@ skip_inject: ;
                    held[i]--;
                    data->button[CELL_PAD_BTN_OFFSET_DIGITAL1] |= (u16)(ev[i].mask & 0xFF);
                    data->button[CELL_PAD_BTN_OFFSET_DIGITAL2] |= (u16)((ev[i].mask >> 8) & 0xFF);
@@ -7879,7 +7928,7 @@ index afdd93de..9c9182cd 100644
      /* PAD_FILE=<path> -- closed-loop input. Each poll, if the file holds a
       * button mask (same encoding as PAD_SCRIPT), press it for a fixed number
       * of positive guest reports and empty the file on admission. A driver
-@@ -967,6 +2665,7 @@ skip_inject: ;
+@@ -967,6 +2692,7 @@ skip_inject: ;
       *   echo 0x0040 4 > pad.txt  # DOWN for 4 reports (menus auto-repeat a
       *                            # long hold; the default is 40)
       */
@@ -7887,7 +7936,7 @@ index afdd93de..9c9182cd 100644
      { static int s_pf = -1; static char pf_path[512];
        static unsigned held_mask = 0; static int held_n = 0;
        if (s_pf < 0) { const char* e = getenv("PAD_FILE");
-@@ -978,11 +2677,25 @@ skip_inject: ;
+@@ -978,11 +2704,25 @@ skip_inject: ;
                if (f) {
                    char buf[64]; buf[0] = 0;
                    if (fgets(buf, sizeof buf, f)) {
@@ -7918,7 +7967,7 @@ index afdd93de..9c9182cd 100644
                    }
                    fclose(f);
                    if (held_n > 0) { FILE* w = fopen(pf_path, "wb"); if (w) fclose(w); }
-@@ -1015,6 +2728,30 @@ skip_inject: ;
+@@ -1015,6 +2755,30 @@ skip_inject: ;
        if (s_st && pad_clock(s_t0) >= s_from && pad_clock(s_t0) < s_until) { hs->analog_lx = s_v[0]; hs->analog_ly = s_v[1];
                    hs->analog_rx = s_v[2]; hs->analog_ry = s_v[3];
                    hs->connected = 1; }
@@ -7949,7 +7998,7 @@ index afdd93de..9c9182cd 100644
        /* PAD_SWEEP=<seconds per step>: walk the sticks through a fixed set of
         * deflections instead of holding one. Guessing a single stick position and
         * re-running costs ~5 minutes a try; a sweep answers "can input move the
-@@ -1042,8 +2779,16 @@ skip_inject: ;
+@@ -1042,8 +2806,16 @@ skip_inject: ;
                  fprintf(stderr, "[PADSWEEP] step %d: l=(%u,%u) r=(%u,%u)%c", k,
                          steps[k][0], steps[k][1], steps[k][2], steps[k][3], 10); } }
          } } }
@@ -7968,7 +8017,7 @@ index afdd93de..9c9182cd 100644
      data->button[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_X]  = hs->analog_lx;
      data->button[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_Y]  = hs->analog_ly;
  
-@@ -1122,6 +2867,21 @@ emit:
+@@ -1122,6 +2894,21 @@ emit:
       * PAD_ALWAYS_CHANGE=1 restores the old always-a-packet behaviour. */
      {
          unsigned int ea = (unsigned int)(uintptr_t)data_guest;
@@ -7990,7 +8039,7 @@ index afdd93de..9c9182cd 100644
          vm_write32((unsigned long long)ea + 0, (unsigned int)data->len);   /* len (s32) */
          for (int _i = 0; _i < CELL_PAD_MAX_CODES; _i++)                    /* button[] u16 */
              vm_write16((unsigned long long)ea + 4 + (unsigned int)_i * 2, data->button[_i]);
-@@ -1395,31 +3155,42 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
+@@ -1395,31 +3182,42 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
  
      param = GUEST_PTR(param, CellPadActParam*);
  
@@ -14634,7 +14683,7 @@ index a25ecc29..675adacd 100644
  /* cellGcmSetDisplayBuffer, so the flip can resolve a buffer id to a surface
   * the engine has actually rendered rather than to whatever is bound. */
 diff --git a/libs/video/rsx_fp_decompiler.c b/libs/video/rsx_fp_decompiler.c
-index cfb9685..3d74415 100644
+index cfb9685b..098690de 100644
 --- a/libs/video/rsx_fp_decompiler.c
 +++ b/libs/video/rsx_fp_decompiler.c
 @@ -133,6 +133,32 @@ u32 rsx_fp_program_size(const u8* ucode, u32 max_bytes)
@@ -14670,7 +14719,32 @@ index cfb9685..3d74415 100644
  static int fp_instruction_has_constant(u32 w1, u32 w2, u32 w3)
  {
      return
-@@ -315,6 +341,7 @@ typedef struct {
+@@ -308,6 +334,24 @@ static void out_puts(Out* o, const char* s)
+     o->p[o->len] = '\0';
+ }
+ 
++/* The register files' clear: the [unroll] loop, or on Android one statement per register. Android's
++ * glslang has no SPIRV-Tools (no legalization), so the loop reaches the driver still indexing r[] and
++ * h[] with its counter, and Qualcomm's compiler (Adreno 740, driver 676.53) then keeps both arrays in
++ * scratch memory (see rsx_vp_decompiler.c's vp_emit_clear, AYN Thor). Elsewhere the text is unchanged. */
++static void fp_emit_clear(Out* o)
++{
++#if defined(__ANDROID__)
++    char line[64];
++    for (int i = 0; i < 48; i++) {
++        snprintf(line, sizeof line, "%sr[%d]=(float4)0; h[%d]=(float4)0;%s", (i % 4) ? " " : "    ", i, i,
++                 (i % 4 == 3) ? "\n" : "");
++        out_puts(o, line);
++    }
++#else
++    out_puts(o, "    [unroll] for (int _i = 0; _i < 48; _i++) { r[_i] = (float4)0; h[_i] = (float4)0; }\n");
++#endif
++}
++
+ /* Decoded view of one source word. */
+ typedef struct {
+     u32 type;       /* FP_REG_TYPE_* */
+@@ -315,6 +359,7 @@ typedef struct {
      int half;
      int negate;
      int abs;
@@ -14678,7 +14752,7 @@ index cfb9685..3d74415 100644
      char swz[5];    /* e.g. "xyzw" */
  } Src;
  
-@@ -326,6 +353,7 @@ static void decode_src(u32 w, int abs_bit, Src* s)
+@@ -326,6 +371,7 @@ static void decode_src(u32 w, int abs_bit, Src* s)
      s->half   = (w & FP_SRC_HALF) ? 1 : 0;
      s->negate = (w & FP_SRC_NEGATE) ? 1 : 0;
      s->abs    = abs_bit ? 1 : 0;
@@ -14686,7 +14760,7 @@ index cfb9685..3d74415 100644
      for (int i = 0; i < 4; i++)
          s->swz[i] = comp[(w >> (FP_SRC_SWZ_SHIFT + 2 * i)) & 3];
      s->swz[4] = '\0';
-@@ -388,8 +416,18 @@ static void emit_src(const Src* s, u32 input_src, int persp, const float* k, int
+@@ -388,8 +434,18 @@ static void emit_src(const Src* s, u32 input_src, int persp, const float* k, int
              snprintf(base, sizeof(base), "float4(0,0,0,0)");
      }
  
@@ -14706,7 +14780,25 @@ index cfb9685..3d74415 100644
  
      const char* pre = "";
      const char* post = "";
-@@ -780,6 +818,11 @@ static int rsx_fp_decompile_internal(
+@@ -667,12 +723,12 @@ static int rsx_fp_decompile_internal(
+     Out o = { out, out_size, 0, 1 };
+     out[0] = '\0';
+     int uses_pack = 0;   /* a pack or unpack opcode was decoded: the preamble gets its helpers */
++    out_puts(&o, "    float4 r[48]; float4 h[48];\n");
++    /* Fully initialise both register files: RSX programs routinely read a
++     * register lane before writing it (the hardware reads undefined), but
++     * HLSL rejects use-before-init (error X4000). Zero everything. */
++    fp_emit_clear(&o);
+     out_puts(&o,
+-        "    float4 r[48]; float4 h[48];\n"
+-        /* Fully initialise both register files: RSX programs routinely read a
+-         * register lane before writing it (the hardware reads undefined), but
+-         * HLSL rejects use-before-init (error X4000). Zero everything. */
+-        "    [unroll] for (int _i = 0; _i < 48; _i++) { r[_i] = (float4)0; h[_i] = (float4)0; }\n"
+         /* Condition-code registers for exec_if predication / set_cond. Reset
+          * to 0 (NV40 CC power-up state). Dead in non-predicated programs. */
+         "    float4 cc0 = (float4)0; float4 cc1 = (float4)0;\n");
+@@ -780,6 +836,11 @@ static int rsx_fp_decompile_internal(
          decode_src(w1, w1 & FP_SRC0_ABS, &s0);
          decode_src(w2, w2 & FP_SRC1_ABS, &s1);
          decode_src(w3, 0,                &s2);
@@ -14718,7 +14810,7 @@ index cfb9685..3d74415 100644
  
          /* Inline constant: any CONST source pulls the next 16 bytes as a
           * float4 literal and advances past it. */
-@@ -1783,6 +1826,36 @@ int rsx_fp_apply_wpos_grid(char* hlsl, u32 capacity, u32 sx, u32 sy)
+@@ -1783,6 +1844,36 @@ int rsx_fp_apply_wpos_grid(char* hlsl, u32 capacity, u32 sx, u32 sy)
      return 1;
  }
  
@@ -41799,10 +41891,10 @@ index f076ef8..c6691d5 100644
       * so that directory is the booted game tree: <root>/game/<id>/X is
       * <boot>/PS3_GAME/X when the former does not exist. Simpsons Arcade reads
 diff --git a/runtime/syscalls/sys_ppu_thread.c b/runtime/syscalls/sys_ppu_thread.c
-index 41d5721c..ffc2fb29 100644
+index 41d5721c..1eb9fd29 100644
 --- a/runtime/syscalls/sys_ppu_thread.c
 +++ b/runtime/syscalls/sys_ppu_thread.c
-@@ -169,6 +169,323 @@ static void wait_first_block(const ppu_thread_info* t, uint64_t tid)
+@@ -169,6 +169,333 @@ static void wait_first_block(const ppu_thread_info* t, uint64_t tid)
              (unsigned long long)tid, t->name, t->priority, PRIO_START_TIMEOUT_MS);
  }
  
@@ -41974,6 +42066,16 @@ index 41d5721c..ffc2fb29 100644
 +{
 +    const char* e = getenv("DES_HOTCORES");
 +    if (e && e[0] == '0') return 0;
++#if defined(__ANDROID__)
++    /* Off by default on Android (NOTES fix 224): the last CPUs of a phone are its prime and performance cores, not
++     * SMT siblings of a symmetric part, and keeping the other ~60 threads off three of them put every other thread
++     * on the slower cores: the PPU threads' CPU 1.1 -> 1.45 cores, frames of 50 ms 2 -> 45 in a 60 s walk on the
++     * AYN Thor (it also pinned a thread to the prime core, which runs hot). DES_HOTCORES=1 turns it on. */
++    if (!(e && e[0] == '1')) {
++        fprintf(stderr, "[hotcores] Android: left to the scheduler (DES_HOTCORES=1 = on)\n");
++        return 0;
++    }
++#endif
 +    cpu_set_t avail;
 +    if (sched_getaffinity(0, sizeof avail, &avail)) return 0;
 +    int cores[CPU_SETSIZE], ncore = 0, nlog = 0;   /* a core = the lowest CPU of its sibling list */
@@ -42126,7 +42228,7 @@ index 41d5721c..ffc2fb29 100644
  /* ---------------------------------------------------------------------------
   * Host thread entry point
   * -----------------------------------------------------------------------*/
-@@ -180,6 +497,11 @@ static void* ppu_host_thread_proc(void* param)
+@@ -180,6 +507,11 @@ static void* ppu_host_thread_proc(void* param)
  {
      ppu_thread_info* info = (ppu_thread_info*)param;
      ps3_thread_name("ppu %s", info->name);
@@ -42138,7 +42240,7 @@ index 41d5721c..ffc2fb29 100644
  
  #ifdef _WIN32
      /* Reserve stack for the STACK_OVERFLOW handler, same as main() does for the
-@@ -269,6 +591,7 @@ static void* ppu_host_thread_proc(void* param)
+@@ -269,6 +601,7 @@ static void* ppu_host_thread_proc(void* param)
  
      /* Signal anyone waiting for join */
  #ifdef _WIN32
@@ -61048,3 +61150,63 @@ index d7f11d6..8c3448e 100644
  void ps3_ww_report_inline(uint32_t ea,uint64_t value,int width) {(void)ea;(void)value;(void)width;}
  static _Alignas(128) uint8_t memory[0x10000];
  #define PTR(type, ea) ((type*)(uintptr_t)(ea))
+diff --git a/libs/video/rsx_vp_decompiler.c b/libs/video/rsx_vp_decompiler.c
+index ba6c18eb..710b740b 100644
+--- a/libs/video/rsx_vp_decompiler.c
++++ b/libs/video/rsx_vp_decompiler.c
+@@ -73,6 +73,28 @@ static void emit(Out* o, const char* s)
+     memcpy(o->p + o->len, s, n); o->len += n; o->p[o->len] = '\0';
+ }
+ 
++/* Clears a register array: the [unroll] loop, or on Android one statement per element. Android's
++ * glslang has no SPIRV-Tools (no legalization), so the loop reaches the driver as a loop that indexes
++ * the array with its counter; Qualcomm's compiler (Adreno 740, driver 676.53) then keeps the whole
++ * array in scratch memory, and every r[] access in the program goes through it: 7.5 fps in game on
++ * the AYN Thor, GPU-bound, the same at 4x the pixels. With constant indices only, the registers stay
++ * registers. Same program either way; elsewhere the text (and so every shader cache key) is unchanged. */
++static void vp_emit_clear(Out* o, const char* arr, int n, const char* val, const char* loop)
++{
++#if defined(__ANDROID__)
++    (void)loop;
++    char line[96];
++    for (int i = 0; i < n; i++) {
++        snprintf(line, sizeof line, "%s%s[%d]=%s;%s", (i % 4) ? " " : "    ", arr, i, val,
++                 (i % 4 == 3 || i == n - 1) ? "\n" : "");
++        emit(o, line);
++    }
++#else
++    (void)arr; (void)n; (void)val;
++    emit(o, loop);
++#endif
++}
++
+ /* ---- source operand ---------------------------------------------------- */
+ static const char SWZ[4] = {'x','y','z','w'};
+ 
+@@ -657,9 +679,9 @@ static int rsx_vp_decompile_impl(
+             "    v[8]=input.a8;  v[9]=input.a9;  v[10]=input.a10; v[11]=input.a11;\n"
+             "    v[12]=input.a12; v[13]=input.a13; v[14]=input.a14; v[15]=input.a15;\n");
+     } else {
+-        emit(&o,
+-            "    float4 v[16];\n"
+-            "    [unroll] for (int _k=0;_k<16;_k++) v[_k]=float4(0,0,0,1);\n");
++        emit(&o, "    float4 v[16];\n");
++        vp_emit_clear(&o, "v", 16, "float4(0,0,0,1)",
++                      "    [unroll] for (int _k=0;_k<16;_k++) v[_k]=float4(0,0,0,1);\n");
+         for (u32 attr = 0; attr < 16; attr++) {
+             if (!(input_mask & (1u << attr))) continue;
+             char assignment[64];
+@@ -668,10 +690,10 @@ static int rsx_vp_decompile_impl(
+             emit(&o, assignment);
+         }
+     }
++    emit(&o, "    float4 r[32]; float4 o[16];\n");
++    vp_emit_clear(&o, "r", 32, "(float4)0", "    [unroll] for (int _i=0;_i<32;_i++) r[_i]=(float4)0;\n");
++    vp_emit_clear(&o, "o", 16, "float4(0,0,0,1)", "    [unroll] for (int _j=0;_j<16;_j++) o[_j]=float4(0,0,0,1);\n");
+     emit(&o,
+-        "    float4 r[32]; float4 o[16];\n"
+-        "    [unroll] for (int _i=0;_i<32;_i++) r[_i]=(float4)0;\n"
+-        "    [unroll] for (int _j=0;_j<16;_j++) o[_j]=float4(0,0,0,1);\n"
+         "    int4 a0 = (int4)0; int4 a1 = (int4)0;\n"
+         "    float4 cc[2]; cc[0] = (float4)0; cc[1] = (float4)0;\n");
+ 
