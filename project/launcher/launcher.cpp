@@ -33,6 +33,7 @@ namespace Gdiplus { using std::min; using std::max; }   // gdiplus.h wants the m
 #include <vector>
 #include "../ds_upnp.h"   // the router's public address for Co-op: Host (the game itself opens the ports)
 #include "../ds_joincode.h"   // that address as four words (the join code); the game turns a code back itself
+#include "launcher_res.h"     // the resolution table, the picture options and their ini rules (no Win32: tested on Linux)
 
 using std::wstring;
 
@@ -68,14 +69,15 @@ static const wchar_t* const GAME_DIRS[] = {L"game", L"game_remaster", L"game_mod
 enum { GAME_BOSS_RUSH = 3, GAME_COUNT = 4 };
 enum { COOP_OFF, COOP_HOST, COOP_JOIN };
 
-// The internal resolutions in quarter steps (fix 108: 1.25x = 1600x900, 1.5x = 1920x1080).
-static const int RES_Q[] = {4, 5, 6, 8, 12, 16};
-static const wchar_t* const RES_ENV[] = {nullptr, L"1.25", L"1.5", L"2", L"3", L"4"};
-static int res_index(int q) { int b = 0; for (int i = 0; i < 6; i++) if (RES_Q[i] <= q) b = i; return b; }
+// The internal resolutions (launcher_res.h lres::RES): 360p, 480p, then 1x and the quarter steps above it (fix 108:
+// 1.25x = 1600x900, 1.5x = 1920x1080). Settings::res indexes that table; lres::RES_1X is 1x.
+using lres::PicOpt;
+using lres::PICS;
+using lres::PIC_COUNT;
 
 struct Settings {
     int fps = FPS_AUTO, custom = 72;
-    int res = 0;              // RES_Q index: DES_RES_SCALE 1, 1.25, 1.5, 2, 3, 4
+    int res = lres::RES_1X;   // lres::RES index: DES_RES_SCALE 0.5 (360p), 0.6667 (480p), unset (1x), 1.25, 1.5, 2, 3, 4
     bool shadow = false;      // LD_RES_SCALE_SHADOW
     int game = 0;             // GAME_DIRS
     bool fullscreen = false, movies = true, god = false, record = true, dump = false;
@@ -93,49 +95,12 @@ struct Settings {
     wstring coop_join;        // DES_COOP_JOIN: the host's join code or address, kept for the next session
     wstring lang = L"en";     // language: a translations\translations.py choice id (NOTES fix 162)
     wstring extra;            // NAME=value NAME=value ...
-    int pic[9] = {0, 0, 2, 1, 0, 0, 0, 0, 0};   // PICS: each picture option's choice (its def)
+    int pic[PIC_COUNT];       // PICS: each picture option's choice (its def)
+    Settings() { for (int i = 0; i < PIC_COUNT; i++) pic[i] = PICS[i].def; }
 };
 static Settings g_set;
 
-// The picture options (Advanced page, "Picture"): the same variables and values as the Mac launcher's Graphics
-// page (libs/video/rsx_post_fx.h reads them on Windows and Linux, rsx_metal_backend.m on the Mac). One dropdown
-// each; vals[i] is what the game gets, nullptr = unset (off, or the game's own). A colour LUT file (PS3_LUT=) and
-// a gamma override (PS3_DISPLAY_GAMMA=) go in Extra settings.
-struct PicOpt {
-    const wchar_t* ini; const wchar_t* label; const wchar_t* env;
-    const wchar_t* names[6]; const wchar_t* vals[6]; int n, def; const wchar_t* tip;
-};
-enum { N_PICS = 9 };
-static const PicOpt PICS[N_PICS] = {
-    {L"pic_aa", L"Anti-aliasing", L"PS3_AA", {L"Off", L"FXAA", L"SMAA"}, {nullptr, L"fxaa", L"smaa"}, 3, 0,
-     L"Smooths jagged edges after the frame is drawn. FXAA: cheapest, a little softer (Sharpen goes well with it). "
-     L"SMAA: sharper on text and fine detail, a little more GPU work."},
-    {L"pic_sharpen", L"Sharpen", L"PS3_SHARPEN", {L"Off", L"Light", L"Medium", L"Strong", L"Maximum"},
-     {nullptr, L"0.25", L"0.50", L"0.75", L"1.00"}, 5, 0,
-     L"Contrast-adaptive sharpening (AMD FidelityFX CAS): crisper detail without bright halos."},
-    {L"pic_vibrance", L"Vibrance", L"PS3_VIBRANCE", {L"Much less", L"Less", L"Off", L"More", L"Much more"},
-     {L"-0.50", L"-0.25", nullptr, L"0.25", L"0.50"}, 5, 2,
-     L"More (or less) colour, mostly in dull colours, so skin and sky do not blow out."},
-    {L"pic_contrast", L"Contrast", L"PS3_CONTRAST", {L"Lower", L"Off", L"Higher", L"Much higher"},
-     {L"0.90", nullptr, L"1.10", L"1.20"}, 4, 1, L"Contrast around mid-grey."},
-    {L"pic_grade", L"Colour grade", L"PS3_LUT_PRESET", {L"Off", L"Warm", L"Cool", L"Film", L"Vivid"},
-     {nullptr, L"warm", L"cool", L"film", L"vivid"}, 5, 0,
-     L"A built-in colour grade. Your own ReShade-style LUT (a 1024x32 PNG): PS3_LUT=C:\\path\\lut.png in Extra "
-     L"settings, with this Off."},
-    {L"pic_vignette", L"Vignette", L"PS3_VIGNETTE", {L"Off", L"Light", L"Medium", L"Strong"},
-     {nullptr, L"0.25", L"0.50", L"0.75"}, 4, 0, L"Darker corners."},
-    {L"pic_grain", L"Film grain", L"PS3_GRAIN", {L"Off", L"Light", L"Medium", L"Strong"},
-     {nullptr, L"0.25", L"0.50", L"0.75"}, 4, 0, L"Moving film grain."},
-    {L"pic_aniso", L"Texture filtering", L"PS3_ANISO", {L"The game's", L"2x", L"4x", L"8x", L"16x"},
-     {nullptr, L"2", L"4", L"8", L"16"}, 5, 0,
-     L"Anisotropic filtering: sharper textures on floors and walls seen at a slant. The game's = what it asks for "
-     L"(up to 16x on some textures). Higher costs a little GPU time."},
-    {L"pic_hdr", L"HDR output", L"DES_HDR", {L"Off", L"On", L"On (brighter)", L"On (dimmer)"},
-     {nullptr, L"200", L"300", L"120"}, 4, 0,
-     L"HDR10 on an HDR screen (turn on Use HDR in Windows' display settings first; without it the game stays SDR). "
-     L"Dark places stay readable the way Windows HDR shows them. Brighter / dimmer: how bright the game's white is "
-     L"(200, 300 or 120 nits)."},
-};
+// The picture options (Advanced page, "Picture filters"): PICS in launcher_res.h.
 static const int BR_SOULS_CHOICES[] = {1, 2, 3, 5, 10};
 enum { BR_SOULS_N = (int)(sizeof BR_SOULS_CHOICES / sizeof *BR_SOULS_CHOICES) };
 
@@ -229,8 +194,11 @@ static void load_settings() {
     Settings& s = g_set;
     s.fps = std::clamp(ini_int(L"fps", s.fps), 0, (int)FPS_CUSTOM);
     s.custom = ini_int(L"custom_fps", s.custom);
-    // res_q (quarters); older launchers wrote only res_scale (1-4)
-    s.res = res_index(ini_int(L"res_q", 4 * std::clamp(ini_int(L"res_scale", 1), 1, 4)));
+    // res_id (text, new) when it agrees with res_q (quarters); older launchers wrote only res_q, or only res_scale (1-4)
+    // and never touch res_id, so a res_q that disagrees with it is the newer word (lres::res_load)
+    wchar_t rid[32];
+    GetPrivateProfileStringW(L"launcher", L"res_id", L"", rid, 32, g_ini.c_str());
+    s.res = lres::res_load(rid, ini_int(L"res_q", -1), ini_int(L"res_scale", -1));
     s.shadow = ini_int(L"shadow_scale", s.shadow) != 0;
     s.game = std::clamp(ini_int(L"game", s.game), 0, GAME_COUNT - 1);
     s.fullscreen = ini_int(L"fullscreen", s.fullscreen) != 0;
@@ -259,13 +227,9 @@ static void load_settings() {
     else s.gpu_warm = warm != 0;
     GetPrivateProfileStringW(L"launcher", L"language", L"en", buf, 2048, g_ini.c_str());
     s.lang = buf[0] ? buf : L"en";
-    for (int i = 0; i < N_PICS; i++) {   // the picture options: their value, back to the dropdown's choice
-        const PicOpt& p = PICS[i];
-        GetPrivateProfileStringW(L"launcher", p.ini, L"", buf, 64, g_ini.c_str());
-        s.pic[i] = p.def;
-        if (buf[0])
-            for (int k = 0; k < p.n; k++)
-                if (!_wcsicmp(buf, p.vals[k] ? p.vals[k] : L"off")) s.pic[i] = k;
+    for (int i = 0; i < PIC_COUNT; i++) {   // the picture options: their value, back to the dropdown's choice
+        GetPrivateProfileStringW(L"launcher", PICS[i].ini, L"", buf, 64, g_ini.c_str());
+        s.pic[i] = lres::pic_load(i, buf);
     }
     load_keys();
 }
@@ -274,8 +238,9 @@ static void save_settings() {
     const Settings& s = g_set;
     ini_put(L"fps", s.fps);
     ini_put(L"custom_fps", s.custom);
-    ini_put(L"res_q", RES_Q[s.res]);
-    ini_put(L"res_scale", RES_Q[s.res] / 4);   // older launchers: the whole part
+    ini_put(L"res_id", lres::res_save_id(s.res));   // new launchers; the two below are what older ones read:
+    ini_put(L"res_q", lres::res_save_q(s.res));     // quarters: 4 (1x) for 360p and 480p
+    ini_put(L"res_scale", lres::res_save_scale(s.res));   // the whole part: 1 for 360p and 480p
     ini_put(L"shadow_scale", s.shadow);
     ini_put(L"game", s.game);
     ini_put(L"fullscreen", s.fullscreen);
@@ -286,11 +251,8 @@ static void save_settings() {
     ini_put(L"dump_textures", s.dump);
     ini_put(L"keys_by_letter", s.by_letter);
     ini_put(L"pin_cores", s.pin);
-    for (int i = 0; i < N_PICS; i++) {
-        const PicOpt& p = PICS[i];
-        const int k = std::clamp(s.pic[i], 0, p.n - 1);
-        WritePrivateProfileStringW(L"launcher", p.ini, p.vals[k] ? p.vals[k] : L"off", g_ini.c_str());
-    }
+    for (int i = 0; i < PIC_COUNT; i++)
+        WritePrivateProfileStringW(L"launcher", PICS[i].ini, lres::pic_save_text(i, s.pic[i]), g_ini.c_str());
     ini_put(L"no_rebuild", s.no_rebuild);
     ini_put(L"skip_intro", s.skip_intro);
     ini_put(L"omniroll", s.omniroll);
@@ -406,9 +368,10 @@ static wstring game_env(const Settings& s, const LangEnv* lang) {
     static const wchar_t* const fps[] = {nullptr, L"30", L"50", L"60", L"unlimited"};
     wstring custom = std::to_wstring(s.custom);
     env(L"DES_FPS", s.fps == FPS_CUSTOM ? custom.c_str() : fps[s.fps]);
-    env(L"LD_RES_SCALE", nullptr);                 // it would win over DES_RES_SCALE
-    env(L"DES_RES_SCALE", RES_ENV[s.res]);
-    envif(L"LD_RES_SCALE_SHADOW", s.res > 0 && s.shadow, L"1");
+    // LD_RES_SCALE cleared (it would win over DES_RES_SCALE), DES_RES_SCALE, LD_RES_SCALE_SHADOW (1x and up only),
+    // and the picture options (PICS, with DES_SIZE / DES_ASPECT / DES_UPSCALE): all set or cleared here, before
+    // the Extra settings, which win over every one of them
+    for (const lres::EnvVar& v : lres::picture_env(s.res, s.shadow, s.pic)) env(v.name, v.value);
     env(L"DES_GAME", s.game == GAME_BOSS_RUSH ? nullptr : GAME_DIRS[s.game]);
     envif(L"DES_BOSS_RUSH", s.game == GAME_BOSS_RUSH, L"1");
     wstring souls = std::to_wstring(s.br_souls);
@@ -423,7 +386,6 @@ static wstring game_env(const Settings& s, const LangEnv* lang) {
     wstring keys = pad_keys_env();
     env(L"PAD_KEYS", keys.empty() ? nullptr : keys.c_str());
     envif(L"DES_AFFINITY", !s.pin, L"0");
-    for (int i = 0; i < N_PICS; i++) env(PICS[i].env, PICS[i].vals[std::clamp(s.pic[i], 0, PICS[i].n - 1)]);
     envif(L"DES_NO_REBUILD", s.no_rebuild, L"1");
     envif(L"DES_SKIP_INTRO", s.skip_intro, L"1");
     envif(L"DES_OMNIROLL", s.omniroll, L"1");
@@ -587,7 +549,7 @@ enum {
     ID_POWERSAVE, ID_CREDITS, ID_TROPHIES,
     ID_COOP, ID_COOP_LBL, ID_COOP_JOIN, ID_COOP_ADDR, ID_COOP_HINT, ID_COOP_NETLBL, ID_COOP_NET, ID_COOP_NETNOTE,
     ID_COOP_LANLBL, ID_COOP_COPY,
-    ID_PIC0 = 600, ID_PIC_LBL0 = 620,   // the picture options (PICS): N_PICS dropdowns and labels
+    ID_PIC0 = 600, ID_PIC_LBL0 = 620,   // the picture options (PICS): PIC_COUNT (up to 20) dropdowns, as many labels
     ID_F_SAVES = 200, ID_F_LOGS, ID_F_PERF, ID_F_REPLACE, ID_F_DUMP, ID_F_CAPTURES, ID_F_MODELS, ID_F_ROOT,
 };
 static const UINT WM_GAME_DONE = WM_APP + 1, WM_UPDATE_CHECKED = WM_APP + 2;
@@ -1024,7 +986,10 @@ static void read_controls() {
     wchar_t b[2048];
     GetWindowTextW(item(ID_CUSTOM), b, 16);
     if (s.fps == FPS_CUSTOM || _wtoi(b) > 0) s.custom = _wtoi(b);   // empty while Custom: can_play says so
-    s.res = std::clamp((int)SendMessageW(item(ID_RES), CB_GETCURSEL, 0, 0), 0, 5);
+    {
+        const int r = (int)SendMessageW(item(ID_RES), CB_GETCURSEL, 0, 0);
+        if (lres::res_valid(r)) s.res = r;   // CB_ERR (nothing picked) keeps the choice, not the first entry (360p)
+    }
     s.shadow = checked(ID_SHADOW);
     s.game = game_sel();
     s.fullscreen = checked(ID_FULLSCREEN);
@@ -1035,7 +1000,7 @@ static void read_controls() {
     s.dump = checked(ID_DUMP);
     s.by_letter = checked(ID_LETTER);
     s.pin = checked(ID_PIN);
-    for (int i = 0; i < N_PICS; i++) {
+    for (int i = 0; i < PIC_COUNT; i++) {
         const int k = (int)SendMessageW(item(ID_PIC0 + i), CB_GETCURSEL, 0, 0);
         if (k >= 0 && k < PICS[i].n) s.pic[i] = k;
     }
@@ -1066,7 +1031,7 @@ static void write_controls() {
     SetWindowTextW(item(ID_CUSTOM), std::to_wstring(s.custom).c_str());
     SendMessageW(item(ID_RES), CB_SETCURSEL, s.res, 0);
     check(ID_SHADOW, s.shadow);
-    EnableWindow(item(ID_SHADOW), s.res > 0);
+    EnableWindow(item(ID_SHADOW), lres::res_above_1x(s.res));
     int game = game_present(s.game) ? s.game : 0;
     fill_games(game);
     check(ID_FULLSCREEN, s.fullscreen);
@@ -1077,7 +1042,7 @@ static void write_controls() {
     check(ID_DUMP, s.dump);
     check(ID_LETTER, s.by_letter);
     check(ID_PIN, s.pin);
-    for (int i = 0; i < N_PICS; i++) SendMessageW(item(ID_PIC0 + i), CB_SETCURSEL, std::clamp(s.pic[i], 0, PICS[i].n - 1), 0);
+    for (int i = 0; i < PIC_COUNT; i++) SendMessageW(item(ID_PIC0 + i), CB_SETCURSEL, lres::pic_clamp(i, s.pic[i]), 0);
     check(ID_NOREBUILD, s.no_rebuild);
     check(ID_SKIPINTRO, s.skip_intro);
     check(ID_OMNIROLL, s.omniroll);
@@ -2805,12 +2770,12 @@ static void create_controls() {
     y += 30;
     main_(label(L"Resolution", L, y + 3, 92, 20, 901));
     c = main_(add(WC_COMBOBOXW, nullptr, CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, ID_RES, X, y, CW, 200,
-                  L"Renders the game at a multiple of its own 1280x720: much sharper, at no cost on the CPU side. "
-                  L"1.5x matches a 1080p screen; a mid-range GPU handles 2x easily. The picture always fills the window "
-                  L"at 16:9."));
-    for (const wchar_t* t : {L"1x  1280x720", L"1.25x  1600x900", L"1.5x  1920x1080", L"2x  2560x1440", L"3x  3840x2160",
-                             L"4x  5120x2880"})
-        SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)t);
+                  L"The size the game is drawn at inside its window. Above 1x (the game's own 1280x720) the picture is much "
+                  L"sharper, at no cost on the CPU side: 1.5x matches a 1080p screen, and a mid-range GPU handles 2x easily. "
+                  L"360p and 480p draw below it: a softer picture for weak graphics cards, handhelds and a small window "
+                  L"(they need the current game build; an older one stays at 1x). The picture is scaled to fit the window; "
+                  L"for 4:3 and other window shapes see Window size and Picture shape on the Advanced page."));
+    for (int i = 0; i < lres::RES_COUNT; i++) SendMessageW(c, CB_ADDSTRING, 0, (LPARAM)lres::RES[i].label);
     y += 38;
     g_sections.push_back({L"World", L, y, W, false});
     y += 28;
@@ -2924,7 +2889,8 @@ static void create_controls() {
     y += 28;
     const int A2 = L + FW / 2;
     adv_(add(WC_BUTTONW, L"Sharper shadows (with a higher resolution)", BS_AUTOCHECKBOX | WS_TABSTOP | WS_GROUP, ID_SHADOW,
-             L, y, 280, 22, L"Also renders the 2048x2048 shadow map at the higher resolution (more GPU work)."));
+             L, y, 280, 22, L"Also renders the 2048x2048 shadow map at the higher resolution (more GPU work). "
+                            L"Not used at 1x, 480p or 360p."));
     adv_(add(WC_BUTTONW, L"Keys by letter", BS_AUTOCHECKBOX | WS_TABSTOP, ID_LETTER, A2, y, 280, 22,
              L"Keys go by position (ZQSD on AZERTY moves like WASD). Tick this to go by the letter printed on the key."));
     y += 26;
@@ -2954,15 +2920,16 @@ static void create_controls() {
     // The picture options: two columns of label + dropdown
     g_sections.push_back({L"Picture filters", L, y, FW, true});
     y += 28;
-    for (int i = 0; i < N_PICS; i++) {
+    static_assert(PIC_COUNT <= 20, "ID_PIC0 and ID_PIC_LBL0 are 20 apart");
+    for (int i = 0; i < PIC_COUNT; i++) {
         const PicOpt& p = PICS[i];
         const int x = (i & 1) ? A2 : L, yy = y + (i / 2) * 30;
         adv_(label(p.label, x, yy + 3, 110, 20, ID_PIC_LBL0 + i));
         HWND cb = adv_(add(WC_COMBOBOXW, nullptr, CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, ID_PIC0 + i, x + 112, yy, 150,
-                           200, p.tip));
+                           std::max(200, 30 + 20 * p.n), p.tip));   // the height holds the open list
         for (int k = 0; k < p.n; k++) SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)p.names[k]);
     }
-    y += (N_PICS + 1) / 2 * 30 + 8;
+    y += ((PIC_COUNT + 1) / 2) * 30 + 8;
     adv_(label(L"Extra settings", L, y + 3, 92, 20, 904));
     adv_(add(WC_EDITW, nullptr, WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, ID_EXTRA, X, y, FW - (X - L), 22,
              L"For testing, or when asked in an issue: NAME=value pairs separated by spaces, e.g. LD_PSO_ASYNC=0 "
@@ -2977,8 +2944,8 @@ static void create_controls() {
     y += 54;
     struct Link { int id; const wchar_t* text; int w; const wchar_t* tip; };
     const Link links[] = {
-        {ID_ADV, L"Advanced", 80, L"Shadows, picture options (anti-aliasing, sharpening, colour), recording, CPU "
-                                  L"pinning, texture dumps, keys and Extra settings."},
+        {ID_ADV, L"Advanced", 80, L"Shadows, window size and shape, picture options (anti-aliasing, sharpening, colour, HDR), "
+                                  L"recording, CPU pinning, texture dumps, keys and Extra settings."},
         {ID_CONTROLS, L"Controls", 76, L"Change the keyboard and mouse keys. The game's button prompts follow them."},
         {ID_FOLDERS, L"Folders \u25b4", 78, L"Saves, logs, recordings, texture and model folders."},
         {ID_UPDATE, L"Updates", 72,
@@ -3012,6 +2979,18 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         create_controls();
         // the window to the height the layout used (no Windows frame: the window is all client area)
         SetWindowPos(w, nullptr, 0, 0, S(client_w()), S(g_layout_h), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        {   // the Advanced page makes the window tall: keep it inside the work area (the top, with the title bar, wins)
+            RECT wr{};
+            MONITORINFO mi{sizeof mi};
+            if (GetWindowRect(w, &wr) && GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mi)) {
+                const int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
+                int nxp = std::min((int)wr.left, (int)mi.rcWork.right - ww), nyp = std::min((int)wr.top, (int)mi.rcWork.bottom - wh);
+                nxp = std::max(nxp, (int)mi.rcWork.left);
+                nyp = std::max(nyp, (int)mi.rcWork.top);
+                if (nxp != wr.left || nyp != wr.top)
+                    SetWindowPos(w, nullptr, nxp, nyp, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
         write_controls();
         update_status();
         lang_refresh();
@@ -3076,7 +3055,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             if (coop_sel() == COOP_JOIN && IsWindowVisible(item(ID_COOP_JOIN))) SetFocus(item(ID_COOP_JOIN));
         }
         else if (id == ID_RES && code == CBN_SELCHANGE)
-            EnableWindow(item(ID_SHADOW), SendMessageW(item(ID_RES), CB_GETCURSEL, 0, 0) > 0);
+            EnableWindow(item(ID_SHADOW), lres::res_above_1x((int)SendMessageW(item(ID_RES), CB_GETCURSEL, 0, 0)));
         return 0;
     }
     case WM_GAME_DONE: {

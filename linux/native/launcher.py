@@ -105,6 +105,25 @@ PICS = (
 )
 for _p in PICS:
     DEFAULTS[_p[0]] = _p[4]
+# The video settings, written the same way: (setting, label, variable, ((shown, value), ...), default value); 'off' =
+# unset (the game's own default; the setting then sets nothing, so the game stays as it was before the setting existed).
+# Resolution: DES_RES_SCALE as NUMBERS (360p = 0.5, 480p = 0.6667; the game takes twelfths of 1280x720, libs/video/
+# rsx_res_scale.h); the window size, the picture's shape in it and the upscale filter are libs/video/rsx_present_fit.h's
+# DES_SIZE, DES_ASPECT and DES_UPSCALE (docs/LINUX_NATIVE.md).
+VIDEO = (
+    ('res_scale', 'Resolution', 'DES_RES_SCALE',
+     (('360p', '0.5'), ('480p', '0.6667'), ('720p (1x)', 'off'), ('1.25x', '1.25'), ('1.5x', '1.5'), ('2x', '2'),
+      ('3x', '3'), ('4x', '4')), 'off'),
+    ('win_size', 'Window size', 'DES_SIZE',
+     (('Default', 'off'), ('640x480', '640x480'), ('800x600', '800x600'), ('960x720', '960x720'),
+      ('1024x768', '1024x768'), ('1280x960', '1280x960'), ('1440x1080', '1440x1080'), ('1280x800', '1280x800'),
+      ('1600x900', '1600x900'), ('1920x1080', '1920x1080'), ('2560x1440', '2560x1440')), 'off'),
+    ('aspect', 'Picture shape', 'DES_ASPECT',
+     (('Default', 'off'), ('Letterbox', 'letterbox'), ('Stretch', 'stretch'), ('Crop', 'crop')), 'off'),
+    ('upscale', 'Upscale filter', 'DES_UPSCALE', (('Smooth', 'off'), ('Nearest', 'nearest')), 'off'),
+)
+for _p in VIDEO:
+    DEFAULTS[_p[0]] = _p[4]
 STEPS = ['deps', 'venv', 'game', 'decrypt', 'toolkit', 'lift', 'build']
 
 
@@ -448,6 +467,10 @@ def lang_apply_argv(ch, game):
 def play_env(c, lang_env=None):
     """The environment play.sh gets for these settings (the launcher's own process environment plus these)."""
     e = dict(os.environ)
+    # The video settings (VIDEO) own their variables: DES_RES_SCALE / DES_SIZE / DES_ASPECT / DES_UPSCALE are removed
+    # from the environment the launcher was started with and set only when the setting is not its default, as the
+    # picture filters below are (play.sh forwards DES_* names into a distrobox; LD_RES_SCALE and the other LD_ aliases
+    # still pass through and win in the game).
     # The language's variables (PS3_LANG=fr for the European disc's French; NOTES fix 162). One the player set in
     # the environment themselves keeps priority, as typed extra settings do in the other launchers.
     for k, val in (lang_env or {}).items():
@@ -484,7 +507,7 @@ def play_env(c, lang_env=None):
             e['DES_COOP_JOIN'] = c['coop_join'].strip()
     if DECK:
         e['DES_GPU_CLOCK'] = c['gpu_clock'] or '800'
-    for key, _label, var, choices, _d in PICS:
+    for key, _label, var, choices, _d in PICS + VIDEO:
         e.pop(var, None)
         if c.get(key, 'off') in [val for _s, val in choices if val != 'off']:
             e[var] = c[key]
@@ -1070,6 +1093,18 @@ def main_window(steam=False):
         ttk.Combobox(opts, textvariable=v['gpu_clock'], values=('800', '1100', '1600', 'auto'), width=6,
                      state='readonly').grid(row=row, column=1, sticky='w')
         row += 1
+    # Resolution, window size, picture shape, upscale filter (VIDEO): a dropdown each; the setting keeps the value
+    # ('off' = unset), the box the label.
+    for key, label, _var, choices, d in VIDEO:
+        shown = dict((val, s) for s, val in choices)
+        lv = tk.StringVar(value=shown.get(conf.get(key, d), shown[d]))
+        v[key] = tk.StringVar(value=conf.get(key, d) if conf.get(key, d) in shown else d)
+        ttk.Label(opts, text=label).grid(row=row, column=0, sticky='w', pady=2)
+        box = ttk.Combobox(opts, textvariable=lv, values=[s for s, _val in choices], width=12, state='readonly')
+        box.grid(row=row, column=1, sticky='w')
+        box.bind('<<ComboboxSelected>>',
+                 lambda _e, lv=lv, key=key, back=dict(choices): v[key].set(back.get(lv.get(), 'off')))
+        row += 1
     opts.columnconfigure(1, weight=1)
 
     # --- QoL fixes: options that change how the original game plays (off by default) ------------------------
@@ -1464,7 +1499,9 @@ def main_window(steam=False):
     note('env: ' + ' '.join('%s=%s' % (k, os.environ.get(k, '-')) for k in
                             ('SteamGameId', 'SteamAppId', 'SteamOverlayGameId', 'SDL_VIDEODRIVER',
                              'SDL_GAMECONTROLLER_IGNORE_DEVICES', 'XDG_SESSION_TYPE', 'SDL_AUDIODRIVER',
-                             'PULSE_SERVER', 'PULSE_LATENCY_MSEC', 'PIPEWIRE_LATENCY', 'LD_PRELOAD')))
+                             'PULSE_SERVER', 'PULSE_LATENCY_MSEC', 'PIPEWIRE_LATENCY', 'LD_PRELOAD',
+                             'DES_RES_SCALE', 'LD_RES_SCALE', 'DES_SIZE', 'DES_ASPECT', 'LD_ASPECT',
+                             'DES_UPSCALE', 'LD_UPSCALE')))
     cursor = {'path': ''}
 
     def mark(path):

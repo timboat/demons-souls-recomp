@@ -240,6 +240,6 @@ adb shell cat /sdcard/Android/data/io.github.timboat.desrecomp/files/logs/last_r
 - SDL's window and event pump run on the vblank ticker thread, not SDL_main's.
 - In the background the game waits (SDL blocks the thread that pumps its events) but its other threads
   keep their state; Android may still end the process if it needs the memory.
-- The letterbox does not move the image overlay (the boss rush timer): it is placed over the whole screen.
+- The boss rush timer (image overlay) and its text lines are placed inside the letterboxed picture, not over the bars (since the window-shape work, NOTES fix 232).
 - The compositor rotates every frame (preTransform IDENTITY); pre-rotating in the backend would save that.
 - After SDL_main returns, the app's process stays (SDLActivity); `adb shell am force-stop` before a new run.

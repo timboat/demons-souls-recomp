@@ -6,8 +6,10 @@ and the Steam Deck gets more from its CPU.
 
 **Status:** tested on the Steam Deck only (RADV, SteamOS 3, built in an Arch distrobox). Other GPUs and
 distros, NVIDIA's driver included, should work but are untested. Not there yet compared with the Windows
-build: the resolution setting, the frame-timing recorder, texture dumping/replacement, models, and
-custom frame rates (60, 30 and unlimited only).
+build: the frame-timing recorder, texture dumping/replacement, models, and custom frame rates (60, 30 and
+unlimited only). The internal resolution (360p to 4x) and the window's shape (4:3, 16:10, ...) are in, see
+[Resolution, window size and picture shape](#resolution-window-size-and-picture-shape); they were tested on one
+PC (GTX 980, Wayland) and not yet on a Steam Deck.
 
 ## Steam Deck frame rates
 
@@ -191,6 +193,30 @@ the RSX thread each run on a CPU of their own, on three different physical cores
 three CPUs (their SMT siblings stay free for the rest). It needs at least 6 usable CPUs on 4 physical cores. Boletarian
 Palace 1-1 on an i7-7700K + GTX 980: 56.8 -> 59.1 fps (3 pairs), frame p95 20.3 -> 18.8 ms. Squeezing everything else onto
 two CPUs is worse (47 fps), and idle-class spinner threads to keep the cores awake are far worse (39 fps).
+
+### Resolution, window size and picture shape
+
+All set the same way as the other options (environment variables for `linux/native/play.sh`, or the launcher's
+Settings: *Resolution*, *Window size*, *Picture shape*, *Upscale filter*). Nothing set means exactly what the build
+always did: 1280x720, a 1280x720 window, the picture stretched over the whole window, smooth scaling.
+
+| variable | values | what it does |
+|---|---|---|
+| `DES_RES_SCALE` | `0.5` / `360p`, `0.6667` / `480p`, `1` (default), `1.25`, `1.5`, `2`, `3`, `4`; also `2/3`, `540p`, `1080p`, ... | the size the game is *drawn* at, in twelfths of 1280x720: 360p = 640x360, 480p = 854x480 (rounded up, so the width is even), 1.5 = 1920x1080. The window shows it scaled to its size. The log names the size (`[RSX vulkan] internal resolution ...`). `LD_RES_SCALE` does the same and wins |
+| `DES_SIZE` | `<width>x<height>`, 320x180 up to 8192x8192 | the size the window opens at (e.g. `1024x768` for a 4:3 window). Only the window: the game keeps drawing its 16:9 picture. Not with `DES_FULLSCREEN=1` (that covers the screen); a window you resize afterwards keeps working. Not on Android |
+| `DES_ASPECT` | `stretch`, `letterbox`, `crop` | what the 16:9 picture does in a window that is not 16:9. **stretch** (the default here, as before): fills the window, nothing is cut, 16:9 is squeezed (a 4:3 window shows everything, tall and thin; on a Deck's 16:10 screen 11% taller). **letterbox**: all of it, undistorted, black bars (`PS3RECOMP_VK_LETTERBOX=1` did this before; Android letterboxes by default). **crop**: fills the window undistorted and cuts what does not fit (in 4:3 the left and right eighth, HUD corners with them). A bad value is reported in the log and the default is used. `LD_ASPECT` does the same and wins |
+| `DES_UPSCALE` | `smooth` (default), `nearest` | how the picture is enlarged to the window: bilinear, or hard square pixels (best with 360p / 480p at a whole multiple of the window). Reducing a bigger picture always stays smooth; it holds on the split present (the Deck default) too. `LD_UPSCALE` does the same and wins |
+
+The mouse in the game's menus, and the boss rush timer and text overlay, follow the picture where it really is (the
+bars of a letterbox are dead for the pointer; the timer keeps its own shape inside the picture). `play.sh` checks
+`DES_SIZE` (it stops with a message on a malformed one) and carries `LD_ASPECT` / `LD_UPSCALE` / `LD_RES_SCALE` over as the
+`DES_` names, because its container forwarder drops `LD_` ones.
+
+What is not covered at the lower resolutions: only what the 1-1 courtyard, the title screen and the post-game scene show was
+compared with 1x; lens flares / occlusion counts, sky and the paths that read the picture back were not reached in a
+test (the unit tests cover their arithmetic). Shadow maps stay at the game's size. Frame dump for a test:
+`PS3RECOMP_VK_WINDOW_DUMP_AT=<present number>` (with `PS3RECOMP_VK_WINDOW_DUMP=<file.ppm>`) writes the window's own
+image of that one present, bars, crop and overlays included (`PS3RECOMP_VK_DUMP` writes the internal picture instead).
 
 **Controls:** a controller through SDL (DualSense, DualShock 4, Xbox, the Deck's own). Keyboard and mouse
 use the Windows layout (`linux/native/input.toml`, editable): click in the window to give the mouse to the

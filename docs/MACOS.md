@@ -110,7 +110,7 @@ Settings for `mac/play.sh` on its own, as environment variables:
 | `PS3_INPUT_MAP=<file>` | another key layout |
 | `PS3_INPUT_MODE=controller` or `keyboard` | only that input; the default takes both |
 | `DES_SIZE=<w>x<h>` | the window's size (default 1280x720) |
-| `DES_RES_SCALE=1.5`, `2`, `3` | the internal resolution: the game is drawn at that many times 1280x720, and the picture reaches the window at that size too (the launcher's surfaces are made that large) (default 1; quarter steps from 1 to 4). An M2 Pro holds 60 fps at the Boletarian Palace start at 1x, 2x and 3x (NOTES fix 301). `PS3RECOMP_METAL_RES_SHADOWS=1` scales the shadow maps too |
+| `DES_RES_SCALE=1.5`, `2`, `3` | the internal resolution: the game is drawn at that many times 1280x720, and the picture reaches the window at that size too (the launcher's surfaces are made that large) (default 1; any 1/12 step from 1 to 4; values below 1 are raised to 1 on the Mac). An M2 Pro holds 60 fps at the Boletarian Palace start at 1x, 2x and 3x (NOTES fix 301). `PS3RECOMP_METAL_RES_SHADOWS=1` scales the shadow maps too |
 | `PS3_UPSCALE=metalfx` | MetalFX spatial upscaling (macOS 13+) of the game's picture to the window's pixel size instead of a bilinear stretch; without MetalFX, one log line and the plain stretch |
 | `PS3_WINDOW_MODE=windowed`, `fullscreen`, `borderless` | how the window opens: macOS full screen (a Space of its own), or covering the screen in place with the menu bar and Dock hidden. Cmd+F leaves or enters it |
 | `PS3_DISPLAY=<n>` or `<name>` | the screen: 1 = the one with the menu bar, or (part of) its name as System Settings shows it |

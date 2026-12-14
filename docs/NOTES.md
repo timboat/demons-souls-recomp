@@ -4764,6 +4764,83 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       with the same mean colour as the SDR output to 0.1 (40.6 / 38.8 / 30.0 both), so the decode, gamut and PQ maths
       are exact; at 200 / 300 nits the same picture, brighter. NOT yet seen on a real HDR screen (the #69 reporter has
       one). Not on native Linux (Vulkan) or macOS (Metal EDR would be its own path).
+232. **Lower internal resolutions (360p, 480p), 4:3 and other window shapes: one setting on every platform (branch
+     lower-resolutions, 2026-12-13; D3D12, Vulkan, the launchers):** asked for a 360p / 480p option and a 4:3 window for weak
+     GPUs and handhelds. The contract is the same everywhere: `DES_RES_SCALE` (the internal resolution), `DES_SIZE=WxH` (the
+     window's initial client size), `DES_ASPECT=letterbox|stretch|crop` (what the 16:9 picture does in a window of another
+     shape), `DES_UPSCALE=smooth|nearest` (the enlarging filter); `LD_RES_SCALE` / `LD_ASPECT` / `LD_UPSCALE` are aliases that
+     win (the container forwarder of `linux/native/play.sh` drops `LD_*` names, so it maps them to `DES_*` first).
+   - **Unit and parser (`libs/video/rsx_res_scale.h`, tests `mac/tests/test_res_scale.c`):** the scale is kept in TWELFTHS of
+     1280x720 (12 = 1x; the D3D12 backend had quarters, which cannot say 2/3): 360p = 6, 480p = 8, 1.25x = 15, 1.5x = 18,
+     2x = 24 ... 4x = 48. `rrs_parse` takes `0.5`, `0.6667`, `480p`, `2/3`, `1.5` ... (clamped to 1/2..4, one line when it
+     clamps or does not understand); `rrs_sd` rounds half up at 1x and above (1.25x = 1600x900 as before) and UP below 1x: 480p
+     is 854x480, not 853 (an odd width breaks yuv420p encoders and leaves a 1-pixel bar in an 854-wide window); 360p = 640x360.
+     One parser for D3D12, Vulkan and the shared draw engine (`rsx_draw_engine_res_scale_wanted`).
+   - **D3D12 (`rsx_live_draw.c`, `rsx_null_backend.c`):** quarters -> twelfths everywhere (surface
+     scale, shader-cache keys keep the old value for 1.25x-4x so those variants are not recompiled), and the rules sub-1x
+     needed that 1x never had: the ZPASS occlusion count multiplies back (`rrs_occ`; the old `a > 16 ? ... : n` under-counted 4x
+     at 0.5x), WPOS gets a no-snap float2 path (the host pixel centre in guest pixels: the integer-grid floor + 0.5 would bias
+     half a guest pixel), guest scissors never collapse below one host pixel (`rrs_span`), shadow maps and any target bigger than
+     the canvas are never shrunk below 1x, the legacy depth is `max(1x, S)`, the 1:1 blit box is scaled (`ld_blit_gpu` was
+     multiplying by the whole-number scale), the window title says "480p = 854x480". Not compiled or run here (no Windows).
+   - **Vulkan scaling layer (`rsx_vulkan_backend.c`, `rsx_draw_engine.c`, `rsx_fp_decompiler.c`, `vulkan/rsx_vk_depth_color.frag`):**
+     every colour and depth target the draw engine makes is created at its host size (`vk_eng_obj`: host `w,h`, guest `gw,gh`,
+     scale `sq`); viewport and scissor edges go through `rrs_sd` / `vk_rs_rect` (>= 1 px), clears and the present follow;
+     readbacks, sync and deferred, depth readback, depth snapshot, the colour feedback snapshot and transfer writes convert to
+     and from guest pixels (`vk_rs_down`: box mean for whole scales on 8-bit RGBA / f32, else the centre texel; `vk_rs_up`
+     for seeds and uploads); `depth_as_color` samples with guest-pixel `texelFetch` (shader regenerated); occlusion counts are
+     scaled back per draw; programs that read WPOS get it in guest pixels (the same three forms as D3D12). What stays 1x:
+     shadow maps and any target larger than the guest canvas, the sub-128-pixel chain (so a small target next to a shrunk
+     parent keeps its size). 1x is the old code path (every new branch is guarded on `sq == 12`; the pipeline keys do not change).
+   - **The present (this change; `rsx_present_fit.h`, tests `mac/tests/test_present_fit.c`):** one pure layout, `rpf_compute`
+     (letterbox = centred, bars; stretch = the whole window; crop = the window filled by a centred part of the picture: in 4:3
+     the left and right 12.5% are cut), its inverse `rpf_point_to_picture` for the mouse, `rpf_overlay_image_rect` for the boss
+     rush timer, `rpf_parse_policy / _filter / _size`. **Defaults per platform, unchanged:** Windows letterbox (its swap chain
+     follows the client area since fix 74); desktop Linux stretches (fix 157's reasoning: the Deck's 16:10 panel), and
+     `PS3RECOMP_VK_LETTERBOX=1` still letterboxes; Android letterboxes (`PS3RECOMP_VK_LETTERBOX=0` stretches); an explicit
+     `DES_ASPECT` wins over all of them. Windows: `ld_present_opts_init` / `ld_pres_layout` / `ld_pres_note` (also the pointer:
+     `ps3_host_client_to_guest`) and `ld_overlay_image_draw`, `DES_SIZE` in `rsx_null_backend.c` (320x180 minimum). **Vulkan:**
+     `vk_pf_*` in `rsx_vulkan_backend.c` read the variables once (one line for a bad value, one for a non-default choice), and
+     `vk_pf_layout` places the picture in BOTH present paths (`vk_eng_present_direct`, `vk_present_window` for the
+     read-back / dump / split present) and the overlay: stretch = the whole image, letterbox = the image cleared and the rect
+     blitted into (the old truncating arithmetic, so no new 1-pixel bars), crop = a sub-rectangle of the source blitted into
+     the whole image (the 2:1 halving chain for 3x / 4x picks its size from the part shown). `DES_UPSCALE=nearest` is
+     `VK_FILTER_NEAREST` for the last blit when it enlarges (a reduction stays bilinear); the split present (the Deck's default)
+     also uses it for the surface-to-canvas blit when that enlarges (640x360 / 854x480 into the 1280x720 canvas), so both hops are hard. `DES_SIZE` is read where the SDL
+     window is made (`vk_window_open`; borderless fullscreen still wins, Android ignores it); the canvas stays 1280x720.
+     The mouse of the SDL window (`hisdl_pointer`, `libs/input/host_input_sdl.h`) maps through the same layout for all three
+     policies (it assumed a centred 16:9 fit before, wrong on the default-stretched Linux window; bars are still "no pointer").
+     The boss rush timer (`rpf_overlay_image_rect`: its own aspect, its height follows the picture, pushed back inside the
+     picture) and the text overlay (laid out in the picture's rectangle) follow the picture instead of the window. One visible
+     difference at the Linux default: in a window that is not 16:9 the timer is no longer squeezed with the stretch (as on D3D12).
+   - **Verifying a window:** `PS3RECOMP_VK_WINDOW_DUMP_AT=<present n>` (+ `PS3RECOMP_VK_WINDOW_DUMP=<file.ppm>`) copies the
+     swapchain image of exactly that present, bars, crop and overlays included, in the same command buffer and writes it when
+     that submission is done (TRANSFER_SRC is added to the swapchain only when the variable is set; both present paths). The
+     existing `PS3RECOMP_VK_DUMP` (offscreen path, the internal picture) is unchanged.
+   - **Launchers and scripts:** `linux/native/play.sh` validates `DES_SIZE` (320x180..8192x8192, it stops on a malformed one),
+     forwards `DES_ASPECT` / `DES_UPSCALE`, maps the `LD_` aliases; the Tk launcher (`linux/native/launcher.py`) has
+     Resolution (360p, 480p, 720p (1x), 1.25x ... 4x, written as the numbers 0.5, 0.6667 ...), Window size (640x480, 800x600,
+     960x720, 1024x768, 1280x960, 1440x1080, 1280x800, 1600x900, 1920x1080, 2560x1440), Picture shape and Upscale filter, all
+     "off" = unset by default, so an old config file and an unset setting change nothing (`play_env` removes the variable first,
+     as it does for the picture filters; a value no choice has is ignored); the Windows launcher has the same
+     settings (`project/launcher/launcher_res.h`, `mac/tests/test_launcher_res.cpp`). `mac/play.sh` already had `DES_SIZE`.
+   - **macOS: unchanged by design.** The shared parser now hands Metal 0.5 and 2/3, which its code was never run with (853-wide
+     rounding, 1-pixel scissors collapse, no no-snap WPOS), so `rsx_metal_backend.m` clamps what it reads to at least 1x
+     (`fmaxf`, two places): a Mac behaves exactly as before until someone can test it.
+   - **Tests:** `test_res_scale` (parser, rounding, span, keys), `test_present_fit` (layouts, parsers, pointer and overlay maths),
+     `test_launcher_res` (Windows launcher), `test_linux_launcher.py` (the Linux launcher's new settings and conf files, and
+     `play.sh`'s forwarding / `DES_SIZE` check against a fake build). On a GTX 980 / Wayland with window dumps of the courtyard
+     scene (scripted save load, present 4500): 1024x768 stretch / letterbox / crop, 1280x960 letterbox + nearest at 480p, `LD_ASPECT`
+     winning over `DES_ASPECT`, the offscreen present, and a bad `DES_ASPECT` / `DES_UPSCALE` (the line in the log, the default
+     used) look as described; Vulkan scaling at 360p, 480p, 1.25x ... 4x gave the 1x picture within the 1x run-to-run noise
+     (mean luma of the dumps 34.1-34.6), 59-60 fps at 360p / 480p / 1x.
+   - **Not verified:** Windows (D3D12 and the Win32 launcher) was never built or run, only reasoned and unit-tested; macOS is
+     unchanged on purpose and untested at 360p / 480p; Android is untested (same Vulkan code, `DES_SIZE` ignored there);
+     the Steam Deck is untested; scenes with lens flares / sky / occlusion probes at a lowered scale were not reached (their
+     scaling is unit-tested, not seen), and the engine's colour read-back / seed / feedback-snapshot paths were not hit by the
+     scripted scene; the boss rush timer and text overlay at the new placements and the menu mouse at the new mapping were
+     checked in pure functions and a mock window, not in the game; FXAA / SMAA / grain still act on the low-resolution picture
+     before the enlargement (so grain is 2-3 window pixels at 360p), and the vignette is computed on the uncropped picture.
 
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor

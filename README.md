@@ -176,7 +176,10 @@ shortcut). Without the launcher, set the switches before running `PLAY.bat`.
 |---|---|---|
 | *Frame rate* | `DES_FPS=30\|50\|60\|unlimited\|31-240` | Auto = an even rate for your screen (60 on 60/120/240 Hz, 50 on 100, 72 on 144). Game speed is right at any rate |
 | *G-Sync / FreeSync* | `DES_VRR=1` | lets a variable-refresh monitor follow the frames; leave it off on other screens (tearing) |
-| *Resolution* | `DES_RES_SCALE=1.25\|1.5\|2\|3\|4` | above 1280x720: 1.5 = 1080p, 2 = 1440p; *Sharper shadows* = `LD_RES_SCALE_SHADOW=1` |
+| *Resolution* | `DES_RES_SCALE=0.5\|0.6667\|1.25\|1.5\|2\|3\|4` | the size the game is drawn at: 360p (`0.5`) and 480p (`0.6667`) below 1280x720 for weak GPUs and handhelds, above it 1.5 = 1080p, 2 = 1440p; *Sharper shadows* = `LD_RES_SCALE_SHADOW=1` (above 1x only). The launcher writes these as numbers, so a game build from before 360p / 480p just stays at 1x |
+| *Window size* (Advanced) | `DES_SIZE=<width>x<height>` | the size the window opens at, in real pixels (not changed by Windows display scaling): nothing set = 1280x720 (made larger by the display scaling, as before); the 4:3 sizes 640x480, 800x600, 960x720, 1024x768, 1280x960, 1440x1080, the Steam Deck's 1280x800, and 1600x900, 1920x1080, 2560x1440 |
+| *Picture shape* (Advanced) | `DES_ASPECT=letterbox\|stretch\|crop` | what the 16:9 picture does in a window of another shape: nothing set = letterbox on Windows (all of it, black bars; native Linux and the Deck fill the window = stretch, `DES_ASPECT=letterbox` for the bars), stretch fills the window, crop fills it and cuts the edges |
+| *Upscale filter* (Advanced) | `DES_UPSCALE=nearest` | how the picture is enlarged to the window: nothing set = smooth, nearest = hard square pixels |
 | *Game* | `DES_GAME=game_remaster\|game_mod`, `DES_BOSS_RUSH=1` | the PC Remaster mod, your imported models, or [boss rush](#boss-rush) |
 | *Skip the intro* | `DES_SKIP_INTRO=1` | starts at PRESS START; story movies still play |
 | *QoL Fixes: Easy mode* | `DES_EASY=1` | hits take half your HP (F7 in game; `DES_EASY_DAMAGE=1-99` sets the percent) |
@@ -186,6 +189,7 @@ shortcut). Without the launcher, set the switches before running `PLAY.bat`.
 | *Smooth GPU power* | `LD_GPU_WARM=2` (1-4) | only if your PC switches off while the port runs: keeps the GPU's power draw steady |
 | *Picture filters* (Advanced) | `PS3_AA=fxaa\|smaa`, `PS3_SHARPEN=0-1`, `PS3_VIBRANCE=-1-1`, `PS3_CONTRAST=0.5-1.5`, `PS3_LUT_PRESET=warm\|cool\|film\|vivid`, `PS3_VIGNETTE=0-1`, `PS3_GRAIN=0-1`, `PS3_ANISO=2-16` | anti-aliasing (FXAA or SMAA), sharpening (AMD CAS), colour and texture filtering; the same switches on Windows, Linux and the Mac. Your own ReShade-style LUT: `PS3_LUT=<file.png>` (1024x32), `PS3_LUT_STRENGTH=0-1`; a gamma override: `PS3_DISPLAY_GAMMA=0.5-1.5` |
 
+Window size, picture shape and the upscale filter need a game build that has them; an older build ignores them.
 Also: `DES_MOVIES=0` skips movies, `DES_FULLSCREEN=1` starts fullscreen, `DES_CUT_BLEND=0` restores the 30 fps
 cutscene camera. Saves go to `gamedata/`, logs to `logs/`.
 
