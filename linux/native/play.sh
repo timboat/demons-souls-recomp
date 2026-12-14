@@ -43,7 +43,7 @@
 #                        the world for it (its camera code gets the wanted aspect instead of 16:9) and the window shows the whole
 #                        picture, undistorted in the world, with bars in a window of another shape (DES_ASPECT still wins); pair it
 #                        with DES_SIZE=1024x768. window = the shape of the window, meant to follow it while you resize (not verified live yet). The 2D layer (HUD,
-#                        menus, text, icons) is un-squeezed by the draw engine (DES_SCREEN_HUD, fix 309); the pre-rendered movies are
+#                        menus, text, icons) is un-squeezed by the draw engine (DES_SCREEN_HUD, fix 233); the pre-rendered movies are
 #                        shown letterboxed at their own 16:9 (in-engine cutscenes stay 4:3). Off = unset.
 #                        Needs the patched lift (the US release; other releases: ignored, with a line in the log).
 #   DES_SCREEN_FOV=vert|horplus   with DES_SCREEN: vert (default) keeps the vertical field of view, so a narrower picture

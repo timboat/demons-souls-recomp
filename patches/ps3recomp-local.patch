@@ -12848,7 +12848,7 @@ index c4e4d849..5a56bddb 100644
  /* ---- decoded state getters -------------------------------------------- */
  
 diff --git a/libs/video/rsx_draw_engine.c b/libs/video/rsx_draw_engine.c
-index 8dff6011..333cdce9 100644
+index 8dff6011..dfb9f634 100644
 --- a/libs/video/rsx_draw_engine.c
 +++ b/libs/video/rsx_draw_engine.c
 @@ -11,9 +11,11 @@
@@ -14981,7 +14981,7 @@ index 8dff6011..333cdce9 100644
 +    g.be->pipeline_release(g.be->user, handle);
 +}
 +
-+/* ---- DES_SCREEN HUD fix (des_screen.h, NOTES fix 309) ---------------------------------------------------------------
++/* ---- DES_SCREEN HUD fix (des_screen.h, NOTES fix 233) ---------------------------------------------------------------
 + * With DES_SCREEN=4:3 the 1280x720 buffer is shown whole in a 4:3 picture: the world is drawn for that shape, but the 2D layer
 + * (HUD, menus, text, icons) is laid out in 1280x720 units and comes out 75% wide. All of it goes through two vertex programs of
 + * the ds_menu bundle ("Common": sprites, positions in 1/8 px; "Font": glyphs, positions in px; both x_clip = pos * (2/1280) - 1,

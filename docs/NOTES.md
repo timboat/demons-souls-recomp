@@ -4701,54 +4701,6 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
     hunk of patches/ps3recomp-local.patch changed (its later hunks' new-side line numbers +6); it applies to the
     pinned 4e8f3ca and gives the file that was built. Checked: main + this patch built with BUILD.bat and played into
     1-1 at the usual 50 fps (100 Hz monitor) in a test copy.
-229. **Updates recompile only what changed: staged recompile + byte-compare merge, update ZIP skips identical files
-    (2026-12-12; GitHub #52 "support older game builds" -- zackcage6 has a very old install and says every update
-    "recompiles the whole game").** Measured over the 18 release tags (git history, Windows build): 3 updates made
-    every chunk recompile -- v2026.11.04 (an edit of `ppu_recomp.h`, which every chunk includes; only 4 chunks use it),
-    v2026.11.11 (the DRAIN_TRAMPOLINE macro and `ppu_vmx.h`, a real codegen change, plus new directory-wide compile
-    flags) and v2026.11.22 (a full RE-LIFT, because `lift_inputs()` hashes `tools/lift_spurs_jobs.py` and a refactor
-    changed it; its output is the same) -- the other 15 touched 0-5 chunks. One full set of 129 chunks is ~91
-    CPU-minutes (mean 42 s per chunk). A re-lift was always paid in full because `step_lift` deleted port/recompiled
-    and wrote it again: ninja compares timestamps, so every file was "new" even when byte-identical. The same for a
-    release ZIP: `update.py put()` rewrote every file, so all project/*.cpp recompiled on every ZIP update.
-    - **step_lift** now lifts into `port/.stage`, applies lifted-code.patch there, and `patch_sync.merge_tree()`
-      makes port/{out,recompiled,spu,spu_miss} equal to it, writing only the files whose BYTES differ (a changed
-      file goes through a temporary name and gets a new timestamp; an identical one is not touched; a rerun after an
-      interruption finishes the job). Nothing in port/ changes until the new code is complete. Cost: ~450 MB of
-      disk while it runs. A re-lift still takes the lift's time (a minute or two) but compiles only what differs.
-      Checked on the real US disc, the kit as a copy with port/ from before the Android merge and a mark of `ok`
-      (a legacy install): "could not update in place" -> staged lift -> 1 file changed (spu_0010's spu_recomp.c,
-      the one this release's lifted-code.patch changes), 179 unchanged, all 129 PPU chunks keep their timestamps.
-      That also shows the lifter's output is byte-stable between runs.
-    - **update.py put()** leaves a file alone when it already holds the same bytes ("N files changed, M already the
-      same"). A git pull never had the problem.
-    - **lift_inputs():** `patch_sync.SAME_OUTPUT_TOOLS` lists tool-script hashes whose output is identical, so an
-      install made before v2026.11.22 is not re-lifted for the refactor of lift_spurs_jobs.py (the old and new script
-      lift the USA disc's two SPURS jobs to identical files: `diff -r` clean). Add a hash only after the same check.
-    - **The build says what it will compile, and warns when it is big** (`setup/build_plan.py`, `build.py show_plan`):
-      after the CMake step and before the real run, a dry run lists the steps; the generated PPU files among them
-      are counted and the time guessed from numbers measured on one PC (a PPU chunk 40 s of one core, an SPU image
-      24 s, anything else 0.6 s, divided by the cores the build uses). A build under 6 minutes: one line ("this build
-      compiles 3 of 128 game code files: about 2 minutes"). 6 minutes or more (by time, not file count: 20 chunks are
-      50 s on 16 cores): "BIG BUILD: ..." with the time, why it happens, and that stopping is safe (ninja keeps what
-      finished). No program built yet = "first build ... runs once" instead. Never stops or changes the build (any
-      error is silent); `DS_BUILD_PLAN=0` turns it off. The Visual Studio path of build.py is now two runs of the
-      same environment (CMake, then ninja) so the plan is the one the build follows, like the cross-compiling path
-      already was. **Trap found by the review:** a plain `ninja -n` is useless in this project: the CMake globs its
-      sources (CONFIGURE_DEPENDS), which adds an always-dirty "re-check the globs" step, and a dry run then stops after
-      "Re-running CMake" without listing one compile. `ninja_plan_text()` runs the dry run on a COPY of build.ninja
-      under another name (`ninja -f plan.ninja`: only the file it reads is ever regenerated), which walks the real
-      graph; the copy is removed. Tests: `mac/tests/test_build_plan.py` (incl. a real CMake project with a glob).
-    - Tests: `mac/tests/test_incremental_update.py` (26 with test_patch_sync): merge_tree on fixture trees (equal files
-      keep their timestamp, changed ones are replaced, new / removed / file<->folder, a crash halfway then a rerun,
-      a 25-trial differential against a fresh copy, Windows "busy" retries), same_inputs, update.put and an install() of a fake release ZIP.
-      An independent review found and these fixed: no retry on a busy file, a leftover `.stage` not noticed as an
-      unfinished lift, a file/folder swap, and macOS letter-case names in the removal pass.
-    - **Not changed, and why:** PLAY.bat's stale check (it ignores the Asia / Japan 1.04 patches) and Windows git
-      detection stay as they are. The first update of a pre-2026-11-11 install still compiles every chunk once: the
-      generated code itself differs from today's (the macro, ppu_vmx.h, the flags). Rule for the future: do not put
-      new code in `ppu_recomp.h`, `ppu_vmx.h` or the per-chunk macros, nor change directory-wide compile flags,
-      without saying the release recompiles everything. Not run on Windows (the timings above are Linux).
 
 226. **A Credits page in every launcher (GitHub #67, asked for by zackcage6; 2026-12-13).** docs/CREDITS.md holds the
     people (maintainer, code contributors from merged PRs, testers -- zackcage6 first, the first tester --, the
@@ -4812,196 +4764,56 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       with the same mean colour as the SDR output to 0.1 (40.6 / 38.8 / 30.0 both), so the decode, gamut and PQ maths
       are exact; at 200 / 300 nits the same picture, brighter. NOT yet seen on a real HDR screen (the #69 reporter has
       one). Not on native Linux (Vulkan) or macOS (Metal EDR would be its own path).
-232. **Lower internal resolutions (360p, 480p), 4:3 and other window shapes: one setting on every platform (branch
-     lower-resolutions, 2026-12-13; D3D12, Vulkan, the launchers):** asked for a 360p / 480p option and a 4:3 window for weak
-     GPUs and handhelds. The contract is the same everywhere: `DES_RES_SCALE` (the internal resolution), `DES_SIZE=WxH` (the
-     window's initial client size), `DES_ASPECT=letterbox|stretch|crop` (what the 16:9 picture does in a window of another
-     shape), `DES_UPSCALE=smooth|nearest` (the enlarging filter); `LD_RES_SCALE` / `LD_ASPECT` / `LD_UPSCALE` are aliases that
-     win (the container forwarder of `linux/native/play.sh` drops `LD_*` names, so it maps them to `DES_*` first).
-   - **Unit and parser (`libs/video/rsx_res_scale.h`, tests `mac/tests/test_res_scale.c`):** the scale is kept in TWELFTHS of
-     1280x720 (12 = 1x; the D3D12 backend had quarters, which cannot say 2/3): 360p = 6, 480p = 8, 1.25x = 15, 1.5x = 18,
-     2x = 24 ... 4x = 48. `rrs_parse` takes `0.5`, `0.6667`, `480p`, `2/3`, `1.5` ... (clamped to 1/2..4, one line when it
-     clamps or does not understand); `rrs_sd` rounds half up at 1x and above (1.25x = 1600x900 as before) and UP below 1x: 480p
-     is 854x480, not 853 (an odd width breaks yuv420p encoders and leaves a 1-pixel bar in an 854-wide window); 360p = 640x360.
-     One parser for D3D12, Vulkan and the shared draw engine (`rsx_draw_engine_res_scale_wanted`).
-   - **D3D12 (`rsx_live_draw.c`, `rsx_null_backend.c`):** quarters -> twelfths everywhere (surface
-     scale, shader-cache keys keep the old value for 1.25x-4x so those variants are not recompiled), and the rules sub-1x
-     needed that 1x never had: the ZPASS occlusion count multiplies back (`rrs_occ`; the old `a > 16 ? ... : n` under-counted 4x
-     at 0.5x), WPOS gets a no-snap float2 path (the host pixel centre in guest pixels: the integer-grid floor + 0.5 would bias
-     half a guest pixel), guest scissors never collapse below one host pixel (`rrs_span`), shadow maps and any target bigger than
-     the canvas are never shrunk below 1x, the legacy depth is `max(1x, S)`, the 1:1 blit box is scaled (`ld_blit_gpu` was
-     multiplying by the whole-number scale), the window title says "480p = 854x480". Not compiled or run here (no Windows).
-   - **Vulkan scaling layer (`rsx_vulkan_backend.c`, `rsx_draw_engine.c`, `rsx_fp_decompiler.c`, `vulkan/rsx_vk_depth_color.frag`):**
-     every colour and depth target the draw engine makes is created at its host size (`vk_eng_obj`: host `w,h`, guest `gw,gh`,
-     scale `sq`); viewport and scissor edges go through `rrs_sd` / `vk_rs_rect` (>= 1 px), clears and the present follow;
-     readbacks, sync and deferred, depth readback, depth snapshot, the colour feedback snapshot and transfer writes convert to
-     and from guest pixels (`vk_rs_down`: box mean for whole scales on 8-bit RGBA / f32, else the centre texel; `vk_rs_up`
-     for seeds and uploads); `depth_as_color` samples with guest-pixel `texelFetch` (shader regenerated); occlusion counts are
-     scaled back per draw; programs that read WPOS get it in guest pixels (the same three forms as D3D12). What stays 1x:
-     shadow maps and any target larger than the guest canvas, the sub-128-pixel chain (so a small target next to a shrunk
-     parent keeps its size). 1x is the old code path (every new branch is guarded on `sq == 12`; the pipeline keys do not change).
-   - **The present (this change; `rsx_present_fit.h`, tests `mac/tests/test_present_fit.c`):** one pure layout, `rpf_compute`
-     (letterbox = centred, bars; stretch = the whole window; crop = the window filled by a centred part of the picture: in 4:3
-     the left and right 12.5% are cut), its inverse `rpf_point_to_picture` for the mouse, `rpf_overlay_image_rect` for the boss
-     rush timer, `rpf_parse_policy / _filter / _size`. **Defaults per platform, unchanged:** Windows letterbox (its swap chain
-     follows the client area since fix 74); desktop Linux stretches (fix 157's reasoning: the Deck's 16:10 panel), and
-     `PS3RECOMP_VK_LETTERBOX=1` still letterboxes; Android letterboxes (`PS3RECOMP_VK_LETTERBOX=0` stretches); an explicit
-     `DES_ASPECT` wins over all of them. Windows: `ld_present_opts_init` / `ld_pres_layout` / `ld_pres_note` (also the pointer:
-     `ps3_host_client_to_guest`) and `ld_overlay_image_draw`, `DES_SIZE` in `rsx_null_backend.c` (320x180 minimum). **Vulkan:**
-     `vk_pf_*` in `rsx_vulkan_backend.c` read the variables once (one line for a bad value, one for a non-default choice), and
-     `vk_pf_layout` places the picture in BOTH present paths (`vk_eng_present_direct`, `vk_present_window` for the
-     read-back / dump / split present) and the overlay: stretch = the whole image, letterbox = the image cleared and the rect
-     blitted into (the old truncating arithmetic, so no new 1-pixel bars), crop = a sub-rectangle of the source blitted into
-     the whole image (the 2:1 halving chain for 3x / 4x picks its size from the part shown). `DES_UPSCALE=nearest` is
-     `VK_FILTER_NEAREST` for the last blit when it enlarges (a reduction stays bilinear); the split present (the Deck's default)
-     also uses it for the surface-to-canvas blit when that enlarges (640x360 / 854x480 into the 1280x720 canvas), so both hops are hard. `DES_SIZE` is read where the SDL
-     window is made (`vk_window_open`; borderless fullscreen still wins, Android ignores it); the canvas stays 1280x720.
-     The mouse of the SDL window (`hisdl_pointer`, `libs/input/host_input_sdl.h`) maps through the same layout for all three
-     policies (it assumed a centred 16:9 fit before, wrong on the default-stretched Linux window; bars are still "no pointer").
-     The boss rush timer (`rpf_overlay_image_rect`: its own aspect, its height follows the picture, pushed back inside the
-     picture) and the text overlay (laid out in the picture's rectangle) follow the picture instead of the window. One visible
-     difference at the Linux default: in a window that is not 16:9 the timer is no longer squeezed with the stretch (as on D3D12).
-   - **Verifying a window:** `PS3RECOMP_VK_WINDOW_DUMP_AT=<present n>` (+ `PS3RECOMP_VK_WINDOW_DUMP=<file.ppm>`) copies the
-     swapchain image of exactly that present, bars, crop and overlays included, in the same command buffer and writes it when
-     that submission is done (TRANSFER_SRC is added to the swapchain only when the variable is set; both present paths). The
-     existing `PS3RECOMP_VK_DUMP` (offscreen path, the internal picture) is unchanged.
-   - **Launchers and scripts:** `linux/native/play.sh` validates `DES_SIZE` (320x180..8192x8192, it stops on a malformed one),
-     forwards `DES_ASPECT` / `DES_UPSCALE`, maps the `LD_` aliases; the Tk launcher (`linux/native/launcher.py`) has
-     Resolution (360p, 480p, 720p (1x), 1.25x ... 4x, written as the numbers 0.5, 0.6667 ...), Window size (640x480, 800x600,
-     960x720, 1024x768, 1280x960, 1440x1080, 1280x800, 1600x900, 1920x1080, 2560x1440), Picture shape and Upscale filter, all
-     "off" = unset by default, so an old config file and an unset setting change nothing (`play_env` removes the variable first,
-     as it does for the picture filters; a value no choice has is ignored); the Windows launcher has the same
-     settings (`project/launcher/launcher_res.h`, `mac/tests/test_launcher_res.cpp`). `mac/play.sh` already had `DES_SIZE`.
-   - **macOS: unchanged by design.** The shared parser now hands Metal 0.5 and 2/3, which its code was never run with (853-wide
-     rounding, 1-pixel scissors collapse, no no-snap WPOS), so `rsx_metal_backend.m` clamps what it reads to at least 1x
-     (`fmaxf`, two places): a Mac behaves exactly as before until someone can test it.
-   - **Tests:** `test_res_scale` (parser, rounding, span, keys), `test_present_fit` (layouts, parsers, pointer and overlay maths),
-     `test_launcher_res` (Windows launcher), `test_linux_launcher.py` (the Linux launcher's new settings and conf files, and
-     `play.sh`'s forwarding / `DES_SIZE` check against a fake build). On a GTX 980 / Wayland with window dumps of the courtyard
-     scene (scripted save load, present 4500): 1024x768 stretch / letterbox / crop, 1280x960 letterbox + nearest at 480p, `LD_ASPECT`
-     winning over `DES_ASPECT`, the offscreen present, and a bad `DES_ASPECT` / `DES_UPSCALE` (the line in the log, the default
-     used) look as described; Vulkan scaling at 360p, 480p, 1.25x ... 4x gave the 1x picture within the 1x run-to-run noise
-     (mean luma of the dumps 34.1-34.6), 59-60 fps at 360p / 480p / 1x.
-   - **Not verified:** Windows (D3D12 and the Win32 launcher) was never built or run, only reasoned and unit-tested; macOS is
-     unchanged on purpose and untested at 360p / 480p; Android is untested (same Vulkan code, `DES_SIZE` ignored there);
-     the Steam Deck is untested; scenes with lens flares / sky / occlusion probes at a lowered scale were not reached (their
-     scaling is unit-tested, not seen), and the engine's colour read-back / seed / feedback-snapshot paths were not hit by the
-     scripted scene; the boss rush timer and text overlay at the new placements and the menu mouse at the new mapping were
-     checked in pure functions and a mock window, not in the game; FXAA / SMAA / grain still act on the low-resolution picture
-     before the enlargement (so grain is 2-3 window pixels at 360p), and the vignette is computed on the uncropped picture.
-231. **True 4:3: the game itself renders the world for the wanted shape (`DES_SCREEN`, branch true-4x3, 2026-12-13; Linux
-     Vulkan, US lift):** the 4:3 window of fix 307 only squeezes or crops the 16:9 picture. This is the real thing: the game's
-     camera code builds the world's projection for 4:3 (or 16:10, 21:9, any shape, or the window's own), the picture stays
-     the guest's 1280x720 buffer (its scene targets are hard-coded 1280x720: `func_00B3AFE0`, `func_0094CF58`, `func_00023EE8`,
-     `func_003EE328`, so a real 960x720 canvas is not viable) and the presenter shows the WHOLE buffer in a window of the
-     wanted shape: **anamorphic**. The 3D world comes out undistorted (the character is no longer tall and thin, the fountain
-     is round); the 2D layer (HUD, menus, subtitles, movies) is laid out for 16:9 in 1280x720 units and is squeezed with the
-     buffer (75% as wide in 4:3, 133% in a 2.37:1 window). Off unless `DES_SCREEN` is set: nothing changes then.
-   - **Finding (camera):** camera objects hold fov / aspect / near / far at +0x50 / +0x54 / +0x58 / +0x5C; the constructors
-     `func_0012F030` / `func_0012F098` store the defaults 0.7505 (a vertical angle, 43 degrees: the builders halve it, pool
-     0x018CEFD8 = 0.5) and 16/9 (pool 0x018CEFBC, a second copy at 0x0190433C). The vertical field of view is fixed, the aspect
-     only divides the projection's X scale. Three builders turn a camera into matrices: `func_00CD3CE0` (the render matrix;
-     fov and aspect are arguments, f1 / f2), `func_0012FAB8` (render matrix from a camera object) and `func_0012F100` (the
-     CPU culling frustum, from a camera object). **`DES_ASPECT_LOG=1`** shows who calls them (once a second per caller):
-     in the Palace courtyard the MAIN VIEW is `func_00CD3CE0` called from 0x00CD4D38 (fov 0.75049, aspect 1.7777778 exactly,
-     near 0.1, far 3000, 240 calls a second = 4 a frame at 60 fps) and the culling frustum is `func_0012F100` from 0x002A54D0
-     (60 a second, same camera); `func_0012FAB8` is never called there (hooked anyway, it takes the camera of other scenes).
-     Other cameras: `CD3CE0` from 0x00CD50D4 / 0x00CD5734 (fov 1.5708, aspect 16/9, far 1000: seen only in the first
-     seconds, at the loading screen) and one from 0x00CD4D38 with aspect 1.0 (near 0.01, far 20: a square camera, left alone).
-   - **Hooks (`patches/lifted-code.patch`, US only: `ppu_recomp_016.cpp` block before `func_0012F100`, one-line hunks in
-     both builders; `ppu_recomp_074.cpp` before `func_00CD3CE0`):** `des_cam_aspect(a)` = `g_des_screen_aspect` when that is > 0
-     and `a` is 16/9 (|a - 1.7777778| < 1e-3: only the default 16:9 cameras, a square one stays), else `a`; it is applied at the
-     three `fdivs` (`ppu_fdiv(1.0, aspect)`), so with the global 0 every hunk returns its input: byte-identical behaviour, the
-     cost is one float load and compare per camera build. `DES_SCREEN_FOV=horplus` also changes the fov at the same sites
-     (`DES_CAM_FOV`): fov' = 2 atan(tan(fov/2) (16/9) / A) keeps the 16:9 HORIZONTAL field; `func_0012FAB8` and
-     `func_0012F100` take the fov BEFORE they load the aspect, so the hunk reads the camera's +0x54 itself at the fov load.
-     `g_des_screen_hooked` is set by a static initialiser in the patched file, so a lift without the hunks (EU, Asia, Japan:
-     their patches are NOT regenerated yet, see below) never changes the picture (a 16:9 world squeezed would be worse than
-     bars): `DES_SCREEN` then logs one line and does nothing. A pool poke (the two 16/9 floats) was planned as a fallback and
-     is not needed.
-   - **Host (`libs/video/des_screen.{h,c}`, `rsx_present_fit.h`):** `DES_SCREEN` = `4:3`, `16:10`, `21:9`, `5:4`, `1024x768`, a
-     decimal ratio (`1.3333`), `window` (the shape of the window, followed live: the presenter reports the swap chain size every
-     present, the next camera build uses it) or `off`; `rpf_parse_screen` (16:9 itself = off, a bad value = off with one line).
-     The picture's shape replaces the guest buffer's 16:9 in the layout (`vk_pf_layout` in both Vulkan present paths and the
-     overlay), in the pointer (`hisdl_pointer`: `pic_aw` / `pic_ah`, -1 = the window's) and, for D3D12, in `ld_pres_layout`
-     (the menu pointer `ps3_host_client_to_guest` and the overlays follow the recorded layout, so they follow it too). The
-     default policy with a fixed `DES_SCREEN` is LETTERBOX (a 4:3 picture in a 16:9 window is pillarboxed, never stretched
-     wrong; in a window that already has the shape it fills it); `DES_ASPECT` still wins, `window` fills the window.
-     `DES_SCREEN_FOV=vert|horplus`: **Vert-** (default) keeps the vertical field of view and loses the sides of the 16:9 view;
-     Hor+ keeps the horizontal one and shows more above and below. Env plumbing only: `linux/native/play.sh` documents and
-     exports `DES_SCREEN`, `DES_SCREEN_FOV`, `DES_ASPECT_LOG`; no launcher UI.
-   - **Proven (GTX 980, Wayland, scripted save load, window dump of present 5000, Palace courtyard):** unset: log shows
-     `used=0`; 1024x768 default stretch is the squeezed picture. `DES_SCREEN=4:3 DES_SIZE=1024x768`: the log shows the main
-     camera's 16/9 replaced by 1.33333 (builders CD3CE0 and F100 both), the character and the round fountain are in proportion,
-     the vertical view is the old one (Vert-), the HUD is squeezed as before. `DES_SCREEN_FOV=horplus`: the horizontal view
-     (cart, rocks at the sides) is the 16:9 one, with more floor and sky. `DES_SCREEN=4:3` in the default 1280x720 window:
-     pillarboxed 960x720, undistorted. `DES_SCREEN=window DES_SIZE=1280x540`: the world is drawn for 2.37:1
-     (`used=2.37037`), the HUD is stretched wide. `DES_SCREEN=16:9`: off (`used=0`). Unit tests: `mac/tests/test_present_fit.c`
-     (parser, 4:3 layouts and pointer) and `test_des_screen.c` (four environments: off, unhooked, fixed + Hor+, window).
-   - **Not proven / follow-ups:** (1) the HUD, menus and subtitles are squeezed (4:3) or stretched (wider): they are laid out
-     in 1280x720 units by the 2D passes, so a real fix is a UI projection patch (render the 2D layer for the shape: needs the
-     2D matrices / the draw-plan viewport of the HUD entities found, not started); (2) movies are squeezed (a host letterbox
-     while a movie plays is a small follow-up); (3) a LIVE resize in `window` mode was not seen (the SDL window resize under
-     Wayland never reached the swap chain in a test; the state change is unit-tested and the first frame at the window's
-     size is proven); (4) lock-on markers, enemy health bars and other 3D-to-2D projections, shadows, SSAO and fog in
-     fights were not looked at (they should use the same matrices, but only the courtyard was checked); (5) Hor+ uses
-     the camera's +0x54 only at the three builders: other readers of the fov (if any) are untouched; (6) Windows (D3D12:
-     `ld_pres_layout` is changed but was never compiled), macOS (`des_screen.c` turns `DES_SCREEN` off on Apple: the Metal
-     presenter has no picture aspect) and Android are untested; (7) the EU, Asia and Japan patches (`lifted-code-eu.patch` ...)
-     are generated from the US one (`tools/port_patch_eu.py`, `--check` now says OUT OF DATE) and have not been regenerated,
-     so those releases ignore `DES_SCREEN`; (8) performance was not measured beyond a frame-rate glance.
 
-309. **True 4:3, stage 1: the 2D layer is un-squeezed and movies are letterboxed (`DES_SCREEN`, branch true-4x3, 2026-12-13; Linux
-     Vulkan, US lift; host side only, no new lifted-code hunk):** fix 231 left the HUD / menus squeezed to 75% width and the
-     movies squeezed. Both are fixed now, only when `DES_SCREEN` is active (unset = byte-identical: `des_screen_picture` returns
-     0 first, the fit factor is 0).
-   - **Movies and the title screen (`des_screen.c`, `cellSail.c`, `rsx_vulkan_backend.c`):** the six pre-rendered movies are
-     drawn by the GAME as a full-buffer 1280x720 textured quad (cellSail only copies the decoded frame into one of the title's
-     four buffers), so the presenter cannot tell. `cellSailGraphicsAdapterGetFrame` now calls `des_screen_movie(1)` whenever it
-     returns a frame (the new one or the repeat: exactly the ticks on which the game draws the quad); `des_screen_movie(0)` at
-     `PlayerStop`, at EOS (`sail_check_eos`) and in `sail_free_playback` (Close/Finalize). On = immediate; off = held for 60 ms
-     (`DES_SCREEN_MOVIE_HOLD_MS`) so the last in-flight quad is not shown in 4:3; a 2 s watchdog covers a dead game thread.
-     `des_screen_picture` then returns **3** and 16:9: `vk_pf_layout` uses `RPF_LETTERBOX` 16:9 in the window (a 4:3 window:
-     bars above and below, a 16:9 window: fills it), the pointer map (`pic_aw/pic_ah`, policy) follows, overlays follow
-     (`vk_ovl_record` uses `vk_pf_layout`). The world's aspect (`g_des_screen_aspect`) is untouched. In-engine cutscenes (REMO)
-     never touch cellSail, so they stay 4:3 like the world. **The title screen** (PRESS START, NEW GAME / LOAD GAME) is a
-     full 1280x720 composition that is drawn over the ds_title movie and stays up as the static logo afterwards, so it is shown
-     in the same 16:9 frame (otherwise the picture jumps at the end of the 10 s movie): its per-tick lifted function
-     `func_007D9958` already calls `br_mark(3)`, and `br_mark` (`project/ds_boss_rush.cpp`) now forwards kind 3 to
-     `des_screen_title_pulse()` (holds the frame 150 ms) before its boss-rush check. No lifted-code change, so
-     `patches/lifted-code.patch` is unchanged in this stage (the three camera hunks of fix 231 stay). D3D12: `ld_pres_layout`
-     treats `scr == 3` as 16:9 letterbox (UNTESTED, cannot be built here). While the frame is 16:9 the HUD fit is off (a
-     subtitle drawn over a movie must not be shrunk in an unsqueezed frame).
-   - **HUD / menu fit (`rsx_draw_engine.c` `eng_ui_fit`, `des_screen.c` `des_ui_fit_quad`; `DES_SCREEN_HUD=fix|squeeze`, default
-     fix; `RSX_ENGINE_UI_FIT=0` also off):** every HUD, menu, text, icon and tab quad goes through exactly two vertex programs of
-     the ds_menu bundle (Common, 7 instructions, positions in 1/8 px; Font, 6 instructions, px), with a fixed 1280x720 ortho and
-     no per-dialog GPU matrix (the CPU bakes absolute positions), and they are drawn into the same target as the scene, so no
-     linear map can undo the squeeze (the research with the project's own `rsx_vp_decompile` found this). So the draw engine
-     rewrites the vertices just before the upload: for prim-8 draws whose current vertex program is byte-identical to one of
-     the two ucodes, each axis-aligned quad of at most 70 px tall (any width: a long bar fill is fitted like its caps, review fix) is scaled in HEIGHT about its own centre by
-     s = A / (16/9) (0.75 in 4:3); after the presenter's x squeeze that is a uniform 0.75, so a round icon is round and text is
-     undistorted. Centres never move: world-anchored markers (lock-on cursor, enemy bars) stay on their target, the layout keeps
-     its place and nothing is cut at the edges. Taller or wider quads (backdrops, panels 94+ px tall, list rows, the logo, bar
-     strips) are left alone: they are squeezed but seamless. The fit factor is mixed into the vertex-cache key (cached geometry
-     is the fitted one). Shapes WIDER than 16:9 (21:9, a wide window) shrink x by 1/s about the screen centre column instead (every quad
-     except full-width ones, so glyph cells stay abutting): the 2D layer becomes a centred 16:9 block. There is no width gate any more (a width gate treated the Start menu's two info-bar halves, 765 and 515 wide, differently). Known limit: 9-slice panels with tall (>70 px) edge strips still mismatch their small corners slightly.
-   - **Proven (GTX 980, des-play container, scripted save load, window dump, 1024x768 window, `DES_SCREEN=4:3`):** courtyard
-     HUD (round shield, axe icon, bars, "Boletarian Palace", "Crescent Moon Grass" read undistorted, the eye emblem (tall quad)
-     stays slightly squeezed); Start menu: Inventory tab and item list, System page (buttons, text, tab icons undistorted, no
-     seams); title screen: letterboxed at 16:9, logo and text in proportion, same place as during the ds_title movie; the
-     ds_opening movie with its subtitles letterboxed (96 px bars of 1024x768); with `DES_SCREEN` unset nothing changed. Unit tests
-     `mac/tests/test_des_screen.c` (cases movie, movie_off, hud, hud_squeeze: the movie / title state machine with an explicit
-     clock, the quad fit). Evidence: scratchpad t43-work `h1.png` (HUD), `h2.png` / `h10.png` (movie), `k1.png`, `k2.png`, `k5.png`
-     (menus), `k3.png` (same menu with `DES_SCREEN_HUD=squeeze`), `k4.png` (title), `k6.png` (unset).
-   - **Not done / not proven:** the boot logos (Atlus, Sony, ...) and the loading screens are big 2D art: they stay squeezed to
-     75% (no per-frame marker was found for them: `DsMenuDlgNowLoading_vf03` is never called); tall quads (above 70 px: the eye
-     emblem, tall icons) stay squeezed; a HP bar wider than 400 px (a high-level character) is not fitted and only its small
-     frame parts are; lock-on cursor / enemy and boss bars were not seen in a fight; item-pickup boxes and shops were not
-     opened; other menu pages (Equipment, Status, level up, Archstone) only by analogy; the same text as in the Start menu's
-     bottom hint is clipped at the left edge with `squeeze` as well (not a fit effect); D3D12 and the Metal presenter are not
-     done (D3D12 only has the untested letterbox edit; its draw path has no UI fit); EU / Asia / Japan lifts still ignore
-     `DES_SCREEN`; the 60 ms off-hold at the end of a movie was not measured at the edge frame; the ds_advertise stall seen once
-     at 22.9 s was not investigated.
+229. **Updates recompile only what changed: staged recompile + byte-compare merge, update ZIP skips identical files
+    (2026-12-12; GitHub #52 "support older game builds" -- zackcage6 has a very old install and says every update
+    "recompiles the whole game").** Measured over the 18 release tags (git history, Windows build): 3 updates made
+    every chunk recompile -- v2026.11.04 (an edit of `ppu_recomp.h`, which every chunk includes; only 4 chunks use it),
+    v2026.11.11 (the DRAIN_TRAMPOLINE macro and `ppu_vmx.h`, a real codegen change, plus new directory-wide compile
+    flags) and v2026.11.22 (a full RE-LIFT, because `lift_inputs()` hashes `tools/lift_spurs_jobs.py` and a refactor
+    changed it; its output is the same) -- the other 15 touched 0-5 chunks. One full set of 129 chunks is ~91
+    CPU-minutes (mean 42 s per chunk). A re-lift was always paid in full because `step_lift` deleted port/recompiled
+    and wrote it again: ninja compares timestamps, so every file was "new" even when byte-identical. The same for a
+    release ZIP: `update.py put()` rewrote every file, so all project/*.cpp recompiled on every ZIP update.
+    - **step_lift** now lifts into `port/.stage`, applies lifted-code.patch there, and `patch_sync.merge_tree()`
+      makes port/{out,recompiled,spu,spu_miss} equal to it, writing only the files whose BYTES differ (a changed
+      file goes through a temporary name and gets a new timestamp; an identical one is not touched; a rerun after an
+      interruption finishes the job). Nothing in port/ changes until the new code is complete. Cost: ~450 MB of
+      disk while it runs. A re-lift still takes the lift's time (a minute or two) but compiles only what differs.
+      Checked on the real US disc, the kit as a copy with port/ from before the Android merge and a mark of `ok`
+      (a legacy install): "could not update in place" -> staged lift -> 1 file changed (spu_0010's spu_recomp.c,
+      the one this release's lifted-code.patch changes), 179 unchanged, all 129 PPU chunks keep their timestamps.
+      That also shows the lifter's output is byte-stable between runs.
+    - **update.py put()** leaves a file alone when it already holds the same bytes ("N files changed, M already the
+      same"). A git pull never had the problem.
+    - **lift_inputs():** `patch_sync.SAME_OUTPUT_TOOLS` lists tool-script hashes whose output is identical, so an
+      install made before v2026.11.22 is not re-lifted for the refactor of lift_spurs_jobs.py (the old and new script
+      lift the USA disc's two SPURS jobs to identical files: `diff -r` clean). Add a hash only after the same check.
+    - **The build says what it will compile, and warns when it is big** (`setup/build_plan.py`, `build.py show_plan`):
+      after the CMake step and before the real run, a dry run lists the steps; the generated PPU files among them
+      are counted and the time guessed from numbers measured on one PC (a PPU chunk 40 s of one core, an SPU image
+      24 s, anything else 0.6 s, divided by the cores the build uses). A build under 6 minutes: one line ("this build
+      compiles 3 of 128 game code files: about 2 minutes"). 6 minutes or more (by time, not file count: 20 chunks are
+      50 s on 16 cores): "BIG BUILD: ..." with the time, why it happens, and that stopping is safe (ninja keeps what
+      finished). No program built yet = "first build ... runs once" instead. Never stops or changes the build (any
+      error is silent); `DS_BUILD_PLAN=0` turns it off. The Visual Studio path of build.py is now two runs of the
+      same environment (CMake, then ninja) so the plan is the one the build follows, like the cross-compiling path
+      already was. **Trap found by the review:** a plain `ninja -n` is useless in this project: the CMake globs its
+      sources (CONFIGURE_DEPENDS), which adds an always-dirty "re-check the globs" step, and a dry run then stops after
+      "Re-running CMake" without listing one compile. `ninja_plan_text()` runs the dry run on a COPY of build.ninja
+      under another name (`ninja -f plan.ninja`: only the file it reads is ever regenerated), which walks the real
+      graph; the copy is removed. Tests: `mac/tests/test_build_plan.py` (incl. a real CMake project with a glob).
+    - Tests: `mac/tests/test_incremental_update.py` (26 with test_patch_sync): merge_tree on fixture trees (equal files
+      keep their timestamp, changed ones are replaced, new / removed / file<->folder, a crash halfway then a rerun,
+      a 25-trial differential against a fresh copy, Windows "busy" retries), same_inputs, update.put and an install() of a fake release ZIP.
+      An independent review found and these fixed: no retry on a busy file, a leftover `.stage` not noticed as an
+      unfinished lift, a file/folder swap, and macOS letter-case names in the removal pass.
+    - **Not changed, and why:** PLAY.bat's stale check (it ignores the Asia / Japan 1.04 patches) and Windows git
+      detection stay as they are. The first update of a pre-2026-11-11 install still compiles every chunk once: the
+      generated code itself differs from today's (the macro, ppu_vmx.h, the flags). Rule for the future: do not put
+      new code in `ppu_recomp.h`, `ppu_vmx.h` or the per-chunk macros, nor change directory-wide compile flags,
+      without saying the release recompiles everything. Not run on Windows (the timings above are Linux).
+
 230. **One-click install: the launcher's Install page, the '@@' progress protocol, and an offer to delete the disc image
     afterwards (2026-12-13; the user wants a cleaner install in the style of the inFAMOUS 2 PS3 recomp projects: few
     installed dependencies, pick your game, press Install, one progress bar, play; and the installed-from disc image
@@ -5113,6 +4925,198 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       off); the weights; whether an interrupted extraction restarts cleanly on a real image (the new check makes it
       restart, tested on a synthetic one); the Tk offer. `PKG` sources are recognised and refused ("not supported yet"):
       a PKG installer does not exist. Installs from before this change have no manifest: no offer.
+
+231. **True 4:3: the game itself renders the world for the wanted shape (`DES_SCREEN`, branch true-4x3, 2026-12-13; Linux
+     Vulkan, US lift):** the 4:3 window of fix 232 only squeezes or crops the 16:9 picture. This is the real thing: the game's
+     camera code builds the world's projection for 4:3 (or 16:10, 21:9, any shape, or the window's own), the picture stays
+     the guest's 1280x720 buffer (its scene targets are hard-coded 1280x720: `func_00B3AFE0`, `func_0094CF58`, `func_00023EE8`,
+     `func_003EE328`, so a real 960x720 canvas is not viable) and the presenter shows the WHOLE buffer in a window of the
+     wanted shape: **anamorphic**. The 3D world comes out undistorted (the character is no longer tall and thin, the fountain
+     is round); the 2D layer (HUD, menus, subtitles, movies) is laid out for 16:9 in 1280x720 units and is squeezed with the
+     buffer (75% as wide in 4:3, 133% in a 2.37:1 window). Off unless `DES_SCREEN` is set: nothing changes then.
+   - **Finding (camera):** camera objects hold fov / aspect / near / far at +0x50 / +0x54 / +0x58 / +0x5C; the constructors
+     `func_0012F030` / `func_0012F098` store the defaults 0.7505 (a vertical angle, 43 degrees: the builders halve it, pool
+     0x018CEFD8 = 0.5) and 16/9 (pool 0x018CEFBC, a second copy at 0x0190433C). The vertical field of view is fixed, the aspect
+     only divides the projection's X scale. Three builders turn a camera into matrices: `func_00CD3CE0` (the render matrix;
+     fov and aspect are arguments, f1 / f2), `func_0012FAB8` (render matrix from a camera object) and `func_0012F100` (the
+     CPU culling frustum, from a camera object). **`DES_ASPECT_LOG=1`** shows who calls them (once a second per caller):
+     in the Palace courtyard the MAIN VIEW is `func_00CD3CE0` called from 0x00CD4D38 (fov 0.75049, aspect 1.7777778 exactly,
+     near 0.1, far 3000, 240 calls a second = 4 a frame at 60 fps) and the culling frustum is `func_0012F100` from 0x002A54D0
+     (60 a second, same camera); `func_0012FAB8` is never called there (hooked anyway, it takes the camera of other scenes).
+     Other cameras: `CD3CE0` from 0x00CD50D4 / 0x00CD5734 (fov 1.5708, aspect 16/9, far 1000: seen only in the first
+     seconds, at the loading screen) and one from 0x00CD4D38 with aspect 1.0 (near 0.01, far 20: a square camera, left alone).
+   - **Hooks (`patches/lifted-code.patch`, US only: `ppu_recomp_016.cpp` block before `func_0012F100`, one-line hunks in
+     both builders; `ppu_recomp_074.cpp` before `func_00CD3CE0`):** `des_cam_aspect(a)` = `g_des_screen_aspect` when that is > 0
+     and `a` is 16/9 (|a - 1.7777778| < 1e-3: only the default 16:9 cameras, a square one stays), else `a`; it is applied at the
+     three `fdivs` (`ppu_fdiv(1.0, aspect)`), so with the global 0 every hunk returns its input: byte-identical behaviour, the
+     cost is one float load and compare per camera build. `DES_SCREEN_FOV=horplus` also changes the fov at the same sites
+     (`DES_CAM_FOV`): fov' = 2 atan(tan(fov/2) (16/9) / A) keeps the 16:9 HORIZONTAL field; `func_0012FAB8` and
+     `func_0012F100` take the fov BEFORE they load the aspect, so the hunk reads the camera's +0x54 itself at the fov load.
+     `g_des_screen_hooked` is set by a static initialiser in the patched file, so a lift without the hunks (EU, Asia, Japan:
+     their patches are NOT regenerated yet, see below) never changes the picture (a 16:9 world squeezed would be worse than
+     bars): `DES_SCREEN` then logs one line and does nothing. A pool poke (the two 16/9 floats) was planned as a fallback and
+     is not needed.
+   - **Host (`libs/video/des_screen.{h,c}`, `rsx_present_fit.h`):** `DES_SCREEN` = `4:3`, `16:10`, `21:9`, `5:4`, `1024x768`, a
+     decimal ratio (`1.3333`), `window` (the shape of the window, followed live: the presenter reports the swap chain size every
+     present, the next camera build uses it) or `off`; `rpf_parse_screen` (16:9 itself = off, a bad value = off with one line).
+     The picture's shape replaces the guest buffer's 16:9 in the layout (`vk_pf_layout` in both Vulkan present paths and the
+     overlay), in the pointer (`hisdl_pointer`: `pic_aw` / `pic_ah`, -1 = the window's) and, for D3D12, in `ld_pres_layout`
+     (the menu pointer `ps3_host_client_to_guest` and the overlays follow the recorded layout, so they follow it too). The
+     default policy with a fixed `DES_SCREEN` is LETTERBOX (a 4:3 picture in a 16:9 window is pillarboxed, never stretched
+     wrong; in a window that already has the shape it fills it); `DES_ASPECT` still wins, `window` fills the window.
+     `DES_SCREEN_FOV=vert|horplus`: **Vert-** (default) keeps the vertical field of view and loses the sides of the 16:9 view;
+     Hor+ keeps the horizontal one and shows more above and below. Env plumbing only: `linux/native/play.sh` documents and
+     exports `DES_SCREEN`, `DES_SCREEN_FOV`, `DES_ASPECT_LOG`; no launcher UI.
+   - **Proven (GTX 980, Wayland, scripted save load, window dump of present 5000, Palace courtyard):** unset: log shows
+     `used=0`; 1024x768 default stretch is the squeezed picture. `DES_SCREEN=4:3 DES_SIZE=1024x768`: the log shows the main
+     camera's 16/9 replaced by 1.33333 (builders CD3CE0 and F100 both), the character and the round fountain are in proportion,
+     the vertical view is the old one (Vert-), the HUD is squeezed as before. `DES_SCREEN_FOV=horplus`: the horizontal view
+     (cart, rocks at the sides) is the 16:9 one, with more floor and sky. `DES_SCREEN=4:3` in the default 1280x720 window:
+     pillarboxed 960x720, undistorted. `DES_SCREEN=window DES_SIZE=1280x540`: the world is drawn for 2.37:1
+     (`used=2.37037`), the HUD is stretched wide. `DES_SCREEN=16:9`: off (`used=0`). Unit tests: `mac/tests/test_present_fit.c`
+     (parser, 4:3 layouts and pointer) and `test_des_screen.c` (four environments: off, unhooked, fixed + Hor+, window).
+   - **Not proven / follow-ups:** (1) the HUD, menus and subtitles are squeezed (4:3) or stretched (wider): they are laid out
+     in 1280x720 units by the 2D passes, so a real fix is a UI projection patch (render the 2D layer for the shape: needs the
+     2D matrices / the draw-plan viewport of the HUD entities found, not started); (2) movies are squeezed (a host letterbox
+     while a movie plays is a small follow-up); (3) a LIVE resize in `window` mode was not seen (the SDL window resize under
+     Wayland never reached the swap chain in a test; the state change is unit-tested and the first frame at the window's
+     size is proven); (4) lock-on markers, enemy health bars and other 3D-to-2D projections, shadows, SSAO and fog in
+     fights were not looked at (they should use the same matrices, but only the courtyard was checked); (5) Hor+ uses
+     the camera's +0x54 only at the three builders: other readers of the fov (if any) are untouched; (6) Windows (D3D12:
+     `ld_pres_layout` is changed but was never compiled), macOS (`des_screen.c` turns `DES_SCREEN` off on Apple: the Metal
+     presenter has no picture aspect) and Android are untested; (7) the EU, Asia and Japan patches (`lifted-code-eu.patch` ...)
+     are generated from the US one (`tools/port_patch_eu.py`, `--check` now says OUT OF DATE) and have not been regenerated,
+     so those releases ignore `DES_SCREEN`; (8) performance was not measured beyond a frame-rate glance.
+
+232. **Lower internal resolutions (360p, 480p), 4:3 and other window shapes: one setting on every platform (branch
+     lower-resolutions, 2026-12-13; D3D12, Vulkan, the launchers):** asked for a 360p / 480p option and a 4:3 window for weak
+     GPUs and handhelds. The contract is the same everywhere: `DES_RES_SCALE` (the internal resolution), `DES_SIZE=WxH` (the
+     window's initial client size), `DES_ASPECT=letterbox|stretch|crop` (what the 16:9 picture does in a window of another
+     shape), `DES_UPSCALE=smooth|nearest` (the enlarging filter); `LD_RES_SCALE` / `LD_ASPECT` / `LD_UPSCALE` are aliases that
+     win (the container forwarder of `linux/native/play.sh` drops `LD_*` names, so it maps them to `DES_*` first).
+   - **Unit and parser (`libs/video/rsx_res_scale.h`, tests `mac/tests/test_res_scale.c`):** the scale is kept in TWELFTHS of
+     1280x720 (12 = 1x; the D3D12 backend had quarters, which cannot say 2/3): 360p = 6, 480p = 8, 1.25x = 15, 1.5x = 18,
+     2x = 24 ... 4x = 48. `rrs_parse` takes `0.5`, `0.6667`, `480p`, `2/3`, `1.5` ... (clamped to 1/2..4, one line when it
+     clamps or does not understand); `rrs_sd` rounds half up at 1x and above (1.25x = 1600x900 as before) and UP below 1x: 480p
+     is 854x480, not 853 (an odd width breaks yuv420p encoders and leaves a 1-pixel bar in an 854-wide window); 360p = 640x360.
+     One parser for D3D12, Vulkan and the shared draw engine (`rsx_draw_engine_res_scale_wanted`).
+   - **D3D12 (`rsx_live_draw.c`, `rsx_null_backend.c`):** quarters -> twelfths everywhere (surface
+     scale, shader-cache keys keep the old value for 1.25x-4x so those variants are not recompiled), and the rules sub-1x
+     needed that 1x never had: the ZPASS occlusion count multiplies back (`rrs_occ`; the old `a > 16 ? ... : n` under-counted 4x
+     at 0.5x), WPOS gets a no-snap float2 path (the host pixel centre in guest pixels: the integer-grid floor + 0.5 would bias
+     half a guest pixel), guest scissors never collapse below one host pixel (`rrs_span`), shadow maps and any target bigger than
+     the canvas are never shrunk below 1x, the legacy depth is `max(1x, S)`, the 1:1 blit box is scaled (`ld_blit_gpu` was
+     multiplying by the whole-number scale), the window title says "480p = 854x480". Not compiled or run here (no Windows).
+   - **Vulkan scaling layer (`rsx_vulkan_backend.c`, `rsx_draw_engine.c`, `rsx_fp_decompiler.c`, `vulkan/rsx_vk_depth_color.frag`):**
+     every colour and depth target the draw engine makes is created at its host size (`vk_eng_obj`: host `w,h`, guest `gw,gh`,
+     scale `sq`); viewport and scissor edges go through `rrs_sd` / `vk_rs_rect` (>= 1 px), clears and the present follow;
+     readbacks, sync and deferred, depth readback, depth snapshot, the colour feedback snapshot and transfer writes convert to
+     and from guest pixels (`vk_rs_down`: box mean for whole scales on 8-bit RGBA / f32, else the centre texel; `vk_rs_up`
+     for seeds and uploads); `depth_as_color` samples with guest-pixel `texelFetch` (shader regenerated); occlusion counts are
+     scaled back per draw; programs that read WPOS get it in guest pixels (the same three forms as D3D12). What stays 1x:
+     shadow maps and any target larger than the guest canvas, the sub-128-pixel chain (so a small target next to a shrunk
+     parent keeps its size). 1x is the old code path (every new branch is guarded on `sq == 12`; the pipeline keys do not change).
+   - **The present (this change; `rsx_present_fit.h`, tests `mac/tests/test_present_fit.c`):** one pure layout, `rpf_compute`
+     (letterbox = centred, bars; stretch = the whole window; crop = the window filled by a centred part of the picture: in 4:3
+     the left and right 12.5% are cut), its inverse `rpf_point_to_picture` for the mouse, `rpf_overlay_image_rect` for the boss
+     rush timer, `rpf_parse_policy / _filter / _size`. **Defaults per platform, unchanged:** Windows letterbox (its swap chain
+     follows the client area since fix 74); desktop Linux stretches (fix 157's reasoning: the Deck's 16:10 panel), and
+     `PS3RECOMP_VK_LETTERBOX=1` still letterboxes; Android letterboxes (`PS3RECOMP_VK_LETTERBOX=0` stretches); an explicit
+     `DES_ASPECT` wins over all of them. Windows: `ld_present_opts_init` / `ld_pres_layout` / `ld_pres_note` (also the pointer:
+     `ps3_host_client_to_guest`) and `ld_overlay_image_draw`, `DES_SIZE` in `rsx_null_backend.c` (320x180 minimum). **Vulkan:**
+     `vk_pf_*` in `rsx_vulkan_backend.c` read the variables once (one line for a bad value, one for a non-default choice), and
+     `vk_pf_layout` places the picture in BOTH present paths (`vk_eng_present_direct`, `vk_present_window` for the
+     read-back / dump / split present) and the overlay: stretch = the whole image, letterbox = the image cleared and the rect
+     blitted into (the old truncating arithmetic, so no new 1-pixel bars), crop = a sub-rectangle of the source blitted into
+     the whole image (the 2:1 halving chain for 3x / 4x picks its size from the part shown). `DES_UPSCALE=nearest` is
+     `VK_FILTER_NEAREST` for the last blit when it enlarges (a reduction stays bilinear); the split present (the Deck's default)
+     also uses it for the surface-to-canvas blit when that enlarges (640x360 / 854x480 into the 1280x720 canvas), so both hops are hard. `DES_SIZE` is read where the SDL
+     window is made (`vk_window_open`; borderless fullscreen still wins, Android ignores it); the canvas stays 1280x720.
+     The mouse of the SDL window (`hisdl_pointer`, `libs/input/host_input_sdl.h`) maps through the same layout for all three
+     policies (it assumed a centred 16:9 fit before, wrong on the default-stretched Linux window; bars are still "no pointer").
+     The boss rush timer (`rpf_overlay_image_rect`: its own aspect, its height follows the picture, pushed back inside the
+     picture) and the text overlay (laid out in the picture's rectangle) follow the picture instead of the window. One visible
+     difference at the Linux default: in a window that is not 16:9 the timer is no longer squeezed with the stretch (as on D3D12).
+   - **Verifying a window:** `PS3RECOMP_VK_WINDOW_DUMP_AT=<present n>` (+ `PS3RECOMP_VK_WINDOW_DUMP=<file.ppm>`) copies the
+     swapchain image of exactly that present, bars, crop and overlays included, in the same command buffer and writes it when
+     that submission is done (TRANSFER_SRC is added to the swapchain only when the variable is set; both present paths). The
+     existing `PS3RECOMP_VK_DUMP` (offscreen path, the internal picture) is unchanged.
+   - **Launchers and scripts:** `linux/native/play.sh` validates `DES_SIZE` (320x180..8192x8192, it stops on a malformed one),
+     forwards `DES_ASPECT` / `DES_UPSCALE`, maps the `LD_` aliases; the Tk launcher (`linux/native/launcher.py`) has
+     Resolution (360p, 480p, 720p (1x), 1.25x ... 4x, written as the numbers 0.5, 0.6667 ...), Window size (640x480, 800x600,
+     960x720, 1024x768, 1280x960, 1440x1080, 1280x800, 1600x900, 1920x1080, 2560x1440), Picture shape and Upscale filter, all
+     "off" = unset by default, so an old config file and an unset setting change nothing (`play_env` removes the variable first,
+     as it does for the picture filters; a value no choice has is ignored); the Windows launcher has the same
+     settings (`project/launcher/launcher_res.h`, `mac/tests/test_launcher_res.cpp`). `mac/play.sh` already had `DES_SIZE`.
+   - **macOS: unchanged by design.** The shared parser now hands Metal 0.5 and 2/3, which its code was never run with (853-wide
+     rounding, 1-pixel scissors collapse, no no-snap WPOS), so `rsx_metal_backend.m` clamps what it reads to at least 1x
+     (`fmaxf`, two places): a Mac behaves exactly as before until someone can test it.
+   - **Tests:** `test_res_scale` (parser, rounding, span, keys), `test_present_fit` (layouts, parsers, pointer and overlay maths),
+     `test_launcher_res` (Windows launcher), `test_linux_launcher.py` (the Linux launcher's new settings and conf files, and
+     `play.sh`'s forwarding / `DES_SIZE` check against a fake build). On a GTX 980 / Wayland with window dumps of the courtyard
+     scene (scripted save load, present 4500): 1024x768 stretch / letterbox / crop, 1280x960 letterbox + nearest at 480p, `LD_ASPECT`
+     winning over `DES_ASPECT`, the offscreen present, and a bad `DES_ASPECT` / `DES_UPSCALE` (the line in the log, the default
+     used) look as described; Vulkan scaling at 360p, 480p, 1.25x ... 4x gave the 1x picture within the 1x run-to-run noise
+     (mean luma of the dumps 34.1-34.6), 59-60 fps at 360p / 480p / 1x.
+   - **Not verified:** Windows (D3D12 and the Win32 launcher) was never built or run, only reasoned and unit-tested; macOS is
+     unchanged on purpose and untested at 360p / 480p; Android is untested (same Vulkan code, `DES_SIZE` ignored there);
+     the Steam Deck is untested; scenes with lens flares / sky / occlusion probes at a lowered scale were not reached (their
+     scaling is unit-tested, not seen), and the engine's colour read-back / seed / feedback-snapshot paths were not hit by the
+     scripted scene; the boss rush timer and text overlay at the new placements and the menu mouse at the new mapping were
+     checked in pure functions and a mock window, not in the game; FXAA / SMAA / grain still act on the low-resolution picture
+     before the enlargement (so grain is 2-3 window pixels at 360p), and the vignette is computed on the uncropped picture.
+
+233. **True 4:3, stage 1: the 2D layer is un-squeezed and movies are letterboxed (`DES_SCREEN`, branch true-4x3, 2026-12-13; Linux
+     Vulkan, US lift; host side only, no new lifted-code hunk):** fix 231 left the HUD / menus squeezed to 75% width and the
+     movies squeezed. Both are fixed now, only when `DES_SCREEN` is active (unset = byte-identical: `des_screen_picture` returns
+     0 first, the fit factor is 0).
+   - **Movies and the title screen (`des_screen.c`, `cellSail.c`, `rsx_vulkan_backend.c`):** the six pre-rendered movies are
+     drawn by the GAME as a full-buffer 1280x720 textured quad (cellSail only copies the decoded frame into one of the title's
+     four buffers), so the presenter cannot tell. `cellSailGraphicsAdapterGetFrame` now calls `des_screen_movie(1)` whenever it
+     returns a frame (the new one or the repeat: exactly the ticks on which the game draws the quad); `des_screen_movie(0)` at
+     `PlayerStop`, at EOS (`sail_check_eos`) and in `sail_free_playback` (Close/Finalize). On = immediate; off = held for 60 ms
+     (`DES_SCREEN_MOVIE_HOLD_MS`) so the last in-flight quad is not shown in 4:3; a 2 s watchdog covers a dead game thread.
+     `des_screen_picture` then returns **3** and 16:9: `vk_pf_layout` uses `RPF_LETTERBOX` 16:9 in the window (a 4:3 window:
+     bars above and below, a 16:9 window: fills it), the pointer map (`pic_aw/pic_ah`, policy) follows, overlays follow
+     (`vk_ovl_record` uses `vk_pf_layout`). The world's aspect (`g_des_screen_aspect`) is untouched. In-engine cutscenes (REMO)
+     never touch cellSail, so they stay 4:3 like the world. **The title screen** (PRESS START, NEW GAME / LOAD GAME) is a
+     full 1280x720 composition that is drawn over the ds_title movie and stays up as the static logo afterwards, so it is shown
+     in the same 16:9 frame (otherwise the picture jumps at the end of the 10 s movie): its per-tick lifted function
+     `func_007D9958` already calls `br_mark(3)`, and `br_mark` (`project/ds_boss_rush.cpp`) now forwards kind 3 to
+     `des_screen_title_pulse()` (holds the frame 150 ms) before its boss-rush check. No lifted-code change, so
+     `patches/lifted-code.patch` is unchanged in this stage (the three camera hunks of fix 231 stay). D3D12: `ld_pres_layout`
+     treats `scr == 3` as 16:9 letterbox (UNTESTED, cannot be built here). While the frame is 16:9 the HUD fit is off (a
+     subtitle drawn over a movie must not be shrunk in an unsqueezed frame).
+   - **HUD / menu fit (`rsx_draw_engine.c` `eng_ui_fit`, `des_screen.c` `des_ui_fit_quad`; `DES_SCREEN_HUD=fix|squeeze`, default
+     fix; `RSX_ENGINE_UI_FIT=0` also off):** every HUD, menu, text, icon and tab quad goes through exactly two vertex programs of
+     the ds_menu bundle (Common, 7 instructions, positions in 1/8 px; Font, 6 instructions, px), with a fixed 1280x720 ortho and
+     no per-dialog GPU matrix (the CPU bakes absolute positions), and they are drawn into the same target as the scene, so no
+     linear map can undo the squeeze (the research with the project's own `rsx_vp_decompile` found this). So the draw engine
+     rewrites the vertices just before the upload: for prim-8 draws whose current vertex program is byte-identical to one of
+     the two ucodes, each axis-aligned quad of at most 70 px tall (any width: a long bar fill is fitted like its caps, review fix) is scaled in HEIGHT about its own centre by
+     s = A / (16/9) (0.75 in 4:3); after the presenter's x squeeze that is a uniform 0.75, so a round icon is round and text is
+     undistorted. Centres never move: world-anchored markers (lock-on cursor, enemy bars) stay on their target, the layout keeps
+     its place and nothing is cut at the edges. Taller or wider quads (backdrops, panels 94+ px tall, list rows, the logo, bar
+     strips) are left alone: they are squeezed but seamless. The fit factor is mixed into the vertex-cache key (cached geometry
+     is the fitted one). Shapes WIDER than 16:9 (21:9, a wide window) shrink x by 1/s about the screen centre column instead (every quad
+     except full-width ones, so glyph cells stay abutting): the 2D layer becomes a centred 16:9 block. There is no width gate any more (a width gate treated the Start menu's two info-bar halves, 765 and 515 wide, differently). Known limit: 9-slice panels with tall (>70 px) edge strips still mismatch their small corners slightly.
+   - **Proven (GTX 980, des-play container, scripted save load, window dump, 1024x768 window, `DES_SCREEN=4:3`):** courtyard
+     HUD (round shield, axe icon, bars, "Boletarian Palace", "Crescent Moon Grass" read undistorted, the eye emblem (tall quad)
+     stays slightly squeezed); Start menu: Inventory tab and item list, System page (buttons, text, tab icons undistorted, no
+     seams); title screen: letterboxed at 16:9, logo and text in proportion, same place as during the ds_title movie; the
+     ds_opening movie with its subtitles letterboxed (96 px bars of 1024x768); with `DES_SCREEN` unset nothing changed. Unit tests
+     `mac/tests/test_des_screen.c` (cases movie, movie_off, hud, hud_squeeze: the movie / title state machine with an explicit
+     clock, the quad fit). Evidence: scratchpad t43-work `h1.png` (HUD), `h2.png` / `h10.png` (movie), `k1.png`, `k2.png`, `k5.png`
+     (menus), `k3.png` (same menu with `DES_SCREEN_HUD=squeeze`), `k4.png` (title), `k6.png` (unset).
+   - **Not done / not proven:** the boot logos (Atlus, Sony, ...) and the loading screens are big 2D art: they stay squeezed to
+     75% (no per-frame marker was found for them: `DsMenuDlgNowLoading_vf03` is never called); tall quads (above 70 px: the eye
+     emblem, tall icons) stay squeezed; a HP bar wider than 400 px (a high-level character) is not fitted and only its small
+     frame parts are; lock-on cursor / enemy and boss bars were not seen in a fight; item-pickup boxes and shops were not
+     opened; other menu pages (Equipment, Status, level up, Archstone) only by analogy; the same text as in the Start menu's
+     bottom hint is clipped at the left edge with `squeeze` as well (not a fit effect); D3D12 and the Metal presenter are not
+     done (D3D12 only has the untested letterbox edit; its draw path has no UI fit); EU / Asia / Japan lifts still ignore
+     `DES_SCREEN`; the 60 ms off-hold at the end of a movie was not measured at the edge frame; the ds_advertise stall seen once
+     at 22.9 s was not investigated.
 
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
