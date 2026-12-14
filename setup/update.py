@@ -112,9 +112,25 @@ def download(a, dest):
         raise ValueError('the download does not match the checksum GitHub publishes for it')
 
 
+def same_bytes(path, data):
+    """True when the file exists and holds exactly these bytes."""
+    try:
+        if os.path.getsize(path) != len(data):
+            return False
+        with open(path, 'rb') as f:
+            return f.read() == data
+    except OSError:
+        return False
+
+
 def put(path, data):
     """Write a file through a temporary name; the launcher's own exe may still be running for a moment after it
-    started this update: wait for it, and as a last resort rename the running exe aside (Windows allows that)."""
+    started this update: wait for it, and as a last resort rename the running exe aside (Windows allows that).
+    A file that already holds these bytes is left alone (its timestamp too): the build compares timestamps, so
+    rewriting every file of a release would recompile the whole program even when only a few files changed.
+    Returns True when the file was written."""
+    if same_bytes(path, data):
+        return False
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + '.new'
     with open(tmp, 'wb') as f:
@@ -122,7 +138,7 @@ def put(path, data):
     for _ in range(40):
         try:
             os.replace(tmp, path)
-            return
+            return True
         except PermissionError:
             time.sleep(0.25)
     old = path + '.old'
@@ -133,6 +149,7 @@ def put(path, data):
         pass
     os.replace(path, old)
     os.replace(tmp, path)
+    return True
 
 
 def install(zip_path=None, tag=None):
@@ -142,7 +159,7 @@ def install(zip_path=None, tag=None):
         tag, a, _ = latest()
         zip_path = os.path.join(ROOT, 'deps', 'update.zip')
         download(a, zip_path)
-    n = 0
+    n = same = 0
     with zipfile.ZipFile(zip_path) as z:
         for i in z.infolist():
             parts = i.filename.replace('\\', '/').split('/')
@@ -151,13 +168,15 @@ def install(zip_path=None, tag=None):
             if (i.is_dir() or len(parts) < 2 or not parts[0].startswith('DemonsSoulsRecomp-') or not parts[-1] or
                     any(p in ('', '.', '..') or ':' in p for p in parts[1:]) or parts[1].lower() in KEEP):
                 continue
-            put(os.path.join(ROOT, *parts[1:]), z.read(i))
-            n += 1
+            if put(os.path.join(ROOT, *parts[1:]), z.read(i)):
+                n += 1
+            else:
+                same += 1
     if own:
         os.remove(zip_path)
     with open(VERSION, 'w', encoding='utf-8') as f:
         f.write(tag + '\n')
-    say(f'  {tag}: {n} files updated (your game files, build, saves and settings were not touched)')
+    say(f'  {tag}: {n} files changed, {same} already the same (your game files, build, saves and settings were not touched)')
     return 0
 
 

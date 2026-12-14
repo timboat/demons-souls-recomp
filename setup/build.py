@@ -635,6 +635,7 @@ def build_xwin(jobs=None, targets=(), runtime_only=False):
     if not avx2 and not runtime_only:
         say('  CPU without AVX2 (or DS_AVX2=0): building the SPU code without it')
     ps3recomp = fwd(os.path.join(ROOT, 'deps', 'ps3recomp'))
+    first = not os.path.isfile(os.path.join(bdir, 'DemonsSoulsRecomp' + EXE))   # no program yet: the first build
     if not os.path.isfile(os.path.join(bdir, 'build.ninja')):
         cfg = [cmake, '-S', ps3recomp if runtime_only else fwd(os.path.join(ROOT, 'project')),
                '-B', fwd(bdir), '-G', 'Ninja',
@@ -655,6 +656,8 @@ def build_xwin(jobs=None, targets=(), runtime_only=False):
         return 5
     if runtime_only:
         targets = targets or ['ps3recomp_runtime']
+    else:
+        show_plan(ninja, bdir, env, targets, jobs, first)
     rc = run_quiet([ninja, '-C', bdir, '-j', str(jobs), *targets], env=env)
     if runtime_only:
         say('\n  runtime library built' if rc == 0 else '\n  runtime library build FAILED')
@@ -806,16 +809,67 @@ def build(jobs=None, targets=()):
         lines.append(f'"{cmake}" {flag} "{fwd(BUILD)}" >nul || exit /b 5')
     if not avx2:
         say('  CPU without AVX2 (or DS_AVX2=0): building the SPU code without it')
-    lines.append(f'"{ninja}" -C "{BUILD}" -j {jobs} {" ".join(targets)}')
-    lines.append('exit /b %errorlevel%')
+    # two runs of the same environment: CMake (so that ninja's plan is the one the build will follow), then the
+    # plan shown to the person waiting (ninja -n: big updates are announced before they start), then ninja
+    prelude = lines[:3]
+    first = not os.path.isfile(os.path.join(BUILD, 'DemonsSoulsRecomp' + EXE))
+    rc = run_bat(lines + ['exit /b 0'], 'configuring')
+    if rc:
+        return finish(rc, avx2, full=not targets)
+    show_plan(ninja, BUILD, None, targets, jobs, first)
+    rc = run_bat(prelude + [f'"{ninja}" -C "{BUILD}" -j {jobs} {" ".join(targets)}', 'exit /b %errorlevel%'])
+    return finish(rc, avx2, full=not targets)
+
+
+def run_bat(lines, what='compiling'):
+    """The lines as a temporary .bat (the Visual Studio environment is set by one of them), run like any build step."""
     fd, bat = tempfile.mkstemp(suffix='.bat', prefix='ds_build_')
     with os.fdopen(fd, 'w') as f:
         f.write('\r\n'.join(lines) + '\r\n')
     try:
-        rc = run_quiet(['cmd', '/d', '/c', bat])
+        return run_quiet(['cmd', '/d', '/c', bat], what=what)
     finally:
         os.remove(bat)
-    return finish(rc, avx2, full=not targets)
+
+
+def ninja_plan_text(ninja, bdir, targets=(), env=None):
+    """What "ninja -n" says for this build folder, as text ('' when it cannot be asked).
+    A plain "ninja -n" is useless here: the project's CMake globs its sources (CONFIGURE_DEPENDS), which adds an
+    always-dirty "re-check the globs" step, and a dry run then stops after "re-running CMake" without listing a
+    single compile. A copy of the manifest under another name has no such rule (ninja rebuilds only the file it
+    was told to read), so the dry run walks the real graph. CMake has just run (the configure step before this),
+    so the copy is current."""
+    plan = os.path.join(bdir, 'plan.ninja')
+    try:
+        shutil.copyfile(os.path.join(bdir, 'build.ninja'), plan)
+        r = subprocess.run([ninja, '-C', bdir, '-n', '-f', 'plan.ninja', *targets], env=env, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=180, stdin=subprocess.DEVNULL)
+        return r.stdout.decode('utf-8', 'replace') if r.returncode == 0 else ''
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    finally:
+        try:
+            os.remove(plan)
+        except OSError:
+            pass
+
+
+def show_plan(ninja, bdir, env, targets, jobs, first):
+    """What this build will compile, said before it starts (setup/build_plan.py). A big build gets a warning with
+    a time guess. Only informs: any trouble here (an old ninja, a slow disk) is silent, and DS_BUILD_PLAN=0 turns
+    it off."""
+    if os.environ.get('DS_BUILD_PLAN') == '0':
+        return
+    try:
+        import build_plan
+        text = ninja_plan_text(ninja, bdir, targets, env)
+        if not text:
+            return
+        _, lines = build_plan.preview(text, os.path.join(ROOT, 'port', 'recompiled'), jobs, first)
+        for l in lines:
+            say(l)
+    except Exception:   # noqa: BLE001 -- an extra, never a reason to stop the build
+        pass
 
 
 def finish(rc, avx2, full=True):

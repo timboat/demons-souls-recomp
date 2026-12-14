@@ -830,36 +830,42 @@ def step_lift():
         if state in ('current', 'updated'):
             return
         os.remove(mark)   # 'relift': recompile from scratch below
-    for d in ('out', 'recompiled', 'spu', 'spu_miss'):
-        shutil.rmtree(os.path.join(PORT, d), ignore_errors=True)
-    os.makedirs(os.path.join(PORT, 'game'), exist_ok=True)
-    elf = os.path.join(PORT, 'game', 'EBOOT.ELF')
+    # The lifter's output goes into a fresh folder first and is merged into port/ afterwards, file by file, only
+    # where the bytes differ (patch_sync.merge_tree): wiping port/recompiled and writing it all again gave every
+    # chunk a new timestamp, so an update recompiled the whole game (91 CPU-minutes) even when 3 chunks differed.
+    # Nothing in port/ is touched until the new code is complete, patch included.
+    stage = os.path.join(PORT, '.stage')
+    shutil.rmtree(stage, ignore_errors=True)
+    if os.path.isdir(stage):   # something in it could not be deleted (Windows: read-only, or held open): a stage
+        fail(f'could not clear {stage} (left from an earlier run): delete that folder and run this again')
+    os.makedirs(os.path.join(stage, 'game'))
+    elf = os.path.join(stage, 'game', 'EBOOT.ELF')
     shutil.copyfile(find_eboot_elf(), elf)
     T = os.path.join(PS3RECOMP, 'tools')
     py = sys.executable
     logs = os.path.join(PORT, 'logs'); os.makedirs(logs, exist_ok=True)
-    run([py, os.path.join(T, 'ppu_loader.py'), 'game/EBOOT.ELF', '-o', 'out/'], PORT,
+    run([py, os.path.join(T, 'ppu_loader.py'), 'game/EBOOT.ELF', '-o', 'out/'], stage,
         os.path.join(logs, 'ppu_loader.log'))
     say('  lifting 94,000 PPU functions (about a minute or two)...')
     run([py, os.path.join(T, 'ppu_lifter.py'), 'game/EBOOT.ELF', '--functions', 'out/EBOOT.functions.json',
          '--hle-stubs', 'out/EBOOT.imports.json', *LIFT_ARGS, '--output', 'recompiled/',
-         '--jobs', str(build.default_jobs())], PORT,
+         '--jobs', str(build.default_jobs())], stage,
         os.path.join(logs, 'ppu_lifter.log'))
-    run([py, os.path.join(T, 'extract_spu_images.py'), 'game/EBOOT.ELF', '--output', 'spu/images'], PORT,
+    run([py, os.path.join(T, 'extract_spu_images.py'), 'game/EBOOT.ELF', '--output', 'spu/images'], stage,
         os.path.join(logs, 'spu_extract.log'))
     run([py, os.path.join(T, 'build_spu_workloads.py'), '--images', 'spu/images', '--lifted', 'spu',
-         '--out', 'spu/spu_workloads.c', '--constructor'], PORT, os.path.join(logs, 'spu_lift.log'))
+         '--out', 'spu/spu_workloads.c', '--constructor'], stage, os.path.join(logs, 'spu_lift.log'))
     raw = open(elf, 'rb').read()
-    os.makedirs(os.path.join(PORT, 'spu_miss'), exist_ok=True)
+    os.makedirs(os.path.join(stage, 'spu_miss'), exist_ok=True)
     for off, size, fp in SPURS_JOBS:
-        open(os.path.join(PORT, 'spu_miss', f'spujob_{fp}_{size}.bin'), 'wb').write(raw[off:off + size])
-    run([py, os.path.join(ROOT, 'tools', 'lift_spurs_jobs.py'), PS3RECOMP, 'spu_miss', 'spu'], PORT,
+        open(os.path.join(stage, 'spu_miss', f'spujob_{fp}_{size}.bin'), 'wb').write(raw[off:off + size])
+    run([py, os.path.join(ROOT, 'tools', 'lift_spurs_jobs.py'), PS3RECOMP, 'spu_miss', 'spu'], stage,
         os.path.join(logs, 'spu_jobs.log'))
 
     step(5, 'apply this port\'s edits to the recompiled code')
     n = 0
     for sub in ('recompiled', 'spu'):
-        for d, _, fs in os.walk(os.path.join(PORT, sub)):
+        for d, _, fs in os.walk(os.path.join(stage, sub)):
             for f in fs:
                 if f.endswith(('.c', '.cpp', '.h')):
                     p = os.path.join(d, f); b = open(p, 'rb').read()
@@ -868,10 +874,20 @@ def step_lift():
     patch = os.path.join(ROOT, 'patches', LIFTED_PATCH)
     # port/ sits inside this repo's checkout: keep git from finding that repo, or it would take the
     # patch's paths as relative to the checkout's top instead of port/
-    r = subprocess.run(['git', 'apply', '--whitespace=nowarn', '-p1', patch], cwd=PORT, capture_output=True,
+    r = subprocess.run(['git', 'apply', '--whitespace=nowarn', '-p1', patch], cwd=stage, capture_output=True,
                        text=True, env=dict(os.environ, GIT_CEILING_DIRECTORIES=ROOT))
     if r.returncode:
+        shutil.rmtree(stage, ignore_errors=True)
         fail(f'patches/{LIFTED_PATCH} did not apply:\n{r.stdout}{r.stderr}')
+    say('  keeping the files that did not change (the build compiles only the ones that did)...')
+    w = k = rm = 0
+    for sub in ('out', 'recompiled', 'spu', 'spu_miss'):
+        a_, b_, c_ = patch_sync.merge_tree(os.path.join(stage, sub), os.path.join(PORT, sub))
+        w += a_; k += b_; rm += c_
+    os.makedirs(os.path.join(PORT, 'game'), exist_ok=True)
+    w += patch_sync.merge_file(elf, os.path.join(PORT, 'game', 'EBOOT.ELF'))
+    shutil.rmtree(stage, ignore_errors=True)
+    say(f'  {w} file(s) changed, {k} unchanged' + (f', {rm} removed' if rm else ''))
     with open(patch, 'rb') as f:
         patch_sync.save_lifted_state(f.read(), lift_inputs())
     say('  done')

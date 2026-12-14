@@ -4701,6 +4701,54 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
     hunk of patches/ps3recomp-local.patch changed (its later hunks' new-side line numbers +6); it applies to the
     pinned 4e8f3ca and gives the file that was built. Checked: main + this patch built with BUILD.bat and played into
     1-1 at the usual 50 fps (100 Hz monitor) in a test copy.
+229. **Updates recompile only what changed: staged recompile + byte-compare merge, update ZIP skips identical files
+    (2026-12-12; GitHub #52 "support older game builds" -- zackcage6 has a very old install and says every update
+    "recompiles the whole game").** Measured over the 18 release tags (git history, Windows build): 3 updates made
+    every chunk recompile -- v2026.11.04 (an edit of `ppu_recomp.h`, which every chunk includes; only 4 chunks use it),
+    v2026.11.11 (the DRAIN_TRAMPOLINE macro and `ppu_vmx.h`, a real codegen change, plus new directory-wide compile
+    flags) and v2026.11.22 (a full RE-LIFT, because `lift_inputs()` hashes `tools/lift_spurs_jobs.py` and a refactor
+    changed it; its output is the same) -- the other 15 touched 0-5 chunks. One full set of 129 chunks is ~91
+    CPU-minutes (mean 42 s per chunk). A re-lift was always paid in full because `step_lift` deleted port/recompiled
+    and wrote it again: ninja compares timestamps, so every file was "new" even when byte-identical. The same for a
+    release ZIP: `update.py put()` rewrote every file, so all project/*.cpp recompiled on every ZIP update.
+    - **step_lift** now lifts into `port/.stage`, applies lifted-code.patch there, and `patch_sync.merge_tree()`
+      makes port/{out,recompiled,spu,spu_miss} equal to it, writing only the files whose BYTES differ (a changed
+      file goes through a temporary name and gets a new timestamp; an identical one is not touched; a rerun after an
+      interruption finishes the job). Nothing in port/ changes until the new code is complete. Cost: ~450 MB of
+      disk while it runs. A re-lift still takes the lift's time (a minute or two) but compiles only what differs.
+      Checked on the real US disc, the kit as a copy with port/ from before the Android merge and a mark of `ok`
+      (a legacy install): "could not update in place" -> staged lift -> 1 file changed (spu_0010's spu_recomp.c,
+      the one this release's lifted-code.patch changes), 179 unchanged, all 129 PPU chunks keep their timestamps.
+      That also shows the lifter's output is byte-stable between runs.
+    - **update.py put()** leaves a file alone when it already holds the same bytes ("N files changed, M already the
+      same"). A git pull never had the problem.
+    - **lift_inputs():** `patch_sync.SAME_OUTPUT_TOOLS` lists tool-script hashes whose output is identical, so an
+      install made before v2026.11.22 is not re-lifted for the refactor of lift_spurs_jobs.py (the old and new script
+      lift the USA disc's two SPURS jobs to identical files: `diff -r` clean). Add a hash only after the same check.
+    - **The build says what it will compile, and warns when it is big** (`setup/build_plan.py`, `build.py show_plan`):
+      after the CMake step and before the real run, a dry run lists the steps; the generated PPU files among them
+      are counted and the time guessed from numbers measured on one PC (a PPU chunk 40 s of one core, an SPU image
+      24 s, anything else 0.6 s, divided by the cores the build uses). A build under 6 minutes: one line ("this build
+      compiles 3 of 128 game code files: about 2 minutes"). 6 minutes or more (by time, not file count: 20 chunks are
+      50 s on 16 cores): "BIG BUILD: ..." with the time, why it happens, and that stopping is safe (ninja keeps what
+      finished). No program built yet = "first build ... runs once" instead. Never stops or changes the build (any
+      error is silent); `DS_BUILD_PLAN=0` turns it off. The Visual Studio path of build.py is now two runs of the
+      same environment (CMake, then ninja) so the plan is the one the build follows, like the cross-compiling path
+      already was. **Trap found by the review:** a plain `ninja -n` is useless in this project: the CMake globs its
+      sources (CONFIGURE_DEPENDS), which adds an always-dirty "re-check the globs" step, and a dry run then stops after
+      "Re-running CMake" without listing one compile. `ninja_plan_text()` runs the dry run on a COPY of build.ninja
+      under another name (`ninja -f plan.ninja`: only the file it reads is ever regenerated), which walks the real
+      graph; the copy is removed. Tests: `mac/tests/test_build_plan.py` (incl. a real CMake project with a glob).
+    - Tests: `mac/tests/test_incremental_update.py` (26 with test_patch_sync): merge_tree on fixture trees (equal files
+      keep their timestamp, changed ones are replaced, new / removed / file<->folder, a crash halfway then a rerun,
+      a 25-trial differential against a fresh copy, Windows "busy" retries), same_inputs, update.put and an install() of a fake release ZIP.
+      An independent review found and these fixed: no retry on a busy file, a leftover `.stage` not noticed as an
+      unfinished lift, a file/folder swap, and macOS letter-case names in the removal pass.
+    - **Not changed, and why:** PLAY.bat's stale check (it ignores the Asia / Japan 1.04 patches) and Windows git
+      detection stay as they are. The first update of a pre-2026-11-11 install still compiles every chunk once: the
+      generated code itself differs from today's (the macro, ppu_vmx.h, the flags). Rule for the future: do not put
+      new code in `ppu_recomp.h`, `ppu_vmx.h` or the per-chunk macros, nor change directory-wide compile flags,
+      without saying the release recompiles everything. Not run on Windows (the timings above are Linux).
 
 226. **A Credits page in every launcher (GitHub #67, asked for by zackcage6; 2026-12-13).** docs/CREDITS.md holds the
     people (maintainer, code contributors from merged PRs, testers -- zackcage6 first, the first tester --, the
