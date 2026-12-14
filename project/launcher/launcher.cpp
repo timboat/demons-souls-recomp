@@ -3578,10 +3578,10 @@ static void show_page(bool adv) {
     if (g_install) {   // the Install page is up: both normal pages, PLAY, the links and the status line stay hidden
         for (int id : g_page_main) ShowWindow(item(id), SW_HIDE);
         for (int id : g_page_adv) ShowWindow(item(id), SW_HIDE);
-        for (int id : {ID_PLAY, ID_ADV, ID_CONTROLS, ID_FOLDERS, ID_UPDATE, ID_REPORT, ID_STATUS}) ShowWindow(item(id), SW_HIDE);
+        for (int id : {ID_PLAY, ID_ADV, ID_CONTROLS, ID_FOLDERS, ID_UPDATE, ID_REPORT, ID_STATUS, ID_TROPHIES, ID_CREDITS}) ShowWindow(item(id), SW_HIDE);
         return;
     }
-    for (int id : {ID_PLAY, ID_ADV, ID_CONTROLS, ID_FOLDERS, ID_UPDATE, ID_REPORT, ID_STATUS}) ShowWindow(item(id), SW_SHOW);
+    for (int id : {ID_PLAY, ID_ADV, ID_CONTROLS, ID_FOLDERS, ID_UPDATE, ID_REPORT, ID_STATUS, ID_TROPHIES, ID_CREDITS}) ShowWindow(item(id), SW_SHOW);
     for (int id : g_page_main) ShowWindow(item(id), adv ? SW_HIDE : SW_SHOW);
     for (int id : g_page_adv) ShowWindow(item(id), adv ? SW_SHOW : SW_HIDE);
     sync_brsouls(game_sel());
