@@ -39,6 +39,19 @@
 #                        window (the default here: a 4:3 window shows everything, tall and thin), letterbox shows all of it
 #                        undistorted with black bars, crop fills the window undistorted and cuts the edges (in 4:3 the
 #                        left and right eighth). The mouse in the menus follows the shape. LD_ASPECT does the same and wins.
+#   DES_SCREEN=4:3|16:10|21:9|5:4|1024x768|window   a TRUE picture of that shape (docs/NOTES.md fix 231): the game itself draws
+#                        the world for it (its camera code gets the wanted aspect instead of 16:9) and the window shows the whole
+#                        picture, undistorted in the world, with bars in a window of another shape (DES_ASPECT still wins); pair it
+#                        with DES_SIZE=1024x768. window = the shape of the window, meant to follow it while you resize (not verified live yet). The 2D layer (HUD,
+#                        menus, text, icons) is un-squeezed by the draw engine (DES_SCREEN_HUD, fix 309); the pre-rendered movies are
+#                        shown letterboxed at their own 16:9 (in-engine cutscenes stay 4:3). Off = unset.
+#                        Needs the patched lift (the US release; other releases: ignored, with a line in the log).
+#   DES_SCREEN_FOV=vert|horplus   with DES_SCREEN: vert (default) keeps the vertical field of view, so a narrower picture
+#                        loses the sides of the 16:9 view; horplus keeps the 16:9 horizontal field and shows more above and below.
+#   DES_SCREEN_HUD=fix|squeeze   with DES_SCREEN: fix (default) draws the HUD / menu icons and text undistorted (small quads are scaled
+#                        about their own centre by the draw engine); squeeze leaves them as they come (75% as wide in 4:3)
+#   DES_SCREEN_MOVIE_HOLD_MS=<ms>   (debug) how long the 16:9 movie frame is held after a movie ends (default 60)
+#   DES_ASPECT_LOG=1     (debug) once a second per caller: the fov / aspect / near / far the game's three camera builders see
 #   DES_UPSCALE=smooth|nearest   how the picture is enlarged to the window (default smooth, bilinear; nearest = hard
 #                        square pixels, the retro look, best with 360p / 480p). LD_UPSCALE does the same and wins.
 #   DES_LOG=1            the runtime's per-event log lines (PS3_VERBOSE=1); off by default, they cost frames
@@ -200,6 +213,13 @@ if [ -n "${DES_SIZE:-}" ]; then
   echo "Window size: DES_SIZE=$DES_SIZE"
 fi
 if [ -n "${DES_ASPECT:-}" ]; then export DES_ASPECT; echo "Picture shape: DES_ASPECT=$DES_ASPECT (letterbox, stretch or crop; the game's log says if it is not understood)."; fi
+if [ -n "${DES_SCREEN:-}" ]; then
+  export DES_SCREEN; echo "Picture: DES_SCREEN=$DES_SCREEN (the world is drawn for that shape; the game's log says if it is not understood)."
+  [ -n "${DES_SCREEN_FOV:-}" ] && { export DES_SCREEN_FOV; echo "World view: DES_SCREEN_FOV=$DES_SCREEN_FOV (vert or horplus)."; }
+  [ -n "${DES_SCREEN_HUD:-}" ] && { export DES_SCREEN_HUD; echo "HUD: DES_SCREEN_HUD=$DES_SCREEN_HUD (fix or squeeze)."; }
+  [ -n "${DES_SCREEN_MOVIE_HOLD_MS:-}" ] && export DES_SCREEN_MOVIE_HOLD_MS
+fi
+[ -n "${DES_ASPECT_LOG:-}" ] && export DES_ASPECT_LOG
 if [ -n "${DES_UPSCALE:-}" ]; then export DES_UPSCALE; echo "Upscale filter: DES_UPSCALE=$DES_UPSCALE (smooth or nearest)."; fi
 if [ "${DES_LOG:-0}" = 1 ]; then export PS3_VERBOSE=1; else export PS3_VERBOSE="${PS3_VERBOSE:-0}"; fi
 

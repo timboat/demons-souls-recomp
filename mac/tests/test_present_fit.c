@@ -176,6 +176,54 @@ int main(void)
                 assert(fabsf(bu - pu) < 2.0f / L.dw * (L.u1 - L.u0) + 1e-3f && fabsf(bv - pv) < 2.0f / L.dh * (L.v1 - L.v0) + 1e-3f);
             }
     }
+    // ---- DES_SCREEN: the picture's own shape (true 4:3: the world is drawn for it, the buffer shown whole)
+    {
+        int aw = 0, ah = 0;
+        assert(rpf_parse_screen(NULL, &aw, &ah, &note) == 0 && !note && aw == 16 && ah == 9);
+        assert(rpf_parse_screen("", &aw, &ah, &note) == 0 && !note);
+        assert(rpf_parse_screen("off", &aw, &ah, &note) == 0 && !note);
+        assert(rpf_parse_screen("0", &aw, &ah, &note) == 0 && !note);
+        assert(rpf_parse_screen("16:9", &aw, &ah, &note) == 0 && !note);      // the game's own shape: nothing to do
+        assert(rpf_parse_screen("1280x720", &aw, &ah, &note) == 0 && !note);
+        assert(rpf_parse_screen("4:3", &aw, &ah, &note) == 1 && !note && aw == 4 && ah == 3);
+        assert(rpf_parse_screen(" 16:10 ", &aw, &ah, &note) == 1 && !note && aw == 16 && ah == 10);
+        assert(rpf_parse_screen("21/9", &aw, &ah, &note) == 1 && !note && aw == 21 && ah == 9);
+        assert(rpf_parse_screen("1024x768", &aw, &ah, &note) == 1 && !note && aw == 1024 && ah == 768);
+        assert(rpf_parse_screen("5X4", &aw, &ah, &note) == 1 && !note && aw == 5 && ah == 4);
+        assert(rpf_parse_screen("1.3333", &aw, &ah, &note) == 1 && !note && aw == 13333 && ah == 10000);
+        assert(rpf_parse_screen("window", &aw, &ah, &note) == 2 && !note);
+        assert(rpf_parse_screen("Follow", &aw, &ah, &note) == 2 && !note);
+        assert(rpf_parse_screen("4:0", &aw, &ah, &note) == 0 && note && aw == 16 && ah == 9);
+        assert(rpf_parse_screen("0:3", &aw, &ah, &note) == 0 && note);
+        assert(rpf_parse_screen("4:3:2", &aw, &ah, &note) == 0 && note);
+        assert(rpf_parse_screen("banana", &aw, &ah, &note) == 0 && note);
+        assert(rpf_parse_screen("1:5", &aw, &ah, &note) == 0 && note);        // narrower than 1:2
+        assert(rpf_parse_screen("9:1", &aw, &ah, &note) == 0 && note);        // wider than 4:1
+        assert(rpf_parse_screen("-4:3", &aw, &ah, &note) == 0 && note);
+        assert(rpf_parse_screen("9.5", &aw, &ah, &note) == 0 && note);
+        // a 4:3 picture: in a 4:3 window it is the whole window (any policy), in a 16:9 one pillarboxed
+        for (int p = 0; p < 3; p++) {
+            L = rpf_compute_ex((rpf_policy)p, 4, 3, 1024, 768, 1);
+            assert(L.dx == 0 && L.dy == 0 && L.dw == 1024 && L.dh == 768 && near(L.u0, 0) && near(L.u1, 1));
+        }
+        L = rpf_compute_ex(RPF_LETTERBOX, 4, 3, 1920, 1080, 1);
+        assert(L.dw == 1440 && L.dh == 1080 && L.dx == 240 && L.dy == 0);     // pillarbox, NOT stretched
+        L = rpf_compute_ex(RPF_LETTERBOX, 4, 3, 1280, 1024, 1);               // 5:4 window: bars above and below
+        assert(L.dw == 1280 && L.dh == 960 && L.dx == 0 && L.dy == 32);
+        // window mode: the picture's shape is the window's own, so every policy is the identity at every size
+        for (int p = 0; p < 3; p++)
+            for (int ww = 320; ww <= 2200; ww += 211)
+                for (int wh = 180; wh <= 1300; wh += 173) {
+                    L = rpf_compute_ex((rpf_policy)p, ww, wh, ww, wh, 1);
+                    assert(L.dx == 0 && L.dy == 0 && L.dw == ww && L.dh == wh);
+                }
+        // the pointer in a pillarboxed 4:3 picture: the window's centre is the picture's centre, a bar is no pointer
+        L = rpf_compute_ex(RPF_LETTERBOX, 4, 3, 1920, 1080, 1);
+        double pu, pv;
+        assert(rpf_point_to_picture(&L, 960.0, 540.0, &pu, &pv) && fabs(pu - 0.5) < 1e-6 && fabs(pv - 0.5) < 1e-6);
+        assert(!rpf_point_to_picture(&L, 100.0, 540.0, &pu, &pv));
+        assert(rpf_point_to_picture(&L, 240.5, 0.5, &pu, &pv) && pu < 0.001 && pv < 0.001);
+    }
     puts("present_fit: ok");
     return 0;
 }

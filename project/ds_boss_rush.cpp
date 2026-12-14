@@ -483,8 +483,10 @@ extern "C" void br_souls_done(int n)
 
 /* Every frame of a loading screen (1), a cutscene (2) or the title screen (3), from the lifted code: the run
  * timer leaves that time out. */
+extern "C" void des_screen_title_pulse(void);   /* DES_SCREEN: the title screen is shown in a 16:9 frame (libs/video/des_screen.c) */
 extern "C" void br_mark(int kind)
 {
+    if (kind == 3) des_screen_title_pulse();   /* before the boss-rush check: every title tick, whatever the mode */
     if (!on()) return;
     Lock lk;
     const unsigned long long t = ps3_qpc_us();
