@@ -31,6 +31,8 @@ sys.path.insert(0, os.path.join(ROOT, 'setup'))
 import build                                                    # noqa: E402
 import patch_sync                                               # noqa: E402
 import region                                                   # noqa: E402
+import progress                                                 # noqa: E402  (the launcher's '@@' lines; silent without DS_PROGRESS=1)
+import disc_cleanup                                             # noqa: E402  (game/.install_manifest.json)
 
 # Every Python tool this runs (the lifter, patch tools) reads and writes UTF-8, whatever the Windows code page:
 # with cp932 (Japanese) or similar the lift died writing an em dash (UnicodeEncodeError).
@@ -76,23 +78,76 @@ def set_region(key):
 set_region(region.current(ROOT)[0])
 
 
+RECENT = []   # the last lines say() printed (the launcher's confirm dialog quotes them: see ask())
+
+
 def say(msg=''):
     print(msg, flush=True)
+    RECENT.append(str(msg))
+    del RECENT[:-8]
+
+
+STEP_NAMES = {1: 'game', 2: 'decrypt', 3: 'toolkit', 4: 'lift', 5: 'lift', 6: 'build'}   # the launcher's names (steps.py)
+CURRENT = ['game']   # the step the '@@error' of fail() belongs to
 
 
 def step(n, msg):
     say(f'\n=== [{n}/6] {msg}')
+    CURRENT[0] = STEP_NAMES.get(n, CURRENT[0])
+    del RECENT[:]
+    progress.emit('progress', CURRENT[0], -1, msg)   # progress.emit keeps the bar from going back within one step
 
 
 def fail(msg):
     say('\nERROR: ' + msg)
+    progress.emit('error', CURRENT[0], 1, msg)
     sys.exit(1)
 
 
-def ask(prompt):
+def _read_text(p):
+    try:
+        with open(p, encoding='utf-8') as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def ask(prompt, need=None):
     if os.environ.get('DS_ASSUME_YES') == '1' and '[Y/n]' in prompt:   # tests: take the default
         say(prompt + '(yes: DS_ASSUME_YES)')
         return ''
+    if progress.enabled():   # the launcher has no console: a default where there is one, else it must ask the person
+        if '[Y/n]' in prompt:
+            say(prompt + '(yes: DS_PROGRESS)')
+            return ''
+        pid = hashlib.sha256(prompt.encode('utf-8')).hexdigest()[:16]
+        pend = os.path.join(ROOT, 'logs', '.pending_confirm')
+        acc = os.path.join(ROOT, 'logs', '.accepted_confirms')
+        if os.environ.get('DS_CONTINUE_ANYWAY') == '1' and '[y/N]' in prompt:
+            # The person said yes to the warning the last run stopped on and SHOWED them (.pending_confirm); that yes is
+            # kept for that one warning (.accepted_confirms). Any other [y/N] question (a wrong EBOOT, ...) still stops
+            # and is shown to them in its turn.
+            if _read_text(pend) == pid:
+                try:
+                    with open(acc, 'a', encoding='utf-8') as f:
+                        f.write(pid + '\n')
+                    os.remove(pend)
+                except OSError:
+                    pass
+            if pid in (_read_text(acc) or '').split():
+                say(prompt + '(yes: DS_CONTINUE_ANYWAY)')
+                return 'y'
+        text = prompt.strip()
+        if '[y/N]' in prompt:   # the warning's own lines come first: the dialog must show what is being agreed to
+            text = ' '.join(x.strip() for x in RECENT if x.strip() and not x.lstrip().startswith('===')) + ' ' + text
+            try:
+                os.makedirs(os.path.dirname(pend), exist_ok=True)
+                with open(pend, 'w', encoding='utf-8') as f:
+                    f.write(pid)
+            except OSError:
+                pass
+        progress.emit('need', need or ('confirm' if '[y/N]' in prompt else 'input'), text)
+        sys.exit(progress.NEED_EXIT)
     try:
         t = input(prompt).strip().strip('"')
     except EOFError:
@@ -167,16 +222,18 @@ def find_eboot_elf():
 # --- 1. game files -----------------------------------------------------------------------------
 
 def get_image(args, cfg):
+    if os.environ.get('DS_IMAGE_FORBIDDEN') == '1':   # steps.py verify: nothing may need the image any more
+        raise RuntimeError('get_image() called while DS_IMAGE_FORBIDDEN=1')
     src = args.get('image') or cfg.get('image')
     if not src or not os.path.exists(src):
         say('  Pick your Demon\'s Souls disc image (USA BLUS-30443, Europe BLES-00932, Asia BCAS-20071 or Japan BCJS-30022; .iso or Redump .zip)...')
-        src = pick_file("Demon's Souls disc image", ('iso', 'zip')) or src
+        src = (None if progress.enabled() else pick_file("Demon's Souls disc image", ('iso', 'zip'))) or src
     while not src or not os.path.exists(src):
         if src:
             say(f'  not found: {src}')
         say('  Drag your Demon\'s Souls (USA BLUS-30443, Europe BLES-00932, Asia BCAS-20071 or Japan BCJS-30022) disc image -- .iso, a Redump .zip,')
         say('  or a dumped disc folder that has PS3_GAME in it -- into this window and press Enter:')
-        src = ask('  > ')
+        src = ask('  > ', need='image')
     return os.path.abspath(src)
 
 
@@ -187,6 +244,7 @@ def copy_folder_dump(src):
         fail(f'{src} has no PS3_GAME folder')
     say(f'  copying the game files from {base} (hard links where possible)')
     n = 0
+    sizes = []
     for d, _, fs in os.walk(base):
         rel = os.path.relpath(d, base)
         if rel.split(os.sep)[0] == 'PS3_UPDATE':
@@ -194,20 +252,30 @@ def copy_folder_dump(src):
         os.makedirs(os.path.join(GAME, rel), exist_ok=True)
         for f in fs:
             s, t = os.path.join(d, f), os.path.join(GAME, rel, f)
-            if os.path.exists(t):
+            sizes.append(os.path.getsize(s))
+            if os.path.exists(t) and os.path.getsize(t) == sizes[-1]:   # (a copy cut short by a crash is made again)
                 continue
+            if os.path.exists(t):
+                os.remove(t)
             try:
                 os.link(s, t)
             except OSError:
                 shutil.copy2(s, t)
             n += 1
     say(f'  {n} files')
+    return sizes
 
 
 def disc_key(args, image, needs_key, check):
+    return disc_key_ex(args, image, needs_key, check)[0]
+
+
+def disc_key_ex(args, image, needs_key, check):
+    """disc_key() and where the key came from: (key, the key file that matched or None). The install manifest records
+    that file (and only that one) so that the offer to delete it never names another .dkey in the folder."""
     if not needs_key:
         say('  image is already decrypted, no disc key needed')
-        return None
+        return None, None
     import iso_extract
     cands = []
     if args.get('key'):
@@ -225,11 +293,11 @@ def disc_key(args, image, needs_key, check):
             continue
         if check(k):
             say(f'  disc key OK ({os.path.basename(c) if os.path.isfile(c) else "from --key"})')
-            return k
+            return k, (os.path.abspath(c) if os.path.isfile(c) else None)
     say('  This image is encrypted (as Redump images are) and needs its disc key: the 32 hex digits')
     say('  that came with your dump (a .dkey file next to the .iso), or the "Disc Key" on the Redump')
     say(f'  page for your disc: {REDUMP_PAGE} (Demon\'s Souls {R["name"]}, {R["serial"]}, version 01.00).')
-    if os.environ.get('DS_NO_BROWSER') != '1':
+    if os.environ.get('DS_NO_BROWSER') != '1' and not progress.enabled():   # the launcher has its own link
         try:
             import webbrowser
             if webbrowser.open(REDUMP_PAGE):
@@ -238,13 +306,13 @@ def disc_key(args, image, needs_key, check):
         except Exception:
             pass
     while True:
-        t = ask('  Disc key (or drag the .dkey file here): ')
+        t = ask('  Disc key (or drag the .dkey file here): ', need='key')
         try:
             k = iso_extract.parse_key(t)
         except (ValueError, OSError) as e:
             say(f'  {e}'); continue
         if check(k):
-            return k
+            return k, (os.path.abspath(t) if os.path.isfile(t) else None)
         say('  That key does not decrypt this disc. Check it and try again.')
 
 
@@ -397,6 +465,20 @@ def fetch_update_keys():
     return keys
 
 
+def extract_progress():
+    """iso_extract's progress callback for the launcher: one '@@progress game' line per percent (None without DS_PROGRESS)."""
+    if not progress.enabled():
+        return None
+    last = [-1]
+
+    def cb(done, total, name):
+        pct = int(90 * done / total) if total else 0   # the rest of the step: the real names and the check
+        if pct != last[0]:
+            last[0] = pct
+            progress.emit('progress', 'game', pct, f'extracting the game files ({os.path.basename(name)})')
+    return cb
+
+
 def step_game(args, cfg):
     step(1, 'game files')
     if os.path.isfile(os.path.join(USRDIR, 'EBOOT.BIN')) and os.path.isfile(os.path.join(GAME, '.extracted')):
@@ -405,21 +487,36 @@ def step_game(args, cfg):
         return
     image = get_image(args, cfg)
     cfg['image'] = image; save_config(cfg)
+    kind, expected, key_path, stream, zinfo = 'folder', None, None, None, None
     if os.path.isdir(image):
         sfo = os.path.join(image, 'PS3_GAME', 'PARAM.SFO')
         use_release(region.sfo_title_id(open(sfo, 'rb').read()) if os.path.isfile(sfo) else None)
-        copy_folder_dump(image)
+        expected = copy_folder_dump(image)
     else:
         import iso_extract
         use_release(iso_extract.title_id(image))
         needs_key, check = iso_extract.probe(image)
-        key = disc_key(args, image, needs_key, check)
+        key, key_path = disc_key_ex(args, image, needs_key, check)
         say('  extracting all game files (about 8 GB, a few minutes)...')
-        iso_extract.extract(image, GAME, ['--all'], key)
+        zinfo = iso_extract.zip_info(image)
+        kind = 'zip' if zinfo else 'iso'
+        stream = iso_extract.extract(image, GAME, ['--all'], key, on_progress=extract_progress(),
+                                     hash_stream=os.environ.get('DS_NO_STREAM_HASH') != '1')
+        expected = stream['sizes']
         say('  restoring the real file names from the disc\'s UDF file system...')
+        progress.emit('progress', 'game', 92, 'restoring the real file names')
         run([sys.executable, os.path.join(ROOT, 'tools', 'udf_rename.py'), image, GAME])
     if not os.path.isfile(os.path.join(USRDIR, 'EBOOT.BIN')):
         fail('no PS3_GAME/USRDIR/EBOOT.BIN after extraction')
+    progress.emit('progress', 'game', 96, 'checking the extracted files')
+    ok, why = disc_cleanup.check_extracted(GAME, expected)   # before the marker: an incomplete tree is never kept
+    if not ok:
+        fail(f'the game files are incomplete: {why}. Run the setup again (the extraction starts over).')
+    try:   # what was installed from which file (the one-line .extracted below stays as the Mac launcher reads it)
+        disc_cleanup.write_phase_a(ROOT, kind=kind, image=image, region_key=REGION, title_id=R['title_id'],
+                                   expected_sizes=expected, key_path=key_path, stream=stream, zip_info=zinfo)
+    except OSError as e:
+        say(f'  (could not write the install record: {e})')
     open(os.path.join(GAME, '.extracted'), 'w').write(image + '\n')
     step_update(args, cfg)
 
@@ -709,6 +806,9 @@ def step_decrypt(args, cfg):
                 rpcs3 = download_rpcs3()
         name = 'rpcs3.exe' if os.name == 'nt' else 'RPCS3 AppImage'
         while not rpcs3:
+            if progress.enabled():   # the launcher cannot take a typed path here: say what is wrong instead of asking forever
+                fail('the game program could not be unlocked: the decryption keys and RPCS3 could not be downloaded. '
+                     'Check the internet connection and try again, or run SETUP.bat in a console window to decrypt it by hand.')
             say('  The game\'s EBOOT.BIN is a signed+encrypted PS3 executable (SELF); RPCS3 decrypts it.')
             say(f'  Get RPCS3 from https://rpcs3.net/download (unzip it anywhere), then drag the {name}')
             say('  here and press Enter. (Or decrypt it yourself: RPCS3 -> Utilities -> Decrypt PS3')
@@ -748,6 +848,9 @@ def step_decrypt(args, cfg):
                     break
         elf = find_eboot_elf()
         while not elf:
+            if progress.enabled():
+                fail('RPCS3 did not write EBOOT.elf. Close any open RPCS3 window and try again, or run SETUP.bat in a '
+                     'console window to decrypt it by hand.')
             say(f'  RPCS3 did not write EBOOT.elf (is another RPCS3 window open? close it and run {SETUP_NAME}')
             say('  again), or decrypt by hand: RPCS3 -> Utilities -> Decrypt PS3 Binaries ->')
             say(f'  {eboot}  -- it writes EBOOT.elf next to it.')
@@ -844,13 +947,16 @@ def step_lift():
     T = os.path.join(PS3RECOMP, 'tools')
     py = sys.executable
     logs = os.path.join(PORT, 'logs'); os.makedirs(logs, exist_ok=True)
+    progress.emit('progress', 'lift', 3, 'reading the game program')
     run([py, os.path.join(T, 'ppu_loader.py'), 'game/EBOOT.ELF', '-o', 'out/'], stage,
         os.path.join(logs, 'ppu_loader.log'))
     say('  lifting 94,000 PPU functions (about a minute or two)...')
+    progress.emit('progress', 'lift', 8, 'recompiling 94,000 PPU functions')
     run([py, os.path.join(T, 'ppu_lifter.py'), 'game/EBOOT.ELF', '--functions', 'out/EBOOT.functions.json',
          '--hle-stubs', 'out/EBOOT.imports.json', *LIFT_ARGS, '--output', 'recompiled/',
          '--jobs', str(build.default_jobs())], stage,
         os.path.join(logs, 'ppu_lifter.log'))
+    progress.emit('progress', 'lift', 60, 'recompiling the SPU code')
     run([py, os.path.join(T, 'extract_spu_images.py'), 'game/EBOOT.ELF', '--output', 'spu/images'], stage,
         os.path.join(logs, 'spu_extract.log'))
     run([py, os.path.join(T, 'build_spu_workloads.py'), '--images', 'spu/images', '--lifted', 'spu',
@@ -859,6 +965,7 @@ def step_lift():
     os.makedirs(os.path.join(stage, 'spu_miss'), exist_ok=True)
     for off, size, fp in SPURS_JOBS:
         open(os.path.join(stage, 'spu_miss', f'spujob_{fp}_{size}.bin'), 'wb').write(raw[off:off + size])
+    progress.emit('progress', 'lift', 80, 'recompiling the SPU jobs')
     run([py, os.path.join(ROOT, 'tools', 'lift_spurs_jobs.py'), PS3RECOMP, 'spu_miss', 'spu'], stage,
         os.path.join(logs, 'spu_jobs.log'))
 
@@ -880,6 +987,7 @@ def step_lift():
         shutil.rmtree(stage, ignore_errors=True)
         fail(f'patches/{LIFTED_PATCH} did not apply:\n{r.stdout}{r.stderr}')
     say('  keeping the files that did not change (the build compiles only the ones that did)...')
+    progress.emit('progress', 'lift', 92, 'merging the recompiled code')
     w = k = rm = 0
     for sub in ('out', 'recompiled', 'spu', 'spu_miss'):
         a_, b_, c_ = patch_sync.merge_tree(os.path.join(stage, sub), os.path.join(PORT, sub))
@@ -1006,6 +1114,15 @@ def choose_folder():
     return True
 
 
+def finish_record():
+    """Phase B of game/.install_manifest.json: what the finished game/ looks like (setup/disc_cleanup.py). Silent."""
+    try:
+        exe = os.path.join(build.BUILD, 'DemonsSoulsRecomp' + build.EXE)
+        disc_cleanup.write_phase_b(ROOT, {'eboot_bin_sha256': EBOOT_BIN_SHA256, 'eboot_elf_sha256': EBOOT_ELF_SHA256}, exe)
+    except OSError:
+        pass
+
+
 def main():
     build.no_quickedit()   # a click in the window must not pause the setup
     if sys.argv[1:] == ['--offer-update']:
@@ -1039,6 +1156,7 @@ def main():
         os.makedirs(os.path.join(ROOT, d), exist_ok=True)
     if build.build(jobs=args.get('jobs')):
         fail('the build failed -- see the messages above')
+    finish_record()
     say('\nAll done. ' + PLAY_HINT)
 
 

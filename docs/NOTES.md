@@ -5002,6 +5002,117 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      done (D3D12 only has the untested letterbox edit; its draw path has no UI fit); EU / Asia / Japan lifts still ignore
      `DES_SCREEN`; the 60 ms off-hold at the end of a movie was not measured at the edge frame; the ds_advertise stall seen once
      at 22.9 s was not investigated.
+230. **One-click install: the launcher's Install page, the '@@' progress protocol, and an offer to delete the disc image
+    afterwards (2026-12-13; the user wants a cleaner install in the style of the inFAMOUS 2 PS3 recomp projects: few
+    installed dependencies, pick your game, press Install, one progress bar, play; and the installed-from disc image
+    deletable once nothing needs it). Branch `one-click-install`, from `incremental-updates`. Everything Windows is
+    written and type-checked, NOT run (see "Not verified").**
+    - **What the player sees (Windows).** `DemonsSoulsLauncher.exe` in a folder with nothing installed opens the Install
+      page; an installed folder opens the normal window. Pages: Welcome (sizes, time, the list of downloads) -> Your disc
+      (Browse / Folder / drag and drop; `steps.py probe` says the region, title id, encrypted or not, a `.dkey` found next
+      to it; a key field only when it is needed; the Asia / Japan update 1.04 box, on) -> Where and license (the kit
+      folder, free space, the Microsoft license box; Install stays disabled until ticked) -> Progress (one weighted bar,
+      "Recompiling the game code, 5 of 8", time left, a details log) -> Ready (Play, and the delete offer) or Error (the
+      step, the end of the log, Retry, Open log folder, Copy report with the user name scrubbed). A PARTIAL install shows
+      "Continue installing" and a link to the normal launcher (a build made another way must never be trapped).
+    - **How it runs.** `setup\bootstrap.bat` (the head of SETUP.bat without a console: portable Python, MinGit, `.venv`,
+      requirements; asks nothing; its own lines are '@@') then `.venv\Scripts\python.exe setup\steps.py install ...`,
+      each hidden (`CREATE_NO_WINDOW`), in a Job object (`KILL_ON_JOB_CLOSE`: Cancel ends ninja, clang and xwin too),
+      stdin = NUL, stdout + stderr one UTF-8 pipe split on CR and LF (ninja redraws with a bare CR). The disc path goes
+      in the command line (quoted by `quote_arg`), never through cmd, so `&`, `%`, spaces are safe.
+    - **The '@@' protocol** (`setup/progress.py`; only when `DS_PROGRESS=1`, so every console, Linux and Mac flow is byte
+      for byte what it was; tests assert that). One line each, UTF-8, flushed: `@@progress <step> <pct|-1> <text>`,
+      `@@step <step> start|done|skip <secs>`, `@@need <image|key|license|confirm|input|disk> <text>` (then exit 10),
+      `@@error <step> <code> <text>` (then non-zero), `@@done <state> <text>`. Anything else is log. A line that is not a
+      well-formed record is log (progress outside -1..100, an unknown step state, a missing field). Under DS_PROGRESS
+      `setup.ask()` never reads stdin: `[Y/n]` takes yes, anything else is an `@@need` and exit 10, and running `install`
+      again with the answer resumes (`--key`, `--accept-license`, `--continue-anyway`). Golden vectors:
+      `mac/tests/progress_vectors.txt`, read by the Python test AND the C++ test.
+    - **Steps and weights** (`steps.py STEPS`): boot 3, game 12, decrypt 2, toolkit 3, lift 15, sdk 12, build 52,
+      verify 1. THEY ARE GUESSES (the Linux installer used lift 13, build 70): the log of a real install has the
+      `@@step ... done <secs>` lines (`logs\install_last.txt`) to calibrate them. skip vs done is told from setup.py's own
+      "already ..." lines (`SKIP_LINES` / `WORK_LINES`), so setup.py needed no return values.
+    - **Hooks in the existing code** (all silent without the flag): `setup.step()` / `fail()` / `ask()`, the extraction's
+      per-percent progress (`iso_extract.extract(on_progress=...)`), `build.run_quiet` (the ninja `[n/N]` lines as percent;
+      the CR-redrawn line is dropped under the flag), the LLVM download's percent, a few `@@progress lift` marks, no browser
+      for the disc key. `disc_key()` keeps returning the key; `disc_key_ex()` also returns the key FILE that matched (not
+      "any .dkey in the folder": the manifest and the offer only ever name that one).
+    - **The install manifest** `game/.install_manifest.json` (schema 1; `game/.extracted` is untouched, and so is its early
+      return: the Mac launcher reads it). Phase A (end of the game step, also `mac/setup_steps.py`): `source` {kind iso |
+      zip | folder, path, realpath, size, mtime_ns, dev, ino, deleted, for a zip `zip_member` / `zip_member_size` /
+      `zip_other_members`, `stream_sha256` + `stream_bytes_hashed` (sha256 of the image bytes read during the extraction, at
+      no extra IO; PARTIAL identity: the extraction stops after the last file it takes, `stream_complete` is false)},
+      `sidecars` [{role dkey, path, size, mtime_ns}] (only the matched key), `disc` {file_count, total_bytes}, `region`,
+      `title_id`, `id` (the token the offer must present). Phase B `final` (once, at the end: setup.finish_record, or the
+      first `steps.py verify`): {files {relpath: size} of the disc tree, eboot_bin / eboot_elf sha256 and whether they are the
+      tested ones, `update` (game/.update), `lifted`, `exe`}. `verified` {ok, manifest_id, problems} from `steps.py verify`.
+    - **The extraction check (a bug fixed on the way).** Before, only "EBOOT.BIN exists" was checked, and `.extracted` was
+      written after it, so an interrupted or truncated extraction was never repeated. Now `disc_cleanup.check_extracted`
+      compares the extracted tree with the disc listing (a multiset of file sizes: names differ until udf_rename) BEFORE the
+      marker is written; a failure leaves no marker, so the next run extracts again. `copy_folder_dump` also makes again a
+      copy cut short (it skipped any existing file).
+    - **"Nothing needs the image" is proved, not assumed.** `steps.py verify` runs game / decrypt / toolkit / lift as the
+      no-ops they are with `DS_IMAGE_FORBIDDEN=1` (`get_image()` and `iso_extract.open_image()` raise), the update download
+      off, cfg `image` removed; every step must print its "already ..." line, the trees (game/, port/recompiled, spu, game,
+      deps/ps3recomp) must be unchanged and the finished game/ must match phase B. Any failure = no offer.
+    - **`setup/disc_cleanup.py`** (stdlib + ctypes): `delete_eligible()` is a pure function. It refuses: no manifest, not
+      verified (for THIS manifest id), already deleted, a folder dump or other kind, a wrong extension, the file gone,
+      a symlink / junction / reparse point, size or mtime changed, another file (device+inode, realpath), inside the kit,
+      a drive root, locked (Windows: open with no sharing fails), mounted (Linux: a loop device's backing file), a network
+      or read-only place. `launcher_install.h` mirrors it; `mac/tests/eligibility_vectors.txt` (generated by the Python
+      test, `--regen-vectors`) is read by both. CLI: `status` (JSON: eligible, reasons, the offer text) and `trash --token
+      <id> [--with-key] [--allow-permanent]`. The target is always the recorded path, re-checked at the moment of acting.
+      Texts are from iso-lifecycle: "Free up 8.0 GB: delete your disc image?", what is lost (installing again needs the
+      image and, for Redump, its key), Keep default, no auto-dismiss. A Redump zip: the whole zip, with the number of
+      other members. The `.dkey` is a separate unchecked box. The update `.pkg` and everything else: never touched.
+    - **Trash.** Linux: `gio trash`, `trash-put`, `kioclient5`, then a built-in freedesktop.org implementation (info file
+      + rename, never a copy across file systems; a mount with no trash is refused with the path, never `os.remove`).
+      Windows: `SHFileOperationW` `FO_DELETE`, `FOF_ALLOWUNDO | FOF_WANTNUKEWARNING` (no NOCONFIRMATION). Windows deletes a
+      file bigger than the bin's limit for good, so `recycle_decision()` checks drive type and the volume's BitBucket
+      MaxCapacity first (default guess `RECYCLE_DEFAULT_FRACTION` = 5 % of the volume); when the bin cannot take it the CLI
+      exits 11 and the launcher asks a SECOND, explicit question ("Delete it permanently?", default No); only then
+      `DeleteFileW`. After success: `source.deleted` {when, how}, cfg `image` cleared. **`game/.extracted` is not
+      rewritten** (the hard rule), so the Mac launcher would still show the old path: cosmetic, to fix in lib.rs later.
+    - **Defaults taken for the open questions** (each is one constant / setting, change them there): Recycle Bin by default
+      with the quota pre-check and a second confirmation only for a permanent delete; the VC runtime install with its UAC
+      prompt stays (announced on the Welcome page); the Microsoft license is an in-UI checkbox (wording and the fwlink on
+      the page, acceptance date in `local_config.json` `xwin_license_accepted` and launcher.ini) mapped to
+      `DS_XWIN_ACCEPT=1` -> `xwin --accept-license` (**UNVERIFIED against xwin 0.10.0**: no xwin binary here; if 0.10
+      rejects the flag the install fails with xwin's own message, and `SETUP.bat` still asks interactively as before);
+      Git and the venv are not removed; a folder dump is not offered; Sony's update is on by default only where it is
+      already (Asia / Japan) and skippable offline; Windows defaults to the portable compiler (`DS_XWIN=1`, one answer
+      instead of the Visual Studio question; `--use-vs` keeps the old behaviour).
+    - **One disk figure.** `NEED_GB` was 14 (setup.py) and 30 (linux installer). Measured on a finished native Linux tree:
+      game 8.0 GB, recompiled code 0.45, one build 0.9-1.4, `.venv` 0.2; plus LLVM 0.25 and the SDK 0.7 on Windows =
+      about 11 GB done, about 14 at the peak (the SDK's packages while it unpacks, the lift's stage). 14 everywhere
+      (`steps.NEED_GB`, `launcher_install.h`, installer.py), +8 for a SteamOS container, -8 when game/ is extracted.
+      The Windows tree was NOT measured.
+    - **Linux** (`linux/native/installer.py`, Tk): `DS_PROGRESS=1` and `DS_NATIVE=1` in the build environment, the bar follows
+      the game step's '@@progress' lines, `@@error` text is shown, a Copy report button, `NEED_GB` 14 (+8 container), and
+      after success `steps.py verify` then `disc_cleanup.py status` -> the offer (Keep default; trash only). Tk could not be
+      shown on this headless machine: the code is syntax-checked and its logic is the tested disc_cleanup.py.
+    - **Files.** New: `setup/progress.py`, `setup/steps.py`, `setup/disc_cleanup.py`, `setup/bootstrap.bat`,
+      `project/launcher/launcher_install.h`, `mac/tests/{progress_vectors.txt,eligibility_vectors.txt,ds_fixtures.py,
+      test_progress.py,test_disc_cleanup.py,test_steps.py,test_launcher_install.cpp}`. Changed: `setup/setup.py`,
+      `setup/build.py`, `tools/iso_extract.py` (listing, zip_info, HashingReader, on_progress, DS_IMAGE_FORBIDDEN, closes
+      the image), `mac/setup_steps.py`, `linux/native/installer.py`, `project/launcher/launcher.cpp` + CMakeLists (ole32,
+      uuid), `mac/tests/CMakeLists.txt`, README.
+    - **Verified (Linux, this machine):** `python3 -m unittest` on test_progress (9), test_disc_cleanup (36), test_steps
+      (32) + the existing test_play (4), test_patch_sync (3), test_incremental_update (27), test_build_plan (22), all
+      pass; `test_launcher_install.cpp` compiles with `c++ -std=c++17 -Wall -Wextra -Wpedantic` and with clang + ASan/UBSan and
+      passes (it reads the same two golden vector files). The tests use a synthetic ISO 9660 image built in the test
+      (3 files + PS3_UPDATE), a zip of it, a folder dump, and a fake kit in a temp dir; nothing touches a real image or
+      game/. `steps.py probe` was also run (read-only) on the real USA Redump zip: region US, encrypted, 0.27 s. The Win32
+      block of launcher.cpp was type-checked with `clang++ -fsyntax-only` against a hand-written stand-in for the Windows
+      headers (catches typos and signatures I wrote, not what the real SDK says).
+    - **NOT verified (everything Windows):** the launcher.cpp Install page was never compiled with the real SDK or run
+      (layout at 1366x768, the owner-drawn bar, IFileOpenDialog, drag and drop, the Job object cancel, CR splitting from a
+      real ninja); `bootstrap.bat` and the whole chain from a bare ZIP; `xwin --accept-license`; the VC runtime path;
+      SHFileOperationW with the Recycle Bin and the quota rule (a guess); Smart App Control / antivirus / offline behaviour;
+      the manifest's `stream_sha256` cost on a slow PC (it is ~15-25 s of CPU on 8 GB here, `DS_NO_STREAM_HASH=1` turns it
+      off); the weights; whether an interrupted extraction restarts cleanly on a real image (the new check makes it
+      restart, tested on a synthetic one); the Tk offer. `PKG` sources are recognised and refused ("not supported yet"):
+      a PKG installer does not exist. Installs from before this change have no manifest: no offer.
 
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor

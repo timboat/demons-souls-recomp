@@ -1,0 +1,32 @@
+# Golden vectors for disc_cleanup.delete_eligible(): this Python test and mac/tests/test_launcher_install.cpp must give
+# the same reasons. Regenerate with: python3 mac/tests/test_disc_cleanup.py --regen-vectors
+# name, kind, path, realpath, size, mtime_ns, dev, ino, deleted, verified, kit | exists, is_file, is_symlink,
+# is_reparse, size, mtime_ns, dev, ino, realpath, locked, mounted, network, readonly | expected reasons (- = none)
+untouched	iso	/home/u/Downloads/Demons Souls.iso	/home/u/Downloads/Demons Souls.iso	8000	111	7	99	0	1	/home/u/DemonsSouls	|	1	1	0	0	8000	111	7	99	/home/u/Downloads/Demons Souls.iso	0	0	0	0	|	-
+not verified	iso	/home/u/Downloads/Demons Souls.iso	/home/u/Downloads/Demons Souls.iso	8000	111	7	99	0	0	/home/u/DemonsSouls	|	1	1	0	0	8000	111	7	99	/home/u/Downloads/Demons Souls.iso	0	0	0	0	|	not_verified
+size changed	iso	/home/u/Downloads/Demons Souls.iso	/home/u/Downloads/Demons Souls.iso	8000	111	7	99	0	1	/home/u/DemonsSouls	|	1	1	0	0	8001	111	7	99	/home/u/Downloads/Demons Souls.iso	0	0	0	0	|	size_changed
+mtime changed	iso	/home/u/Downloads/Demons Souls.iso	/home/u/Downloads/Demons Souls.iso	8000	111	7	99	0	1	/home/u/DemonsSouls	|	1	1	0	0	8000	112	7	99	/home/u/Downloads/Demons Souls.iso	0	0	0	0	|	mtime_changed
+gone	iso	/home/u/Downloads/Demons Souls.iso	/home/u/Downloads/Demons Souls.iso	8000	111	7	99	0	1	/home/u/DemonsSouls	|	0	1	0	0	8000	111	7	99	/home/u/Downloads/Demons Souls.iso	0	0	0	0	|	gone
+symlink	iso	/home/u/Downloads/Demons Souls.iso	/home/u/Downloads/Demons Souls.iso	8000	111	7	99	0	1	/home/u/DemonsSouls	|	1	0	1	0	8000	111	7	99	/home/u/Downloads/Demons Souls.iso	0	0	0	0	|	symlink
+reparse point	iso	/home/u/Downloads/Demons Souls.iso	/home/u/Downloads/Demons Souls.iso	8000	111	7	99	0	1	/home/u/DemonsSouls	|	1	1	0	1	8000	111	7	99	/home/u/Downloads/Demons Souls.iso	0	0	0	0	|	reparse
+a directory	iso	/home/u/Downloads/Demons Souls.iso	/home/u/Downloads/Demons Souls.iso	8000	111	7	99	0	1	/home/u/DemonsSouls	|	1	0	0	0	8000	111	7	99	/home/u/Downloads/Demons Souls.iso	0	0	0	0	|	not_file
+replaced file	iso	/home/u/Downloads/Demons Souls.iso	/home/u/Downloads/Demons Souls.iso	8000	111	7	99	0	1	/home/u/DemonsSouls	|	1	1	0	0	8000	111	7	100	/home/u/Downloads/Demons Souls.iso	0	0	0	0	|	identity_changed
+real path moved	iso	/home/u/Downloads/Demons Souls.iso	/home/u/Downloads/Demons Souls.iso	8000	111	7	99	0	1	/home/u/DemonsSouls	|	1	1	0	0	8000	111	7	99	/mnt/other/Demons Souls.iso	0	0	0	0	|	identity_changed
+inside the kit	iso	/home/u/DemonsSouls/x.iso	/home/u/DemonsSouls/x.iso	8000	111	7	99	0	1	/home/u/DemonsSouls	|	1	1	0	0	8000	111	7	99	/home/u/DemonsSouls/x.iso	0	0	0	0	|	inside_kit
+inside kit game	iso	/home/u/DemonsSouls/game/x.iso	/home/u/DemonsSouls/game/x.iso	8000	111	7	99	0	1	/home/u/DemonsSouls	|	1	1	0	0	8000	111	7	99	/home/u/DemonsSouls/game/x.iso	0	0	0	0	|	inside_kit
+kit sibling	iso	/home/u/DemonsSouls2/x.iso	/home/u/DemonsSouls2/x.iso	8000	111	7	99	0	1	/home/u/DemonsSouls	|	1	1	0	0	8000	111	7	99	/home/u/DemonsSouls2/x.iso	0	0	0	0	|	-
+kit itself	iso	/home/u/DemonsSouls	/home/u/DemonsSouls	8000	111	7	99	0	1	/home/u/DemonsSouls	|	1	1	0	0	8000	111	7	99	/home/u/DemonsSouls	0	0	0	0	|	ext,inside_kit
+drive root	iso	/	/	8000	111	7	99	0	1	/home/u/DemonsSouls	|	1	1	0	0	8000	111	7	99	/	0	0	0	0	|	ext,drive_root
+locked	iso	/home/u/Downloads/Demons Souls.iso	/home/u/Downloads/Demons Souls.iso	8000	111	7	99	0	1	/home/u/DemonsSouls	|	1	1	0	0	8000	111	7	99	/home/u/Downloads/Demons Souls.iso	1	0	0	0	|	locked
+mounted	iso	/home/u/Downloads/Demons Souls.iso	/home/u/Downloads/Demons Souls.iso	8000	111	7	99	0	1	/home/u/DemonsSouls	|	1	1	0	0	8000	111	7	99	/home/u/Downloads/Demons Souls.iso	0	1	0	0	|	mounted
+network	iso	/home/u/Downloads/Demons Souls.iso	/home/u/Downloads/Demons Souls.iso	8000	111	7	99	0	1	/home/u/DemonsSouls	|	1	1	0	0	8000	111	7	99	/home/u/Downloads/Demons Souls.iso	0	0	1	0	|	network
+read only	iso	/home/u/Downloads/Demons Souls.iso	/home/u/Downloads/Demons Souls.iso	8000	111	7	99	0	1	/home/u/DemonsSouls	|	1	1	0	0	8000	111	7	99	/home/u/Downloads/Demons Souls.iso	0	0	0	1	|	readonly
+everything wrong	iso	/home/u/Downloads/Demons Souls.iso	/home/u/Downloads/Demons Souls.iso	8000	111	7	99	0	0	/home/u/DemonsSouls	|	1	1	0	0	1	2	7	99	/home/u/Downloads/Demons Souls.iso	1	0	1	0	|	not_verified,size_changed,mtime_changed,locked,network
+folder dump	folder	/home/u/Downloads/Demons Souls.iso	/home/u/Downloads/Demons Souls.iso	8000	111	7	99	0	1	/home/u/DemonsSouls	|	1	1	0	0	8000	111	7	99	/home/u/Downloads/Demons Souls.iso	0	0	0	0	|	kind_folder
+pkg	pkg	/home/u/x.pkg	/home/u/Downloads/Demons Souls.iso	8000	111	7	99	0	1	/home/u/DemonsSouls	|	1	1	0	0	8000	111	7	99	/home/u/Downloads/Demons Souls.iso	0	0	0	0	|	kind_unsupported
+zip ok	zip	/home/u/Downloads/redump.zip	/home/u/Downloads/redump.zip	8000	111	7	99	0	1	/home/u/DemonsSouls	|	1	1	0	0	8000	111	7	99	/home/u/Downloads/redump.zip	0	0	0	0	|	-
+zip recorded as iso path	zip	/home/u/Downloads/Demons Souls.iso	/home/u/Downloads/Demons Souls.iso	8000	111	7	99	0	1	/home/u/DemonsSouls	|	1	1	0	0	8000	111	7	99	/home/u/Downloads/Demons Souls.iso	0	0	0	0	|	ext
+iso recorded as zip path	iso	/home/u/a.zip	/home/u/a.zip	8000	111	7	99	0	1	/home/u/DemonsSouls	|	1	1	0	0	8000	111	7	99	/home/u/a.zip	0	0	0	0	|	ext
+already deleted	iso	/home/u/Downloads/Demons Souls.iso	/home/u/Downloads/Demons Souls.iso	8000	111	7	99	1	1	/home/u/DemonsSouls	|	1	1	0	0	8000	111	7	99	/home/u/Downloads/Demons Souls.iso	0	0	0	0	|	already_deleted
+unknown identity ok	iso	/home/u/Downloads/Demons Souls.iso	/home/u/Downloads/Demons Souls.iso	8000	111	0	0	0	1	/home/u/DemonsSouls	|	1	1	0	0	8000	111	0	0	/home/u/Downloads/Demons Souls.iso	0	0	0	0	|	-
+trailing slash kit	iso	/home/u/DemonsSouls/x.iso	/home/u/DemonsSouls/x.iso	8000	111	7	99	0	1	/home/u/DemonsSouls/	|	1	1	0	0	8000	111	7	99	/home/u/DemonsSouls/x.iso	0	0	0	0	|	inside_kit

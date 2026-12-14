@@ -67,7 +67,7 @@ keeps its own saves.
 |---|---|---|---|
 | **computer** | Windows 10/11 x64, a Direct3D 12 GPU | x86-64 with a Vulkan driver, or a Steam Deck | Apple silicon |
 | **free space** | about 14 GB | about 14 GB (25 GB for the Proton build) | about 14 GB |
-| **tools** | none: SETUP fetches portable ones | none: the installer adds what is missing | Xcode tools + Homebrew packages |
+| **tools** | none: the launcher's Install page fetches portable ones | none: the installer adds what is missing | Xcode tools + Homebrew packages |
 
 - **Your disc image** (any of the [four discs](#supported-discs)): a `.iso`, a Redump `.zip`, or a dumped folder
   with `PS3_GAME` in it. An encrypted image also needs its **disc key**: the `.dkey` file from the dump, or the
@@ -89,12 +89,30 @@ Each release has one download per system: `-Windows.zip`, `-Linux.zip` (plus the
 1. Download **`DemonsSoulsRecomp-<version>-Windows.zip`** from the newest
    **[release](https://github.com/timboat/demons-souls-recomp/releases/latest)** and unpack it, e.g. to
    `C:\Games\DemonsSouls`.
-2. Start **`DemonsSoulsLauncher.exe`**, press **PLAY**, and answer **Yes** to run `SETUP.bat`.
-   SETUP first asks where to install: **Enter** keeps this folder; another folder (another drive, say) gets a copy
-   of the port and SETUP goes on there. The launcher in the first folder then opens the one there.
-3. Drag your disc image into the window and press Enter. If it needs the disc key, SETUP opens Redump's page:
-   copy the "Disc Key" line and paste it with **Ctrl+V**. **Enter** takes the suggested answer to anything else.
-4. Wait for **All done** (10–40 minutes; the compile is the long part), then press **PLAY**.
+2. Start **`DemonsSoulsLauncher.exe`**. A folder with nothing installed in it opens the **Install page** (an installed one
+   opens the normal launcher): it says what is downloaded (about 1.4 GB, once) and needs about 14 GB of disk.
+   **Next**, choose your disc image (**Browse**, **Folder**, or drag it onto the window): the page reads which disc it is
+   (USA, Europe, Asia or Japan) and whether it is encrypted. An encrypted (Redump) image needs its **disc key** unless a
+   `.dkey` file sits next to it; **Open Redump's page** shows it. Tick Microsoft's license for the C runtime and Windows
+   SDK (the compiler needs them; they are downloaded from Microsoft to this PC, nothing of them is in this kit) and press
+   **Install**.
+3. One progress bar shows the step ("Recompiling the game code, 5 of 8") and the time left (10-40 minutes; the compile
+   is the long part). **Cancel** stops everything; opening the launcher again continues where it stopped. If it fails,
+   the page says which step, shows the end of the log and has **Retry**, **Open log folder** and **Copy report** (your
+   user name is removed). Then press **Play**.
+4. **Free up the disc image's space (optional).** When the installer has proved that the finished game no longer needs
+   your disc image (it runs every step again with the image forbidden), the last page offers to move *that one file* to
+   the Recycle Bin. **Keep** is the default; nothing is deleted without pressing the other button. A folder dump is never
+   deleted for you. Keep the image if you may want to install on another PC or in another folder (it is also what repairs
+   a damaged `game` folder); the Recycle Bin frees the space only once it is emptied, and a file too big for the bin's size
+   limit is only deleted permanently after a second, explicit question.
+
+**Nothing is installed system-wide and no administrator rights are needed.** Python, Git, LLVM and the SDK are portable
+copies in `deps\` (an installed Python 3.10+ or Git is used if there is one). The one exception: an old PC without
+Microsoft's Visual C++ runtime gets it installed once, and Windows asks for permission.
+The console way still works: **`SETUP.bat`** (drag the disc image onto it) does the same steps with questions in a
+console window. (The Install page is new: if it misbehaves on your PC, SETUP.bat is the fallback, and an issue with the
+**Copy report** text helps.)
 
 If something fails, fix what it says and run SETUP.bat again: finished steps are skipped. The compiler's output
 is in `logs\build_last.txt`. **Updating:** **Check for updates** in the launcher downloads the newest release,
@@ -125,6 +143,8 @@ The game as a Linux program drawn with Vulkan, no Proton. On the Steam Deck five
 2. Run `demons-souls-recomp/linux/native/install.sh` as your regular user. Its window asks for your disc image and disc key, then
    **Install** does the rest: missing build tools come from your package manager after one password prompt
    (Arch, Debian / Ubuntu, Fedora; on SteamOS a build container), then the build. Run it again after a failure.
+   When it is done and the installer has proved that the game no longer needs your disc image, it offers (Keep is the
+   default) to move that one file to the trash.
 3. Play from the applications menu or `python3 linux/native/launcher.py`. The launcher keeps your settings,
    updates and rebuilds, and **Add to Steam** makes a game-mode shortcut. `linux/native/play.sh` starts the game
    directly.

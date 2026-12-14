@@ -65,6 +65,16 @@ add_test(NAME interrupted_lift COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_
 add_test(NAME play_configuration COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_play.py")
 add_test(NAME linux_launcher_video COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_linux_launcher.py")
 add_test(NAME spu_job_import COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_spu_jobs.py" "${PS3RECOMP_DIR}")
+# the one-click install: the '@@' progress protocol, the disc image clean-up, the step runner (Python), and the launcher's
+# Win32-free install logic (C++), which share golden vectors (progress_vectors.txt, eligibility_vectors.txt)
+foreach(t progress disc_cleanup steps)
+    add_test(NAME install_${t} COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_${t}.py")
+endforeach()
+add_executable(test_launcher_install test_launcher_install.cpp)
+target_include_directories(test_launcher_install PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../project/launcher")
+target_compile_definitions(test_launcher_install PRIVATE DS_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(test_launcher_install PRIVATE -Wall -Wextra)
+add_test(NAME launcher_install COMMAND test_launcher_install)
 
 set(SPU "${PS3RECOMP_DIR}/runtime/spu")
 add_executable(test_spu_elf test_spu_elf.c "${SPU}/spu_workload.c")

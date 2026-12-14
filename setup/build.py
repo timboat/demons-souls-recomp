@@ -24,6 +24,7 @@ usage: BUILD.bat [--jobs N] [ninja targets...]
 import glob, hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import netcert                                                   # noqa: E402
+import progress                                                  # noqa: E402  (the launcher's '@@' lines; silent without DS_PROGRESS=1)
 
 # Every Python tool this runs (the lifter, patch tools) reads and writes UTF-8, whatever the Windows code page:
 # with cp932 (Japanese) or similar the lift died writing an em dash (UnicodeEncodeError).
@@ -348,12 +349,17 @@ def download_llvm():
     h = hashlib.sha256()
     try:
         with urllib.request.urlopen(url, timeout=120) as r, open(part, 'wb') as f:
+            total, got, last = int(r.headers.get('Content-Length') or 0), 0, -1
             while True:
                 b = r.read(1 << 20)
                 if not b:
                     break
                 h.update(b)
                 f.write(b)
+                got += len(b)
+                if total and progress.enabled() and got * 100 // total != last:   # the launcher's bar
+                    last = got * 100 // total
+                    progress.emit('progress', 'sdk', last * 35 // 100, f'downloading the compiler (LLVM): {got >> 20} of {total >> 20} MB')
     except OSError as e:
         say(f'  download failed: {e}')
         return False
@@ -507,6 +513,11 @@ def xwin_sdk():
            'splat', '--output', XWIN_DIR, '--use-winsysroot-style', '--preserve-ms-arch-notation']
     if os.name == 'nt':
         cmd.append('--disable-symlinks')
+    if os.environ.get('DS_XWIN_ACCEPT') == '1':
+        # The launcher's license checkbox was ticked (setup/steps.py install --accept-license): xwin must not ask. UNVERIFIED
+        # against xwin 0.10.0 on this machine: the flag is xwin's documented global option; if this version rejects it the
+        # run fails with xwin's own message, and SETUP.bat (console, no DS_XWIN_ACCEPT) still asks interactively as before.
+        cmd.insert(1, '--accept-license')
     if os.name == 'nt':
         # xwin.exe needs the Visual C++ runtime (VCRUNTIME140.dll); setup.py installs it for RPCS3 in step 2, but a
         # setup whose EBOOT.elf was already there skips that (Windows Sandbox test: "VCRUNTIME140.dll was not found")
@@ -515,6 +526,7 @@ def xwin_sdk():
             return None
     shutil.rmtree(XWIN_DIR, ignore_errors=True)
     say('  > xwin splat (downloading the Microsoft CRT + SDK, a few minutes)')
+    progress.emit('progress', 'sdk', -1, 'downloading the Microsoft C runtime and Windows SDK (about 1 GB)')
     try:
         rc = subprocess.run(cmd).returncode
     except OSError as e:
@@ -705,6 +717,8 @@ def run_quiet(cmd, env=None, what='compiling'):
     lock = threading.Lock()
 
     def show(final=False):
+        if progress.enabled():   # the launcher draws its own bar from '@@progress' lines: no CR-redrawn line in its log
+            return
         el = int(time.time() - t0)
         text = f"{state['line']}  -  {el // 60}:{el % 60:02d}"
         sys.stdout.write('\r' + text.ljust(78) + ('\n' if final else ''))
@@ -749,6 +763,7 @@ def run_quiet(cmd, env=None, what='compiling'):
                 with lock:
                     state['line'] = f'  {what} {n}/{total} ({100 * n // max(total, 1)}%)'
                     show()
+                progress.emit('progress', 'build', 100 * n // max(total, 1), f'{what} {n} of {total}')
                 continue
             if line.startswith('FAILED:') or line.startswith('ninja: error') or line.startswith('CMake Error'):
                 loud = True

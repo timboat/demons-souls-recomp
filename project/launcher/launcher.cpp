@@ -20,6 +20,9 @@
 #pragma comment(lib, "shlwapi.lib")
 #include <ctime>
 #include <richedit.h>
+#include <objbase.h>     // CoInitializeEx, CoCreateInstance, CoTaskMemFree: WIN32_LEAN_AND_MEAN leaves them out of windows.h
+#include <shobjidl.h>   // IFileOpenDialog: the Install page's file / folder picker
+#pragma comment(lib, "ole32.lib")
 #include <objidl.h>
 #include <winsock2.h>   // after windows.h is fine: WIN32_LEAN_AND_MEAN keeps the old winsock.h out
 #include <iphlpapi.h>   // GetAdaptersAddresses: this PC's addresses for Co-op: Host
@@ -27,10 +30,12 @@
 #include <algorithm>
 namespace Gdiplus { using std::min; using std::max; }   // gdiplus.h wants the min/max macros
 #include <gdiplus.h>
+#include <deque>
 #include <map>
 #include <set>
 #include <string>
 #include <vector>
+#include "launcher_install.h"   // the Install page's logic with no Windows in it (tested on any machine)
 #include "../ds_upnp.h"   // the router's public address for Co-op: Host (the game itself opens the ports)
 #include "../ds_joincode.h"   // that address as four words (the join code); the game turns a code back itself
 #include "launcher_res.h"     // the resolution table, the picture options and their ini rules (no Win32: tested on Linux)
@@ -551,10 +556,17 @@ enum {
     ID_COOP_LANLBL, ID_COOP_COPY,
     ID_PIC0 = 600, ID_PIC_LBL0 = 620,   // the picture options (PICS): PIC_COUNT (up to 20) dropdowns, as many labels
     ID_F_SAVES = 200, ID_F_LOGS, ID_F_PERF, ID_F_REPLACE, ID_F_DUMP, ID_F_CAPTURES, ID_F_MODELS, ID_F_ROOT,
+    // the Install page (launcher.cpp: "The Install page")
+    ID_INS_BACK = 700, ID_INS_NEXT, ID_INS_CANCEL, ID_INS_SKIP, ID_INS_TEXT, ID_INS_PATH, ID_INS_BROWSE, ID_INS_FOLDER,
+    ID_INS_PROBE, ID_INS_KEYLBL, ID_INS_KEY, ID_INS_REDUMP, ID_INS_UPDATE, ID_INS_DIR, ID_INS_LICENSE, ID_INS_LICLINK,
+    ID_INS_STEP, ID_INS_DETAIL, ID_INS_BAR, ID_INS_ETA, ID_INS_LOGTOG, ID_INS_LOG, ID_INS_DONETXT, ID_INS_OFFER,
+    ID_INS_DELKEY, ID_INS_DELETE, ID_INS_KEEP, ID_INS_ERRHEAD, ID_INS_ERRTEXT, ID_INS_OPENLOG, ID_INS_COPY,
+    ID_INS_LBL0 = 760,   // 760 and up: the Install page's plain labels
 };
 static const UINT WM_GAME_DONE = WM_APP + 1, WM_UPDATE_CHECKED = WM_APP + 2;
 static const UINT WM_LANG_LIST = WM_APP + 3, WM_LANG_LINE = WM_APP + 4, WM_LANG_DONE = WM_APP + 5;   // fix 162
 static const UINT WM_NET_FOUND = WM_APP + 6;   // Co-op: Host: the router's public address (net_thread)
+static const UINT WM_INS_LINE = WM_APP + 10, WM_INS_DONE = WM_APP + 11;   // the Install page: a line of a run, a run's end
 
 static HWND g_wnd, g_tip;
 static HFONT g_font, g_font_big, g_font_title;
@@ -577,6 +589,7 @@ static RECT g_rings;                      // the QoL Fixes panel (logical px)
 static int g_layout_h = 560;              // the client height create_controls() needs (logical px)
 static int g_game_last;                   // the Game choice before the current one
 static bool g_adv;                        // the Advanced page is showing (instead of the main one)
+static bool g_install;                    // the Install page is up instead of the two normal pages (nothing installed yet)
 static std::set<int> g_links;             // footer links: owner-drawn text buttons
 static std::vector<int> g_page_main, g_page_adv;   // the controls of each page (shown / hidden by show_page)
 static Gdiplus::Bitmap* g_banner;
@@ -653,7 +666,7 @@ static const wchar_t* const GAME_MISSING[] = {
     L"No models imported yet (game_mod). See models\\README.txt.",
     L"The game files are not in the game folder. Run SETUP.bat."};
 static void sync_brsouls(int game) {   // Boss rush souls only shows with Boss rush, on the main page
-    const int show = game == GAME_BOSS_RUSH && !g_adv ? SW_SHOW : SW_HIDE;
+    const int show = game == GAME_BOSS_RUSH && !g_adv && !g_install ? SW_SHOW : SW_HIDE;
     ShowWindow(item(ID_BRSOULS), show);
     ShowWindow(item(ID_BRSOULS_LBL), show);
     EnableWindow(item(ID_BRSOULS), TRUE);
@@ -750,7 +763,7 @@ static void update_fps_hint() {
     GetWindowRect(item(ID_FPS), &r);
     MapWindowPoints(nullptr, g_wnd, (POINT*)&r, 2);
     SetWindowPos(item(ID_FPS), nullptr, 0, 0, S(custom ? 126 : 180), r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER);
-    ShowWindow(item(ID_CUSTOM), custom && !g_adv ? SW_SHOW : SW_HIDE);
+    ShowWindow(item(ID_CUSTOM), custom && !g_adv && !g_install ? SW_SHOW : SW_HIDE);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -829,7 +842,7 @@ static int coop_sel() {
 // Which parts of the Co-op row show: the Join box or this PC's addresses right of the choice, and under it the hint
 // or (Host) the Internet line. Nothing of it on the Advanced page (show_page calls this too).
 static void sync_coop() {
-    const bool page = !g_adv;
+    const bool page = !g_adv && !g_install;
     EnableWindow(item(ID_COOP), game_sel() != GAME_BOSS_RUSH);
     const int sel = coop_sel();
     const bool host = sel == COOP_HOST;
@@ -2574,6 +2587,842 @@ static void on_folders() {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// The Install page: pick the disc, press Install, one progress bar, play (docs/NOTES.md, one-click install)
+// ---------------------------------------------------------------------------------------------
+// A kit folder with nothing installed in it opens this instead of the normal window. It runs setup\bootstrap.bat (Python,
+// Git, the Python packages: portable copies in deps\, nothing installed) and then setup\steps.py, hidden, in a job object
+// (Cancel ends the whole tree: ninja, clang, xwin). Everything it shows comes from the '@@' lines of steps.py
+// (launcher_install.h parses them); a question the setup would ask comes back as '@@need' and exit code 10.
+// The logic that needs no Windows (parser, percent, ETA, checks, delete rules, report scrubber) is launcher_install.h,
+// compiled and tested on any machine; this part is the Win32 around it and could not be run where it was written.
+static void show_page(bool adv);
+// What is on disk of the install (launcher_install.h decides fresh / partial / installed from it, as steps.py does).
+static li::Flags install_flags() {
+    li::Flags f;
+    const wstring usr = L"game\\PS3_GAME\\USRDIR\\";
+    f.extracted = exists(at(L"game\\.extracted")) && exists(at((usr + L"EBOOT.BIN").c_str()));
+    f.elf = exists(at((usr + L"EBOOT.elf").c_str())) || exists(at((usr + L"EBOOT.ELF").c_str()));
+    f.toolkit = exists(at(L"deps\\ps3recomp\\.ds_patched"));
+    f.lifted = exists(at(L"port\\.lifted"));
+    f.exe = exists(exe_path());
+    f.touched = exists(at(L"game\\PS3_GAME")) || exists(at(L"port\\recompiled")) || exists(at(L"deps\\ps3recomp"));
+    return f;
+}
+
+enum { INS_WELCOME, INS_SOURCE, INS_FOLDER, INS_PROGRESS, INS_DONE, INS_ERROR, INS_N };
+enum { TAG_PY, TAG_PROBE, TAG_BOOT, TAG_STEPS, TAG_STATUS, TAG_TRASH, TAG_N };
+static const int HEADER_H = 84, WIN_W = 620;   // the header band and the window width (used by the Install page's layout too)
+static const UINT_PTR TIMER_INS = 77;
+static const UINT_PTR TIMER_PATH = 78;   // a typed / pasted disc path is probed 0.6 s after the last keystroke
+static bool g_ins_setting_path = false;   // ins_set_source writes the edit itself: its EN_CHANGE is not a keystroke
+
+struct Ins {
+    int stage = INS_WELCOME;
+    wstring src;                         // the disc image / folder picked (the probe's subject)
+    bool probed = false, supported = false, need_key = false, update_avail = false;
+    bool running = false, cancelled = false, continue_anyway = false, partial = false, log_open = false, log_dirty = false;
+    li::Tracker tr;
+    std::deque<std::string> log;         // the last lines of the run (UTF-8), for the log box and the error page
+    std::string capture[TAG_N];          // the whole output of a probe / status / trash run (one JSON line)
+    int gen[TAG_N] = {};                 // the newest run of each kind; older answers are dropped
+    HANDLE logf = INVALID_HANDLE_VALUE;
+    wstring token, offer_name, second_text;   // the delete offer (disc_cleanup.py status)
+    bool offer_key = false;
+    wstring err_step, err_text;
+};
+static Ins g_ins;
+static std::vector<int> g_ins_page[INS_N];
+struct InsSection { const wchar_t* text; int x, y, w; int stage; };
+static std::vector<InsSection> g_ins_sections;
+static HANDLE g_job[TAG_N];              // the job of the run in progress per kind (Cancel ends them)
+static CRITICAL_SECTION g_job_cs;
+static const int INS_MAX_LOG = 300;
+static const wchar_t* const LICENSE_URL = L"https://go.microsoft.com/fwlink/?LinkId=2086102";
+
+static std::string narrow(const wstring& w) {
+    if (w.empty()) return std::string();
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s(n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
+    return s;
+}
+// One argument for a command line, quoted the way CommandLineToArgvW / the C runtime read it back.
+static wstring quote_arg(const wstring& a) {
+    wstring o = L"\"";
+    size_t bs = 0;
+    for (wchar_t c : a) {
+        if (c == L'\\') { ++bs; continue; }
+        if (c == L'"') { o.append(bs * 2 + 1, L'\\'); o += L'"'; }
+        else { o.append(bs, L'\\'); o += c; }
+        bs = 0;
+    }
+    o.append(bs * 2, L'\\');
+    return o + L"\"";
+}
+static wstring ins_python() {   // the Python that runs steps.py: the venv (after bootstrap.bat) or a portable one
+    if (have_venv()) return at(L".venv\\Scripts\\python.exe");
+    return L"";
+}
+static wstring basic_python() {   // any Python 3 for a probe (stdlib only): venv, portable, or on PATH (not the Store stub)
+    if (have_venv()) return at(L".venv\\Scripts\\python.exe");
+    if (exists(at(L"deps\\python\\tools\\python.exe"))) return at(L"deps\\python\\tools\\python.exe");
+    wchar_t buf[MAX_PATH];
+    DWORD n = SearchPathW(nullptr, L"python.exe", nullptr, MAX_PATH, buf, nullptr);
+    if (n && n < MAX_PATH && !wcsstr(buf, L"WindowsApps")) return buf;
+    return L"";
+}
+
+// ---- hidden child process: job object, stdin NUL, UTF-8 pipe split on CR and LF ----------------------------------------
+struct Spawn { wstring exe, cmd, env; int tag, gen; };
+static LPARAM pack(int tag, int gen) { return (LPARAM)(gen * 16 + tag); }
+static DWORD WINAPI spawn_thread(void* p) {
+    Spawn* sp = (Spawn*)p;
+    const int tag = sp->tag;
+    const LPARAM key = pack(tag, sp->gen);
+    auto finish = [&](DWORD code) {
+        PostMessageW(g_wnd, WM_INS_DONE, (WPARAM)key, (LPARAM)code);
+        delete sp;
+    };
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+    HANDLE rd = nullptr, wr = nullptr;
+    if (!CreatePipe(&rd, &wr, &sa, 0)) { finish((DWORD)-1); return 0; }
+    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);   // stdin: never a console
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim{};
+    lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (job) SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim, sizeof lim);
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = nul;
+    si.hStdOutput = si.hStdError = wr;
+    PROCESS_INFORMATION pi{};
+    const wchar_t* cwd = g_root.rfind(L"\\\\", 0) == 0 ? nullptr : g_root.c_str();
+    BOOL ok = CreateProcessW(sp->exe.c_str(), sp->cmd.data(), nullptr, nullptr, TRUE,
+                             CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, (void*)sp->env.c_str(), cwd,
+                             &si, &pi);
+    CloseHandle(wr);
+    if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+    if (!ok) {
+        CloseHandle(rd);
+        if (job) CloseHandle(job);
+        finish((DWORD)-2);
+        return 0;
+    }
+    if (job) AssignProcessToJobObject(job, pi.hProcess);
+    EnterCriticalSection(&g_job_cs);
+    g_job[tag] = job;
+    LeaveCriticalSection(&g_job_cs);
+    ResumeThread(pi.hThread);
+    li::LineSplitter split;
+    auto post = [&](const std::string& l) { PostMessageW(g_wnd, WM_INS_LINE, (WPARAM)key, (LPARAM) new std::string(l)); };
+    char buf[8192];
+    DWORD n;
+    while (ReadFile(rd, buf, sizeof buf, &n, nullptr) && n) split.feed(buf, n, post);
+    split.finish(post);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = (DWORD)-1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(rd);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    EnterCriticalSection(&g_job_cs);
+    g_job[tag] = nullptr;
+    if (job) CloseHandle(job);   // kills whatever the run left behind
+    LeaveCriticalSection(&g_job_cs);
+    finish(code);
+    return 0;
+}
+static void spawn(int tag, const wstring& exe, const wstring& cmdline, const wstring& env) {
+    g_ins.capture[tag].clear();
+    Spawn* sp = new Spawn{exe, cmdline, env, tag, ++g_ins.gen[tag]};
+    HANDLE t = CreateThread(nullptr, 0, spawn_thread, sp, 0, nullptr);
+    if (t) CloseHandle(t);
+    else { PostMessageW(g_wnd, WM_INS_DONE, (WPARAM)pack(tag, sp->gen), (LPARAM)-3); delete sp; }
+}
+static void kill_runs() {   // Cancel / close: the whole tree of every run
+    EnterCriticalSection(&g_job_cs);
+    for (int t = 0; t < TAG_N; ++t)
+        if (g_job[t]) TerminateJobObject(g_job[t], 1);
+    LeaveCriticalSection(&g_job_cs);
+}
+// The environment of a run: UTF-8 both ways, the progress lines on, portable Git first on PATH.
+static wstring ins_env() {
+    EnvBlock eb;
+    eb.set(L"PYTHONUTF8", L"1");
+    eb.set(L"PYTHONIOENCODING", L"utf-8");
+    eb.set(L"PYTHONUNBUFFERED", L"1");
+    eb.set(L"DS_PROGRESS", L"1");
+    eb.set(L"DS_NO_BROWSER", L"1");
+    eb.set(L"DS_SETUP_NAME", L"the installer");
+    std::vector<wchar_t> cur(32768);
+    DWORD n = GetEnvironmentVariableW(L"PATH", cur.data(), (DWORD)cur.size());
+    wstring path = (n && n < cur.size()) ? wstring(cur.data(), n) : wstring();
+    wstring git = at(L"deps\\mingit\\cmd");
+    if (exists(git)) path = git + L";" + path;
+    eb.set(L"PATH", path.c_str());
+    return eb.block();
+}
+
+// ---- the log ---------------------------------------------------------------------------------------------------------
+static void ins_log_open() {
+    if (g_ins.logf != INVALID_HANDLE_VALUE) return;
+    CreateDirectoryW(at(L"logs").c_str(), nullptr);
+    g_ins.logf = CreateFileW(at(L"logs\\install_last.txt").c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
+                             FILE_ATTRIBUTE_NORMAL, nullptr);
+}
+static void ins_log_line(const std::string& l) {
+    g_ins.log.push_back(l);
+    while ((int)g_ins.log.size() > INS_MAX_LOG) g_ins.log.pop_front();
+    g_ins.log_dirty = true;
+    if (g_ins.logf != INVALID_HANDLE_VALUE) {
+        std::string t = l + "\r\n";
+        DWORD w;
+        WriteFile(g_ins.logf, t.data(), (DWORD)t.size(), &w, nullptr);
+    }
+}
+static wstring ins_log_text(size_t last) {
+    wstring t;
+    size_t from = g_ins.log.size() > last ? g_ins.log.size() - last : 0;
+    for (size_t i = from; i < g_ins.log.size(); ++i) t += widen(g_ins.log[i]) + L"\r\n";
+    return t;
+}
+static void ins_show_log() {
+    if (!g_ins.log_open) return;
+    SetWindowTextW(item(ID_INS_LOG), ins_log_text(INS_MAX_LOG).c_str());
+    SendMessageW(item(ID_INS_LOG), EM_LINESCROLL, 0, 100000);
+    g_ins.log_dirty = false;
+}
+
+// ---- file / folder dialogs (IFileOpenDialog: a real picker, drag and drop works too) ----------------------------------
+static bool pick_path(HWND owner, bool folder, wstring* out) {
+    IFileOpenDialog* d = nullptr;
+    if (FAILED(CoCreateInstance(__uuidof(FileOpenDialog), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return false;
+    DWORD opts = 0;
+    d->GetOptions(&opts);
+    d->SetOptions(opts | FOS_FORCEFILESYSTEM | (folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
+    if (folder) {
+        d->SetTitle(L"Choose the dumped disc folder (the one that contains PS3_GAME)");
+    } else {
+        COMDLG_FILTERSPEC f[] = {{L"Disc image (*.iso, *.zip)", L"*.iso;*.zip"}, {L"All files", L"*.*"}};
+        d->SetFileTypes(2, f);
+        d->SetTitle(L"Choose your Demon's Souls disc image");
+    }
+    bool ok = false;
+    if (SUCCEEDED(d->Show(owner))) {
+        IShellItem* it = nullptr;
+        if (SUCCEEDED(d->GetResult(&it))) {
+            PWSTR p = nullptr;
+            if (SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &p))) { *out = p; CoTaskMemFree(p); ok = true; }
+            it->Release();
+        }
+    }
+    d->Release();
+    return ok;
+}
+
+// ---- stages ---------------------------------------------------------------------------------------------------------
+static void ins_page_add(int stage, HWND h) { g_ins_page[stage].push_back(GetDlgCtrlID(h)); }
+static int g_ins_next_id = ID_INS_LBL0;   // labels without a name of their own: a control id each (item(-1) would find another page's)
+static HWND ins_label(const wchar_t* text, int x, int y, int w, int h) {   // SS_NOPREFIX: an '&' in a folder name is text, not an accelerator
+    return add(L"STATIC", text, SS_LEFT | SS_NOPREFIX, g_ins_next_id++, x, y, w, h);
+}
+static bool key_text_ok() {
+    wchar_t b[256];
+    GetWindowTextW(item(ID_INS_KEY), b, 256);
+    return li::is_disc_key(narrow(b));
+}
+static wstring folder_problem() {   // "" when this folder can hold the install
+    const std::string p = narrow(g_root);
+    std::string why = li::install_folder_problem(p);
+    if (!why.empty()) return widen(why);
+    ULARGE_INTEGER freeb{};
+    const bool extracted = exists(at(L"game\\.extracted"));
+    if (GetDiskFreeSpaceExW(g_root.c_str(), &freeb, nullptr, nullptr) && !li::enough_space(freeb.QuadPart, extracted))
+        return L"Only " + std::to_wstring((unsigned long long)(freeb.QuadPart >> 30)) + L" GB are free on this drive; about " +
+               std::to_wstring(li::need_gb(extracted)) + L" GB are needed. Free some space or move this folder to another drive.";
+    return L"";
+}
+static void ins_refresh_next() {
+    bool on = false;
+    switch (g_ins.stage) {
+    case INS_WELCOME: on = true; break;
+    case INS_SOURCE: on = g_ins.probed && g_ins.supported && (!g_ins.need_key || key_text_ok()); break;
+    case INS_FOLDER: on = checked(ID_INS_LICENSE) && folder_problem().empty(); break;
+    case INS_DONE: on = true; break;
+    case INS_ERROR: on = true; break;
+    }
+    EnableWindow(item(ID_INS_NEXT), on);
+    InvalidateRect(item(ID_INS_NEXT), nullptr, TRUE);
+}
+static void ins_refresh_source() {
+    ShowWindow(item(ID_INS_KEYLBL), g_ins.need_key ? SW_SHOW : SW_HIDE);
+    ShowWindow(item(ID_INS_KEY), g_ins.need_key ? SW_SHOW : SW_HIDE);
+    ShowWindow(item(ID_INS_REDUMP), g_ins.need_key ? SW_SHOW : SW_HIDE);
+    ShowWindow(item(ID_INS_UPDATE), g_ins.update_avail ? SW_SHOW : SW_HIDE);
+}
+static void ins_refresh_folder() {
+    wstring why = folder_problem();
+    wstring t = g_root + L"\r\n" + (why.empty() ? L"" : why);
+    SetWindowTextW(item(ID_INS_DIR), t.c_str());
+}
+static void ins_stage(int s) {
+    g_ins.stage = s;
+    for (int st = 0; st < INS_N; ++st)
+        for (int id : g_ins_page[st]) ShowWindow(item(id), st == s ? SW_SHOW : SW_HIDE);
+    const bool back = s == INS_SOURCE || s == INS_FOLDER;
+    ShowWindow(item(ID_INS_BACK), back ? SW_SHOW : SW_HIDE);
+    ShowWindow(item(ID_INS_NEXT), s == INS_PROGRESS ? SW_HIDE : SW_SHOW);
+    ShowWindow(item(ID_INS_SKIP), s == INS_WELCOME && g_ins.partial ? SW_SHOW : SW_HIDE);
+    ShowWindow(item(ID_INS_CANCEL), SW_SHOW);
+    static const wchar_t* const NEXT[INS_N] = {L"Next", L"Next", L"Install", L"", L"Play", L"Retry"};
+    SetWindowTextW(item(ID_INS_NEXT), s == INS_WELCOME && g_ins.partial ? L"Continue installing" : NEXT[s]);
+    SetWindowTextW(item(ID_INS_CANCEL), s == INS_PROGRESS ? L"Cancel" : L"Close");
+    if (s == INS_SOURCE) ins_refresh_source();
+    if (s == INS_FOLDER) ins_refresh_folder();
+    if (s == INS_PROGRESS) {
+        ShowWindow(item(ID_INS_LOG), g_ins.log_open ? SW_SHOW : SW_HIDE);
+        SetWindowTextW(item(ID_INS_LOGTOG), g_ins.log_open ? L"Hide details" : L"Show details");
+    }
+    if (s == INS_ERROR) ShowWindow(item(ID_INS_LOG), SW_SHOW);
+    if (s != INS_PROGRESS && s != INS_ERROR) ShowWindow(item(ID_INS_LOG), SW_HIDE);
+    ins_refresh_next();
+    InvalidateRect(g_wnd, nullptr, TRUE);
+}
+
+// ---- the source: probe ----------------------------------------------------------------------------------------------
+static void ins_probe_start();
+static void ins_set_source(const wstring& p) {
+    g_ins.src = p;
+    g_ins.probed = g_ins.supported = g_ins.need_key = g_ins.update_avail = false;
+    g_ins_setting_path = true;
+    SetWindowTextW(item(ID_INS_PATH), p.c_str());
+    g_ins_setting_path = false;
+    SetWindowTextW(item(ID_INS_PROBE), p.empty() ? L"" : L"Reading it...");
+    ins_refresh_source();
+    ins_refresh_next();
+    if (!p.empty()) ins_probe_start();
+}
+static void ins_path_commit() {   // the path edit's text is the source (quotes and spaces around it are dropped)
+    KillTimer(g_wnd, TIMER_PATH);
+    wchar_t b[2048];
+    GetWindowTextW(item(ID_INS_PATH), b, 2048);
+    wstring p = b;
+    while (!p.empty() && (p.back() == L'"' || iswspace(p.back()))) p.pop_back();
+    while (!p.empty() && (p.front() == L'"' || iswspace(p.front()))) p.erase(0, 1);
+    if (p != g_ins.src) ins_set_source(p);
+}
+static void ins_probe_start() {
+    const wstring py = basic_python();
+    if (py.empty()) {   // no Python at all yet: python.org's portable build (15 MB, checked) into deps\python
+        SetWindowTextW(item(ID_INS_PROBE), L"Getting Python (15 MB, once, into this folder) ...");
+        wstring cs = comspec();
+        spawn(TAG_PY, cs, L"\"" + cs + L"\" /d /c \"" + q(at(L"setup\\get_python.bat")) + L"\"", ins_env());
+        return;
+    }
+    spawn(TAG_PROBE, py, q(py) + L" " + q(at(L"setup\\steps.py")) + L" probe " + quote_arg(g_ins.src), ins_env());
+}
+static void ins_probe_done(DWORD code) {
+    JVal j;
+    JParse jp{g_ins.capture[TAG_PROBE].data(), g_ins.capture[TAG_PROBE].data() + g_ins.capture[TAG_PROBE].size()};
+    g_ins.probed = true;
+    if (code != 0 || !jp.val(j, 0) || j.t != JVal::OBJ) {
+        SetWindowTextW(item(ID_INS_PROBE), L"Could not read this file (Python did not answer). Try another one.");
+        g_ins.supported = false;
+        ins_refresh_next();
+        return;
+    }
+    const JVal* sup = j.get("supported");
+    g_ins.supported = sup && sup->t == JVal::BOOL && sup->b;
+    wstring t;
+    if (!g_ins.supported) {
+        wstring why = jstr(j.get("reason"));
+        t = why.empty() ? L"This is not a Demon's Souls disc image." : why;
+    } else {
+        const JVal* enc = j.get("encrypted");
+        const JVal* upd = j.get("update_available");
+        const wstring name = jstr(j.get("name")), serial = jstr(j.get("serial")), key = jstr(j.get("key_found"));
+        const wstring kind = jstr(j.get("kind"));
+        t = L"Demon's Souls " + name + L" (" + serial + L"), " +
+            (kind == L"folder" ? L"a dumped disc folder" : kind == L"zip" ? L"a zipped disc image" : L"a disc image") + L".";
+        g_ins.need_key = enc && enc->t == JVal::BOOL && enc->b && key.empty();
+        if (enc && enc->t == JVal::BOOL && enc->b)
+            t += key.empty() ? L"\r\nThis image is encrypted (as Redump images are): it needs its disc key, none was found next to it."
+                             : L"\r\nThis image is encrypted; its key was found: " + key;
+        g_ins.update_avail = upd && upd->t == JVal::BOOL && upd->b;
+    }
+    SetWindowTextW(item(ID_INS_PROBE), t.c_str());
+    ins_refresh_source();
+    ins_refresh_next();
+}
+
+// ---- the install run ------------------------------------------------------------------------------------------------
+static void ins_set_step_text() {
+    const li::Tracker& t = g_ins.tr;
+    SetWindowTextW(item(ID_INS_STEP), widen(t.current().empty() ? "Starting ..." : li::step_label(t.current())).c_str());
+    SetWindowTextW(item(ID_INS_DETAIL), widen(t.text()).c_str());
+    InvalidateRect(item(ID_INS_BAR), nullptr, FALSE);
+}
+static void ins_update_eta() {
+    const li::Tracker& t = g_ins.tr;
+    wchar_t b[160];
+    swprintf(b, 160, L"%d%%", (int)(t.percent() + 0.5));
+    wstring s = b;
+    wstring eta = widen(li::format_eta(t.eta_seconds()));
+    if (!eta.empty()) s += L"   \u00b7   " + eta;
+    SetWindowTextW(item(ID_INS_ETA), s.c_str());
+    InvalidateRect(item(ID_INS_BAR), nullptr, FALSE);
+}
+static void ins_bootstrap() {   // Python, Git, the packages: portable copies in deps\, no questions (setup\bootstrap.bat)
+    wstring cs = comspec();
+    spawn(TAG_BOOT, cs, L"\"" + cs + L"\" /d /c \"" + q(at(L"setup\\bootstrap.bat")) + L"\"", ins_env());
+}
+static void ins_launch_steps() {
+    wstring py = ins_python();
+    if (py.empty()) { g_ins.err_step = L"boot"; g_ins.err_text = L"The Python environment (.venv) was not made."; ins_stage(INS_ERROR); return; }
+    wstring cmd = q(py) + L" " + q(at(L"setup\\steps.py")) + L" install";
+    if (!g_ins.src.empty() && !exists(at(L"game\\.extracted"))) cmd += L" " + quote_arg(g_ins.src);
+    wchar_t k[256];
+    GetWindowTextW(item(ID_INS_KEY), k, 256);
+    const std::string hex = li::normalize_disc_key(narrow(k));
+    if (g_ins.need_key && !hex.empty()) cmd += L" --key " + widen(hex);
+    if (g_ins.update_avail && !checked(ID_INS_UPDATE)) cmd += L" --no-update";
+    if (checked(ID_INS_LICENSE)) cmd += L" --accept-license";
+    if (g_ins.continue_anyway) cmd += L" --continue-anyway";
+    spawn(TAG_STEPS, py, cmd, ins_env());
+}
+static void ins_start() {
+    g_ins.tr = li::Tracker();
+    g_ins.log.clear();
+    g_ins.running = true;
+    g_ins.cancelled = false;
+    if (g_ins.logf != INVALID_HANDLE_VALUE) { CloseHandle(g_ins.logf); g_ins.logf = INVALID_HANDLE_VALUE; }
+    ins_log_open();
+    ins_stage(INS_PROGRESS);
+    ins_set_step_text();
+    SetWindowTextW(item(ID_INS_DETAIL), L"Getting Python, Git and the packages (only what is missing) ...");
+    SetTimer(g_wnd, TIMER_INS, 500, nullptr);
+    ins_bootstrap();
+}
+static void ins_error_page(const wstring& step, const wstring& text) {
+    g_ins.running = false;
+    KillTimer(g_wnd, TIMER_INS);
+    g_ins.err_step = step;
+    g_ins.err_text = text;
+    wstring head = L"The install stopped" + (step.empty() ? wstring() : L" at: " + widen(li::step_label(narrow(step))));
+    SetWindowTextW(item(ID_INS_ERRHEAD), head.c_str());
+    // The known causes in plain words (Smart App Control and antivirus block unsigned tools; offline PCs).
+    wstring hint;
+    std::string lt = li::lower(narrow(text));
+    if (lt.find("smart app control") != std::string::npos || lt.find("blocked") != std::string::npos ||
+        lt.find("virus") != std::string::npos || lt.find("access is denied") != std::string::npos)
+        hint = L"\r\nWindows or your antivirus may have blocked one of the tools in this folder. Allow them (or add this folder to the exclusions) and press Retry.";
+    else if (lt.find("download") != std::string::npos || lt.find("urlopen") != std::string::npos || lt.find("timed out") != std::string::npos ||
+             lt.find("certificate") != std::string::npos || lt.find("network") != std::string::npos)
+        hint = L"\r\nThis looks like a network problem (offline, a proxy or a firewall). Check the connection and press Retry: finished steps are skipped.";
+    SetWindowTextW(item(ID_INS_ERRTEXT), (text + hint).c_str());
+    SetWindowTextW(item(ID_INS_LOG), ins_log_text(12).c_str());
+    SendMessageW(item(ID_INS_LOG), EM_LINESCROLL, 0, 100000);
+    ins_stage(INS_ERROR);
+}
+static void ins_status_start() {
+    wstring py = ins_python();
+    if (py.empty()) return;
+    spawn(TAG_STATUS, py, q(py) + L" " + q(at(L"setup\\disc_cleanup.py")) + L" status --root " + quote_arg(g_root), ins_env());
+}
+static void ins_done_page() {
+    g_ins.running = false;
+    KillTimer(g_wnd, TIMER_INS);
+    SetWindowTextW(item(ID_INS_OFFER), L"");
+    ins_stage(INS_DONE);
+    for (int id : {ID_INS_OFFER, ID_INS_DELKEY, ID_INS_DELETE, ID_INS_KEEP}) ShowWindow(item(id), SW_HIDE);
+    ins_status_start();   // the delete offer, only when the installer has proved nothing needs the image
+}
+static void ins_status_done(DWORD code) {
+    JVal j;
+    JParse jp{g_ins.capture[TAG_STATUS].data(), g_ins.capture[TAG_STATUS].data() + g_ins.capture[TAG_STATUS].size()};
+    if (code != 0 || !jp.val(j, 0) || j.t != JVal::OBJ || g_ins.stage != INS_DONE) return;
+    const JVal* el = j.get("eligible");
+    const JVal* texts = j.get("reason_text");
+    const wstring kind = jstr(j.get("kind"));
+    if (!(el && el->t == JVal::BOOL && el->b)) {
+        if (kind == L"folder" && texts && texts->t == JVal::ARR && !texts->items.empty()) {   // a dumped folder: say it, no offer
+            SetWindowTextW(item(ID_INS_OFFER), jstr(&texts->items[0]).c_str());
+            ShowWindow(item(ID_INS_OFFER), SW_SHOW);
+        }
+        return;
+    }
+    const JVal* offer = j.get("offer");
+    if (!offer) return;
+    g_ins.token = jstr(j.get("token"));
+    g_ins.offer_name = jstr(j.get("name"));
+    g_ins.second_text = jstr(j.get("second_confirm_text"));
+    wstring body = jstr(offer->get("title")) + L"\r\n\r\n" + jstr(offer->get("body")) + L"\r\n\r\n" + jstr(offer->get("note_bin"));
+    SetWindowTextW(item(ID_INS_OFFER), body.c_str());
+    SetWindowTextW(item(ID_INS_DELETE), jstr(offer->get("delete_label")).c_str());
+    SetWindowTextW(item(ID_INS_KEEP), jstr(offer->get("keep_label")).c_str());
+    const JVal* sc = j.get("sidecar");
+    g_ins.offer_key = sc && sc->t == JVal::OBJ;
+    if (g_ins.offer_key) {
+        wstring path = jstr(sc->get("path"));
+        size_t cut = path.find_last_of(L"\\/");
+        SetWindowTextW(item(ID_INS_DELKEY), (L"Also move the key file " + (cut == wstring::npos ? path : path.substr(cut + 1)) + L" (unticked: keep it)").c_str());
+        check(ID_INS_DELKEY, false);
+    }
+    for (int id : {ID_INS_OFFER, ID_INS_DELETE, ID_INS_KEEP}) ShowWindow(item(id), SW_SHOW);
+    ShowWindow(item(ID_INS_DELKEY), g_ins.offer_key ? SW_SHOW : SW_HIDE);
+    SetFocus(item(ID_INS_KEEP));   // Keep is the default: nothing is deleted unless the other button is pressed
+}
+static void ins_delete(bool allow_permanent) {
+    wstring py = ins_python();
+    if (py.empty() || g_ins.token.empty()) return;
+    wstring cmd = q(py) + L" " + q(at(L"setup\\disc_cleanup.py")) + L" trash --root " + quote_arg(g_root) + L" --token " + quote_arg(g_ins.token);
+    if (g_ins.offer_key && checked(ID_INS_DELKEY)) cmd += L" --with-key";
+    if (allow_permanent) cmd += L" --allow-permanent";
+    EnableWindow(item(ID_INS_DELETE), FALSE);
+    EnableWindow(item(ID_INS_KEEP), FALSE);
+    spawn(TAG_TRASH, py, cmd, ins_env());
+}
+static void ins_trash_done(DWORD code) {
+    JVal j;
+    JParse jp{g_ins.capture[TAG_TRASH].data(), g_ins.capture[TAG_TRASH].data() + g_ins.capture[TAG_TRASH].size()};
+    const bool parsed = jp.val(j, 0) && j.t == JVal::OBJ;
+    wstring msg = parsed ? jstr(j.get("message")) : L"The disc image was not touched.";
+    if (code == 11) {   // the bin cannot take it: a second, explicit confirmation for a permanent delete
+        wstring q2 = g_ins.second_text.empty() ? msg + L"\n\nDelete it permanently?" : g_ins.second_text;
+        if (MessageBoxW(g_wnd, q2.c_str(), L"Delete permanently?", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) == IDYES) {
+            ins_delete(true);
+            return;
+        }
+        msg = L"Nothing was deleted: the disc image is still where it was.";
+    }
+    for (int id : {ID_INS_DELETE, ID_INS_KEEP, ID_INS_DELKEY}) ShowWindow(item(id), SW_HIDE);
+    const bool binned = parsed && jstr(j.get("how")) == L"recycle";   // a permanent delete is not "in the Recycle Bin"
+    SetWindowTextW(item(ID_INS_OFFER), (code == 0 && binned ? msg + L"\r\n\r\nThe Recycle Bin does not free the space until it is emptied." : msg).c_str());
+}
+static void ins_on_need() {
+    const std::string what = g_ins.tr.need();
+    const wstring text = widen(g_ins.tr.need_text());
+    g_ins.running = false;
+    KillTimer(g_wnd, TIMER_INS);
+    if (what == "image") {
+        ins_stage(INS_SOURCE);
+        SetWindowTextW(item(ID_INS_PROBE), L"The installer needs your disc image: choose it here.");
+    } else if (what == "key") {
+        g_ins.need_key = true;
+        ins_stage(INS_SOURCE);
+        SetWindowTextW(item(ID_INS_PROBE), (L"This disc needs its disc key. " + text).c_str());
+        SetFocus(item(ID_INS_KEY));
+    } else if (what == "license") {
+        ins_stage(INS_FOLDER);
+        check(ID_INS_LICENSE, false);
+        ins_refresh_next();
+    } else if (what == "disk") {
+        ins_stage(INS_FOLDER);
+        MessageBoxW(g_wnd, text.c_str(), L"Not enough disk space", MB_ICONWARNING);
+    } else if (what != "confirm") {   // "input" (a typed answer the launcher cannot take): never a Yes/No loop, say what failed
+        ins_error_page(widen(g_ins.tr.current()), L"The installer needs something it could not get on its own: " + text +
+                       L"\n\nCheck the internet connection and press Retry. If it keeps failing, run SETUP.bat in a console window.");
+    } else {   // confirm: a warning the setup wants a "yes" to (an EBOOT that is not the tested one, a long path)
+        if (MessageBoxW(g_wnd, (text + L"\n\nContinue anyway?").c_str(), L"Demon's Souls", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) == IDYES) {
+            g_ins.continue_anyway = true;
+            ins_start();
+        } else {
+            ins_error_page(widen(g_ins.tr.current()), L"You chose not to continue: " + text);
+        }
+    }
+}
+static void ins_on_line(int tag, const std::string& line) {
+    if (tag == TAG_PROBE || tag == TAG_STATUS || tag == TAG_TRASH) { g_ins.capture[tag] += line; g_ins.capture[tag] += '\n'; return; }
+    ins_log_line(line);
+    li::Record r = li::parse_line(line);
+    if (r.kind == li::Kind::Log) return;
+    if (g_ins.tr.feed(r, GetTickCount64() / 1000.0)) {
+        ins_set_step_text();
+        ins_update_eta();
+    }
+}
+static void ins_on_done(int tag, DWORD code) {
+    switch (tag) {
+    case TAG_PY:
+        if (basic_python().empty()) SetWindowTextW(item(ID_INS_PROBE), L"Python could not be downloaded: check the internet connection and try again.");
+        else ins_probe_start();   // Python is there now
+        break;
+    case TAG_PROBE: ins_probe_done(code); break;
+    case TAG_BOOT:
+        if (g_ins.cancelled) break;
+        if (code == 0) ins_launch_steps();
+        else ins_error_page(L"boot", g_ins.tr.error().empty() ? L"Python, Git or the packages could not be set up (code " + std::to_wstring((int)code) + L"). See the log for why."
+                                                               : widen(g_ins.tr.error()));
+        break;
+    case TAG_STEPS: {
+        if (g_ins.cancelled) break;
+        const li::Tracker& t = g_ins.tr;
+        if (code == (DWORD)li::NEED_EXIT && !t.need().empty()) ins_on_need();
+        else if (code == 0 && t.error().empty()) ins_done_page();
+        else ins_error_page(widen(t.error_step()), t.error().empty() ? L"The installer stopped (code " + std::to_wstring((int)code) + L")." : widen(t.error()));
+        break;
+    }
+    case TAG_STATUS: ins_status_done(code); break;
+    case TAG_TRASH: ins_trash_done(code); break;
+    }
+}
+static void ins_cancel() {
+    if (MessageBoxW(g_wnd, L"Stop the install?\n\nIt continues where it stopped the next time: finished steps are skipped.",
+                    L"Demon's Souls", MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) != IDYES)
+        return;
+    g_ins.cancelled = true;
+    g_ins.running = false;
+    kill_runs();
+    KillTimer(g_wnd, TIMER_INS);
+    g_ins.partial = true;
+    ins_stage(INS_WELCOME);
+}
+
+// ---- the report ("Copy report": no user name in it) -------------------------------------------------------------------
+static void ins_copy_report() {
+    wchar_t user[256] = {}, pc[256] = {};
+    DWORD n = 256, m = 256;
+    GetEnvironmentVariableW(L"USERNAME", user, n);
+    GetEnvironmentVariableW(L"COMPUTERNAME", pc, m);
+    std::string t = "Demon's Souls install report\r\nfailed step: " + narrow(g_ins.err_step) + "\r\nreason: " + narrow(g_ins.err_text) +
+                    "\r\nkit folder: " + narrow(g_root) + "\r\nstate: " + li::state_name(li::state_from(install_flags())) + "\r\n\r\nlast lines of the log:\r\n";
+    for (const auto& l : g_ins.log) t += l + "\r\n";
+    std::vector<std::string> users, pcs;
+    if (*user) users.push_back(narrow(user));
+    if (*pc) pcs.push_back(narrow(pc));
+    wstring w = widen(li::scrub_report(t, users, pcs));
+    if (!OpenClipboard(g_wnd)) return;
+    EmptyClipboard();
+    HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(wchar_t));
+    if (h) {
+        memcpy(GlobalLock(h), w.c_str(), (w.size() + 1) * sizeof(wchar_t));
+        GlobalUnlock(h);
+        SetClipboardData(CF_UNICODETEXT, h);
+    }
+    CloseClipboard();
+    MessageBoxW(g_wnd, L"The report is on the clipboard (your user name is removed). Paste it into the GitHub issue.",
+                L"Report", MB_ICONINFORMATION);
+}
+
+// ---- leaving the Install page: the normal window ------------------------------------------------------------------------
+static void leave_install() {
+    g_install = false;
+    DragAcceptFiles(g_wnd, FALSE);
+    if (!g_banner) {   // the game's ICON0.PNG exists now
+        wstring icon = at(L"game\\PS3_GAME\\ICON0.PNG");
+        if (exists(icon)) {
+            g_banner = Gdiplus::Bitmap::FromFile(icon.c_str());
+            if (g_banner && g_banner->GetLastStatus() != Gdiplus::Ok) { delete g_banner; g_banner = nullptr; }
+        }
+    }
+    for (int st = 0; st < INS_N; ++st)
+        for (int id : g_ins_page[st]) ShowWindow(item(id), SW_HIDE);
+    for (int id : {ID_INS_BACK, ID_INS_NEXT, ID_INS_CANCEL, ID_INS_SKIP, ID_INS_LOG}) ShowWindow(item(id), SW_HIDE);
+    show_page(false);
+    fill_games(g_set.game);
+    write_controls();
+    update_status();
+    lang_refresh();
+}
+
+static void ins_command(int id, int code) {
+    switch (id) {
+    case ID_INS_NEXT:
+        if (!IsWindowEnabled(item(ID_INS_NEXT))) return;
+        if (g_ins.stage == INS_WELCOME) {
+            if (g_ins.partial && exists(at(L"game\\.extracted"))) ins_stage(INS_FOLDER);   // the game files are in: no disc needed
+            else ins_stage(INS_SOURCE);
+        } else if (g_ins.stage == INS_SOURCE) ins_stage(INS_FOLDER);
+        else if (g_ins.stage == INS_FOLDER) {
+            WritePrivateProfileStringW(L"launcher", L"install_license_accepted", L"1", g_ini.c_str());
+            g_ins.continue_anyway = false;
+            ins_start();
+        } else if (g_ins.stage == INS_ERROR) ins_start();
+        else if (g_ins.stage == INS_DONE) leave_install();
+        break;
+    case ID_INS_BACK:
+        if (g_ins.stage == INS_FOLDER) ins_stage(exists(at(L"game\\.extracted")) ? INS_WELCOME : INS_SOURCE);
+        else if (g_ins.stage == INS_SOURCE) ins_stage(INS_WELCOME);
+        break;
+    case ID_INS_CANCEL:
+        if (g_ins.stage == INS_PROGRESS) ins_cancel();
+        else PostMessageW(g_wnd, WM_CLOSE, 0, 0);
+        break;
+    case ID_INS_SKIP: leave_install(); break;   // PARTIAL: "Open the normal launcher" (a build made another way)
+    case ID_INS_BROWSE:
+    case ID_INS_FOLDER: {
+        wstring p;
+        if (pick_path(g_wnd, id == ID_INS_FOLDER, &p)) ins_set_source(p);
+        break;
+    }
+    case ID_INS_PATH:
+        if (code == EN_CHANGE && !g_ins_setting_path) {   // typed or pasted: probe it shortly, no need to click elsewhere
+            g_ins.src.clear();   // so that the commit below probes even when the text came back to what it was
+            g_ins.probed = g_ins.supported = false;
+            ins_refresh_next();
+            SetTimer(g_wnd, TIMER_PATH, 600, nullptr);
+        } else if (code == EN_KILLFOCUS) {
+            ins_path_commit();
+        }
+        break;
+    case ID_INS_KEY:
+        if (code == EN_CHANGE) ins_refresh_next();
+        break;
+    case ID_INS_REDUMP: ShellExecuteW(nullptr, L"open", L"http://redump.org/disc/16199/", nullptr, nullptr, SW_SHOWNORMAL); break;
+    case ID_INS_LICENSE: ins_refresh_next(); break;
+    case ID_INS_LICLINK: ShellExecuteW(nullptr, L"open", LICENSE_URL, nullptr, nullptr, SW_SHOWNORMAL); break;
+    case ID_INS_LOGTOG:
+        g_ins.log_open = !g_ins.log_open;
+        ShowWindow(item(ID_INS_LOG), g_ins.log_open ? SW_SHOW : SW_HIDE);
+        SetWindowTextW(item(ID_INS_LOGTOG), g_ins.log_open ? L"Hide details" : L"Show details");
+        ins_show_log();
+        break;
+    case ID_INS_OPENLOG: CreateDirectoryW(at(L"logs").c_str(), nullptr); open_folder(at(L"logs"), false); break;
+    case ID_INS_COPY: ins_copy_report(); break;
+    case ID_INS_KEEP:
+        for (int k : {ID_INS_DELETE, ID_INS_KEEP, ID_INS_DELKEY}) ShowWindow(item(k), SW_HIDE);
+        SetWindowTextW(item(ID_INS_OFFER), L"The disc image was kept. Nothing was deleted.");
+        break;
+    case ID_INS_DELETE: {
+        const wstring name = g_ins.offer_name;
+        if (MessageBoxW(g_wnd, (L"Move " + name + L" to the Recycle Bin?\n\nThe installer checked that the game no longer needs it. "
+                                L"Keep it if you want to install on another PC or in another folder later.").c_str(),
+                        L"Delete the disc image?", MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) == IDYES)
+            ins_delete(false);
+        break;
+    }
+    }
+}
+
+static void ins_draw_bar(const DRAWITEMSTRUCT* d) {
+    using namespace nx;
+    RECT r = d->rcItem;
+    fill(d->hDC, r, FIELD);
+    frame(d->hDC, r, PANEL_EDGE);
+    RECT in = r;
+    InflateRect(&in, -S(2), -S(2));
+    const double p = g_ins.tr.percent();
+    in.right = in.left + (LONG)((in.right - in.left) * p / 100.0);
+    if (in.right > in.left) fill(d->hDC, in, GOLD);
+}
+
+static void create_install_controls() {
+    const int L = 18, W = 584, top = HEADER_H + 14, bottom = g_layout_h - 44;
+    auto add_to = [](int stage, HWND h) { ins_page_add(stage, h); return h; };
+    // --- bottom row ---
+    add(WC_BUTTONW, L"Back", BS_PUSHBUTTON | WS_TABSTOP, ID_INS_BACK, L, bottom, 100, 30);
+    add(WC_BUTTONW, L"Next", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_INS_NEXT, L + W - 100 - 8 - 160, bottom, 160, 30);
+    add(WC_BUTTONW, L"Close", BS_PUSHBUTTON | WS_TABSTOP, ID_INS_CANCEL, L + W - 100, bottom, 100, 30);
+    add(WC_BUTTONW, L"Open the normal launcher", BS_PUSHBUTTON | WS_TABSTOP, ID_INS_SKIP, L, bottom, 180, 30,
+        L"A build made another way (BUILD.bat, a copied folder) is in this folder: skip the installer and open the normal window.");
+    g_links.insert(ID_INS_SKIP);
+
+    // --- 1. Welcome ---
+    g_ins_sections.push_back({L"Install Demon's Souls", L, top, W, INS_WELCOME});
+    add_to(INS_WELCOME, add(L"STATIC",
+        L"This sets the game up on this PC from your own copy of the disc. The game's code is recompiled here, on your PC; "
+        L"no game files are downloaded. Nothing is installed system-wide and no administrator rights are needed (an older PC "
+        L"that lacks Microsoft's Visual C++ runtime gets it installed: Windows asks once).\r\n\r\n"
+        L"You need about 14 GB of free disk space (11 GB when it is done), 10 to 40 minutes, your Demon's Souls disc image "
+        L"(.iso, a Redump .zip or a dumped disc folder) and an internet connection.\r\n\r\n"
+        L"What is downloaded, about 1.4 GB, once, into this folder:\r\n"
+        L"  \u2022  Python 3.13 (15 MB) and Git (40 MB), portable, only if this PC has none (python.org, GitHub)\r\n"
+        L"  \u2022  the recompiler (ps3recomp) and a few Python packages, 45 MB (GitHub, PyPI)\r\n"
+        L"  \u2022  the compiler: LLVM, 280 MB (GitHub), and Microsoft's C runtime and Windows SDK, about 1 GB (Microsoft), "
+        L"under Microsoft's license, which you accept on the page after next\r\n"
+        L"  \u2022  a small key file from RPCS3's GitHub, to unlock the game program\r\n"
+        L"  \u2022  Asia and Japan discs: Sony's official update 1.04, 48 MB (optional)\r\n\r\n"
+        L"Press Next, choose your disc, then Install. You can stop at any time: it continues where it stopped.",
+        SS_LEFT | SS_NOPREFIX, ID_INS_TEXT, L, top + 30, W, 330));
+
+    // --- 2. Source ---
+    g_ins_sections.push_back({L"Your disc", L, top, W, INS_SOURCE});
+    add_to(INS_SOURCE, ins_label(L"Disc image (.iso or Redump .zip), or the dumped disc folder:", L, top + 30, W, 20));
+    add_to(INS_SOURCE, add(WC_EDITW, nullptr, WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, ID_INS_PATH, L, top + 54, W, 24,
+                           L"Drag the disc image (or its folder) onto this window, press Browse, or paste its path here."));
+    add_to(INS_SOURCE, add(WC_BUTTONW, L"Browse...", BS_PUSHBUTTON | WS_TABSTOP, ID_INS_BROWSE, L, top + 88, 120, 28));
+    add_to(INS_SOURCE, add(WC_BUTTONW, L"Folder...", BS_PUSHBUTTON | WS_TABSTOP, ID_INS_FOLDER, L + 128, top + 88, 120, 28,
+                           L"A dumped disc: the folder that contains PS3_GAME."));
+    add_to(INS_SOURCE, add(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, ID_INS_PROBE, L, top + 128, W, 64));
+    add_to(INS_SOURCE, label(L"Disc key (32 characters, from the .dkey that came with your dump or Redump's page):", L, top + 200, W, 20, ID_INS_KEYLBL));
+    add_to(INS_SOURCE, add(WC_EDITW, nullptr, WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, ID_INS_KEY, L, top + 224, 380, 24,
+                           L"The 32 hex digits of the disc key. Spaces and dashes are ignored."));
+    add_to(INS_SOURCE, add(WC_BUTTONW, L"Open Redump's page", BS_PUSHBUTTON | WS_TABSTOP, ID_INS_REDUMP, L + 392, top + 222, 170, 28,
+                           L"Redump lists each disc's key on its page; copy the long code on the \"Disc Key\" line."));
+    add_to(INS_SOURCE, add(WC_BUTTONW, L"Install the official update 1.04 (48 MB, from Sony's update server)",
+                           BS_AUTOCHECKBOX | WS_TABSTOP, ID_INS_UPDATE, L, top + 262, W, 22,
+                           L"The Asian and Japanese discs have an official update that this port supports (co-op works on it). "
+                           L"Untick to keep the disc's version 1.00. Offline: it is skipped and can be added later."));
+    check(ID_INS_UPDATE, true);
+
+    // --- 3. Folder + license ---
+    g_ins_sections.push_back({L"Where and license", L, top, W, INS_FOLDER});
+    add_to(INS_FOLDER, ins_label(L"The game is installed in this folder:", L, top + 30, W, 20));
+    add_to(INS_FOLDER, add(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, ID_INS_DIR, L, top + 54, W, 56,
+                           nullptr));
+    add_to(INS_FOLDER, ins_label(L"To install somewhere else, move this whole folder first, then start the launcher there. "
+                             L"Folder names with [ ] or &, and network paths, do not work with the build tools.", L, top + 112, W, 36));
+    add_to(INS_FOLDER, add(WC_BUTTONW, L"I accept Microsoft's license for the C runtime and Windows SDK", BS_AUTOCHECKBOX | WS_TABSTOP,
+                           ID_INS_LICENSE, L, top + 170, W, 22));
+    add_to(INS_FOLDER, ins_label(L"The compiler needs them. They are downloaded from Microsoft to this PC (about 1 GB) by xwin, an "
+                             L"open-source tool, once; nothing of them is part of this game kit.", L + 24, top + 196, W - 24, 36));
+    add_to(INS_FOLDER, add(WC_BUTTONW, L"Read Microsoft's license", BS_PUSHBUTTON | WS_TABSTOP, ID_INS_LICLINK, L + 24, top + 236, 200, 24,
+                           L"https://go.microsoft.com/fwlink/?LinkId=2086102"));
+    g_links.insert(ID_INS_LICLINK);
+    check(ID_INS_LICENSE, GetPrivateProfileIntW(L"launcher", L"install_license_accepted", 0, g_ini.c_str()) != 0);
+
+    // --- 4. Progress ---
+    g_ins_sections.push_back({L"Installing", L, top, W, INS_PROGRESS});
+    add_to(INS_PROGRESS, add(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, ID_INS_STEP, L, top + 34, W, 22));
+    add_to(INS_PROGRESS, add(L"STATIC", L"", SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS, ID_INS_DETAIL, L, top + 58, W, 20));
+    add_to(INS_PROGRESS, add(L"STATIC", L"", SS_OWNERDRAW, ID_INS_BAR, L, top + 88, W, 22));
+    add_to(INS_PROGRESS, add(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, ID_INS_ETA, L, top + 116, W, 20));
+    add_to(INS_PROGRESS, add(WC_BUTTONW, L"Show details", BS_PUSHBUTTON | WS_TABSTOP, ID_INS_LOGTOG, L, top + 142, 120, 22));
+    g_links.insert(ID_INS_LOGTOG);
+    // the log box is shared by the Progress and the Error page (it is shown by ins_stage)
+    HWND lg = add(WC_EDITW, nullptr, WS_BORDER | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, ID_INS_LOG, L, top + 170, W,
+                  bottom - (top + 170) - 10);
+    (void)lg;
+
+    // --- 5. Done ---
+    g_ins_sections.push_back({L"Ready", L, top, W, INS_DONE});
+    add_to(INS_DONE, add(L"STATIC", L"Demon's Souls is installed. Press Play to open the launcher.", SS_LEFT | SS_NOPREFIX, ID_INS_DONETXT, L, top + 30, W, 22));
+    add_to(INS_DONE, add(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, ID_INS_OFFER, L, top + 60, W, 200));
+    add_to(INS_DONE, add(WC_BUTTONW, L"", BS_AUTOCHECKBOX | WS_TABSTOP, ID_INS_DELKEY, L, top + 266, W, 22));
+    add_to(INS_DONE, add(WC_BUTTONW, L"Move the image to the Recycle Bin", BS_PUSHBUTTON | WS_TABSTOP, ID_INS_DELETE, L, top + 296, 290, 30));
+    add_to(INS_DONE, add(WC_BUTTONW, L"Keep it", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_INS_KEEP, L + 298, top + 296, 150, 30));
+    for (int id : {ID_INS_OFFER, ID_INS_DELKEY, ID_INS_DELETE, ID_INS_KEEP}) ShowWindow(item(id), SW_HIDE);
+
+    // --- 6. Error ---
+    g_ins_sections.push_back({L"Something went wrong", L, top, W, INS_ERROR});
+    add_to(INS_ERROR, add(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, ID_INS_ERRHEAD, L, top + 30, W, 22));
+    add_to(INS_ERROR, add(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, ID_INS_ERRTEXT, L, top + 54, W, 84));
+    add_to(INS_ERROR, add(WC_BUTTONW, L"Open log folder", BS_PUSHBUTTON | WS_TABSTOP, ID_INS_OPENLOG, L, top + 142, 150, 24));
+    add_to(INS_ERROR, add(WC_BUTTONW, L"Copy report", BS_PUSHBUTTON | WS_TABSTOP, ID_INS_COPY, L + 158, top + 142, 150, 24,
+                          L"Copies the failed step and the end of the log to the clipboard, with your user name removed."));
+    for (int st = 0; st < INS_N; ++st)
+        for (int id : g_ins_page[st]) ShowWindow(item(id), SW_HIDE);
+    for (int id : {ID_INS_BACK, ID_INS_NEXT, ID_INS_CANCEL, ID_INS_SKIP, ID_INS_LOG}) ShowWindow(item(id), SW_HIDE);
+}
+
+static void paint_install_sections(HDC dc) {
+    using namespace nx;
+    for (const InsSection& sec : g_ins_sections) {
+        if (sec.stage != g_ins.stage) continue;
+        SelectObject(dc, g_font_serif);
+        SetTextColor(dc, GOLD);
+        RECT m{0, 0, 0, 0};
+        DrawTextW(dc, sec.text, -1, &m, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+        RECT tr{S(sec.x), S(sec.y), S(sec.x) + (m.right - m.left), S(sec.y) + (m.bottom - m.top)};
+        DrawTextW(dc, sec.text, -1, &tr, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+        const int ly = (tr.top + tr.bottom) / 2 + 1;
+        if (tr.right + S(10) < S(sec.x + sec.w)) fill(dc, RECT{tr.right + S(10), ly, S(sec.x + sec.w), ly + 1}, RULE);
+    }
+}
+
 // A checkbox: a gold-edged square (filled when on) and its label; a footer link: gold text; the window's own minimise /
 // close: a glyph; a button: an outlined plate; PLAY: a double frame.
 static void draw_button(const DRAWITEMSTRUCT* d) {
@@ -2667,7 +3516,6 @@ static void draw_button(const DRAWITEMSTRUCT* d) {
 // The window has no Windows frame (WM_NCCALCSIZE): the header is its title bar (drag it; minimise / close are buttons).
 // Painted here: the header (the game's ICON0.PNG faded into the dark, the title), the section titles of the page that
 // shows, the QoL Fixes panel, and a thin gold edge round the window. The controls draw the rest.
-static const int HEADER_H = 84, WIN_W = 620;
 static void paint_window(HDC dc, const RECT& rc) {
     using namespace nx;
     SetBkMode(dc, TRANSPARENT);
@@ -2691,6 +3539,12 @@ static void paint_window(HDC dc, const RECT& rc) {
     DrawTextW(dc, L"Demon's Souls", -1, &t, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
     SetTextCharacterExtra(dc, 0);
     fill(dc, RECT{0, S(HEADER_H), rc.right, S(HEADER_H) + 1}, RULE);
+    if (g_install) {   // the Install page: its own section title; none of the two normal pages' parts
+        paint_install_sections(dc);
+        frame(dc, rc, PANEL_EDGE);
+        SelectObject(dc, old);
+        return;
+    }
     for (const Section& sec : g_sections) {
         if (sec.adv != g_adv) continue;
         SelectObject(dc, g_font_serif);
@@ -2721,6 +3575,13 @@ static void paint_window(HDC dc, const RECT& rc) {
 
 static void show_page(bool adv) {
     g_adv = adv;
+    if (g_install) {   // the Install page is up: both normal pages, PLAY, the links and the status line stay hidden
+        for (int id : g_page_main) ShowWindow(item(id), SW_HIDE);
+        for (int id : g_page_adv) ShowWindow(item(id), SW_HIDE);
+        for (int id : {ID_PLAY, ID_ADV, ID_CONTROLS, ID_FOLDERS, ID_UPDATE, ID_REPORT, ID_STATUS}) ShowWindow(item(id), SW_HIDE);
+        return;
+    }
+    for (int id : {ID_PLAY, ID_ADV, ID_CONTROLS, ID_FOLDERS, ID_UPDATE, ID_REPORT, ID_STATUS}) ShowWindow(item(id), SW_SHOW);
     for (int id : g_page_main) ShowWindow(item(id), adv ? SW_HIDE : SW_SHOW);
     for (int id : g_page_adv) ShowWindow(item(id), adv ? SW_SHOW : SW_HIDE);
     sync_brsouls(game_sel());
@@ -2965,7 +3826,8 @@ static void create_controls() {
     }
     y += 28;
     add(L"STATIC", L"", SS_CENTER, ID_STATUS, L, y, FW, 18);
-    g_layout_h = y + 18 + 12;
+    g_layout_h = std::max(y + 18 + 12, 520);   // the Install page needs 520 as well
+    create_install_controls();
     show_page(false);
 }
 
@@ -2993,6 +3855,12 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         }
         write_controls();
         update_status();
+        if (g_install) {   // nothing installed here yet: the Install page instead of the normal window
+            show_page(false);
+            ins_stage(INS_WELCOME);
+            DragAcceptFiles(w, TRUE);
+            return 0;
+        }
         lang_refresh();
         // Players rarely press Check for updates: a copy without git asks GitHub's releases once at start, in
         // the background, and a newer one shows in the status line (no message box; offline = nothing).
@@ -3013,6 +3881,8 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         }
         if (id == ID_WCLOSE) PostMessageW(w, WM_CLOSE, 0, 0);
         else if (id == ID_WMIN) ShowWindow(w, SW_MINIMIZE);
+        else if (g_install && id >= ID_INS_BACK && id < ID_INS_LBL0) ins_command(id, code);
+        else if (g_install && id == ID_PLAY) ins_command(ID_INS_NEXT, code);   // Enter on the Install page
         else if (id == ID_ADV) show_page(!g_adv);
         else if (id == ID_PLAY) on_play();
         else if (id == ID_UPDATE) on_update();
@@ -3056,6 +3926,35 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         }
         else if (id == ID_RES && code == CBN_SELCHANGE)
             EnableWindow(item(ID_SHADOW), lres::res_above_1x((int)SendMessageW(item(ID_RES), CB_GETCURSEL, 0, 0)));
+        return 0;
+    }
+    case WM_INS_LINE: {   // one line of a run of the Install page (an older run's lines are dropped)
+        std::string* l = (std::string*)lp;
+        const int tag = (int)((LPARAM)wp & 15), gen = (int)((LPARAM)wp >> 4);
+        if (tag < TAG_N && gen == g_ins.gen[tag] && g_install) ins_on_line(tag, *l);
+        delete l;
+        return 0;
+    }
+    case WM_INS_DONE: {
+        const int tag = (int)((LPARAM)wp & 15), gen = (int)((LPARAM)wp >> 4);
+        if (tag < TAG_N && gen == g_ins.gen[tag] && g_install) ins_on_done(tag, (DWORD)lp);
+        return 0;
+    }
+    case WM_TIMER:
+        if (wp == TIMER_PATH) {
+            ins_path_commit();
+        } else if (wp == TIMER_INS) {
+            ins_update_eta();
+            if (g_ins.log_dirty) ins_show_log();
+        }
+        return 0;
+    case WM_DROPFILES: {   // a disc image or folder dropped on the window
+        wchar_t b[2048];
+        if (g_install && g_ins.stage <= INS_SOURCE && DragQueryFileW((HDROP)wp, 0, b, 2048)) {
+            ins_stage(INS_SOURCE);
+            ins_set_source(b);
+        }
+        DragFinish((HDROP)wp);
         return 0;
     }
     case WM_GAME_DONE: {
@@ -3119,7 +4018,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     case WM_CTLCOLORSTATIC: {
         HDC dc = (HDC)wp;
         const int id = GetDlgCtrlID((HWND)lp);
-        if (id == ID_CUSTOM || id == ID_EXTRA) {   // a text field while disabled / read-only
+        if (id == ID_CUSTOM || id == ID_EXTRA || id == ID_INS_LOG) {   // a text field while disabled / read-only
             SetTextColor(dc, nx::MUTED);
             SetBkColor(dc, nx::FIELD);
             return (LRESULT)g_br_field;
@@ -3135,7 +4034,8 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             return (LRESULT)g_br_bg;
         }
         SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, id == ID_FPS_HINT || id == ID_STATUS || id == ID_COOP_HINT || id == ID_COOP_NETNOTE ? nx::MUTED
+        SetTextColor(dc, id == ID_FPS_HINT || id == ID_STATUS || id == ID_COOP_HINT || id == ID_COOP_NETNOTE || id == ID_INS_DETAIL ||
+                                   id == ID_INS_ETA ? nx::MUTED
                                                                                                           : nx::TEXT);
         return (LRESULT)g_br_bg;
     }
@@ -3150,6 +4050,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     }
     case WM_DRAWITEM: {
         const DRAWITEMSTRUCT* d = (const DRAWITEMSTRUCT*)lp;
+        if (d->CtlType == ODT_STATIC && d->CtlID == ID_INS_BAR) { ins_draw_bar(d); return TRUE; }
         if (d->CtlType != ODT_BUTTON) break;
         draw_button(d);
         return TRUE;
@@ -3164,6 +4065,16 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_CLOSE:
+        if (g_install && g_ins.running) {   // an install in progress: stopping it is a question
+            if (MessageBoxW(w, L"The install is still running. Stop it and close?\n\nIt continues where it stopped the next time.",
+                            L"Demon's Souls", MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) != IDYES)
+                return 0;
+            kill_runs();
+        }
+        if (g_install) {   // the normal window's settings were never read: nothing to save
+            DestroyWindow(w);
+            return 0;
+        }
         if (g_lang_busy) {   // an install cut off halfway would leave the game folder half translated
             MessageBoxW(w, L"The game's language is being put in place (the line at the bottom shows how far). "
                            L"Close the launcher when it is done.", L"Language", MB_ICONINFORMATION);
@@ -3211,6 +4122,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
     if (follow_move()) return 0;   // the game was installed in another folder (MOVED_TO.txt): that launcher
     g_ini = at(L"launcher.ini");
     load_settings();
+    InitializeCriticalSection(&g_job_cs);
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);   // the file dialog
 
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -3219,6 +4132,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show) {
         if (!_wcsicmp(argv[i], L"--play")) play_now = true;
     LocalFree(argv);
 
+    // Nothing installed in this folder (or only part of it): the Install page. An installed one opens the normal window.
+    {
+        const li::State st = li::state_from(install_flags());
+        g_install = !play_now && st != li::State::Installed;
+        g_ins.partial = st == li::State::Partial;
+    }
     // --play: no window, the saved settings; a crash still gets its message.
     if (play_now) {
         if (!can_play(nullptr, g_set)) return 1;
