@@ -1,0 +1,56 @@
+# Compile check of the native Linux build's runtime, with no game files: the lifted game code is replaced by
+# an empty stand-in header, so every runtime and runner file is compiled, and nothing is linked or run.
+name: Linux compile check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci-linux-compile]
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq clang lld cmake ninja-build libsdl2-dev glslang-dev glslang-tools spirv-tools \
+            libvulkan-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev python3-venv git
+      - name: ps3recomp with this port's patch (as linux/native/build.sh does it)
+        run: bash linux/native/build.sh venv toolkit
+      - name: Stand-in for the lifted code
+        run: |
+          mkdir -p ci_stub
+          .venv/bin/python - <<'PY'
+          import re, sys
+          sys.path.insert(0, 'deps/ps3recomp/tools')
+          from ppu_lifter import HEADER_PREAMBLE
+          open('ci_stub/ppu_recomp.h', 'w').write(HEADER_PREAMBLE + '\n')
+          # the port's own change to that header (the first file in the public lifted-code.patch)
+          p = open('patches/lifted-code.patch', 'rb').read()
+          first = p.split(b'\ndiff ')[0] + b'\n'
+          open('ci_stub/header.patch', 'wb').write(first)
+          PY
+          patch ci_stub/ppu_recomp.h < ci_stub/header.patch
+          echo 'int ds_ci_stub;' > ci_stub/stub.c
+      - name: Configure
+        run: |
+          cmake -S project -B build_ci -G Ninja -DCMAKE_BUILD_TYPE=Fast \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld \
+            -DDS_LIFT_OPT=OFF -DDS_AVX2=ON -DDS_BOOT_HARNESS=ON -DPS3RECOMP_BUILD_TESTS=OFF \
+            -DPS3RECOMP_FFMPEG_RUNTIME=ON -DPS3RECOMP_RSX_VULKAN=ON -DPORT_ENABLE_SPU=OFF \
+            -DPS3RECOMP_DIR="$PWD/deps/ps3recomp" -DRECOMP_DIR="$PWD/ci_stub"
+      - name: Compile every object file
+        run: |
+          ninja -C build_ci -t targets all | sed -n 's/^\([^:]*\.o\): .*/\1/p' > objects.txt
+          sed -i /boot_smoke/d objects.txt   # ps3recomp's own self-test: it needs its own stand-in header
+          wc -l objects.txt
+          grep -c . objects.txt
+          grep -E 'rsx_vulkan_backend|spu_channels|ppu_loader|boot_main' objects.txt
+          xargs -a objects.txt ninja -C build_ci -k 0
+      - name: Lift optimiser tests
+        run: .venv/bin/python tools/tests/test_lift_opt.py
