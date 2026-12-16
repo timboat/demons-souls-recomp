@@ -24,6 +24,7 @@ usage: BUILD.bat [--jobs N] [ninja targets...]
 import glob, hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import netcert                                                   # noqa: E402
+import progress                                                  # noqa: E402  (the launcher's '@@' lines; silent without DS_PROGRESS=1)
 
 # Every Python tool this runs (the lifter, patch tools) reads and writes UTF-8, whatever the Windows code page:
 # with cp932 (Japanese) or similar the lift died writing an em dash (UnicodeEncodeError).
@@ -348,12 +349,17 @@ def download_llvm():
     h = hashlib.sha256()
     try:
         with urllib.request.urlopen(url, timeout=120) as r, open(part, 'wb') as f:
+            total, got, last = int(r.headers.get('Content-Length') or 0), 0, -1
             while True:
                 b = r.read(1 << 20)
                 if not b:
                     break
                 h.update(b)
                 f.write(b)
+                got += len(b)
+                if total and progress.enabled() and got * 100 // total != last:   # the launcher's bar
+                    last = got * 100 // total
+                    progress.emit('progress', 'sdk', last * 35 // 100, f'downloading the compiler (LLVM): {got >> 20} of {total >> 20} MB')
     except OSError as e:
         say(f'  download failed: {e}')
         return False
@@ -507,6 +513,11 @@ def xwin_sdk():
            'splat', '--output', XWIN_DIR, '--use-winsysroot-style', '--preserve-ms-arch-notation']
     if os.name == 'nt':
         cmd.append('--disable-symlinks')
+    if os.environ.get('DS_XWIN_ACCEPT') == '1':
+        # The launcher's license checkbox was ticked (setup/steps.py install --accept-license): xwin must not ask. UNVERIFIED
+        # against xwin 0.10.0 on this machine: the flag is xwin's documented global option; if this version rejects it the
+        # run fails with xwin's own message, and SETUP.bat (console, no DS_XWIN_ACCEPT) still asks interactively as before.
+        cmd.insert(1, '--accept-license')
     if os.name == 'nt':
         # xwin.exe needs the Visual C++ runtime (VCRUNTIME140.dll); setup.py installs it for RPCS3 in step 2, but a
         # setup whose EBOOT.elf was already there skips that (Windows Sandbox test: "VCRUNTIME140.dll was not found")
@@ -515,6 +526,7 @@ def xwin_sdk():
             return None
     shutil.rmtree(XWIN_DIR, ignore_errors=True)
     say('  > xwin splat (downloading the Microsoft CRT + SDK, a few minutes)')
+    progress.emit('progress', 'sdk', -1, 'downloading the Microsoft C runtime and Windows SDK (about 1 GB)')
     try:
         rc = subprocess.run(cmd).returncode
     except OSError as e:
@@ -635,6 +647,7 @@ def build_xwin(jobs=None, targets=(), runtime_only=False):
     if not avx2 and not runtime_only:
         say('  CPU without AVX2 (or DS_AVX2=0): building the SPU code without it')
     ps3recomp = fwd(os.path.join(ROOT, 'deps', 'ps3recomp'))
+    first = not os.path.isfile(os.path.join(bdir, 'DemonsSoulsRecomp' + EXE))   # no program yet: the first build
     if not os.path.isfile(os.path.join(bdir, 'build.ninja')):
         cfg = [cmake, '-S', ps3recomp if runtime_only else fwd(os.path.join(ROOT, 'project')),
                '-B', fwd(bdir), '-G', 'Ninja',
@@ -655,6 +668,8 @@ def build_xwin(jobs=None, targets=(), runtime_only=False):
         return 5
     if runtime_only:
         targets = targets or ['ps3recomp_runtime']
+    else:
+        show_plan(ninja, bdir, env, targets, jobs, first)
     rc = run_quiet([ninja, '-C', bdir, '-j', str(jobs), *targets], env=env)
     if runtime_only:
         say('\n  runtime library built' if rc == 0 else '\n  runtime library build FAILED')
@@ -702,6 +717,8 @@ def run_quiet(cmd, env=None, what='compiling'):
     lock = threading.Lock()
 
     def show(final=False):
+        if progress.enabled():   # the launcher draws its own bar from '@@progress' lines: no CR-redrawn line in its log
+            return
         el = int(time.time() - t0)
         text = f"{state['line']}  -  {el // 60}:{el % 60:02d}"
         sys.stdout.write('\r' + text.ljust(78) + ('\n' if final else ''))
@@ -746,6 +763,7 @@ def run_quiet(cmd, env=None, what='compiling'):
                 with lock:
                     state['line'] = f'  {what} {n}/{total} ({100 * n // max(total, 1)}%)'
                     show()
+                progress.emit('progress', 'build', 100 * n // max(total, 1), f'{what} {n} of {total}')
                 continue
             if line.startswith('FAILED:') or line.startswith('ninja: error') or line.startswith('CMake Error'):
                 loud = True
@@ -806,16 +824,67 @@ def build(jobs=None, targets=()):
         lines.append(f'"{cmake}" {flag} "{fwd(BUILD)}" >nul || exit /b 5')
     if not avx2:
         say('  CPU without AVX2 (or DS_AVX2=0): building the SPU code without it')
-    lines.append(f'"{ninja}" -C "{BUILD}" -j {jobs} {" ".join(targets)}')
-    lines.append('exit /b %errorlevel%')
+    # two runs of the same environment: CMake (so that ninja's plan is the one the build will follow), then the
+    # plan shown to the person waiting (ninja -n: big updates are announced before they start), then ninja
+    prelude = lines[:3]
+    first = not os.path.isfile(os.path.join(BUILD, 'DemonsSoulsRecomp' + EXE))
+    rc = run_bat(lines + ['exit /b 0'], 'configuring')
+    if rc:
+        return finish(rc, avx2, full=not targets)
+    show_plan(ninja, BUILD, None, targets, jobs, first)
+    rc = run_bat(prelude + [f'"{ninja}" -C "{BUILD}" -j {jobs} {" ".join(targets)}', 'exit /b %errorlevel%'])
+    return finish(rc, avx2, full=not targets)
+
+
+def run_bat(lines, what='compiling'):
+    """The lines as a temporary .bat (the Visual Studio environment is set by one of them), run like any build step."""
     fd, bat = tempfile.mkstemp(suffix='.bat', prefix='ds_build_')
     with os.fdopen(fd, 'w') as f:
         f.write('\r\n'.join(lines) + '\r\n')
     try:
-        rc = run_quiet(['cmd', '/d', '/c', bat])
+        return run_quiet(['cmd', '/d', '/c', bat], what=what)
     finally:
         os.remove(bat)
-    return finish(rc, avx2, full=not targets)
+
+
+def ninja_plan_text(ninja, bdir, targets=(), env=None):
+    """What "ninja -n" says for this build folder, as text ('' when it cannot be asked).
+    A plain "ninja -n" is useless here: the project's CMake globs its sources (CONFIGURE_DEPENDS), which adds an
+    always-dirty "re-check the globs" step, and a dry run then stops after "re-running CMake" without listing a
+    single compile. A copy of the manifest under another name has no such rule (ninja rebuilds only the file it
+    was told to read), so the dry run walks the real graph. CMake has just run (the configure step before this),
+    so the copy is current."""
+    plan = os.path.join(bdir, 'plan.ninja')
+    try:
+        shutil.copyfile(os.path.join(bdir, 'build.ninja'), plan)
+        r = subprocess.run([ninja, '-C', bdir, '-n', '-f', 'plan.ninja', *targets], env=env, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=180, stdin=subprocess.DEVNULL)
+        return r.stdout.decode('utf-8', 'replace') if r.returncode == 0 else ''
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    finally:
+        try:
+            os.remove(plan)
+        except OSError:
+            pass
+
+
+def show_plan(ninja, bdir, env, targets, jobs, first):
+    """What this build will compile, said before it starts (setup/build_plan.py). A big build gets a warning with
+    a time guess. Only informs: any trouble here (an old ninja, a slow disk) is silent, and DS_BUILD_PLAN=0 turns
+    it off."""
+    if os.environ.get('DS_BUILD_PLAN') == '0':
+        return
+    try:
+        import build_plan
+        text = ninja_plan_text(ninja, bdir, targets, env)
+        if not text:
+            return
+        _, lines = build_plan.preview(text, os.path.join(ROOT, 'port', 'recompiled'), jobs, first)
+        for l in lines:
+            say(l)
+    except Exception:   # noqa: BLE001 -- an extra, never a reason to stop the build
+        pass
 
 
 def finish(rc, avx2, full=True):

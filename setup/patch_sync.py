@@ -155,6 +155,122 @@ def _listing(changed):
     return ', '.join(os.path.basename(p) for p in changed[:8]) + (' ...' if len(changed) > 8 else '')
 
 
+def _same_file(a, b):
+    """True when both files hold the same bytes (sizes first, then the content in blocks)."""
+    try:
+        if os.path.getsize(a) != os.path.getsize(b):
+            return False
+        with open(a, 'rb') as fa, open(b, 'rb') as fb:
+            while True:
+                x = fa.read(1 << 20)
+                if x != fb.read(1 << 20):
+                    return False
+                if not x:
+                    return True
+    except OSError:
+        return False
+
+
+def merge_tree(src, dst):
+    """Make the folder dst hold exactly what the folder src holds, writing only the files whose bytes differ.
+
+    A file with the same content is not touched, so it keeps its timestamp -- and the build, which compares
+    timestamps, does not compile it again. This is what makes a recompile of the game code cheap: the lifter's
+    output goes into a fresh folder and is merged into port/, so an update that changes 3 of the 129 chunks
+    recompiles 3 chunks, not all of them. Files only dst has are removed, and so are folders left empty.
+    Content is compared, never timestamps: a changed file always gets a new timestamp (a temporary name, then
+    os.replace), and the merge can be run again after an interruption. Returns (written, kept, removed)
+    as counts."""
+    written = kept = removed = 0
+    seen = set()
+    for d, _, fs in os.walk(src):
+        rel = os.path.relpath(d, src)
+        out = dst if rel == '.' else os.path.join(dst, rel)
+        if os.path.isfile(out):   # a file where the source has a folder
+            os.remove(out)
+        os.makedirs(out, exist_ok=True)
+        for f in fs:
+            a, b = os.path.join(d, f), os.path.join(out, f)
+            seen.add(os.path.normcase(b).lower())
+            if os.path.isfile(b) and _same_file(a, b):
+                kept += 1
+                continue
+            if os.path.isdir(b):
+                _rmtree(b)
+            tmp = b + '.merge'
+            with open(a, 'rb') as fa, open(tmp, 'wb') as fb:
+                while True:
+                    x = fa.read(1 << 20)
+                    if not x:
+                        break
+                    fb.write(x)
+            _replace(tmp, b)
+            written += 1
+    if os.path.isdir(dst):
+        for d, ds, fs in os.walk(dst, topdown=False):
+            for f in fs:
+                p = os.path.join(d, f)
+                if os.path.normcase(p).lower() not in seen:
+                    os.remove(p)
+                    removed += 1
+            if d != dst and not os.listdir(d):
+                os.rmdir(d)
+    return written, kept, removed
+
+
+def merge_file(src, dst):
+    """Copy the file src over dst unless dst already holds the same bytes; returns 1 when it wrote."""
+    src, dst = os.fspath(src), os.fspath(dst)
+    if os.path.isfile(dst) and _same_file(src, dst):
+        return 0
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    tmp = dst + '.merge'
+    with open(src, 'rb') as fa, open(tmp, 'wb') as fb:
+        while True:
+            x = fa.read(1 << 20)
+            if not x:
+                break
+            fb.write(x)
+    _replace(tmp, dst)
+    return 1
+
+
+def _replace(tmp, dst):
+    """os.replace, trying again for a while when Windows says the file is busy (a virus scanner has the
+    freshly written file open for a moment)."""
+    import time
+    for i in range(40):
+        try:
+            os.replace(tmp, dst)
+            return
+        except PermissionError:
+            if i == 39:
+                raise
+            time.sleep(0.25)
+
+
+def _rmtree(p):
+    import shutil
+    shutil.rmtree(p, ignore_errors=True)
+
+
+# Versions of tools/lift_spurs_jobs.py (the 16 characters lift_inputs() ends with) whose output is byte for byte
+# the same, so an install made with one of them is not recompiled for the other. 9c3933aab918a0bd -> a2163264a025b5d8
+# is v2026.11.15 -> v2026.11.22 (a refactor and bounds checks: both lift the USA disc's two SPURS jobs to identical
+# files, checked by running them on the same job dumps). Add a hash here only after a check like that.
+SAME_OUTPUT_TOOLS = (frozenset(('9c3933aab918a0bd', 'a2163264a025b5d8')),)
+
+
+def same_inputs(old, new):
+    """True when two lift_inputs() strings produce the same recompiled code."""
+    if old == new:
+        return True
+    o, n = old.split(), new.split()
+    if len(o) != len(n) or len(o) < 2 or o[:-1] != n[:-1]:
+        return False
+    return any(o[-1] in g and n[-1] in g for g in SAME_OUTPUT_TOOLS)
+
+
 # --- recompiled code (port/) -------------------------------------------------------------------
 
 def lifted_mark_text(patch, inputs):
@@ -176,17 +292,24 @@ def sync_lifted(inputs):
     if not os.path.isfile(mark):
         # The mark is written only after the patch is on. No mark with lifted output on disk = a recompile
         # that stopped before that: compiling this would build the game without the port's edits.
-        if any(os.path.isdir(os.path.join(PORT, d)) for d in ('out', 'recompiled', 'spu')):
+        if any(os.path.isdir(os.path.join(PORT, d)) for d in ('out', 'recompiled', 'spu', '.stage')):
             say('  the last recompile of the game code did not finish: doing it again (a few minutes)')
             return 'relift'
         return 'none'
     new = _read(LIFTED_PATCH)
     with open(mark) as f:
-        text = f.read()
-    if text.startswith('inputs ') and not text.startswith('inputs ' + inputs + '\n'):
-        say('  the recompiler or its settings changed: recompiling the game code again (a few minutes)')
-        return 'relift'
+        text = on_disk = f.read()
+    if text.startswith('inputs '):
+        had = text.split('\n', 1)[0][len('inputs '):]
+        if not same_inputs(had, inputs):
+            say('  the recompiler or its settings changed: recompiling the game code again '
+                '(only the files that come out different are compiled again)')
+            return 'relift'
+        if had != inputs:   # the same output from another version of a tool: only the mark changes
+            text = text.replace('inputs ' + had + '\n', 'inputs ' + inputs + '\n', 1)
     if text == lifted_mark_text(new, inputs):
+        if text != on_disk:
+            save_lifted_state(new, inputs)
         return 'current'
     rel = 'patches/' + os.path.basename(LIFTED_PATCH)
     say(f'  {rel} changed since it was applied: updating the recompiled code')
@@ -217,7 +340,7 @@ def sync_lifted(inputs):
     finally:
         if os.path.isfile(tmp):
             os.remove(tmp)
-    say('  could not update in place: recompiling the game code again (a few minutes)')
+    say('  could not update in place: recompiling the game code again (only the files that come out different are compiled again)')
     return 'relift'
 
 

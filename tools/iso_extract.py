@@ -7,7 +7,7 @@ endian). Give that key with --key <32 hex digits> (or a .dkey file); a decrypted
 
 usage: python tools/iso_extract.py <image.iso|image.zip> <out_dir> [--key HEX] (--all | /PATH ...)
 """
-import os, struct, sys, zipfile
+import hashlib, os, struct, sys, zipfile
 
 SECT = 2048
 HEAD = 17632            # plain region 0 of the US disc (both filesystems' metadata); each image's own comes
@@ -16,6 +16,8 @@ HEAD = 17632            # plain region 0 of the US disc (both filesystems' metad
 
 def open_image(path):
     """A sequential binary stream of the disc image (.iso, or the .iso inside a .zip)."""
+    if os.environ.get('DS_IMAGE_FORBIDDEN') == '1':   # setup/disc_cleanup.py: proves that nothing reads the image any more
+        raise RuntimeError(f'the disc image was opened ({path}) while DS_IMAGE_FORBIDDEN=1')
     if zipfile.is_zipfile(path):
         z = zipfile.ZipFile(path)
         isos = [i for i in z.infolist() if i.filename.lower().endswith('.iso')]
@@ -23,6 +25,45 @@ def open_image(path):
             sys.exit(f'{path}: no .iso inside the zip')
         return z.open(max(isos, key=lambda i: i.file_size))
     return open(path, 'rb')
+
+
+class HashingReader:
+    """Wraps an image stream and hashes every byte read through it (sha256), at no extra IO: the extraction reads the
+    image strictly in order. .hexdigest() / .count: what was read so far (not the whole image: the extraction stops
+    after the last file it wants)."""
+    def __init__(self, f):
+        self.f, self.h, self.count = f, hashlib.sha256(), 0
+
+    def read(self, n=-1):
+        b = self.f.read(n)
+        self.h.update(b)
+        self.count += len(b)
+        return b
+
+    def hexdigest(self):
+        return self.h.hexdigest()
+
+    def close(self):
+        self.f.close()
+
+
+def zip_info(path):
+    """For a .zip image: (member name, member size, number of other members); None for a plain file."""
+    if not zipfile.is_zipfile(path):
+        return None
+    with zipfile.ZipFile(path) as z:
+        isos = [i for i in z.infolist() if i.filename.lower().endswith('.iso')]
+        if not isos:
+            return None
+        m = max(isos, key=lambda i: i.file_size)
+        return m.filename, m.file_size, len(z.infolist()) - 1
+
+
+def listing(path):
+    """{iso9660 name: (lba, size)} of the files the extraction takes (everything but /PS3_UPDATE/), from the plain
+    metadata at the start of the image; nothing is extracted."""
+    meta, _ = read_meta(open_image(path))
+    return {k: v for k, v in iso9660_files(meta).items() if not k.startswith('/PS3_UPDATE/')}
 
 
 def parse_key(text):
@@ -119,8 +160,14 @@ def probe(path):
     return True, lambda key: dec_sector(key, first, lba)[:4] == b'SCE\0'
 
 
-def extract(path, out_dir, wanted, key=None):
+def extract(path, out_dir, wanted, key=None, on_progress=None, hash_stream=False):
+    """Extracts the wanted files. on_progress(done_bytes, total_bytes, name) is called per file (the caller throttles);
+    hash_stream: sha256 of the image bytes read. Returns {'files': n, 'bytes': total, 'sizes': [file sizes],
+    'sha256': hex or None, 'hashed_bytes': n}."""
     f = open_image(path)
+    hasher = HashingReader(f) if hash_stream else None
+    if hasher:
+        f = hasher
     meta, HEAD = read_meta(f)
     plain = regions(meta)
     is_plain = lambda l: key is None or any(a <= l <= b for a, b in plain)
@@ -130,6 +177,7 @@ def extract(path, out_dir, wanted, key=None):
     targets = sorted(((files[w][0], files[w][1], w) for w in wanted), key=lambda t: t[0])
     done = 0
     pos = HEAD
+    total_bytes, done_bytes = sum(t[1] for t in targets), 0
     for lba, size, name in targets:
         out = os.path.join(out_dir, name.lstrip('/')); os.makedirs(os.path.dirname(out), exist_ok=True)
         nsec = (size + SECT - 1) // SECT
@@ -147,8 +195,14 @@ def extract(path, out_dir, wanted, key=None):
                 if not is_plain(l): s = dec_sector(key, s, l)
                 o.write(s[:min(SECT, left)]); left -= SECT
         done += 1
+        done_bytes += size
+        if on_progress:
+            on_progress(done_bytes, total_bytes, name)
         if len(targets) < 20 or done % 500 == 0 or done == len(targets):
             print(f'  [{done}/{len(targets)}] {name}', flush=True)
+    f.close()
+    return {'files': len(targets), 'bytes': total_bytes, 'sizes': [t[1] for t in targets],
+            'sha256': hasher.hexdigest() if hasher else None, 'hashed_bytes': hasher.count if hasher else 0}
 
 
 if __name__ == '__main__':

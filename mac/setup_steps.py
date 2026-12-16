@@ -32,6 +32,9 @@ import patch_sync  # noqa: E402
 import iso_extract  # noqa: E402
 
 
+KEY_PATH = [None]   # the key file disc_key() matched (game/.install_manifest.json records it)
+
+
 def fail(msg, code=1):
     print('ERROR: ' + msg, flush=True)
     sys.exit(code)
@@ -51,6 +54,7 @@ def disc_key(image, given, check):
             continue
         if check(k):
             print(f'  disc key OK ({os.path.basename(c) if os.path.isfile(c) else "the one given"})', flush=True)
+            KEY_PATH[0] = os.path.abspath(c) if os.path.isfile(c) else None
             return k
     if given:
         fail('that disc key does not decrypt this image. Check it (32 hex digits, or the .dkey that came with '
@@ -97,10 +101,11 @@ def step_game(src, key):
     if not os.path.exists(src):
         fail(f'{src}: not there')
     os.makedirs(setup.GAME, exist_ok=True)
+    kind, expected, stream, zinfo = 'folder', None, None, None
     if os.path.isdir(src):
         sfo = os.path.join(src, 'PS3_GAME', 'PARAM.SFO')
         setup.use_release(setup.region.sfo_title_id(open(sfo, 'rb').read()) if os.path.isfile(sfo) else None)
-        setup.copy_folder_dump(src)
+        expected = setup.copy_folder_dump(src)
     else:
         try:
             setup.use_release(iso_extract.title_id(src))
@@ -111,13 +116,26 @@ def step_game(src, key):
         if not needs_key:
             print('  the image is already decrypted, no disc key needed', flush=True)
         print('  extracting all game files (about 8 GB, a few minutes)...', flush=True)
-        iso_extract.extract(src, setup.GAME, ['--all'], k)
+        zinfo = iso_extract.zip_info(src)
+        kind = 'zip' if zinfo else 'iso'
+        stream = iso_extract.extract(src, setup.GAME, ['--all'], k, on_progress=setup.extract_progress(),
+                                     hash_stream=os.environ.get('DS_NO_STREAM_HASH') != '1')
+        expected = stream['sizes']
         print('  restoring the real file names from the disc\'s UDF file system...', flush=True)
         r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'udf_rename.py'), src, setup.GAME])
         if r.returncode:
             fail('tools/udf_rename.py failed')
     if not os.path.isfile(usr):
         fail('no PS3_GAME/USRDIR/EBOOT.BIN after extraction: is this Demon\'s Souls?')
+    ok, why = setup.disc_cleanup.check_extracted(setup.GAME, expected)   # before the marker (see setup.step_game)
+    if not ok:
+        fail(f'the game files are incomplete: {why}. Run the install again (the extraction starts over).')
+    try:
+        setup.disc_cleanup.write_phase_a(ROOT, kind=kind, image=src, region_key=setup.REGION,
+                                         title_id=setup.R['title_id'], expected_sizes=expected,
+                                         key_path=KEY_PATH[0], stream=stream, zip_info=zinfo)
+    except OSError as e:
+        print(f'  (could not write the install record: {e})', flush=True)
     with open(mark, 'w') as f:
         f.write(src + '\n')
     print(f'  game files in {setup.GAME}', flush=True)

@@ -27,6 +27,33 @@
 #                        sets the percent, default 50; docs/NOTES.md fix 164)
 #   DES_OMNIROLL=1       locked-on rolls follow the stick (the OmniRoll mod, built in; docs/NOTES.md fix 165)
 #   DES_MANA_REGEN=1     the player gets MP back over time (DES_MANA_REGEN_RATE=<1..600> MP a minute, default 180 = 3 a second)
+#   DES_RES_SCALE=<scale>   the resolution the game renders at (the window shows it scaled to its size): 360p or 0.5
+#                        (640x360), 480p or 2/3 (854x480), 540p, 720p / 1 (default: the game's 1280x720), 900p / 1.25, 1080p /
+#                        1.5, 2 (1440p), 3, 4 (2880p): anything from 0.5 to 4, in twelfths. The game's log (logs/last_run_err.txt)
+#                        names the size it chose ("[RSX vulkan] internal resolution ..."). LD_RES_SCALE does the same and wins.
+#   DES_SIZE=<w>x<h>    the window's size when it opens (320x180 .. 8192x8192, e.g. 1024x768 for a 4:3 window; default
+#                        1280x720; not with DES_FULLSCREEN=1, which covers the screen). The window can be resized afterwards.
+#                        The game's picture stays 16:9 at its own resolution; DES_ASPECT says what it does in a window of
+#                        another shape. Not on Android.
+#   DES_ASPECT=stretch|letterbox|crop   what the 16:9 picture does in a window that is not 16:9: stretch fills the
+#                        window (the default here: a 4:3 window shows everything, tall and thin), letterbox shows all of it
+#                        undistorted with black bars, crop fills the window undistorted and cuts the edges (in 4:3 the
+#                        left and right eighth). The mouse in the menus follows the shape. LD_ASPECT does the same and wins.
+#   DES_SCREEN=4:3|16:10|21:9|5:4|1024x768|window   a TRUE picture of that shape (docs/NOTES.md fix 248): the game itself draws
+#                        the world for it (its camera code gets the wanted aspect instead of 16:9) and the window shows the whole
+#                        picture, undistorted in the world, with bars in a window of another shape (DES_ASPECT still wins); pair it
+#                        with DES_SIZE=1024x768. window = the shape of the window, meant to follow it while you resize (not verified live yet). The 2D layer (HUD,
+#                        menus, text, icons) is un-squeezed by the draw engine (DES_SCREEN_HUD, fix 250); the pre-rendered movies are
+#                        shown letterboxed at their own 16:9 (in-engine cutscenes stay 4:3). Off = unset.
+#                        Needs the patched lift (the US release; other releases: ignored, with a line in the log).
+#   DES_SCREEN_FOV=vert|horplus   with DES_SCREEN: vert (default) keeps the vertical field of view, so a narrower picture
+#                        loses the sides of the 16:9 view; horplus keeps the 16:9 horizontal field and shows more above and below.
+#   DES_SCREEN_HUD=fix|squeeze   with DES_SCREEN: fix (default) draws the HUD / menu icons and text undistorted (small quads are scaled
+#                        about their own centre by the draw engine); squeeze leaves them as they come (75% as wide in 4:3)
+#   DES_SCREEN_MOVIE_HOLD_MS=<ms>   (debug) how long the 16:9 movie frame is held after a movie ends (default 60)
+#   DES_ASPECT_LOG=1     (debug) once a second per caller: the fov / aspect / near / far the game's three camera builders see
+#   DES_UPSCALE=smooth|nearest   how the picture is enlarged to the window (default smooth, bilinear; nearest = hard
+#                        square pixels, the retro look, best with 360p / 480p). LD_UPSCALE does the same and wins.
 #   DES_LOG=1            the runtime's per-event log lines (PS3_VERBOSE=1); off by default, they cost frames
 #   DES_GPU_CLOCK=<MHz>|auto   Steam Deck only: pin the GPU clock for the session (default 800; see
 #                        linux/play.sh, the same helper and the same reason)
@@ -180,6 +207,35 @@ case "${DES_FPS:-60}" in
   unlimited) export DES_60FPS=1 PS3_VBLANK_HZ=480 PS3_CLOCK_SCALE=200 DES_MAX_FPS=240 ;;
   *) die "DES_FPS=$DES_FPS: the native build runs at 60, 30 or unlimited." ;;
 esac
+# The internal resolution (libs/video/rsx_res_scale.h). The distrobox forwarder below passes DES_* names and not LD_*
+# ones, so LD_RES_SCALE (which wins over DES_RES_SCALE in the game) is carried across as DES_RES_SCALE.
+[ -n "${LD_RES_SCALE:-}" ] && DES_RES_SCALE=$LD_RES_SCALE
+if [ -n "${DES_RES_SCALE:-}" ]; then
+  export DES_RES_SCALE
+  echo "Internal resolution: DES_RES_SCALE=$DES_RES_SCALE (the game's log says the size it renders at)."
+fi
+# The window and the picture's shape (libs/video/rsx_present_fit.h): DES_SIZE=WxH, DES_ASPECT, DES_UPSCALE. Same
+# forwarding rule: LD_ASPECT / LD_UPSCALE (they win in the game) are carried across as the DES_ names.
+[ -n "${LD_ASPECT:-}" ] && DES_ASPECT=$LD_ASPECT
+[ -n "${LD_UPSCALE:-}" ] && DES_UPSCALE=$LD_UPSCALE
+if [ -n "${DES_SIZE:-}" ]; then
+  # WxH, W 320..8192 and H 180..8192 (the game's own range; the Mac's play.sh takes any size up to 16384)
+  case "$DES_SIZE" in *x*) SW=${DES_SIZE%%x*} SH=${DES_SIZE#*x} ;; *) SW=bad SH=bad ;; esac
+  case "$SW$SH" in ''|*[!0-9]*) SW=bad ;; esac
+  { [ "$SW" != bad ] && [ "$SW" -ge 320 ] && [ "$SW" -le 8192 ] && [ "$SH" -ge 180 ] && [ "$SH" -le 8192 ]; } 2>/dev/null ||
+    die "DES_SIZE=$DES_SIZE: give the window size as <width>x<height>, 320x180 up to 8192x8192, e.g. 1024x768."
+  export DES_SIZE
+  echo "Window size: DES_SIZE=$DES_SIZE"
+fi
+if [ -n "${DES_ASPECT:-}" ]; then export DES_ASPECT; echo "Picture shape: DES_ASPECT=$DES_ASPECT (letterbox, stretch or crop; the game's log says if it is not understood)."; fi
+if [ -n "${DES_SCREEN:-}" ]; then
+  export DES_SCREEN; echo "Picture: DES_SCREEN=$DES_SCREEN (the world is drawn for that shape; the game's log says if it is not understood)."
+  [ -n "${DES_SCREEN_FOV:-}" ] && { export DES_SCREEN_FOV; echo "World view: DES_SCREEN_FOV=$DES_SCREEN_FOV (vert or horplus)."; }
+  [ -n "${DES_SCREEN_HUD:-}" ] && { export DES_SCREEN_HUD; echo "HUD: DES_SCREEN_HUD=$DES_SCREEN_HUD (fix or squeeze)."; }
+  [ -n "${DES_SCREEN_MOVIE_HOLD_MS:-}" ] && export DES_SCREEN_MOVIE_HOLD_MS
+fi
+[ -n "${DES_ASPECT_LOG:-}" ] && export DES_ASPECT_LOG
+if [ -n "${DES_UPSCALE:-}" ]; then export DES_UPSCALE; echo "Upscale filter: DES_UPSCALE=$DES_UPSCALE (smooth or nearest)."; fi
 if [ "${DES_LOG:-0}" = 1 ]; then export PS3_VERBOSE=1; else export PS3_VERBOSE="${PS3_VERBOSE:-0}"; fi
 
 # Steam Deck: pin the GPU clock for this session (linux/play.sh explains why), back to automatic on exit.

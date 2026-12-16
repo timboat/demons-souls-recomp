@@ -1,0 +1,42 @@
+# Golden vectors for the '@@' line protocol (setup/progress.py). Read by mac/tests/test_progress.py AND
+# mac/tests/test_launcher_install.cpp: both parsers must give these results.
+# Format, tab separated:  raw line <TAB> kind <TAB> a <TAB> b <TAB> c
+#   progress: a=step b=pct c=text      step: a=step b=state c=secs      need: a=what c=text
+#   error: a=step b=code c=text        done: a=state c=text             log: c=the whole line
+@@progress game 42 extracting [1200/4000] USRDIR/CHR/c0000.bnd	progress	game	42	extracting [1200/4000] USRDIR/CHR/c0000.bnd
+@@progress build -1 configuring	progress	build	-1	configuring
+@@progress lift 0 	progress	lift	0	
+@@progress lift 100 done	progress	lift	100	done
+@@progress  lift   7   two  spaces  inside 	progress	lift	7	two  spaces  inside
+@@progress game 101 too big	log			@@progress game 101 too big
+@@progress game -2 too small	log			@@progress game -2 too small
+@@progress game abc not a number	log			@@progress game abc not a number
+@@progress game	log			@@progress game
+@@progress	log			@@progress
+@@step game start 0	step	game	start	0
+@@step game done 734	step	game	done	734
+@@step toolkit skip 0	step	toolkit	skip	0
+@@step game done +5	step	game	done	5
+@@step game done 007	step	game	done	7
+@@progress game 1_0 x	log			@@progress game 1_0 x
+@@step game paused 0	log			@@step game paused 0
+@@step game start	log			@@step game start
+@@step game done -5	log			@@step game done -5
+@@need key The disc is encrypted: its 32 hex digit key is needed	need	key		The disc is encrypted: its 32 hex digit key is needed
+@@need image	need	image		
+@@need confirm EBOOT.elf differs from the tested one. Continue anyway?	need	confirm		EBOOT.elf differs from the tested one. Continue anyway?
+@@need	log			@@need
+@@error build 1 the build failed -- see logs/build_last.txt	error	build	1	the build failed -- see logs/build_last.txt
+@@error game 10	error	game	10	
+@@error game x oops	log			@@error game x oops
+@@done installed Demon's Souls USA is ready	done	installed		Demon's Souls USA is ready
+@@done partial	done	partial		
+@@done	log			@@done
+@@bogus 1 2 3	log			@@bogus 1 2 3
+@@progressgame 1 x	log			@@progressgame 1 x
+@@@@progress game 1 x	log			@@@@progress game 1 x
+plain log line, nothing special	log			plain log line, nothing special
+  indented  @@progress game 1 x	log			  indented  @@progress game 1 x
+=== [1/6] game files	log			=== [1/6] game files
+  [1200/4000] PS3_GAME/USRDIR/EBOOT.BIN	log			  [1200/4000] PS3_GAME/USRDIR/EBOOT.BIN
+@@progress game 5 Zeichen: ä ö ü — 日本語 ディスク	progress	game	5	Zeichen: ä ö ü — 日本語 ディスク
