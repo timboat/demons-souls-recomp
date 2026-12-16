@@ -1228,7 +1228,7 @@ diff -ruN a/recompiled/ppu_recomp_016.cpp b/recompiled/ppu_recomp_016.cpp
          { g_trampoline_fn = (void(*)(void*))func_0012F100; return; }
  }
  
-+/* PORT PATCH (NOTES fix 231): DES_SCREEN, a TRUE 4:3 (or 16:10, 21:9, any shape): the game's own camera code builds
++/* PORT PATCH (NOTES fix 248): DES_SCREEN, a TRUE 4:3 (or 16:10, 21:9, any shape): the game's own camera code builds
 + * the world's projection for the wanted aspect. Camera objects hold fov / aspect / near / far at +0x50 / +0x54 / +0x58 /
 + * +0x5C, the aspect is 16/9 by default (data pool 0x018CEFBC) and the three builders divide the projection's X scale by
 + * it (the vertical field of view is fixed): func_0012FAB8 and func_00CD3CE0 (the render matrices) and func_0012F100
@@ -1267,7 +1267,7 @@ diff -ruN a/recompiled/ppu_recomp_016.cpp b/recompiled/ppu_recomp_016.cpp
 +
  void func_0012F100(ppu_context* ctx) {
      PPU_MM_SNAP
-+        if (g_des_aspect_log) des_cam_log_cam(2, ctx->lr, (uint32_t)ctx->gpr[4]);   /* PORT PATCH fix 231 */
++        if (g_des_aspect_log) des_cam_log_cam(2, ctx->lr, (uint32_t)ctx->gpr[4]);   /* PORT PATCH fix 248 */
          uint64_t _cs_18 = ctx->gpr[18];
          uint64_t _cs_19 = ctx->gpr[19];
          uint64_t _cs_20 = ctx->gpr[20];
@@ -1276,7 +1276,7 @@ diff -ruN a/recompiled/ppu_recomp_016.cpp b/recompiled/ppu_recomp_016.cpp
          { uint32_t tmp = vm_read32(ctx->gpr[30] + -0x7F80); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[0] = ftmp; }
          ctx->gpr[27] = (int64_t)(int32_t)(0x10);
 -        { uint32_t tmp = vm_read32(ctx->gpr[4] + 0x50); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[1] = ftmp; }
-+        { uint32_t tmp = vm_read32(ctx->gpr[4] + 0x50); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[1] = DES_CAM_FOV_VM(ftmp, ctx->gpr[4] + 0x54); }   /* PORT PATCH fix 231 */
++        { uint32_t tmp = vm_read32(ctx->gpr[4] + 0x50); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[1] = DES_CAM_FOV_VM(ftmp, ctx->gpr[4] + 0x54); }   /* PORT PATCH fix 248 */
          ctx->gpr[26] = (int64_t)(int32_t)(0x20);
          ctx->fpr[1] = ppu_fp_single(ppu_fmul(ctx->fpr[1], ctx->fpr[0]));
          { uint32_t tmp = vm_read32(ctx->gpr[4] + 0x58); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[29] = ftmp; }
@@ -1285,7 +1285,7 @@ diff -ruN a/recompiled/ppu_recomp_016.cpp b/recompiled/ppu_recomp_016.cpp
          ctx->gpr[0] = (int64_t)(int32_t)(0xC0);
          ctx->gpr[11] = vm_read32(ctx->gpr[30] + -0x7F70);
 -        ctx->fpr[31] = ppu_fp_single(ppu_fdiv(ctx->fpr[11], ctx->fpr[31]));
-+        ctx->fpr[31] = ppu_fp_single(ppu_fdiv(ctx->fpr[11], des_cam_aspect(ctx->fpr[31])));   /* PORT PATCH fix 231 */
++        ctx->fpr[31] = ppu_fp_single(ppu_fdiv(ctx->fpr[11], des_cam_aspect(ctx->fpr[31])));   /* PORT PATCH fix 248 */
          ctx->gpr[6] = vm_read32(ctx->gpr[30] + -0x7F64);
          ctx->gpr[5] = ppc_rldicl(ctx->gpr[24], 0, 32);
          { uint64_t ea = ((ctx->gpr[1] + ctx->gpr[8])) & ~0xFULL; vm_raw_st16(ea, &ctx->vr[6]); }
@@ -1293,7 +1293,7 @@ diff -ruN a/recompiled/ppu_recomp_016.cpp b/recompiled/ppu_recomp_016.cpp
  
  void func_0012FAB8(ppu_context* ctx) {
      PPU_MM_SNAP
-+        if (g_des_aspect_log) des_cam_log_cam(1, ctx->lr, (uint32_t)ctx->gpr[4]);   /* PORT PATCH fix 231 */
++        if (g_des_aspect_log) des_cam_log_cam(1, ctx->lr, (uint32_t)ctx->gpr[4]);   /* PORT PATCH fix 248 */
          uint64_t _cs_26 = ctx->gpr[26];
          uint64_t _cs_27 = ctx->gpr[27];
          uint64_t _cs_28 = ctx->gpr[28];
@@ -1302,7 +1302,7 @@ diff -ruN a/recompiled/ppu_recomp_016.cpp b/recompiled/ppu_recomp_016.cpp
          vm_write64(ctx->gpr[1] + 0x2B0, ctx->gpr[28]);
          vm_write64(ctx->gpr[1] + 0x2B8, ctx->gpr[29]);
 -        { uint32_t tmp = vm_read32(ctx->gpr[4] + 0x50); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[0] = ftmp; }
-+        { uint32_t tmp = vm_read32(ctx->gpr[4] + 0x50); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[0] = DES_CAM_FOV_VM(ftmp, ctx->gpr[4] + 0x54); }   /* PORT PATCH fix 231 */
++        { uint32_t tmp = vm_read32(ctx->gpr[4] + 0x50); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[0] = DES_CAM_FOV_VM(ftmp, ctx->gpr[4] + 0x54); }   /* PORT PATCH fix 248 */
          ctx->gpr[9] = (int64_t)(int32_t)((uint32_t)0x4049 << 16);
          { uint32_t tmp = vm_read32(ctx->gpr[30] + -0x7F80); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[13] = ftmp; }
          ctx->gpr[11] = ppc_rldicl(ctx->gpr[11], 0, 32);
@@ -1311,7 +1311,7 @@ diff -ruN a/recompiled/ppu_recomp_016.cpp b/recompiled/ppu_recomp_016.cpp
          ctx->gpr[9] = vm_read32(ctx->gpr[30] + -0x7F6C);
          { uint64_t ea = (ctx->gpr[10]) & ~0xFULL; vm_raw_ld16(&ctx->vr[2], ea); }
 -        ctx->fpr[8] = ppu_fp_single(ppu_fdiv(ctx->fpr[10], ctx->fpr[8]));
-+        ctx->fpr[8] = ppu_fp_single(ppu_fdiv(ctx->fpr[10], des_cam_aspect(ctx->fpr[8])));   /* PORT PATCH fix 231 */
++        ctx->fpr[8] = ppu_fp_single(ppu_fdiv(ctx->fpr[10], des_cam_aspect(ctx->fpr[8])));   /* PORT PATCH fix 248 */
          vm_write32(ctx->gpr[11] + 0x0, ctx->gpr[0]);
          { uint32_t tmp = vm_read32(ctx->gpr[1] + 0x30); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[13] = ftmp; }
          ctx->gpr[10] = ppc_rldicl(ctx->gpr[3], 0, 32);
@@ -3240,7 +3240,7 @@ diff -ruN a/recompiled/ppu_recomp_074.cpp b/recompiled/ppu_recomp_074.cpp
          return;
  }
  
-+/* PORT PATCH (NOTES fix 231): DES_SCREEN, a TRUE 4:3 (or 16:10, 21:9, any shape): the game's own camera code builds
++/* PORT PATCH (NOTES fix 248): DES_SCREEN, a TRUE 4:3 (or 16:10, 21:9, any shape): the game's own camera code builds
 + * the world's projection for the wanted aspect. Camera objects hold fov / aspect / near / far at +0x50 / +0x54 / +0x58 /
 + * +0x5C, the aspect is 16/9 by default (data pool 0x018CEFBC) and the three builders divide the projection's X scale by
 + * it (the vertical field of view is fixed): func_0012FAB8 and func_00CD3CE0 (the render matrices) and func_0012F100
@@ -3278,7 +3278,7 @@ diff -ruN a/recompiled/ppu_recomp_074.cpp b/recompiled/ppu_recomp_074.cpp
 +
  void func_00CD3CE0(ppu_context* ctx) {
      PPU_MM_SNAP
-+        if (g_des_aspect_log) des_cam_log(3, ctx->lr, ctx->fpr[1], ctx->fpr[2], ctx->fpr[3], ctx->fpr[4]);   /* PORT PATCH fix 231 */
++        if (g_des_aspect_log) des_cam_log(3, ctx->lr, ctx->fpr[1], ctx->fpr[2], ctx->fpr[3], ctx->fpr[4]);   /* PORT PATCH fix 248 */
          uint64_t _cs_30 = ctx->gpr[30];
          vm_write64(ctx->gpr[1] + -0x10, ctx->gpr[30]);
          { uint32_t v[4]; for(int i=0;i<4;i++) v[i]=(uint32_t)(int32_t)-1; ppu_vstu4(&ctx->vr[11],v); }
@@ -3287,12 +3287,12 @@ diff -ruN a/recompiled/ppu_recomp_074.cpp b/recompiled/ppu_recomp_074.cpp
          { uint32_t tmp = vm_read32(ctx->gpr[30] + -0x7F90); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[0] = ftmp; }
          { uint64_t* d = (uint64_t*)&ctx->vr[6]; uint64_t* a = (uint64_t*)&ctx->vr[6]; uint64_t* b = (uint64_t*)&ctx->vr[6]; d[0] = a[0] ^ b[0]; d[1] = a[1] ^ b[1]; }
 -        ctx->fpr[1] = ppu_fp_single(ppu_fmul(ctx->fpr[1], ctx->fpr[0]));
-+        ctx->fpr[1] = ppu_fp_single(ppu_fmul(DES_CAM_FOV(ctx->fpr[1], ctx->fpr[2]), ctx->fpr[0]));   /* PORT PATCH fix 231 */
++        ctx->fpr[1] = ppu_fp_single(ppu_fmul(DES_CAM_FOV(ctx->fpr[1], ctx->fpr[2]), ctx->fpr[0]));   /* PORT PATCH fix 248 */
          { uint32_t tmp = vm_read32(ctx->gpr[30] + -0x7F88); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[12] = ftmp; }
          { uint32_t tmp = vm_read32(ctx->gpr[30] + -0x7F78); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[10] = ftmp; }
          ctx->gpr[7] = vm_read32(ctx->gpr[30] + -0x7F70);
 -        ctx->fpr[2] = ppu_fp_single(ppu_fdiv(ctx->fpr[10], ctx->fpr[2]));
-+        ctx->fpr[2] = ppu_fp_single(ppu_fdiv(ctx->fpr[10], des_cam_aspect(ctx->fpr[2])));   /* PORT PATCH fix 231 */
++        ctx->fpr[2] = ppu_fp_single(ppu_fdiv(ctx->fpr[10], des_cam_aspect(ctx->fpr[2])));   /* PORT PATCH fix 248 */
          { uint32_t tmp = vm_read32(ctx->gpr[30] + -0x7F80); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[11] = ftmp; }
          ctx->gpr[8] = vm_read32(ctx->gpr[30] + -0x7F6C);
          ctx->gpr[10] = vm_read32(ctx->gpr[30] + -0x7F64);

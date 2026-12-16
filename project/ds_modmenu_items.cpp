@@ -1,4 +1,4 @@
-/* Demon's Souls mod menu: the Items page's guest side (docs/NOTES.md fix 254). The decisions (catalog parser, search,
+/* Demon's Souls mod menu: the Items page's guest side (docs/NOTES.md fix 255). The decisions (catalog parser, search,
  * quantity, the give state machine) are the pure code in ds_modmenu_items.h, unit-tested.
  *
  * Mechanism (US disc; addresses read from the lifted code):

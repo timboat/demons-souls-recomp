@@ -1,4 +1,4 @@
-/* Demon's Souls mod menu: the Items page, pure part (docs/NOTES.md fix 254). Header-only, no guest access, no host
+/* Demon's Souls mod menu: the Items page, pure part (docs/NOTES.md fix 255). Header-only, no guest access, no host
  * calls: unit-tested in mac/tests/test_modmenu_items.cpp. The guest side (calling the game's AddInventoryItem, reading
  * the inventory back, the backup) is project/ds_modmenu_items.cpp.
  *
