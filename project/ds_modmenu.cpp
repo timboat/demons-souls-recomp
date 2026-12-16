@@ -15,8 +15,9 @@
  *     settings, applies them to the game's memory, and redraws the panel when something changed. ALL guest memory
  *     access is in this file.
  *   ds_modmenu_ui.cpp: the toolkit (pure CPU): lists of rows -> a premultiplied RGBA picture with TrueType text,
- *     sent through ps3_overlay_image ONLY when it changed. That is the renderer's single image slot, which the
- *     boss rush timer owns: the menu is therefore hard-disabled with DES_BOSS_RUSH (and with co-op, coop_mode()).
+ *     sent through ds_overlay_image(DS_OV_MODMENU) ONLY when it changed. That is the renderer's single image slot,
+ *     shared (project/ds_overlay.h) with the trophy popup, which wins while it is up; the boss rush timer owns it
+ *     otherwise, so the menu is hard-disabled with DES_BOSS_RUSH (and with co-op, coop_mode()).
  *   ds_modmenu_backup.h: the save-folder backup (pure std::filesystem) that precedes the first souls write.
  *
  * Rows (every one has a one-line help text):
@@ -62,6 +63,7 @@
 #include "ds_modmenu_items.h"
 #include "ds_modmenu_spawn.h"
 #include "ds_modmenu_spawnpage.h"
+#include "ds_overlay.h"   /* the one image overlay, shared with the trophy popup and the boss rush timer (fixes 227, 251) */
 
 extern "C" {
 extern volatile int g_ps3_modmenu_allow;
@@ -74,7 +76,6 @@ extern int g_des_easy_pct;                       /* the lifted code's: share of 
 extern PPU_THREAD_LOCAL ppu_context* g_active_ctx;
 extern PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
 unsigned long long ps3_qpc_us(void);
-void ps3_overlay_image(const void* rgba, int w, int h, float cx, float bottom, float height);
 void ps3_indirect_call(ppu_context* ctx);
 int coop_mode(void);
 uint32_t des_easy_damage(uint32_t chr, uint32_t damage);   /* the lifted hit hook's scaler: 100 -> the percent once g_des_player_chr is set */
@@ -342,7 +343,7 @@ void select_valid(Rows& r, int list)
 void draw()
 {
     if (!g_open) {
-        if (g_shown) { ps3_overlay_image(nullptr, 0, 0, 0, 0, 0); g_shown = 0; g_last_sig.clear(); }
+        if (g_shown) { ds_overlay_image(DS_OV_MODMENU, nullptr, 0, 0, 0, 0, 0); g_shown = 0; g_last_sig.clear(); }
         return;
     }
     const int list = cur_list();
@@ -370,7 +371,7 @@ void draw()
     ui::render(v, th, m, &im);
     /* the picture is shown at height / 720 of the screen (1 texel = 1 px at 720p), at the left, 16:9 assumed for the width */
     const float hf = (float)im.h / 720.0f, wf = (float)im.w / 1280.0f;
-    ps3_overlay_image(im.px.data(), im.w, im.h, 0.03f + wf * 0.5f, 0.07f + hf, hf);
+    ds_overlay_image(DS_OV_MODMENU, im.px.data(), im.w, im.h, 0.03f + wf * 0.5f, 0.07f + hf, hf);
     g_shown = 1;
 }
 

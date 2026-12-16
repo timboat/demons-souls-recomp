@@ -228,6 +228,27 @@ use the Windows layout (`linux/native/input.toml`, editable): click in the windo
 camera; Esc releases it and opens the game's menu. **F11** or **Alt+Enter** switches between full screen
 and a window (the window can be resized).
 
+## Mod menu (experimental, opt-in)
+
+`DES_MODMENU=1 linux/native/play.sh` turns on an in-game menu drawn over the game (nothing changes without the variable).
+Open and close it with **F10** or **SELECT + L3** held for a moment; D-pad up / down moves, left / right changes a value,
+Cross runs a row, L1 / R1 switch the page, Circle goes back. While it is open the game gets no input. It is for the US disc
+and this native build (Windows, macOS, Android and the other regions are not done), and it is off in co-op and boss rush.
+
+| page | what it does |
+|---|---|
+| Player | God mode, Easy mode damage, Mana regen, infinite stamina, heal now, souls +1,000 / +10,000 / +100,000 |
+| Info | where you are (area, block, position), HP / MP / stamina, souls, and the save backups |
+| Teleport | every world and boss arena, spots you save yourself, "unstuck" rows |
+| Items | a searchable list of every item and a quantity: give it to the inventory |
+| Spawn | a placed enemy or NPC of the current area, hostile or friendly, 1 to 5 of them in front of you |
+
+Souls changes, items and teleports alter your save: **the menu copies the save folder first** (`gamedata/modmenu_backups`,
+the Info page lists them; the page shows ALTERED SAVE afterwards), but play on a copy of the save you care about. The item
+list (`gamedata/modmenu/items.tsv`) is made from your own game files at setup and at an update (`tools/make_item_catalog.py`);
+without it the menu has no Items page. `DES_MODMENU_LOG=1` logs what the menu reads. Details and limits: `docs/NOTES.md` fixes 251 to 256
+(what was not tested there is listed there).
+
 ## Troubleshooting
 
 - **Black or no window, and the game is slow:** look for `window disabled, continuing headless` in

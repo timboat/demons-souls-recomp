@@ -5385,11 +5385,11 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
    - **Where the code is:** `project/ds_modmenu.cpp/.h` (new; in `project/CMakeLists.txt`): the settings struct `g_dsmod`, the menu
    state machine, a CPU rasteriser (spike: built-in 5x7 font; now TrueType via ds_modmenu_ui.cpp, fix 252; the 5x7 font is only the fallback)  ( dark translucent panel, highlighted
    row; sized so 1 texel = 1 px at 720p) into a premultiplied RGBA picture that goes through `ps3_overlay_image` ONLY when
-   something changed (and is hidden with a null picture on close). `libs/input/modmenu_input.h` (new, pure logic) and
+   something changed (and is hidden with a null picture on close). (Merged with fix 227's trophy popup: the panel goes through `ds_overlay_image(DS_OV_MODMENU, ...)` of `project/ds_overlay.h`, the overlay's third owner; the popup is shown over it while it is up and the panel comes back after, instead of the two wiping each other. Compiled, not played together.) `libs/input/modmenu_input.h` (new, pure logic) and
    `mac/tests/test_modmenu_input.c` (registered in `mac/tests/CMakeLists.txt`) hold the chord, debounce, stale-button and edge
    rules. `libs/input/cellPad.c`: `pad_modmenu_apply` at the end of the connected block of `cellPadGetData` (non-Windows only), and
    the globals `g_ps3_modmenu_allow / _open / _ev[]`. Both toolkit files (`cellPad.c`'s hook and the new `libs/input/modmenu_input.h`) are part of
-   `patches/ps3recomp-local.patch` (the spike's separate `modmenu-toolkit-input.patch` was folded into it when the branches were merged).
+   `patches/ps3recomp-local.patch` (the spike's separate `modmenu-toolkit-input.patch` was folded into it when the branches were merged). The merge also found that the backup's `ps3_savedata_seq()` (a started-saves counter in `libs/system/cellSaveData.c`, 4 lines, used by `ds_modmenu.cpp`'s `save_moved`) had only ever been edited into the working toolkit copy and was in no patch: a fresh setup failed at the link with "undefined symbol: ps3_savedata_seq". It is in `patches/ps3recomp-local.patch` now.
    - **The hook (no change to the lifted code or patches):** `br_step()` (first thing of the lifted per-step function
    `func_0001B8D0`, before any early return, every step on the game thread) now calls `dsmod_step_here()`, which takes the
    thread's `ppu_context` from `g_active_ctx` and calls `dsmod_step(ctx)`. ALL guest-memory access is there: the player lookup

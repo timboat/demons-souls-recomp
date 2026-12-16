@@ -11554,7 +11554,7 @@ index 5a1d37fa..e90953a4 100644
          strncpy(s_title_id, tmp, sizeof(s_title_id) - 1);
          s_title_id[sizeof(s_title_id) - 1] = '\0';
 diff --git a/libs/system/cellSaveData.c b/libs/system/cellSaveData.c
-index 1fb1b120..78e924b3 100644
+index 1fb1b120..fd23447f 100644
 --- a/libs/system/cellSaveData.c
 +++ b/libs/system/cellSaveData.c
 @@ -38,6 +38,7 @@
@@ -11681,7 +11681,25 @@ index 1fb1b120..78e924b3 100644
  
  /* ---------------------------------------------------------------------------
   * Guest-callback marshalling
-@@ -1259,6 +1352,15 @@ s32 cellSaveDataAutoSave2(u32 version, const char* dirName,
+@@ -846,6 +939,9 @@ static void read_param_sfo(const char* save_path, CellSaveDataSystemFileParam* p
+  * waits for this to reach 0 so it never cuts a save file short. */
+ static volatile int s_savedata_busy;
+ int ps3_savedata_busy(void) { return __atomic_load_n(&s_savedata_busy, __ATOMIC_ACQUIRE); }
++/* Saves started so far: lets a host-side copy of the save folder (mod menu backup) tell that one ran meanwhile. */
++static volatile unsigned s_savedata_seq;
++unsigned ps3_savedata_seq(void) { return __atomic_load_n(&s_savedata_seq, __ATOMIC_ACQUIRE); }
+ 
+ static s32 savedata_execute_run(const char* dirName, int is_save,
+                                 CellSaveDataSetBuf* setBuf,
+@@ -860,6 +956,7 @@ static s32 savedata_execute(const char* dirName, int is_save,
+                              void* userdata)
+ {
+     __atomic_add_fetch(&s_savedata_busy, 1, __ATOMIC_ACQ_REL);
++    __atomic_add_fetch(&s_savedata_seq, 1, __ATOMIC_ACQ_REL);
+     const s32 r = savedata_execute_run(dirName, is_save, setBuf, funcStat, funcFile, userdata);
+     __atomic_sub_fetch(&s_savedata_busy, 1, __ATOMIC_ACQ_REL);
+     return r;
+@@ -1259,6 +1356,15 @@ s32 cellSaveDataAutoSave2(u32 version, const char* dirName,
                             CellSaveDataFileCallback funcFile,
                             u32 container, void* userdata)
  {
@@ -11697,7 +11715,7 @@ index 1fb1b120..78e924b3 100644
      dirName = savedata_host_str(dirName);
      printf("[cellSaveData] AutoSave2(version=%u, dir='%s')\n",
             version, dirName ? dirName : "<null>");
-@@ -1276,7 +1378,7 @@ s32 cellSaveDataAutoSave2(u32 version, const char* dirName,
+@@ -1276,7 +1382,7 @@ s32 cellSaveDataAutoSave2(u32 version, const char* dirName,
       * carries the same defect for each of them. Fixing those needs list/file
       * marshalling that dispatch_func_stat does not do yet, so they are left
       * alone until a title actually reaches one. */

@@ -27,6 +27,8 @@
 #                        sets the percent, default 50; docs/NOTES.md fix 164)
 #   DES_OMNIROLL=1       locked-on rolls follow the stick (the OmniRoll mod, built in; docs/NOTES.md fix 165)
 #   DES_MANA_REGEN=1     the player gets MP back over time (DES_MANA_REGEN_RATE=<1..600> MP a minute, default 180 = 3 a second)
+#   DES_MODMENU=1        the in-game mod menu (experimental, US disc only; F10 or SELECT + L3; god mode, souls, teleport, items, spawn; a
+#                        save backup first; docs/NOTES.md fixes 251-256, docs/LINUX_NATIVE.md). Off with co-op and boss rush
 #   DES_RES_SCALE=<scale>   the resolution the game renders at (the window shows it scaled to its size): 360p or 0.5
 #                        (640x360), 480p or 2/3 (854x480), 540p, 720p / 1 (default: the game's 1280x720), 900p / 1.25, 1080p /
 #                        1.5, 2 (1440p), 3, 4 (2880p): anything from 0.5 to 4, in twelfths. The game's log (logs/last_run_err.txt)
