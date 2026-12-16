@@ -9,6 +9,8 @@ whatever SETUP.bat would ask, this either decides the same way or stops with a m
       Sony's update server, or a .pkg found in updates/; tools/ps3_update.py installs it over game/).
       DES_UPDATE=0 keeps the disc's version 1.00 and is remembered (game/.no_update); DES_UPDATE=1 takes
       that back. DES_UPDATE_PKG: the update's .pkg, when you have it somewhere else.
+  python mac/setup_steps.py items
+      the mod menu's item list (gamedata/modmenu/items.tsv) from game/, tools/make_item_catalog.py; also run by `game`
   python mac/setup_steps.py check-elf [--any]
       game/PS3_GAME/USRDIR/EBOOT.elf against setup.py's EBOOT_ELF_SHA256 (--any: a warning only)
   python mac/setup_steps.py toolkit     setup.step_ps3recomp(): deps/ps3recomp + this port's patch
@@ -93,6 +95,7 @@ def step_game(src, key):
     if os.path.isfile(usr) and os.path.isfile(mark):
         print('  already extracted', flush=True)
         step_update(os.path.abspath(src) if src else None)
+        setup.step_item_catalog()   # mod menu item list (docs/NOTES.md fix 254)
         return
     if not src:
         fail('no disc image given (DES_ISO): choose your Demon\'s Souls image (USA BLUS-30443, Europe BLES-00932, '
@@ -140,6 +143,7 @@ def step_game(src, key):
         f.write(src + '\n')
     print(f'  game files in {setup.GAME}', flush=True)
     step_update(src)
+    setup.step_item_catalog()   # mod menu item list (docs/NOTES.md fix 254)
 
 
 def step_check_elf(any_ok):
@@ -177,6 +181,8 @@ def main(argv):
             key = rest[i + 1] if i + 1 < len(rest) else None
             del rest[i:i + 2]
         step_game(rest[0] if rest else None, key or None)
+    elif cmd == 'items':
+        setup.step_item_catalog()
     elif cmd == 'check-elf':
         step_check_elf('--any' in rest)
     elif cmd == 'toolkit':

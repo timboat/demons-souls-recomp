@@ -5369,6 +5369,283 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      `DES_SCREEN`; the 60 ms off-hold at the end of a movie was not measured at the edge frame; the ds_advertise stall seen once
      at 22.9 s was not investigated.
 
+251. **Mod menu, phase-0 spike (extended by fix 252: font, toolkit, more rows; branch mod-menu; native Linux + US disc only; docs/MOD_MENU_PROPOSAL.md has the plan).**
+   An in-game menu drawn over the game with live toggles. **Opt-in: `DES_MODMENU=1`** (play.sh forwards `DES_*`). With the
+   variable unset nothing changes: `dsmod_step` is one load and a return, `cellPadGetData` one load of a flag that stays 0.
+   - **Use:** F10 on the keyboard, or SELECT + L3 held for 150 ms on the pad (also when it comes from PAD_SCRIPT / PAD_FILE:
+   the chord is read from the finished port-0 packet, after every injector). D-pad up / down moves, Cross changes the row,
+   Circle (or the chord again) closes it (superseded by fix 252). While it is open the game gets a pad at rest (buttons 0, sticks centred, pressure 0);
+   buttons held when it opens or closes are dead until released, so nothing sticks. [Spike rows, now replaced: God mode, Easy mode damage, Mana regen; the current rows and pages are in fix 252.]
+   Initial values come from `DES_GOD`, `DES_EASY` + `DES_EASY_DAMAGE` (the nearest of 75 / 50 / 25), `DES_MANA_REGEN` (+ `_RATE`).
+   Defaults to change in one place each: the chord and its hold time in `deps/ps3recomp/libs/input/modmenu_input.h`
+   (`MM_PAD_CHORD`, `MM_PAD_HOLD_MS`, `MM_KEY_HOLD_MS`; the key itself is mac virtual key 0x6D in `pad_modmenu_apply`), the rows and
+   their steps in `project/ds_modmenu.cpp` (fix 252: the row ids `R_*` / `I_*` / `B_*` enums and `build_rows`; `kEasySteps`).
+   - **Hard-disabled** (logged, nothing is touched) with `DES_BOSS_RUSH` (the menu would fight the timer for the renderer's single
+   image-overlay slot) and with co-op (`coop_mode() != 0`), and on any disc whose TOC is not the US one.
+   - **Where the code is:** `project/ds_modmenu.cpp/.h` (new; in `project/CMakeLists.txt`): the settings struct `g_dsmod`, the menu
+   state machine, a CPU rasteriser (spike: built-in 5x7 font; now TrueType via ds_modmenu_ui.cpp, fix 252; the 5x7 font is only the fallback)  ( dark translucent panel, highlighted
+   row; sized so 1 texel = 1 px at 720p) into a premultiplied RGBA picture that goes through `ps3_overlay_image` ONLY when
+   something changed (and is hidden with a null picture on close). `libs/input/modmenu_input.h` (new, pure logic) and
+   `mac/tests/test_modmenu_input.c` (registered in `mac/tests/CMakeLists.txt`) hold the chord, debounce, stale-button and edge
+   rules. `libs/input/cellPad.c`: `pad_modmenu_apply` at the end of the connected block of `cellPadGetData` (non-Windows only), and
+   the globals `g_ps3_modmenu_allow / _open / _ev[]`. Both toolkit files (`cellPad.c`'s hook and the new `libs/input/modmenu_input.h`) are part of
+   `patches/ps3recomp-local.patch` (the spike's separate `modmenu-toolkit-input.patch` was folded into it when the branches were merged).
+   - **The hook (no change to the lifted code or patches):** `br_step()` (first thing of the lifted per-step function
+   `func_0001B8D0`, before any early return, every step on the game thread) now calls `dsmod_step_here()`, which takes the
+   thread's `ppu_context` from `g_active_ctx` and calls `dsmod_step(ctx)`. ALL guest-memory access is there: the player lookup
+   (`func_004142A8(obj, 10000)`, run 0x400 below the sp, context saved and restored), God mode = flag bit 0x10 at chr+0x310 plus
+   HP / MP / stamina topped up (the lifted block's own logic; turning it off clears the bit), Mana regen the same arithmetic
+   as the lifted block. Easy mode goes through the lifted code's own `g_des_easy_pct`. The lifted block only keeps the player
+   lookup that `des_easy_damage` compares against while ITS `DES_EASY` static is on, so with the menu enabled the process sets
+   `DES_EASY=1` before the first step (our percent, 100 = off, is what applies) and removes `DES_GOD` / `DES_MANA_REGEN` from the
+   environment (their values seed the menu; left in, the lifted block would regenerate twice or never let go of god mode). **Proper version:** move the block into
+   `dsmod_step` and have the six regional patches call it once; this spike deliberately avoids touching them.
+   - **Review fixes:** God mode remembers the character it set bit 0x10 on (`g_god_chr`) and clears it only there, never a bit the
+   game's own SetDeadMode set (and forgets it while loading); the lifted player lookup `func_004142A8` is a weak reference, so other
+   regions' lifts still link and the menu stays off there (and on Windows, where the lifted F7 / F9 hotkeys and title marker
+   would otherwise fight the menu; off Windows those hooks are stubs); while the pad chord is pending SELECT + L3 are hidden
+   from the game (no L3 action on the way in).
+   - **Pause:** none. Demon's Souls never pauses and the spike does not try to: the player can be hit while the menu is open.
+   - **Tests / debugging:** `DES_MODMENU_LOG=1` (every pad edge, every row change, a state line each second with hp / flags /
+   `des_easy_damage(chr, 100)`), `PS3_PAD_LOG=1` (the packets the game reads), `DES_MODMENU_TEST_HURT=<sec>[,<sec>]` (drops the
+   player to 1 HP / 0 MP / 0 stamina at that second after the first step). No new driver was needed to press the chord headlessly:
+   `PAD_SCRIPT=...,80:0x0003,...` (SELECT + L3) works because the chord is read after the injectors; a script entry holds ~40 polls
+   (well over the 150 ms), F10 from the keyboard can only be tried by hand (the SDL scancode F10 -> 0x6D path is read, not run).
+   `mac/tests`: `test_modmenu_input`.
+   - **NOT done (spike list; souls rows, save backup and the font have since been done in fix 252):** Windows (the chord / masking is `#ifndef _WIN32`; D3D12 overlay and the Win32 key block), macOS and Android
+   (compiles in the shared poll, never run), the other 5 regional discs (every guest address is US), pausing the world, more
+   rows (souls, speed, warp, items, filters), the launcher checkbox, a save snapshot / backup before cheating (God mode edits the
+   live save data like `DES_GOD` always did), co-op / boss rush support, mouse control, text entry, a taller panel than the
+   overlay's 512-texel cap, a distinct look at 360p, and moving the guest-touching code into the lifted patch.
+
+252. **Mod menu, round 2: real font, a UI toolkit, Player / Info pages, a save backup before souls edits (branch mod-menu; same scope as fix 251: opt-in `DES_MODMENU=1`, native Linux, US disc, off in co-op and boss rush).**
+   The user did not like the 5x7 bitmap font (it also drew g / y / p wrongly) and wanted a GTA-style mod menu.
+   - **Font:** Oswald (SIL OFL 1.1, Copyright 2016 The Oswald Project Authors; a condensed sans, the same file the macOS launcher uses) shipped as
+   `fonts/modmenu/Oswald-Variable.ttf` + `fonts/modmenu/OFL.txt`. It is a VARIABLE font: stb_truetype ignores the variation tables and
+   reads the default outlines, which is the Regular weight (checked by rendering: the weight looks right, see the screenshots). The file
+   is found like `textures/kbm` / `mods/`: `fonts/modmenu/` relative to the working directory (the game's root, where play.sh /
+   PLAY.bat run), else `<parent of PS3_HDD0_ROOT>/fonts/modmenu/` (the boss rush rule), `DES_MODMENU_FONT=<file.ttf>` overrides.
+   The release / update-folder packaging is `git archive` of tracked files (`.github/workflows/release.yml`,
+   `private/update-folder/FILES/tools/make_update_folder.py`), so tracking the two files is all it takes: no allow-list to edit.
+   The 5x7 font stays ONLY as the fallback when the file is missing (logged once: `[modmenu] font file not found`); its g j p q y now
+   have real two-row descenders. Text uses `libs/font/stb_truetype.h` (public domain) through a private STBTT_STATIC copy (no clash with
+   cellFont.c): glyphs are rasterised once per (code point, size, quarter-pixel offset) into 8-bit coverage bitmaps and cached,
+   pen positions are fractional, kerning comes from `stbtt_GetCodepointKernAdvance`, input is UTF-8, and blending into the premultiplied
+   canvas is done in linear light (sRGB -> linear LUT, un-premultiply, blend, premultiply), so light text on the dark panel keeps its weight.
+   Sizes (texels; 1 texel = 1 px at 720p, 1.5 at 1080p): title 30, rows 21, help 17, hints 14.
+   - **UI toolkit:** `project/ds_modmenu_ui.h/.cpp`, pure CPU, no guest access, no host calls. Layout and navigation are inline pure
+   functions in the header (`step_cursor` skipping unselectable rows and wrapping, `scroll_first`, `scrollbar_thumb`, `page_cycle`,
+   `make_layout`); `Theme` (every colour: dark translucent panel, red -> amber accent stripe, amber selected row, red ALTERED SAVE badge)
+   and `Metrics` (500 x 396 texel panel, 8 visible rows of 32, well inside the overlay's 2048 x 512 cap) are single structs. A
+   `View` (title, page indicator "1/2", rows, cursor, help, banner) renders to a premultiplied RGBA `Image`: header bar with the title,
+   the ALTERED SAVE badge and the page pill, the accent stripe, rows (label left; value right as a pill toggle, a stepper with drawn
+   arrow triangles, plain text; action rows; readouts; sub-page chevron; Back with a left arrow), a gold highlighted selected row with a
+   red edge, a scrollbar and "more" triangles when the list is longer than the window, and a footer (the selected row's one-line help,
+   or a green / red banner for a few seconds, then the control hints). Labels and help are cut with "..." to fit (`fit_text`).
+   The panel is placed at the left of the screen (16:9 assumed for the width) and sent only when its signature changed.
+   - **Input (`libs/input/modmenu_input.h`, pure; `mac/tests/test_modmenu_input.c`):** new edges Left / Right / Triangle / Square / L1 /
+   R1 / Circle; held D-pad directions auto-repeat (first after 380 ms, then every 70 ms, never a burst after a stalled poll, survives the
+   ms-clock wrap); `circle_closes` (set through `g_ps3_modmenu_circle_back` by the menu while a sub-page is open): Circle then goes
+   back instead of closing. Chord (F10 / SELECT + L3 150 ms), stale-button and "game sees a pad at rest" rules are unchanged. cellPad.c keeps
+   one counter per edge bit (`g_ps3_modmenu_ev[MM_EV_COUNT]`).
+   - **Controls:** D-pad up / down move (hold = repeat), left / right change a value, Cross toggles / runs / enters, L1 / R1 switch page,
+   Circle goes back out of a sub-page and closes the menu, F10 / SELECT + L3 closes it too. Triangle and Square are wired as edges, unused.
+   - **Rows (every one has a help line; action rows grey out while there is no player: title, loading):** *Player* (1/2): God mode,
+   Easy mode damage (OFF 75 50 25 %), Mana regen, Infinite stamina (stamina to max every step, no flag), Heal now (HP / MP / stamina to max once, not
+   for a dead player), Souls +1,000 / +10,000 / +100,000. *Info* (2/2): live readouts at ~4 Hz (area, block, last spawn point, position x y z,
+   HP, MP, stamina, souls, game step in ms, steps a second) and the sub-page *Save backups* (count, latest folder, where). Mechanisms
+   (all read from the lifted code and the earlier notes, US addresses): player = `func_004142A8(obj, 10000)`; HP / MP / stamina at chr+0x3C4 /
+   0x3CC / 0x3D4 (max +4); area / block = `func_0033BBB8` on the map object, position = chr vtable +0x70 (exactly `des_chr_where`, read-only);
+   spawn point = stage manager +0xC (the last request: the lifted warp's field); souls = PlayerGameData(*(*(*(TOC[-0x788C]-0x8000))+8))+0x78 (as boss
+   rush); step float at 0x018C8DB4; steps a second counted by the menu itself. Souls cap: the game's own clamp in `func_004176F8` reads an
+   int limit from `*(*(TOC[-0x788C]-0x7F20))`, which is **999,999,999** on the US disc (logged in a run); the displayed / kept maximum is
+   99,999,999 (boss rush caps at the same figure), so the add saturates at the smaller of the two.
+   - **Save backup:** the first souls action of a session copies this title's save folders (`<gamedata>/dev_hdd0/home/00000001/savedata/BLUS30443*`,
+   gamedata = `PS3_GAMEDATA_ROOT` else `./gamedata`) to `<gamedata>/modmenu_backups/<UTC yyyy-mm-dd_hh-mm-ss>/savedata/...` + `WHY.txt` (like
+   `make_mods.py`'s `mod_backups`), built in a `.partial` folder and renamed when complete, never overwriting (`_2`, `_3` on a clash), 256 MB cap,
+   nothing deleted, logged. If it fails the souls are NOT written and the panel says "Backup failed: souls not changed". Once a persistent
+   edit happened the header shows ALTERED SAVE. Pure C++17 `std::filesystem` in `project/ds_modmenu_backup.h`; the copy runs on the game thread
+   (about 3.5 MB here). Guarded against a torn copy: the menu refuses ("Save in progress, try again") while `ps3_savedata_busy()` is non-zero, and after the copy it discards the `.partial` if a save is in flight or `ps3_savedata_seq()` (new counter in cellSaveData.c) changed. A symlinked title folder is followed; symlinked files inside it are skipped and logged as a warning. The souls add is `max(was, min(was+add, cap))`: it never lowers souls already above the cap.
+   - **Tests:** `mac/tests/test_modmenu_input.c` (edges, repeat, circle_closes), `mac/tests/test_modmenu_ui.cpp` (registered; navigation,
+   scroll, scrollbar, layout fits 512, TrueType widths / kerning / UTF-8 / `fit_text`, the 5x7 fallback, a full render's pixels, the backup against a temp dir:
+   missing folder, other title only, success + contents, never overwrites, `.partial` leftovers, size cap, empty folder, blocked path; also clean under ASan + UBSan).
+   Test hooks: `DES_MODMENU_TEST_SOULS=<sec>:<n>` (a souls action through the row's own path).
+   - **Nothing changes with `DES_MODMENU` unset:** `dsmod_step` is still one load and a return, cellPad.c's hook one load of a flag that stays 0; the font is
+   read (and `[modmenu] font ...` logged once) at the first game step whenever `DES_MODMENU=1`, even if the menu is never opened; the panel is built only while it is open.
+   - **NOT done / unverified:** Windows, macOS and Android (the code is shared but only run here on Linux; the font path rule is the same), the
+   other regional discs, F10 by hand, the real pad chord on hardware, a 1080p window is the same picture scaled 1.5x (a little softer than 720p; the overlay cap is 512 texels tall), a non-16:9 window (the
+   width is derived assuming 16:9), restoring a backup is manual (WHY.txt says how), items / event flags / warp / speed rows, and moving the god / easy / mana block into the lifted
+   patch (still the spike's arrangement, see fix 251).
+
+253. **Mod menu, round 3: the Teleport page (worlds, boss arenas, saved spots, unstuck rows; branch mod-menu; same scope as fixes 251 / 252: opt-in `DES_MODMENU=1`, native Linux, US disc, off in co-op and boss rush).**
+   Third page of the menu (L1 / R1: Player, Info, **Teleport** 3/3) and three sub-pages. New files: `project/ds_modmenu_world.h` (the pure part,
+   unit-tested) and `project/ds_modmenu_world.cpp` (the guest side); `ds_modmenu.cpp` only routes rows and input to them. Nothing changes with
+   `DES_MODMENU` unset (the world code is only reached from `dsmod_step`).
+   - **Rows.** *Teleport*: Worlds >, Boss arenas >, Saved spots >, Return to last spot, Teleport up 2 m, Back to archstone, Status readout (Ready /
+   loading / settling ...). *Worlds*: Nexus (1,0 point -1), Boletarian Palace (2,0,999), Stonefang Tunnel (6,0,999), Tower of Latria (4,0,999),
+   Shrine of Storms (3,1,999), Valley of Defilement (5,0,999). *Boss arenas*: the 16 bosses by world with the in-game stage number ("1-1  Phalanx",
+   "2-1  Armor Spider", ... "5-3  Maiden Astraea"). *Saved spots*: 8 slots; Cross = Go (or save when empty), Square = Save here (overwrites), Triangle =
+   Clear; the row shows the stage name ("Boletarian Palace 1-1"), the help line the coordinates. Names are English, hard coded (the six worlds' names, the 16 boss
+   names from tools/boss_rush/bossrush.lua BR_B); no disc-derived catalogue.
+   - **Ids (US).** area = map folder (1 Nexus, 2 Boletarian Palace, 3 Shrine of Storms, 4 Tower of Latria, 5 Valley of Defilement, 6 Stonefang Tunnel; 7 end game, 8
+   tutorial), block = stage in it, point = spawn point (999 = the first archstone, 998..995 the later ones, -1 = default). In-game numbering: world 1 =
+   area 2, world 2 = area 6, world 3 = area 4, world 4 = area 3 (no block 0: 4-1 is block 1), world 5 = area 5. The stage table (17 blocks and the point that loads
+   each) is `stages()`; boss fog coordinates are the MSB boss fog regions with y raised 0.5 m (research report, `msb_tables.json`).
+   - **guest_call.** `GuestFrame` / `guest_call(ctx, addr, args...)` in `ds_modmenu_world.cpp`: save the `ppu_context`, `r1 = (r1 - 0x400) & ~0xF`, r3..r8, call the lifted
+   function (looked up by address in a small switch of weak symbols: 0x451430 WarpNextStage, 0x273BE0 LoadChrPos, 0x720F80 menu mask, 0x4142A8 chr lookup, 0x33BBB8 map
+   lookup), drain `g_trampoline_fn`, restore everything in the destructor. Same pattern as `des_chr_where`; ONLY from `dsmod_step` on the game thread.
+   - **Safe to act** (`Sample` / `gate_of`, pure): the player exists (`func_004142A8(.., 10000)`) AND equals the character manager's local player
+   (`*(*(TOC[-0x788C] - 0x7FFC)) + 0x1BC`), HP > 0, the game's menu mask (`func_00720F80`) == 0, the stage manager idle (request byte `+4` == 0 and map id `+8` == -1), plus
+   the SETTLE hold: 2 s after any change of the player object or of area / block (a load resets it). Sampled every step (the stage manager, pure reads) and at 4 Hz (10 Hz
+   while an action runs; the guest calls). Verified in runs: during a warp `+4` is 1 for a step, `+8` holds the target map id (e.g. 04000000) until the load is done and then
+   returns to 0xFFFFFFFF; the character manager's local player reads 0 during the load and equals the player afterwards; the menu mask is 0 in normal play and 0x80000000 on the
+   death screen. Failures show a banner: `Not now: loading / settling / in a menu / you are dead / no player` (loading and settling are waited for up to 3 s first). Seen for real:
+   "Not now: in a menu" after the character had died at a teleport.
+   - **The queue** (`Machine` / `step`, pure): FIFO of at most 4 actions (WARP, GO = place inside a block, UP). GO in the current block places at once (+0.25 m); otherwise
+   it warps to the target block's loading point, waits for the load, waits for the settle hold, then places at +1 m. **Verify:** the game ignores a position request while a
+   character that has just arrived is not ready (arrival after a warp; seen in the Tower Knight arena: the first place at 2 s did nothing, the 5th, about 1 s later, took),
+   so a placement is re-sent every 150 ms until the player is within 1.5 m (horizontally) of the target, at most 8 s, then "Teleport did not take"; a load in between ends it
+   ("Interrupted by a load"). Gravity settles the height. `DES_MODMENU_HOLD_MS`, `DES_MODMENU_VERIFY_MS` (test) change the two times.
+   - **Raw writes vs the game's warp function (tested both, the same 5-step run each: Latria warp, Fool's Idol fog, Tower Knight (cross block), Armor Spider (cross world), return, up).** Both
+   work and behave the same at the level observed (stage-manager request consumed in one step, `+8` set until loaded, same load / settle sequence, same placement results). `func_00451430`
+   (the game's own WarpNextStage binding) is the default because it also does what every scripted warp does and the raw writes skip: `PlayerGameData+0x8C = chr+0x68` and
+   `func_008F4E48(PlayerGameData+0x128, ..)` (read from the lifted code; what they feed is not known, probably per-warp bookkeeping that ends up in the save). The raw writes
+   (DES_WARP_AT's: `mgr+0x8 = area << 24 | block << 16`, `mgr+0xC = point`, `mgr+0x4 = 1`) stay available with `DES_MODMENU_WARP=raw`.
+   - **Last spot / unstuck.** Before every warp and teleport the position (area, block, xyz; a fresh read) is remembered in memory; *Return to last spot* goes back there (itself
+   remembering where you were, so it toggles). *Teleport up 2 m* = current position + 2 m through the same place call; *Back to archstone* = the current world's first archstone
+   warp (Nexus: point -1; not for areas 7 / 8: "No archstone for this area").
+   - **Saved spots file** `<gamedata>/modmenu/teleports.txt` (gamedata = `PS3_GAMEDATA_ROOT`, else `./gamedata`, the backup's rule): line 1 `DES_MODMENU_TELEPORTS 1`, then `slot <1..8>
+   <area> <block> <x> <y> <z>`, `#` comments. Written through a temp file + rename after every save / clear. Never trusted: wrong header or version = nothing loaded; a bad line (unknown word,
+   slot / area (1..99) / block (0..15) out of range, a missing or non-finite number, trailing junk, over-long, a repeated slot) is ignored; a coordinate outside x, z +-3000 or
+   y +-1500 (every table value is within about +-1100 / -600..500) makes the line bad: a placement out of bounds drops the player into the void (seen: x = 20000 from a test file
+   fell until dead, which is why it is rejected rather than clamped); read at most 16 KB, 200 lines. Facing is not stored (the position call only returns x, y, z).
+   - **Tested in game** (own build `port/build_modmenu`, own save copy, the previous round's harness; logs `[modmenu] world: ...` / `trace`; US disc, Boletarian 1-1 start): up (+2 m), Worlds (Latria),
+   same-block and cross-block boss placement, return, back to archstone, spots save / go (cross block) / clear, file persistence and the bad-line file (3 good + 4 bad lines -> "2 spot(s), some
+   lines ignored" after the bounds change). **All 16 bosses** were warped to and the player stood at the placed spot with full HP for 8 s (Phalanx, Tower Knight, Penetrator, Armor Spider, Flamelurker,
+   Dragon God, Fool's Idol, Maneater, Old Monk, Old Hero, Storm King, Leechmonger, Dirty Colossus, Maiden Astraea; Adjudicator stood but lost HP to the skeletons that wake within 30 m of his fog (the
+   boss rush quiets the same ones)). **False King is the exception:** his fog point is above his elevator's top, where there is no floor until the ride up (the boss rush parks the elevator at the
+   bottom), so the player fell and died; his row is therefore warp-only (`at_fog = false`): it puts you on his arena's archstone (-7, 211.8, 953.5), stable for 20 s.
+   Arrival points of blocks 2,1 .. (996 / 997 / 995 are inside the arena): the Tower Knight starts attacking about 5 s after arrival (HP 308 to 0 in 4 s without moving), so the order "warp,
+   settle 2 s, place at the fog" matters; with the verify loop the player was out of reach by 1-3 s after the settle.
+   - **Tests.** `mac/tests/test_modmenu_world.cpp` (registered; also clean under ASan + UBSan): the tables (counts, ids in range, no duplicates, boss table and stage table agree, names / stage
+   numbers), the spots file (round trip, header / version, every bad-line kind, clamps, bounds, repeated slot, long line / many lines), the gate and the settle hold (each blocker, the hold restarts on a
+   new block or player, a load resets it, a backwards clock), the queue as a state machine against a fake game (same block, cross block with the hold, warp only, up, each Not now, a loading gate that
+   clears or does not, an unknown block, a warp that never starts / never ends, FIFO bound, verify: ignored for a while / at once / never / interrupted, two warps in a row) and the page rows.
+   - **NOT done / unverified:** the in-game screenshots of the three sub-pages (the GPU was out of memory because `kwin_wayland` holds 2.9 of the 4 GB: `vkAllocateMemory` fails and the overlay image
+   cannot be created; one in-game shot of the Teleport page exists, the sub-pages are rendered with the same toolkit from the page's real row lists), the pad driving the sub-pages (Cross / Square /
+   Triangle on the spots page and Circle back are the same edge counters as the Player / Info pages but the combination was not run), warps from the Nexus or the tutorial, a warp with a
+   co-op partner (menu is off in co-op), blocks 7 / 8, other discs, noclip-style unstuck (only "up 2 m" and "back to archstone"), what the PlayerGameData bookkeeping of the game's warp does, and
+   whether a warp changes the position the game writes into its next autosave (almost certainly: the menu does not mark that as ALTERED SAVE because nothing is edited, but a saved game made right
+   after a warp resumes in the warped-to world).
+   - **Tester pass (pad-driven, copy of the save, `DES_MODMENU_LOG=1`).** Verified with the scripted pad (chord, R1 R1, Down, Cross, Square, Circle) and the `[modmenu]` log: Worlds Nexus (1,0), Tower of
+   Latria (4,0) and back to Boletarian Palace (2,0), each "queued - warp (func_00451430) - gate Not now loading - no player - settling - Ready - banner Warped to ..." with no floor drop and the stick moving
+   the player afterwards; Boss arenas Tower Knight (2,1), Armor Spider (6,0), Fool's Idol (4,0), Maneater (4,1): arrival in the arena, "place" at the fog +1 m, the player landed on the floor (y 49.5 to
+   49.55; 2.43 to 1.5); Saved spots: Square saved slot 1 and 2 (file written, `teleports: 1 spot(s)` read back by the next process), Go on the same block (15.48 / -141.28 to 17.55 / -159.31, y settled
+   at 22.68 after the +1 m), Go from another block (Latria to 2,0: warp, settle, place), Teleport up 2 m (+2 m on the floor height); with the game's own menu open (mask 0x40) an action gives the banner
+   "Not now: in a menu" and nothing moves. A second Cross while a warp runs does nothing (the rows are greyed while there is no player; the Status row says why). Death in an arena: the player died to
+   Maneater after a 300-frame stick walk; the gate says "Not now: you are dead". **Not verified here:** in-game screenshots (the GPU is out of VRAM, `vkAllocateMemory` fails, and from about 22:30 the
+   game no longer even boots past the sysutil wait on this PC, so the DES_MODMENU-unset run could not be repeated this round; it is unchanged by construction: `world_init` / `world_tick` are only reached
+   after the enable checks in `dsmod_init`), the Valley of Defilement and Shrine of Storms warps in the pad-driven run (the test-command runs B1/B2 cover all 16 bosses).
+
+254. **Mod menu, round 4A: the item catalogue tool (`tools/make_item_catalog.py`; the data side of the Items page; branch mod-menu).**
+   The Items page lists every item by its English name. The list is NEVER in the repo: the tool builds `<gamedata>/modmenu/items.tsv` from the
+   player's own game files at setup / update time (`<gamedata>` = `PS3_GAMEDATA_ROOT`, else `./gamedata`, the same root as the save backups). Standard
+   library only (DCX / BND3 from `tools/souls_formats.py`, own bounds-checked FMG and PARAM readers); 0.06 s on the real US disc; never writes outside
+   `<gamedata>/modmenu/` (temp file + rename, an old file survives a failed run); exit 0 written, 1 no game files, 2 unreadable files (one stderr line).
+   - **Sources.** `PARAM/GAMEPARAM/gameparamna.parambnd.dcx` (else `gameparam.parambnd[.dcx]`): BND3 entry 0 EquipParamWeapon, 1 Protector, 2 Accessory, 3 Goods,
+     13 Magic (row count u16 at +0x0A, row table {id, data offset, name offset} at +0x30). Names: `MSG/NA_ENGLISH/item.msgbnd.dcx` (else any `*ENGLISH*` folder,
+     else `MSG/` itself): FMG entry 10 goods, 11 weapons, 12 armor, 13 rings, 14 spells. Region tag from `PARAM.SFO` TITLE_ID (US / EU / ASIA / JAPAN).
+   - **Format.** Line 1 `DES_MODMENU_ITEMS 1 <region>`, then `category<TAB>id<TAB>maxStack<TAB>name`, UTF-8, LF, sorted by category (weapon, shield, armor,
+     goods, spell, ring, material, key) then numeric id; names have control characters / tabs turned into spaces; no empty names, no duplicates. Dropped: rows
+     without a name, debug / dummy / test names (weapon 1 and 2), Japanese-only rows in an English region (unused "wandering" weapons), duplicates; the counts are printed.
+   - **Ids (verified).** `id` = the param row id, the number the scripts pass to `proxy:AddInventoryItem(id, type, qty)`; the type comes from the category: weapon and
+     shield 0 (TYPE_WEAPON), armor 0x10000000, ring 0x20000000, goods / material / key 0x40000000 (SCRIPT/event_define.lua: 0, 268435456, 536870912, 1073741824).
+     Checked against the game's own data: the scripts' `AddInventoryItem(160000, TYPE_WEAPON, 99)` is "Arrow", `130000` is "Short Bow", and 1336 of the 1355 populated
+     slots of ItemLotParam (8 slots per lot, pitch 20 bytes, category word at +4, id at +8) resolve to a catalogue row of the matching type. Spells are not
+     inventory items: the scripts grant them with `proxy:SetMagicGameDataStateForEvent(magicId)` (`AddMagic` in m0X_eventboss.lua), ids 1000..1021 sorceries,
+     2000..2011 miracles = the Magic.param ids. maxStack is the menu's cap (the parameter tables have no stack limit): 1 for non-stacking, 99 for stacking goods and
+     materials, arrows and bolts their weapon row's maxBulletNum (99 when 0).
+   - **Hooks.** `setup/setup.py` `step_item_catalog()` (marked block above `step_game`) runs after the game files are in place, in both paths of step 1 (BUILD.bat's
+     `--offer-update` call also runs it via `refresh_item_catalog()` when items.tsv is missing or older than the tool; names repeated within a category get " +N" / "(id)"); a failure is a one-line warning, never a failed setup. `mac/setup_steps.py game` calls it too and has an `items` command; by hand:
+     `python3 tools/make_item_catalog.py [--game DIR] [--gamedata DIR] [--stdout]`.
+   - **Tests.** `python3 tools/tests/test_make_item_catalog.py` (18 tests, a made-up game folder built in the test: format, order, determinism, region, truncated /
+     garbage files, 300 fuzzed PARAM / FMG mutations, unwritable gamedata, an old file kept on failure, nothing written outside `modmenu/`).
+     **Not verified:** the EU / Asia / Japan discs (no files here: the English folder name for EU is a guess, with the `*ENGLISH*` and `MSG/` fallbacks), and the game's real per-item carry limit.
+
+255. **Mod menu, round 4B: the Items page (the game side: search, quantity, give; branch mod-menu; same scope as fixes 251-253: opt-in `DES_MODMENU=1`, native Linux, US disc, off in co-op and boss rush).**
+   A fourth page, "MOD MENU / ITEMS" (after Teleport; the page counter is 4), lists every item of `<gamedata>/modmenu/items.tsv` (fix 254, built locally from the
+   player's own game files, never in the repo) by its English name and adds the chosen item, with a chosen quantity, to the inventory.
+   - **Files.** `project/ds_modmenu_items.h` (pure, header-only: the items.tsv parser / validator, categories and type constants, search, letter jump, the letter picker,
+     quantity logic, the give state machine, result texts), `project/ds_modmenu_items.cpp` (guest side and the page's rows), `project/ds_modmenu_world.{h,cpp}` (+ `world_gate`,
+     `guest_add_item`, `guest_learn_spell`, `guest_item_popup`), `project/ds_modmenu.cpp` (page, two sub-lists, `ensure_backup` factored out of the souls code),
+     `mac/tests/test_modmenu_items.cpp` (+ `mac/tests/CMakeLists.txt`), `project/CMakeLists.txt`.
+   - **Page.** Items page: "Items list (N items)", All items, one row per category with its count (Weapons, Shields, Armor, Goods, Spells, Rings, Souls / materials, Key
+     items), Search, Clear search, Reload items list. Cross on a category opens the item list (name-sorted, the category's name as the title, "ALL ITEMS" for all): Up / Down
+     move, **L1 / R1 jump to the previous / next initial letter**, **Left / Right = quantity** (1 .. the item's maxStack, at most 99; held long enough = steps of 10),
+     **Cross = give**, Square = search, Triangle = clear the search, Circle = back. Search is a pad-only **letter picker** (page "SEARCH ITEMS"): a Letter row
+     (Left / Right cycle A-Z, 0-9, space, ' and -, Cross adds it), Add letter, Delete last, Clear, Done; "Matches N" counts live; the filter is a case-insensitive
+     substring, every word must match. Banner: "Added 5x Soul Arrow"-style, or why not ("Not now: in a menu / loading / settling / you are dead / no player", "Not added:
+     ... (limit reached)", "Backup failed: save not changed"). When items.tsv is missing the page says "missing" and how to build it (`tools/make_item_catalog.py`, or
+     the updater), the Reload row reads it again. The file is never trusted: bad header = nothing loaded, bad rows skipped (cat, id, max, name, UTF-8 validated, no control
+     characters, 60 bytes), at most 2 MB and 20,000 rows, duplicates by (type, id) dropped, BOM and CRLF tolerated, fuzzed in the unit test.
+   - **Mechanism (US).** The game's own lua binding **AddInventoryItem = func_00447748** (r3 ignored, r4 = id, r5 = type, r6 = quantity; it calls
+     `func_008FB4F0(PlayerGameData + 0x128, type, id, qty, 1, 1)` and returns 1 when it added) through the world module's `guest_call`, queued and run from `dsmod_step`
+     on the game thread only when the Teleport page's safe-to-act gate is open (player exists and is the local player, HP > 0, game menu mask 0, no load, 2 s settled; a
+     loading / settling gate is waited for up to 3 s). Type constants: weapon and shield 0, armor 0x10000000, ring 0x20000000, goods / materials / key items 0x40000000.
+     **Spells are not inventory items**: the catalogue's spell ids are Magic.param ids, learned with **SetMagicGameDataStateForEvent = func_004449F8** (r4 = id; ->
+     `func_00414FE0` -> `func_009163A0(PlayerGameData + 0x470, id, 1)`). A spell that is already known is not touched ("Already known: ..."), no backup either.
+   - **Read-back (how an item is proved to be there).** The inventory object `PlayerGameData + 0x128`: `+0xD8` entry count, `+0xDC` entry array, entries 0x20 bytes:
+     `+0` type, `+4` id, `+8` count, `+0x14` byte != 0 when used. The magic list `*(PlayerGameData + 0x470)`: `+8` count, entries 0x10 bytes from `+0xC`: {1, id, value, 0}.
+     Both layouts were read from dumps before / after a give in a real run, not guessed. The give compares the count of that (type, id) before and after and the banner
+     reports what changed. The game keeps **at most 99** of a stackable item and refuses the WHOLE add that would pass it (seen: 18 + 99 -> the call returns 0 and nothing
+     changes), so the menu cuts the amount to the room left ("Added 86x Crescent Moon Grass (limit reached)", 13 -> 99); at 99 it says so.
+   - **Popup.** `func_0043FC58` (GetItem, the 'obtained' popup the event scripts call next to AddInventoryItem) is wired (`DES_MODMENU_ITEM_POPUP=1`) but **off by default**: with it
+     on the call is safe (no crash, the add still lands) but no popup was seen in two screenshots 0.1 s and 0.5 s after the call, so the plain add is the default and the
+     banner is the feedback. The game's own HUD shows the new count (quick-use slot of Crescent Moon Grass 13 -> 16, shots4/hud_after_give_16.png).
+   - **Persistence.** The add is in the live game state and reaches the save at the game's next autosave, so the FIRST give of a session makes the same save-folder backup
+     as the souls rows (`ensure_backup`, the existing flow with its failure behaviour: no backup = nothing added, "Backup failed: save not changed" with a blocker file in
+     `gamedata/modmenu_backups`); a successful give sets the ALTERED SAVE marker.
+   - **Real runs** (own copies under `/home/timboat/tmp_ut/mm4`, a copy of the save, items.tsv from fix 254; logs in `scratchpad/modmenu/shots4/log_*.txt`): test gives by
+     `DES_MODMENU_TEST_ITEM="<sec>:<category>,<id>,<qty>;..."` (the same path as Cross): goods 13 -> 18, weapon 0 -> 1 (Dagger), armor 1 -> 2 (Leather Cap), ring 0 -> 1, arrows
+     50 -> 70, spell Firestorm 0 -> 1 (count 11 -> 12) with the 2nd attempt "Already known", an over-the-cap add cut to the room; `DES_MODMENU_ITEM_DEBUG=1` dumps the
+     inventory entries before / after. The pad path (PAD_FILE driver with log-synchronised presses, `feed2.py`): chord, R1 x3, Down to Search, the letter picker typed "ED",
+     Done, Cross: "Added 1x Binded Boots" and the backup; Goods list, R1 jumps, Right x3 (x4), Cross: "Added 4x Dark Moon Grass". Refusals seen: game Start menu open ->
+     "Not now: in a menu"; blocker file -> "Backup failed: save not changed" and the inventory unchanged. Steps per second stayed ~60 with the 1,608-row Weapons list open.
+   - **Harness lesson.** `PAD_SCRIPT`'s default (START, START, then Cross at 30 / 33 / 36 / **40 / 44 / 48 s**) is in seconds: a slow boot lands those late Crosses inside the menu
+     (spurious "Cross" edges every 4 s). Menu runs set `PAD_SCRIPT=22:0x0008,26:0x0008,30:0x4000,33:0x4000,36:0x4000` and wait for the log between presses.
+   - **Tests.** `mac/tests/test_modmenu_items.cpp` (ctest `modmenu_items`, ASan + UBSan in a scratch configure): types, good / bad / fuzzed files, row and size caps, search,
+     letter jump, picker, quantity and the hold tracker, the gate state machine, the result texts. **Not verified:** the EU / Asia / Japan discs (US addresses only, the menu
+     stays off elsewhere), Windows (the menu has no input path there yet: this code compiles in but is not run), a visible 'obtained' popup, the game's per-item carry limit
+     for arrows / bolts (the menu assumes 99), equipping / weight effects of given gear, a save made after a give being reloaded, and a typed keyboard search (pad only).
+
+256. **Mod menu, round 6: the Spawn page (clone a placed enemy part into the live character list; branch mod-menu; same scope as fixes 251-255: opt-in `DES_MODMENU=1`, native Linux, US disc, off in co-op and boss rush).**
+   A fifth page, "MOD MENU / SPAWN" (page counter 5, after Items), builds on the spike of fixes 251-255 (`ds_modmenu_spawn.cpp`, left in place, research only). Rows: Character (every model the current
+   area placed, named from the game's own NPC-name text where it has one, else `cNNNN`; `Name (far)` when none of its parts is usable now), Variant (the part's think / NpcParam row: gear and health differ; most placed first),
+   Side (Hostile = team 6 / Friendly = team 12), Count 1..5, Human type (NpcParam row, humans only), Spawn, Despawn all spawned, readouts (free slots, human pool, alive / 10), and two fixed notes.
+   - **Files.** `project/ds_modmenu_spawnpage.h` (pure: names, blocked models, grouping, slot choice, cap, 16-slot human pool, heading + candidate offsets, ground check, request machine, batch banner, page rows),
+     `project/ds_modmenu_spawnpage.cpp` (guest side), `project/ds_modmenu_world.{h,cpp}` (+ `world_sample`, `guest_player_where`), `project/ds_modmenu.cpp` (page 5, cursor reset on an area change),
+     `mac/tests/test_modmenu_spawn.cpp` (+ CMakeLists, ASan + UBSan: part grouping, names, blocked models, donor choice, slot choice, cap, pool, heading, offsets, ground check, state machine, banners, rows), `project/CMakeLists.txt`.
+   - **Mechanism (all as the spike, plus what the page needed).** cm = chr manager; type-2 MSB parts of every block in `cm+4`; the part's own character (slot = type-2 counter in load order) is the donor (model `chr+0x64`, team `chr+0x6C`, name
+     object `chr+0x2C` copied). Create with `func_002997A8` (enemies) / `func_002999C8` (humans, row = E+0x18 patched, restored), entity id of the part patched to -1 for the call and restored, highest free slot >= n+5, team written
+     (`chr+0x6C`, `[chr+0x20]+0x160/0x170`), then `func_00273BE0` at player + candidate offset (y + 0.25). Despawn = `func_00272E28(chr, 1)` only (`func_00295EC0` froze the game in the spike: never called).
+   - **Found in the real game (not in the spike):** (1) a clone inherits the *streaming state* of the part it was made from: the first try cloned the most placed Dregling variant, whose parts were all far (own character at 0,0,0, `chr+0x314` flag 0x200000): the clone
+     stayed at 0,0,0 for ever (9 s watched), place or not. So the part to clone is chosen when Spawn runs: enemies = the part whose own character is active and nearest the player (80 m away worked); humans, whose own characters are all
+     streamed out, = a part whose ground (the collision part `E+0x1C` of its container) is one an active character stands on (1-1: coll 764 worked; 2-1 / 3-1 / 4-1 / 5-1 / 1-2 start spots: none, "(far)"). (2) A new character needs ~1 s to become active; the ground check therefore starts
+     from the first non-zero position and waits 1.5 s more. (3) No height query is callable, so the ground check WATCHES the character: lower than 2.5 m below where it was put (or never active in 9 s) = next candidate offset (6 in all: ahead, +-40 deg, +-80 deg, 2.2 m ahead; a fallen character can simply be placed again, which
+     worked: Stonefang's archstone platform needed 4 tries for 3 of 4 clones), then hidden with "No safe ground in front of you". Flyers rise, so only 25 m up counts as lost (a Hawk was hidden by the first 5 m rule).
+   - **Gates and limits.** Spawn runs only when the Teleport page's safe-to-act gate is open (player alive and the local player, no game menu, no load, 2 s settled) AND the stage manager is idle AND the parts are read ("Not now: in a menu", "...loading"); cap 10 alive; humans only while the 16-entry
+     enemy-data pool (`GameDataMan+0x14`, a NULL entry is free) has one ("Humans: pool full", 1 free in 1-1); "No free slot"; "Spawn limit". Bosses (team 7, boss models, c7xxx) are never offered. The page is off where no team-6 enemy part exists (the Nexus: "Nothing to clone here"). Every pointer is
+     forgotten when the manager signature (cm, block list, cap, n, local player) changes; tracked characters are re-checked against the slot array. Friendly characters wander and do not follow or fight for you (shown on the page). Killing a spawned character gives real souls (shown on the page; no save backup, nothing persists).
+     Placement is "ahead" of the way you last walked (>= 0.8 m): the character's facing is not read; standing still since a load it is +z of the map (wrong in some areas, e.g. 3-1).
+   - **Test.** `DES_MODMENU_TEST_SPAWNPAGE="<sec>:spawn,<model>,<h|f>,<count>[,<row>];...;despawn;each,<h|f>"` (the same path as the Spawn row). Real runs on a save copy, scripted pad (chord, R1 x4, Right, Down, Cross): 2 hostile Dreglings with banner, friendly human (row 27, 1717 HP), Despawn all, warp to
+     Stonefang then Spawn (Scale Miner) with the old pointers forgotten, Latria (hostile Prisoner), the Nexus (all rows off); hook runs per area (table in the log). Screenshots / logs: scratchpad `modmenu/shots6/`.
+   - **Per area (US, start spot of each world; "near" = spawnable there and then).** 1-1 / 1-2 (one manager holds 1-1..1-4; 9 models: Assassin, Crystal Lizard, Dregling, Human, Knight, Phalanx Jr, Soldier, War Dog, Warden): near = Crystal Lizard, Dregling, Human (rows 37, 27, 50, 43 ... all the block's own). 2-1 Stonefang
+     (11 models: Crystal Lizard, Giant Bearbug, Human, Rock Worm, Scale Miner, War Dog, Warden, c3120, c3131, c3132, c3133): near = Crystal Lizard, Scale Miner. 3-1 Latria (10: Chimera Horde, Crystal Lizard, Fool's Idol, Gargoyle, Human, Maneater, Octopus Man, Prisoner, c2075, c5071): near = Octopus Man, Prisoner. 4-1 Shrine of Storms
+     (11: Baby Stingray, Crystal Lizard, Hawk, Human, Shadow Man / Woman, Skeleton, c3071, c4010, c4021, c4022): near = Baby Stingray, Hawk, c4021, c4022. 5-1 Valley (9: Crystal Lizard, Depraved One, Giant Mosquito, Giant Slug, Giant Tick, Human, Jellyfish, Plague Rat, c2101): near = Depraved One. The Nexus: none (page off). Walking towards other enemies makes them "near".
+   - **Not verified:** the character's real facing (placement uses the last walk direction); a long play session with many spawn / despawn cycles (slots are not freed until the next block load); co-op and boss rush (the menu is off there); whether spawned friendlies ever fight; the two humans that Scale Miner / 3-1 offered earlier ("Did not appear") are now "(far)" by rule, not re-tried; EU / JP builds (US addresses only).
+
+
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:

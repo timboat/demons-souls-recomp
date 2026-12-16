@@ -479,11 +479,46 @@ def extract_progress():
     return cb
 
 
+# --- MOD MENU ITEM LIST (opt-in DES_MODMENU=1; docs/NOTES.md fix 254) -------------------------------------
+def step_item_catalog():
+    """Builds gamedata/modmenu/items.tsv, the mod menu's item list, from the player's own game files
+    (tools/make_item_catalog.py; nothing of the game goes into the repo). Runs after the game files are in place, at
+    setup and at every update (BUILD.bat's --offer-update path runs it through refresh_item_catalog when the list is missing or stale). A failure is only a warning: the menu then shows no items
+    page, the game and the build are not affected. By hand: python tools/make_item_catalog.py"""
+    try:
+        r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'make_item_catalog.py'), '--game', GAME,
+                            '--gamedata', os.environ.get('PS3_GAMEDATA_ROOT') or os.path.join(ROOT, 'gamedata')],
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300)
+        out = (r.stdout + r.stderr).strip()
+    except Exception as e:   # no tool, no Python, timeout: a warning, never a failed setup
+        r, out = None, str(e)
+    if r is None or r.returncode:
+        say('  WARNING: the mod menu item list was not made (' + (out.splitlines() or ['?'])[-1] + '); the game is not affected.')
+    elif out:
+        say('  ' + out.splitlines()[0])
+
+
+def refresh_item_catalog():
+    """BUILD.bat's --offer-update path: makes items.tsv when the game files are extracted and the list is missing or older
+    than the tool (BUILD.bat never runs step_game unless the 1.04 update is chosen). Never fails the build."""
+    try:
+        if not os.path.isfile(os.path.join(GAME, '.extracted')):
+            return
+        tsv = os.path.join(os.environ.get('PS3_GAMEDATA_ROOT') or os.path.join(ROOT, 'gamedata'), 'modmenu', 'items.tsv')
+        tool = os.path.join(ROOT, 'tools', 'make_item_catalog.py')
+        if os.path.isfile(tsv) and os.path.getmtime(tsv) >= os.path.getmtime(tool):
+            return
+        step_item_catalog()
+    except Exception:
+        pass
+
+
 def step_game(args, cfg):
     step(1, 'game files')
     if os.path.isfile(os.path.join(USRDIR, 'EBOOT.BIN')) and os.path.isfile(os.path.join(GAME, '.extracted')):
         say('  already extracted')
         step_update(args, cfg)
+        step_item_catalog()
         return
     image = get_image(args, cfg)
     cfg['image'] = image; save_config(cfg)
@@ -519,6 +554,7 @@ def step_game(args, cfg):
         say(f'  (could not write the install record: {e})')
     open(os.path.join(GAME, '.extracted'), 'w').write(image + '\n')
     step_update(args, cfg)
+    step_item_catalog()
 
 
 # --- 2. EBOOT.BIN -> EBOOT.elf -----------------------------------------------------------------
@@ -1126,6 +1162,7 @@ def finish_record():
 def main():
     build.no_quickedit()   # a click in the window must not pause the setup
     if sys.argv[1:] == ['--offer-update']:
+        refresh_item_catalog()   # BUILD.bat: a setup from before the Items page gets its item list without SETUP.bat
         sys.exit(offer_update())
     if choose_folder():
         return

@@ -454,8 +454,10 @@ extern "C" void br_lua_line(const char* line)
 }
 
 /* Every game step: refresh the clock; save the state every 5 s while running. */
+extern "C" void dsmod_step_here(void);   /* ds_modmenu.cpp (DES_MODMENU) */
 extern "C" void br_step(void)
 {
+    dsmod_step_here();   /* the mod menu's per-step part: first thing of the step, before any early return (spike hook) */
     if (!on()) return;
     Lock lk;
     ensure_loaded();
