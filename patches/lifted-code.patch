@@ -934,8 +934,8 @@ diff -ruN a/recompiled/ppu_recomp_009.cpp b/recompiled/ppu_recomp_009.cpp
          uint64_t _cs_30 = ctx->gpr[30];
          uint64_t _cs_31 = ctx->gpr[31];
 diff -ruN a/recompiled/ppu_recomp_012.cpp b/recompiled/ppu_recomp_012.cpp
---- a/recompiled/ppu_recomp_012.cpp	2026-10-31 08:09:10.493501400 -0700
-+++ b/recompiled/ppu_recomp_012.cpp	2026-10-31 08:09:16.083638500 -0700
+--- a/recompiled/ppu_recomp_012.cpp
++++ b/recompiled/ppu_recomp_012.cpp
 @@ -242,12 +242,14 @@
  
  /* Drain pending trampolines after any call that might set g_trampoline_fn.
@@ -951,6 +951,43 @@ diff -ruN a/recompiled/ppu_recomp_012.cpp b/recompiled/ppu_recomp_012.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -18923,6 +18925,9 @@
+ }
+ 
+ void func_0003B3B8(ppu_context* ctx) {
++    /* DCX_ARENA: the title's file-cap heap is one 0xC40000 arena (sys_memory_allocate + heap init, three sites below); a
++     * .dcx whose inflated size is >= ~0xB7F000 (0xC40000 minus the 0xC0000 the heap keeps) can never get its buffer and the
++     * loader waits forever (m07_0000.tpf.dcx, 13.8 MB, Northern Limits). 0x1800000 here fits M99_0000 (15.8 MB) too. */
+     PPU_MM_SNAP
+         uint64_t _cs_25 = ctx->gpr[25];
+         uint64_t _cs_26 = ctx->gpr[26];
+@@ -18949,7 +18954,7 @@
+         if (((ctx->cr >> 1) & 1)) goto loc_0003B510;
+ loc_0003B3F8:
+         ctx->gpr[4] = (int64_t)(int32_t)(2);
+-        ctx->gpr[3] = (int64_t)(int32_t)((uint32_t)0xC4 << 16);
++        ctx->gpr[3] = (int64_t)(int32_t)((uint32_t)0x180 << 16);
+         ctx->lr = 0x0003B404; func_00C35520(ctx); DRAIN_TRAMPOLINE(ctx);
+         /* nop */;
+         ctx->gpr[25] = ctx->gpr[3] | ctx->gpr[3];
+@@ -18967,7 +18972,7 @@
+         ctx->gpr[29] = ctx->gpr[27] | ctx->gpr[27];
+         { int64_t a = (int32_t)ctx->gpr[26]; int64_t b = (int64_t)0; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
+         ctx->gpr[6] = (int64_t)(int32_t)(0);
+-        ctx->gpr[5] = (int64_t)(int32_t)((uint32_t)0xC4 << 16);
++        ctx->gpr[5] = (int64_t)(int32_t)((uint32_t)0x180 << 16);
+         ctx->gpr[3] = ppc_rldicl(ctx->gpr[27], 0, 32);
+         if (((ctx->cr >> 1) & 1)) goto loc_0003B498;
+ loc_0003B450:
+@@ -18997,7 +19002,7 @@
+         ctx->gpr[3] = ppc_rlw64(ctx->gpr[3], 0, 24, 31, 0, 0);
+         ctx->gpr[4] = ctx->gpr[28] | ctx->gpr[28];
+         { int64_t a = (int32_t)ctx->gpr[3]; int64_t b = (int64_t)0; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
+-        ctx->gpr[5] = (int64_t)(int32_t)((uint32_t)0xC4 << 16);
++        ctx->gpr[5] = (int64_t)(int32_t)((uint32_t)0x180 << 16);
+         ctx->gpr[3] = ppc_rldicl(ctx->gpr[0], 0, 32);
+         ctx->gpr[6] = (int64_t)(int32_t)(0);
+         if (((ctx->cr >> 1) & 1)) goto loc_0003B450;
 diff -ruN a/recompiled/ppu_recomp_013.cpp b/recompiled/ppu_recomp_013.cpp
 --- a/recompiled/ppu_recomp_013.cpp	2026-10-31 08:09:10.529943400 -0700
 +++ b/recompiled/ppu_recomp_013.cpp	2026-10-31 08:09:16.132503800 -0700

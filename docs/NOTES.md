@@ -5646,6 +5646,13 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
 
 
 
+257. **Northern Limits 1 never loaded ("NOW LOADING" for ever): the game's file-cache arena was 12.25 MB and a 13.8 MB .dcx could never be allocated (2026-12-15, found while testing the mod menu's Teleport page; native Linux, US disc; US lift only).**
+   - **Symptom.** Going to Northern Limits 1 stayed on NOW LOADING for ever. The loader waits for a file that is inflated into the title's file-cache heap: `m07_0000.tpf.dcx` inflates to 13.8 MB.
+   - **Cause.** The lifted `func_0003B3B8` makes that heap: one arena of `0xC40000` bytes (12.25 MB; `sys_memory_allocate` through `func_00C35520` and the heap's own init: three places that load the constant `0xC4 << 16`), of which the heap keeps `0xC0000` for itself. A `.dcx` whose inflated size is at or above about `0xB7F000` can therefore never get its buffer, and the loader waits for it for ever.
+   - **Fix (`patches/lifted-code.patch`, `ppu_recomp_012.cpp`, `func_0003B3B8`).** The three `0xC4 << 16` immediates are `0x180 << 16` (24 MB; the biggest .dcx the mod menu's research saw, `M99_0000`, is 15.8 MB), with a comment at the function's top. Proven by an A/B on the same save on the mod-menu branch: with the old arena the loader never finishes, with the new one it does. (This was `patches/pending-dcx-arena.patch` on that branch, a hunk against the patched lift; it is now part of the real patch, against the lifter's output.)
+   - **US only.** `lifted-code-eu / -asia / -japan / -asia104 / -japan104.patch` are generated from the US patch (`tools/port_patch_eu.py`, `tools/port_patch_region.py`) and need a fresh unpatched lift of each disc, which was not available when this was merged: those releases keep the old arena until their patches are regenerated (the function's address differs there, so a hand edit is not safe). `port_patch_eu.py --check` already said OUT OF DATE for them after the 4:3 camera hunks of fix 248.
+   - **Checked at the merge.** The new `lifted-code.patch` applies to a pristine US lift (the old applied patch reversed from a real lift, then the new patch forward: no offsets, no rejects) and the three sites and the comment are the only difference between the two results.
+
 ### Where it stands (2026-10-27)
 New game -> Create Profile -> tutorial loads, the opening cutscene plays and gameplay renders the corridor
 with the player at the game's own auto-exposure (fix 21) and full sharpness and fog (fix 22). Open problems:
