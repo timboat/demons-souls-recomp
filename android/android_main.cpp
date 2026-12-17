@@ -10,6 +10,7 @@
 //                                          else /sdcard/DemonsSoulsRecomp/game (android/termux_build.sh)
 //   files/hdd0 hdd1 gamedata no_flash      the console's drives and the saves (made here when missing)
 //   files/logs/last_run_out.txt, last_run_err.txt   stdout / stderr of the run (the previous run: *_prev.txt)
+//   files/logs/perf/<date>-<time>/         the performance recorder's run (DES_PERF_REC=1; perf_recorder.cpp)
 //   files/launcher.ini                     the first screen's choices (LauncherActivity), KEY=VALUE lines
 //   files/game_bossrush, files/bossrush    boss rush's changed files and its timer font and saves
 //                                          (android/push_bossrush.sh; DES_BOSS_RUSH=1)
@@ -37,6 +38,8 @@
 #include <unistd.h>
 
 #include <string>
+
+#include "perf_recorder.h"
 
 int ds_boot_main(int argc, char** argv);
 extern "C" unsigned ppu_boot_frames_presented(void);   // boot_main.cpp: frames shown at a guest flip
@@ -257,6 +260,7 @@ void* hint_thread(void*) {
         clock_gettime(CLOCK_MONOTONIC, &t);
         const int64_t dt = (t.tv_sec - t0.tv_sec) * 1000000000ll + (t.tv_nsec - t0.tv_nsec);
         if (session && frames != frames0 && dt > 0) report(session, dt / (int64_t)(frames - frames0));
+        if (frames != frames0 && dt > 0) perfrec::adpf(target_ns, dt / (int64_t)(frames - frames0));
         frames0 = frames;
         t0 = t;
     }
@@ -416,6 +420,14 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
     if (pthread_create(&th, nullptr, rss_thread, nullptr) == 0) pthread_detach(th);
     if (pthread_create(&th, nullptr, hint_thread, nullptr) == 0) pthread_detach(th);
     if (pthread_create(&th, nullptr, pin_thread, nullptr) == 0) pthread_detach(th);
+
+    // DES_PERF_REC=1 (the first screen's "Record performance log"): files/logs/perf/<run>/, perf_recorder.cpp.
+    if (const char* pr = getenv("DES_PERF_REC"); pr && *pr == '1') {
+        const char* fps = getenv("DES_FPS");
+        int hz = fps ? atoi(fps) : 30;
+        if (fps && !strcmp(fps, "unlimited")) hz = 120;
+        if (!perfrec::start(F, hz)) fprintf(stderr, "[android] performance recorder: could not make its folder under %s/logs/perf\n", F.c_str());
+    }
 
     char arg0[] = "DemonsSoulsRecomp";
     std::string a1 = eboot;

@@ -188,6 +188,10 @@ public class LauncherActivity extends Activity {
                     new String[] { "120 Hz", "System" }, new String[] { "", "0" },
                     new String[] { "Asks for the screen's 120 Hz mode when it has one: a late frame is shown sooner.",
                             "Leaves the screen at the rate the system picks." }));
+            opts.add(new Opt("Record performance log", "DES_PERF_REC",
+                    new String[] { "Off", "On" }, new String[] { "", "1" },
+                    new String[] { "Nothing is recorded.",
+                            "Writes a timing log of each run. Hold L3 + R3 for half a second (or touch MARK) when you see a stutter." }));
 
             Map<String, String> ini = readIni(new File(dir, "launcher.ini"));
             for (Opt o : opts) {
@@ -358,7 +362,11 @@ public class LauncherActivity extends Activity {
                 final float ry = top + r * rowH;
                 final boolean f = focus == r;
                 if (f) { p.setStyle(Paint.Style.FILL); p.setColor(GOLD); c.drawRect(rx - 0.5f * u, ry + 0.2f * u, rx - 0.38f * u, ry + 1.5f * u, p); }
-                text(c, o.title, rx, ry + 1.1f * u, 0.74f * u, f ? INK : DIM, sans, 0.02f);
+                float tsz = 0.74f * u;   // a long title ("Record performance log") shrinks to the label column
+                p.setTypeface(sans); p.setTextSize(tsz); p.setLetterSpacing(0.02f);
+                final float tww = p.measureText(o.title);
+                if (tww > labelW - 0.3f * u) tsz *= (labelW - 0.3f * u) / tww;
+                text(c, o.title, rx, ry + 1.1f * u, tsz, f ? INK : DIM, sans, 0.02f);
                 final float cw = (rw - labelW) / 3f - 0.3f * u;
                 for (int i = 0; i < o.labels.length; i++) {
                     RectF b = o.chip[i];

@@ -1,13 +1,30 @@
 package io.github.timboat.desrecomp;
 
+import android.app.ActivityManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageInfo;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.os.BatteryManager;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
 import android.view.Display;
+import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.RelativeLayout;
+import android.widget.TextView;
 
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
+import java.io.FileWriter;
 
 import org.libsdl.app.SDL;
 import org.libsdl.app.SDLActivity;
@@ -44,9 +61,17 @@ public class DeSActivity extends SDLActivity {
         return mOwnMain != null ? mOwnMain : super.getMainSharedObject();
     }
 
+    /** "Record performance log" is on (DES_PERF_REC=1 in launcher.ini / des.ini): the recorder in libmain.so runs, this
+     *  side adds the chord and the MARK button, the thermal and battery readings, and the run's device info. */
+    static volatile boolean sPerfRec;
+    static native void nativePerfEnv(int status, float headroom, int battC10, int battPct, int plugged, int lowMem, int availMb);
+    static native void nativePerfMark(int src);   // 1 chord, 2 touch button
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         sStarted = true;
+        sInstance = this;
+        sPerfRec = readIniValue("DES_PERF_REC", "").equals("1");
         super.onCreate(savedInstanceState);
         // A game: the screen stays on while it is in front (no lock in the middle of a fight or a test run).
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -54,6 +79,149 @@ public class DeSActivity extends SDLActivity {
             mLayout.addView(new TouchControls(this),
                     new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         applyDisplayRate();
+        if (sPerfRec) startPerfRecording();
+    }
+
+    private static String stripQuotes(String v) { return v.trim(); }
+
+    /** The last value of KEY in launcher.ini, then des.ini (which wins), as android_main.cpp reads them. */
+    private String readIniValue(String key, String def) {
+        String val = def;
+        try {
+            File dir = getExternalFilesDir(null);
+            for (String name : new String[] { "launcher.ini", "des.ini" }) {
+                File ini = dir == null ? null : new File(dir, name);
+                if (ini == null || !ini.isFile()) continue;
+                try (BufferedReader r = new BufferedReader(new FileReader(ini))) {
+                    String line;
+                    while ((line = r.readLine()) != null) {
+                        line = line.trim();
+                        if (line.startsWith(key + "=")) val = stripQuotes(line.substring(key.length() + 1));
+                    }
+                }
+            }
+        } catch (Exception e) { /* the default */ }
+        return val;
+    }
+
+    // ---- the performance recorder's Java side ----
+
+    private final Handler mUi = new Handler(Looper.getMainLooper());
+    private TextView mFlash;
+    private int mMarkCount;
+    private boolean mL3, mR3, mChordPending, mChordFired;
+
+    private final Runnable mChord = new Runnable() {
+        @Override public void run() {
+            mChordPending = false;
+            if (mL3 && mR3) { mChordFired = true; perfMark(1); }
+        }
+    };
+
+    private final Runnable mEnvPoll = new Runnable() {
+        @Override public void run() {
+            try {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                int status = Build.VERSION.SDK_INT >= 29 ? pm.getCurrentThermalStatus() : -1;
+                float head = Build.VERSION.SDK_INT >= 30 ? pm.getThermalHeadroom(10) : -1f;
+                if (Float.isNaN(head)) head = -1f;
+                Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                int temp = b == null ? -1000 : b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1000);
+                int level = b == null ? -1 : b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+                int plugged = b == null ? -1 : b.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1);
+                ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+                ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                nativePerfEnv(status, head, temp, level, plugged, mi.lowMemory ? 1 : 0, (int) (mi.availMem >> 20));
+            } catch (Throwable t) { /* an older libmain.so without the recorder: nothing to tell */ }
+            mUi.postDelayed(this, 1000);
+        }
+    };
+
+    private void startPerfRecording() {
+        try {
+            File dir = getExternalFilesDir(null);
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            Display d = getWindowManager().getDefaultDisplay();
+            Display.Mode m = d.getMode();
+            StringBuilder rates = new StringBuilder();
+            for (Display.Mode x : d.getSupportedModes())
+                if (x.getPhysicalWidth() == m.getPhysicalWidth()) rates.append(String.format(" %.0f", x.getRefreshRate()));
+            try (FileWriter w = new FileWriter(new File(dir, "perf_info_java.txt"))) {
+                w.write("package: " + getPackageName() + "\n");
+                w.write("versionName: " + pi.versionName + "  versionCode: " + (Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode) + "\n");
+                w.write("lastUpdateTime: " + pi.lastUpdateTime + "\n");
+                w.write("device: " + Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.DEVICE + ")\n");
+                w.write("android: " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ") build " + Build.DISPLAY + "\n");
+                if (Build.VERSION.SDK_INT >= 31) w.write("soc: " + Build.SOC_MANUFACTURER + " " + Build.SOC_MODEL + "\n");
+                w.write("display: " + m.getPhysicalWidth() + "x" + m.getPhysicalHeight() + " at " + String.format("%.1f", m.getRefreshRate())
+                        + " Hz; modes at this size (Hz):" + rates + "\n");
+                android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+                d.getRealMetrics(dm);
+                w.write("window: " + dm.widthPixels + "x" + dm.heightPixels + " density " + dm.densityDpi + "\n");
+                ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+                ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                w.write("ram_total_mb: " + (mi.totalMem >> 20) + "\n");
+            }
+        } catch (Throwable t) { /* the run info is then without the Java part */ }
+        mFlash = new TextView(this);
+        mFlash.setTextColor(Color.WHITE);
+        mFlash.setBackgroundColor(0xB0A02020);
+        mFlash.setTypeface(Typeface.DEFAULT_BOLD);
+        mFlash.setTextSize(20f);
+        mFlash.setPadding(40, 14, 40, 14);
+        mFlash.setGravity(Gravity.CENTER);
+        mFlash.setVisibility(android.view.View.GONE);
+        if (mLayout != null && !mBrokenLibraries) {
+            RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+            lp.addRule(RelativeLayout.CENTER_HORIZONTAL);
+            lp.topMargin = 30;
+            mLayout.addView(mFlash, lp);
+        }
+        mUi.post(mEnvPoll);
+    }
+
+    /** A mark: the player saw a stutter. src 1 = the controller chord, 2 = the touch button. Flashes "MARK n" for a second. */
+    static void perfMark(int src) {
+        DeSActivity a = sInstance;
+        if (a == null) return;
+        a.mUi.post(a::doMark);
+        try { nativePerfMark(src); } catch (Throwable t) { /* no recorder in this library */ }
+    }
+
+    private static DeSActivity sInstance;
+
+    private void doMark() {
+        mMarkCount++;
+        if (mFlash == null) return;
+        mFlash.setText("MARK " + mMarkCount);
+        mFlash.setVisibility(android.view.View.VISIBLE);
+        mUi.removeCallbacks(mHideFlash);
+        mUi.postDelayed(mHideFlash, 1000);
+    }
+
+    private final Runnable mHideFlash = new Runnable() { @Override public void run() { if (mFlash != null) mFlash.setVisibility(android.view.View.GONE); } };
+
+    /** L3 + R3 held for 0.3 s is a mark (SELECT + L3 is the mod menu's chord, so not that). The keys still reach the game. */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        if (sPerfRec) {
+            final int k = e.getKeyCode();
+            if (k == KeyEvent.KEYCODE_BUTTON_THUMBL || k == KeyEvent.KEYCODE_BUTTON_THUMBR) {
+                final boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+                if (k == KeyEvent.KEYCODE_BUTTON_THUMBL) mL3 = down; else mR3 = down;
+                if (mL3 && mR3) {
+                    if (!mChordPending && !mChordFired) { mChordPending = true; mUi.postDelayed(mChord, 300); }
+                } else {
+                    mUi.removeCallbacks(mChord);
+                    mChordPending = false;
+                    if (!mL3 && !mR3) mChordFired = false;
+                }
+            }
+        }
+        return super.dispatchKeyEvent(e);
     }
 
     /** The display mode of 120 Hz (same resolution) for this window only, when the panel has one: a 30 fps game

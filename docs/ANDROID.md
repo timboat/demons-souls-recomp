@@ -280,6 +280,48 @@ What the frame waits on now (scheduler trace, `atrace sched`): the SPU command d
 character / Havok threads in turn; the render thread is mostly off that chain. Pinning threads to cores and
 spinning short sleeps did not help.
 
+## Recording a performance run
+
+For a stutter or a slow area that someone has to look at, the app can write a timing log of a run. It is off
+for normal play.
+
+1. On the app's first screen, set **Record performance log** to **On**, then PLAY. (It is the
+   `DES_PERF_REC=1` line of `files/launcher.ini`; a `des.ini` line wins as for the other rows.)
+2. Play the part that stutters. When it happens, **hold L3 + R3 together for half a second**: "MARK n" shows at the top of
+   the screen for a second. With the touch controls (no controller connected) there is a MARK button under
+   SELECT / START. A few marks (one per stutter, not one per frame) are the most useful thing in the log. Not
+   SELECT + L3: that is the mod menu's chord.
+3. Close the app from the recent-apps list. Connect the device over USB (USB debugging on) and run
+   **`PULL_THOR_PERF.bat`** (Windows) or `android/pull_perf.sh` (anywhere with bash). It pulls the newest run into
+   `perf_runs/<run>/`, writes `report.md` there and makes `perf_runs/<run>.zip`.
+4. Send the zip, and say which frame rate (30 / 40 / 60) and which area you were in.
+
+`android/pull_perf.sh all` pulls every run on the device (the newest eight are kept; older ones are deleted when a
+new run starts). `DES_APP_SUFFIX=.name` picks a test app. The logs of a run are in
+`files/logs/perf/<date>-<time>/` on the device; a run is about 0.5 MB a minute.
+
+What is in the folder:
+
+| File | What |
+|---|---|
+| `frames.csv` | one line per presented frame: time, frame number, frame time, draws, guest steps, guest vblanks, flips, pipeline builds / shader translations / texture uploads and creations (count, ms) counted in that frame, GPU fence waits, SPU dispatcher wait, the presenting thread's CPU time, area, block and position |
+| `system.jsonl` | every second: each busy thread's CPU time, time waiting for a core, state and core (and the share of its run time on the little / mid / prime cores), every core's clock and its cap, the GPU clock, busy percent and power level, the CPU / GPU temperature sensors, battery temperature, thermal status and headroom, memory (resident, peak, available, pressure), the performance hint's target and measured time |
+| `hitches.jsonl` | every frame over 1.5x the target time: what each busy thread did in that window, from a 20 Hz ring of thread samples |
+| `marks.jsonl` | each mark: the same for the 2 s before it, with the position |
+| `events.csv` | the game's own notes (step lines, position, slow file reads), thermal status changes and marks |
+| `info.txt` | app, device, Android, display modes, the settings in force, which clusters and sensors the app could read |
+
+`tools/android_perf_report.py <run folder>` turns it into text: the frame rate and percentiles per area, the stalls
+and what was counted in each, the worst hitches with the thread that ran, and a ranked list of likely causes
+(CPU-bound and which thread, GPU-bound, thermal, memory, pipeline builds) with the numbers behind each.
+`tools/tests/test_android_perf_report.py` tests it on made-up runs.
+
+Where it hooks in (`android/perf_recorder.cpp`): the game's present, its perf notes and a few waits and builds in
+the Vulkan backend call weak hooks (`ds_perf_present`, `ds_perf_note_v`, `ds_perf_add`; NOTES fix 324, in
+`patches/ps3recomp-local.patch`); a hook takes a clock reading and a slot in a bounded ring and returns. A writer
+thread and a sampler thread, both on the little cores at low priority, do the files, /proc and /sys. A full ring
+drops the entry and counts it (`dropped` in `system.jsonl`); no game thread ever waits for the disk.
+
 ## Build
 
 ### The short way: one step

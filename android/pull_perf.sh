@@ -1,0 +1,79 @@
+#!/bin/bash
+# Pulls the newest performance run (the app's "Record performance log", NOTES fix 324) from the connected
+# device over adb into perf_runs/<run>/, writes the report next to it and packs both into perf_runs/<run>.zip.
+# Send that zip.
+#
+#   android/pull_perf.sh [run name | all]     default: the newest run (logs/perf/latest.txt)
+#
+# DES_APP_SUFFIX=.name picks a test app (build_apk.sh); ADB overrides the adb program; PERF_OUT the output folder.
+# The game's own logs of that run (last_run_err.txt / last_run_out.txt) go into the folder too: they hold the
+# [fps] lines and any crash.
+set -eo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+DES_ROOT=$(cd "$here/.." && pwd)
+. "$here/env.sh"
+ADB=${ADB:-$ANDROID_HOME/platform-tools/adb$DES_EXE}
+PKG=io.github.timboat.desrecomp${DES_APP_SUFFIX:-}
+SRC=/sdcard/Android/data/$PKG/files
+OUT=${PERF_OUT:-$DES_ROOT/perf_runs}
+fail() { echo "ERROR: $*" >&2; exit 1; }
+if [ "$DES_HOST_OS" = windows ]; then
+  export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
+  winp() { cygpath -m "$1"; }
+else
+  winp() { printf '%s\n' "$1"; }
+fi
+[ -x "$ADB" ] || ADB=$(command -v adb) || fail "no adb (the Android SDK's platform-tools: android/setup.sh fetches them)"
+"$ADB" get-state >/dev/null 2>&1 || fail "no device (adb devices; accept the USB debugging prompt on the device)"
+"$ADB" shell "[ -d '$SRC/logs/perf' ]" || fail "no $SRC/logs/perf on the device: turn on 'Record performance log' on the app's first screen and play first"
+
+want=${1:-}
+if [ "$want" = all ]; then
+  runs=$("$ADB" shell "ls '$SRC/logs/perf'" | tr -d '\r' | grep -E '^[0-9]{8}-[0-9]{6}$')
+else
+  [ -n "$want" ] || want=$("$ADB" shell "cat '$SRC/logs/perf/latest.txt'" | tr -d '\r\n')
+  [ -n "$want" ] || fail "no run on the device"
+  runs=$want
+fi
+mkdir -p "$OUT"
+PY=
+for _p in "$DES_ROOT/.venv/Scripts/python.exe" "$DES_ROOT/.venv/bin/python3" python3 python; do
+  command -v "$_p" >/dev/null 2>&1 && "$_p" -c "import zipfile" 2>/dev/null && { PY=$_p; break; }
+done
+for r in $runs; do
+  dst=$OUT/$r
+  rm -rf "$dst.tmp"; mkdir -p "$dst.tmp"
+  echo "pulling $r ..."
+  "$ADB" pull "$SRC/logs/perf/$r/." "$(winp "$dst.tmp")" >/dev/null || fail "adb pull of $r failed"
+  for n in last_run_err.txt last_run_out.txt; do
+    "$ADB" pull "$SRC/logs/$n" "$(winp "$dst.tmp/$n")" >/dev/null 2>&1 || true
+  done
+  # what is on this computer: the code the app was built from
+  { echo "pulled: $(date '+%Y-%m-%d %H:%M:%S')"
+    echo "package: $PKG"
+    echo "git: $(git -C "$DES_ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown) $(git -C "$DES_ROOT" branch --show-current 2>/dev/null || true)"
+  } > "$dst.tmp/pc_info.txt"
+  rm -rf "$dst"; mv "$dst.tmp" "$dst"
+  if [ -n "$PY" ] && [ -f "$DES_ROOT/tools/android_perf_report.py" ]; then
+    PYTHONUTF8=1 "$PY" -I "$DES_ROOT/tools/android_perf_report.py" "$(winp "$dst")" -o "$(winp "$dst/report.md")" >/dev/null ||
+      echo "warning: the report could not be made (the zip has the raw files)"
+  fi
+  if [ -n "$PY" ]; then
+    "$PY" -I - "$(winp "$dst")" "$(winp "$OUT/$r.zip")" <<'PYEOF'
+import os, sys, zipfile
+src, dst = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as z:
+    for root, _, files in os.walk(src):
+        for n in files:
+            p = os.path.join(root, n)
+            z.write(p, os.path.join(os.path.basename(src), os.path.relpath(p, src)))
+PYEOF
+  elif command -v zip >/dev/null 2>&1; then
+    (cd "$OUT" && zip -qr "$r.zip" "$r")
+  else
+    echo "warning: no zip tool; send the folder $dst"
+  fi
+  echo "run folder: $dst"
+  [ -f "$OUT/$r.zip" ] && echo "zip:        $OUT/$r.zip ($(du -h "$OUT/$r.zip" | cut -f1))"
+done
+[ -f "$OUT/$(echo "$runs" | tail -n1).zip" ] || true

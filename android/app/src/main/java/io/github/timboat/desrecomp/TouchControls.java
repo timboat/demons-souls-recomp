@@ -30,6 +30,8 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     static final int SELECT = 1, L3 = 1 << 1, R3 = 1 << 2, START = 1 << 3, UP = 1 << 4, RIGHT = 1 << 5,
             DOWN = 1 << 6, LEFT = 1 << 7, L2 = 1 << 8, R2 = 1 << 9, L1 = 1 << 10, R1 = 1 << 11,
             TRIANGLE = 1 << 12, CIRCLE = 1 << 13, CROSS = 1 << 14, SQUARE = 1 << 15;
+    /** Not a pad button: the performance recorder's mark (shown only while "Record performance log" is on). */
+    static final int MARK = 1 << 30;
 
     static final class Btn {
         final int mask; final String label; final boolean round;
@@ -73,6 +75,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         btns.add(new Btn(SELECT, "SELECT", false));
         btns.add(new Btn(START, "START", false));
         btns.add(new Btn(R3, "R3", true));
+        if (DeSActivity.sPerfRec) btns.add(new Btn(MARK, "MARK", false));
         line.setStyle(Paint.Style.STROKE);
         text.setTextAlign(Paint.Align.CENTER);
         text.setColor(0xFFFFFFFF);
@@ -108,6 +111,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         place(RIGHT, dx + db, dy, dr, dr);
         place(SELECT, w / 2f - 1.1f * u, 0.55f * u, 1.7f * u, 0.65f * u);
         place(START, w / 2f + 1.1f * u, 0.55f * u, 1.7f * u, 0.65f * u);
+        place(MARK, w / 2f, 1.5f * u, 1.7f * u, 0.65f * u);
         ls.homeX = 3.4f * u; ls.homeY = h - 2.4f * u;
         rs.homeX = w - 5.6f * u; rs.homeY = h - 4.6f * u;
         text.setTextSize(0.38f * u);
@@ -132,7 +136,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                 int id = e.getPointerId(idx);
                 float x = e.getX(idx), y = e.getY(idx);
                 Btn b = hit(x, y);
-                if (b != null && b.pointer < 0) { b.pointer = id; break; }
+                if (b != null && b.pointer < 0) { b.pointer = id; if (b.mask == MARK) DeSActivity.perfMark(2); break; }
                 if (x < getWidth() * 0.45f && y > getHeight() * 0.45f && ls.pointer < 0) grab(ls, id, x, y);
                 else if (x >= getWidth() * 0.45f && rs.pointer < 0) grab(rs, id, x, y);
                 break;
@@ -184,7 +188,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
 
     private void send() {
         int m = 0;
-        for (Btn b : btns) if (b.pointer >= 0) m |= b.mask;
+        for (Btn b : btns) if (b.pointer >= 0 && b.mask != MARK) m |= b.mask;
         int sticks = ls.ax | ls.ay << 8 | rs.ax << 16 | rs.ay << 24;
         if (m == sentButtons && sticks == sentSticks) return;
         sentButtons = m; sentSticks = sticks;
