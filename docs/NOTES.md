@@ -6035,6 +6035,39 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      launcher's Windows row were not run (the classic launcher is compiled by CI; the Tauri side by cargo / vitest only);
      Linux / macOS were not run (their code paths are unchanged apart from the shared `#ifdef _WIN32` blocks; read, not built).
 
+324. **Android: a performance recorder ("Record performance log"), a pull script and a report tool (branch android-perf-log, 2026-12-17; the user: "log stuff when I do those test runs so you can hammer out the performance issues").**
+   - **What it writes** (`android/perf_recorder.cpp`, on when `DES_PERF_REC=1`; the first screen's last row writes it to launcher.ini; default off): `files/logs/perf/<date>-<time>/`
+     with `frames.csv` (a line per presented frame: time, frame, dt, draws, guest steps, guest vblanks, flip requests, pipeline builds / shader translations / texture uploads /
+     texture creations (count, ms), GPU fence waits, SPU dispatcher wait, presenting thread CPU, area, block, position), `system.jsonl` (every second: per-thread CPU, time waiting
+     for a core (`/proc/self/task/*/schedstat`), state, core and run time by cluster; each core's clock and its cap; the GPU clock / busy percent / power level
+     (`/sys/class/kgsl/kgsl-3d0/*` ARE readable by an app on the Thor); 24 CPU / GPU thermal zones; battery temperature, thermal status and headroom from Java; memory incl. PSI;
+     the performance hint's target and measured time), `hitches.jsonl` (a frame over 1.5x the target: the threads' run / wait time in that window from a 20 Hz ring of
+     thread samples), `marks.jsonl` (the 2 s before a mark), `events.csv` (the game's perf notes, thermal changes, marks), `info.txt` (device, settings, which sensors were readable).
+   - **Hooks, nothing blocking.** `patches/ps3recomp-local.patch` (4 files, weak references, null off Android): the present (`boot_main.cpp`) calls `ds_perf_present(draws)`; the
+     non-Windows `ps3_perf_note` stub forwards to `ds_perf_note_v` (so the lifted step hook's `step` / `pos` lines, which `DES_PERF=1` turns on, reach the recorder); the Vulkan backend's
+     fence waits, pipeline builds, shader translations and texture uploads / creations and the SPU dispatcher wait call `ds_perf_add(id, ns)` (timing only when the recorder is on).
+     A hook takes a clock reading and a slot in a bounded ring (CAS, never waits, full = drop and count); a writer thread and a sampler thread run on the little cores at nice 10;
+     /proc files of the followed threads stay open (pread). The patch's 4 file sections were remade against the pinned commit and checked: the old sections reproduce the working
+     files, the new ones apply to the commit and give the edited files byte for byte.
+   - **Marks:** L3 + R3 held 0.3 s (`DeSActivity.dispatchKeyEvent`; SELECT + L3 is the mod menu's chord, fix 251), a MARK button in the touch controls (not drawn while a pad is
+     connected: not tested), `touch files/perf_mark` for tests. A red "MARK n" box shows for a second.
+   - **PC side:** `android/pull_perf.sh` + `PULL_THOR_PERF.bat` (newest run -> `perf_runs/<run>/` + report.md + zip), `tools/android_perf_report.py` (fps and percentiles per area, vblank
+     cadence, stalls by what was counted in them, worst hitches with the running thread, marks, busiest threads, a ranked cause list: CPU-bound with the thread and whether the clocks were
+     at their top, GPU-bound, thermal, clock cap, memory, pipeline builds; steady causes are scored by their share of the lost time, stalls by the rest, and a run that held its target says so),
+     `tools/tests/test_android_perf_report.py` (9 tests on made-up runs).
+   - **Overhead, measured** (AYN Thor, DES_FPS 60 and 30, the fixed route in docs/ANDROID.md, recorder on and off alternated, 53 `[fps]` lines each): 60 fps 58.84 on / 58.85 off,
+     59.42 / 59.38 over the last 30 windows; process CPU 3.87 / 3.91 cores; 30 fps 29.92 / 29.94 fps, 2.32 / 2.28 cores. The sampler thread is 4 ms a second (0.41% of one core); the
+     writer is under the 0.5% line that system.jsonl lists. First version: the sampler used 6% of a core (a file open per read, 20 Hz): files kept open and a 1 s coarse tick brought it to 0.4%.
+   - **Seen with it:** the tutorial and the Palace's first visit show 100-500 ms stalls that are pipeline builds on the guest thread (`pso 487 ms` in one frame; async shader building skips draws
+     but the build still stalls); the Palace scaffolding holds 58-59 at 60 with clocks at their top (mid 2.7, prime 3.19 GHz), the GPU 21-36% busy and CPU sensors at 95-98 C with thermal status 0
+     and no clock cut; at 30 fps it is 30.0. **Not** the user's 31-46 fps places (stairs and fire: no coordinates, not reached). The recorder's numbers matched the on-screen FPS counter (59-61).
+     Recorder check only for the earlier walking routes (the character left the map or stood against walls; two of them with the recorder on dropped to a locked ~42 fps from 150 s,
+     with the recorder off twice they did not and four on / off pairs of the fixed route do not differ: not explained, not repeated, the walking route is not used).
+   - **Tested on the Thor** (a test app, `.perftest`, own game copy; the installed app untouched; uninstalled and its files removed): first-screen row, recording runs of 4.5-5 minutes at 60 and
+     30, the L3 + R3 chord by sendevent on the real "Odin Controller" device (mark written, box on screen), `touch files/perf_mark`, `pull_perf.sh` with the app suffix (6 files + the game's logs,
+     report, zip). **Not tested:** the MARK touch button (hidden while the built-in pad is connected), the .bat, a phone other than the Thor, runs under 30 / 40 fps other than 30 and 60,
+     thermal throttling (status stayed 0), a low-memory case.
+
 323. **Europe (BLES-00932): true 4:3 (fixes 248 / 311), the Northern Limits 1 arena (fix 258) and the Northern Limits 2 stage start (fix 320) (branch gap-eu, 2026-12-17):**
    - `patches/lifted-code-eu.patch` had none of the three (it was made before them; fix 311 left EU for want of a disc). Now it has all of them, as the same hunks the
      US patch has. Made with `tools/port_screen_arena.py`, which now takes `--nl <fn 1> <fn 2>` for fix 320's two NL_BLOCK lines (each inserted after the three lines the

@@ -322,6 +322,31 @@ the Vulkan backend call weak hooks (`ds_perf_present`, `ds_perf_note_v`, `ds_per
 thread and a sampler thread, both on the little cores at low priority, do the files, /proc and /sys. A full ring
 drops the entry and counts it (`dropped` in `system.jsonl`); no game thread ever waits for the disk.
 
+### The test route (to compare runs by hand or by script)
+
+Runs only compare when the route is the same. This one never walks far, so it cannot leave the map: it stands at the
+wooden scaffolding of Boletarian Palace 1-1 (`-88.37, 59.50, -62.08`; 330-770 draws, a heavy spot of the PC notes) and turns
+slowly on the spot, and it is put back on the spot every 15 s. The player is alive and controllable, with god mode on.
+
+By hand: warp to Boletarian Palace 1-1, stand on the scaffolding, and for 2-3 minutes turn the camera one full
+circle slowly (8 s), rest 7 s, repeat. Run it at 60 and at 30.
+
+By script (a test copy of the app; its `des.ini`):
+
+```
+DES_GOD=1
+DES_WARP_AT=85:2,0,999
+DES_TELEPORT_AT=105:-88.37,59.50,-62.08;120:-88.37,59.50,-62.08;...        (13 entries, every 15 s; up to 16 are allowed)
+PAD_STICK_SEQ=107:115:128,128,200,128;122:130:128,128,200,128;...         (the slow turn, 2 s after each teleport)
+```
+
+The warp needs a profile that is already in the world (a fresh one is made by pad presses; the tutorial is where it
+starts). `PAD_SCRIPT` presses START twice and then Cross every 4 s until the world is up.
+
+What this route measured, with the recorder on and off (Thor, 60 / 30 fps, runs of 4.5 minutes, 53 [fps] lines each):
+60: 58.84 vs 58.85 fps, 3.87 vs 3.91 cores; 30: 29.92 vs 29.94 fps, 2.32 vs 2.28 cores. It holds 58-59 at 60 and 30.0 at
+30 there, so it does not reach the user's 31-46 fps places (the stairs and the fire): those are not on this route.
+
 ## Build
 
 ### The short way: one step

@@ -55,7 +55,7 @@ for r in $runs; do
   } > "$dst.tmp/pc_info.txt"
   rm -rf "$dst"; mv "$dst.tmp" "$dst"
   if [ -n "$PY" ] && [ -f "$DES_ROOT/tools/android_perf_report.py" ]; then
-    PYTHONUTF8=1 "$PY" -I "$DES_ROOT/tools/android_perf_report.py" "$(winp "$dst")" -o "$(winp "$dst/report.md")" >/dev/null ||
+    PYTHONUTF8=1 "$PY" -I "$(winp "$DES_ROOT/tools/android_perf_report.py")" "$(winp "$dst")" -o "$(winp "$dst/report.md")" >/dev/null ||
       echo "warning: the report could not be made (the zip has the raw files)"
   fi
   if [ -n "$PY" ]; then

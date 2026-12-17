@@ -174,6 +174,12 @@ class Report(unittest.TestCase):
         self.assertIn('chord', txt)
         self.assertIn('prime', txt)
 
+    def test_healthy_run_has_no_steady_cause(self):
+        txt = self.run_report()
+        self.assertIn('held its target', txt)
+        self.assertNotIn('CPU-bound', txt)
+        self.assertNotIn('GPU-bound', txt)
+
     def test_truncated_run(self):
         # the app closed mid-line: the report still reads what is there
         with tempfile.TemporaryDirectory() as d:

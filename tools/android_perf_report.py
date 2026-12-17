@@ -68,7 +68,9 @@ def read_csv(path):
     with open(path, encoding='utf-8', errors='replace', newline='') as f:
         for r in csv.DictReader(f):
             try:
-                rows.append({k: (float(v) if k != 'flag' else v) for k, v in r.items() if k and v is not None})
+                if any(v is None for v in r.values()) or None in r:   # a line cut off by the app being closed
+                    continue
+                rows.append({k: (float(v) if k != 'flag' else v) for k, v in r.items() if k})
             except ValueError:
                 continue   # a line cut off by the app being closed
     return rows
@@ -231,7 +233,7 @@ def section_fps(r):
         for f in r.fr:
             k = min(int(f['vbl']), 6)
             c[k] = c.get(k, 0) + 1
-        L.append('Guest vblanks between presents (at 60 fps the even case is 2): ' + ', '.join(
+        L.append('Guest vblanks between presents (an even cadence is all the same number; mixed numbers are judder): ' + ', '.join(
             '%s%d: %.0f%%' % ('' if k < 6 else '6+ ', k, 100.0 * v / n) for k, v in sorted(c.items())))
         L.append('')
     # the worst 10 s windows
@@ -264,7 +266,7 @@ def section_hitches(r, top):
     if not r.hitches:
         return L + ['No hitch records (no frame over 1.5x the target).', '']
     byf = {int(f['frame']): f for f in r.frames}
-    hs = sorted(r.hitches, key=lambda h: -h['dt_ms'])[:top]
+    hs = sorted((h for h in r.hitches if h['t'] >= 5000), key=lambda h: -h['dt_ms'])[:top]   # not the game starting
     rows = []
     for h in hs:
         f = byf.get(int(h['frame']), {})
@@ -335,6 +337,14 @@ def analyse(r):
     ws = windows(r)
     low = [(fp, sub, s) for fp, sub, s in ws if fp < 0.9 * r.fps_target]
     frac_slow = len(slow) / float(len(r.fr))
+    # Where the lost time went: stalls (single frames far over the target) or a steady shortfall. The steady causes
+    # are scored by their share of it, the stall causes by the other share.
+    stall_cut = max(50.0, 3 * r.target)
+    lost_stall = sum(f['dt_ms'] - r.target for f in r.fr if f['dt_ms'] >= stall_cut and f['t_ms'] >= 5000)
+    lost_steady = sum(f['dt_ms'] - r.target for f in slow if f['dt_ms'] < stall_cut)
+    lost_all = lost_stall + lost_steady
+    steady_share = lost_steady / lost_all if lost_all > 0 else 0.5
+    stall_share = 1.0 - steady_share
     ev = {}
 
     # --- CPU bound: one thread (or the chain) saturated in the slow windows
@@ -361,6 +371,17 @@ def analyse(r):
                 e.append('%s is at the limit of one core: that thread alone sets the frame time.' % top_name)
         cpu_cores = mean([s.get('cpu_cores', 0) for _, _, s in low])
         e.append('The process used %.1f cores on average in those windows.' % cpu_cores)
+        ratios = []
+        for fp, sub, s in low:
+            for c, v in s.get('freq_khz', {}).items():
+                mx = s.get('freq_max_khz', {}).get(c, 0)
+                if v > 0 and mx > 0 and int(c) in [i for i, k in r.cluster_of.items() if k > 0]:
+                    ratios.append(100.0 * v / mx)
+        if ratios:
+            e.append('The mid and prime cores ran at %.0f%% of their top clock in those windows%s.' % (
+                mean(ratios), ': the clocks were not the limit (no throttling, no governor holding them down); the code is' if mean(ratios) >= 90 else ''))
+            if mean(ratios) >= 90:
+                score += 10
         tot = sum(cl_tot)
         if tot > 0 and r.ncl > 1:
             e.append('Run time by cluster there: ' + ', '.join('%s %.0f%%' % (r.cl_names[i], 100 * cl_tot[i] / tot) for i in range(r.ncl)))
@@ -373,7 +394,7 @@ def analyse(r):
             score += 10
             e.append('%s spent %.0f%% of the time ready to run but without a core (the scheduler, not the thread, was the limit).' % (wmax[0][1], wmax[0][0]))
         if score:
-            causes.append((min(95, score), 'CPU-bound: the game threads', e))
+            causes.append((min(95, score) * (0.3 + 0.7 * steady_share), 'CPU-bound: the game threads', e))
 
     # --- the presenting thread: busy or waiting
     thr = [f for f in slow if f.get('thr_cpu_ms', 0) > 0]
@@ -429,7 +450,7 @@ def analyse(r):
     elif 'none' in r.info.get('gpu_files_readable', ''):
         e.append('The system does not let the app read the GPU load, so this rests on the fence waits and the draw counts.')
     if score >= 15:
-        causes.append((min(90, score), 'GPU-bound: frames wait for the GPU, or follow the draw count', e))
+        causes.append((min(90, score) * (0.3 + 0.7 * steady_share), 'GPU-bound: frames wait for the GPU, or follow the draw count', e))
 
     # --- thermal
     e = []
@@ -456,13 +477,18 @@ def analyse(r):
         score += 30
         e.append('CPU clock caps came down on cpu%s: ' % ('s ' + ','.join(c for c, _, _ in drops)) +
                  '; '.join('cpu%s %d -> %d MHz' % (c, a // 1000, b // 1000) for c, a, b in drops[:3]))
-    # fps at the start against the end
-    if len(r.fr) > 600:
-        q = len(r.fr) // 4
-        f0, f1 = fps_of(r.fr[:q]), fps_of(r.fr[-q:])
+    # fps at the start against the end, inside the area where most of the run was spent
+    areas = {}
+    for f in r.fr:
+        areas.setdefault((int(f.get('area', -1)), int(f.get('block', -1))), []).append(f)
+    big = max(areas.values(), key=len) if areas else []
+    if len(big) > 3000:
+        q = len(big) // 4
+        f0, f1 = fps_of(big[:q]), fps_of(big[-q:])
         if f0 > 0 and f1 < 0.88 * f0:
-            score += 25
-            e.append('Frame rate fell from %.1f (first quarter) to %.1f (last quarter) fps; check the temperature of the device against the area.' % (f0, f1))
+            score += 10
+            e.append('In %s the frame rate fell from %.1f (first quarter of the time there) to %.1f fps (last quarter); this can be the route as well as the heat.'
+                     % (area_name(*max(areas, key=lambda k: len(areas[k]))), f0, f1))
     bt = [s.get('env', {}).get('batt_c', -1000) for s in r.system]
     bt = [x for x in bt if x > -100]
     if bt:
@@ -477,12 +503,12 @@ def analyse(r):
     if hotz:
         e.append('Hottest readable sensors: ' + ', '.join('%s %.0f C' % (z, v) for v, z in hotz))
         if hotz[0][0] >= 90:
-            score += 30
-            e.append('A CPU sensor at %.0f C is close to where phones start to cut the clocks.' % hotz[0][0])
+            score += 8
+            e.append('A CPU sensor at %.0f C is close to where phones start to cut the clocks (no cut was seen).' % hotz[0][0])
         elif hotz[0][0] > 75:
             score += 12
     if score:
-        causes.append((min(95, score), 'Thermal throttling', e))
+        causes.append((min(95, score) * (0.3 + 0.7 * steady_share), 'Thermal throttling', e))
 
     # --- clocks lower than the cap while the game is slow (the governor, not heat)
     e = []
@@ -498,7 +524,7 @@ def analyse(r):
             e.append('In the slow windows the cores ran at %s of their allowed top clock (sampled once per 50 ms, so rough).'
                      % ', '.join('cpu%s %.0f%%' % (c, p) for p, c in lowest))
             e.append('The governor kept the clocks down although the frames were late: the performance hint (DES_PERF_HINT) or a pin (DES_PIN) is worth a try.')
-            causes.append((35 + (70 - lowest[0][0]) / 2, 'CPU clocks held below the top', e))
+            causes.append(((35 + (70 - lowest[0][0]) / 2) * (0.3 + 0.7 * steady_share), 'CPU clocks held below the top', e))
 
     # --- memory
     e = []
@@ -520,10 +546,10 @@ def analyse(r):
     if hw and hw[-1] > 0:
         e.append('The game used %d MB peak, %d MB at the end.' % (hw[-1], r.system[-1].get('mem', {}).get('rss_mb', 0)))
     if score:
-        causes.append((min(90, score), 'Memory pressure', e))
+        causes.append((min(90, score) * (0.3 + 0.7 * steady_share), 'Memory pressure', e))
 
     # --- stalls: single frames far over the target, and what was counted in each
-    stall_ms = max(50.0, 3 * r.target)
+    stall_ms = stall_cut
     stalls = [f for f in r.fr if f['dt_ms'] >= stall_ms and f['t_ms'] >= 5000]   # the first seconds are the game starting
     if stalls:
         why = {}
@@ -546,7 +572,7 @@ def analyse(r):
                  % (len(fs), len(stalls), stall_ms, lab, ms / 1000.0, max(f['dt_ms'] for f in fs),
                     max(fs, key=lambda f: f['dt_ms'])['t_ms'] / 1000.0,
                     area_name(int(max(fs, key=lambda f: f['dt_ms']).get('area', -1)), int(max(fs, key=lambda f: f['dt_ms']).get('block', -1))))]
-            sc = 10 + min(60, 0.7 * share) * min(1.0, tot_stall / 3000.0 + 0.3)
+            sc = (10 + 0.8 * share) * (0.15 + 0.85 * stall_share)
             if lab.startswith('pipeline'):
                 e.append('A first visit builds the pipelines the scene needs; the build cache (files/cache) makes the same place smooth on the next run. '
                          'Look at whether the same hitches come back on a second walk of the route.')
@@ -572,16 +598,25 @@ def analyse(r):
         if d.get('frames', 0) or d.get('notes', 0):
             causes.append((5, 'Recorder dropped entries', ['The recorder dropped %s frame records and %s notes (its writer fell behind): numbers above are a lower bound.' % (d.get('frames', 0), d.get('notes', 0))]))
 
+    # A run that held its target has no steady cause to rank: only the stalls and hard evidence (a thermal or
+    # memory cause scoring 40 or more) stay.
+    if frac_slow < 0.04:
+        causes = [c for c in causes if not c[1].startswith(('CPU-bound', 'GPU-bound', 'CPU clocks', 'The SPU dispatcher'))
+                  and (not c[1].startswith(('Thermal', 'Memory')) or c[0] >= 40)]
     causes.sort(key=lambda c: -c[0])
     return causes
 
 
 def section_cause(r, causes):
     L = ['## Likely causes, most likely first', '']
-    if not causes:
+    if len(r.fr) < 60:
         return L + ['Too little data to say (under 60 frames).', '']
     slow = [f for f in r.fr if r.slow(f)]
-    L.append('%.1f%% of frames missed the target by more than 15%%.' % (100.0 * len(slow) / max(1, len(r.fr))))
+    fs = 100.0 * len(slow) / max(1, len(r.fr))
+    if fs < 4.0:
+        L.append('The run held its target: %.1f%% of frames missed it by more than 15%%. What is left is the occasional hitch.' % fs)
+    else:
+        L.append('%.1f%% of frames missed the target by more than 15%%.' % fs)
     L.append('')
     for i, (score, name, ev) in enumerate(causes[:6], 1):
         L.append('%d. **%s** (score %.0f)' % (i, name, score))

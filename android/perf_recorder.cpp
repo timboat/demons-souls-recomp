@@ -877,8 +877,11 @@ bool start(const std::string& F, int fps) {
     setenv("DES_PERF", "1", 0);   // the game's step loop reports its steps and the player's position (ps3_perf_note)
     g_on.store(1);
     pthread_t t;
-    if (pthread_create(&t, nullptr, writer_main, nullptr) == 0) pthread_detach(t);
-    if (pthread_create(&t, nullptr, sampler_main, nullptr) == 0) pthread_detach(t);
+    // DES_PERF_REC_WRITER=0 / DES_PERF_REC_SAMPLER=0 (tests of the recorder's own cost): leave that thread out
+    const char* ew = getenv("DES_PERF_REC_WRITER");
+    const char* es = getenv("DES_PERF_REC_SAMPLER");
+    if (!(ew && *ew == '0') && pthread_create(&t, nullptr, writer_main, nullptr) == 0) pthread_detach(t);
+    if (!(es && *es == '0') && pthread_create(&t, nullptr, sampler_main, nullptr) == 0) pthread_detach(t);
     LOGI("perf recorder: %s (clusters by %s)", g_dir.c_str(), how.c_str());
     fprintf(stderr, "[android] performance recorder on: %s\n", g_dir.c_str());
     return true;
