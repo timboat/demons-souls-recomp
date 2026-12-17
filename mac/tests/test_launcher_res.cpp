@@ -204,7 +204,7 @@ static const EnvVar* find(const std::vector<EnvVar>& v, const wchar_t* name) {
 }
 
 static void pictures() {
-    CHECK_EQ(PIC_COUNT, 12);
+    CHECK_EQ(PIC_COUNT, 13);
     CHECK(PIC_COUNT <= 20);   // ID_PIC0 / ID_PIC_LBL0 are 20 apart
     for (int i = 0; i < PIC_COUNT; i++) {
         const PicOpt& p = PICS[i];
@@ -236,6 +236,11 @@ static void pictures() {
         CHECK(same(PICS[i].env, oldenv[i]));
         CHECK_EQ(PICS[i].def, olddef[i]);
     }
+
+    // the 13th: the true picture shape (DES_SCREEN, NOTES fix 248)
+    const PicOpt& sc = PICS[12];
+    CHECK(same(sc.ini, L"pic_screen")); CHECK(same(sc.env, L"DES_SCREEN")); CHECK_EQ(sc.def, 0); CHECK_EQ(sc.n, 6);
+    CHECK(sc.vals[0] == nullptr); CHECK(same(sc.vals[1], L"4:3")); CHECK(same(sc.vals[5], L"window"));
 
     // the new three
     const PicOpt& sz = PICS[9];
