@@ -37,6 +37,8 @@ inline const WorldDef* worlds(int* n)
         { 4, 0, 999, "Tower of Latria",     "3-1" },
         { 3, 1, 999, "Shrine of Storms",    "4-1" },
         { 5, 0, 999, "Valley of Defilement", "5-1" },
+        { 7, 0, 999, "Northern Limit 1",    "Unfinished" },
+        { 7, 1, 999, "Northern Limit 2",    "Unfinished" },
     };
     *n = (int)(sizeof k / sizeof k[0]);
     return k;
@@ -84,6 +86,7 @@ inline const StageDef* stages(int* n)
         { 4, 0, 999 }, { 4, 1, 997 }, { 4, 2, 996 },
         { 5, 0, 999 }, { 5, 1, 997 }, { 5, 2, 996 },
         { 6, 0, 999 }, { 6, 1, 997 }, { 6, 2, 996 },
+        { 7, 0, 999 }, { 7, 1, 999 },       /* Northern Limit 1 and 2: the unfinished areas, reachable by the warp helper (NOTES fixes 258, 320) */
     };
     *n = (int)(sizeof k / sizeof k[0]);
     return k;
@@ -110,7 +113,7 @@ inline const char* area_name(int area)
     case 4: return "Tower of Latria";
     case 5: return "Valley of Defilement";
     case 6: return "Stonefang Tunnel";
-    case 7: return "End game (area 7)";
+    case 7: return "Northern Limit";
     case 8: return "Tutorial";
     default: return "Unknown area";
     }
@@ -118,6 +121,7 @@ inline const char* area_name(int area)
 /* The in-game stage number ("1-1" ... "5-3", "Hub" for the Nexus; "" for unknown ones). */
 inline std::string stage_tag(int area, int block)
 {
+    if (area == 7) { char nl[8]; snprintf(nl, sizeof nl, "NL%d", block + 1); return nl; }
     int world = 0;
     switch (area) { case 2: world = 1; break; case 6: world = 2; break; case 4: world = 3; break; case 3: world = 4; break; case 5: world = 5; break; case 1: return "Hub"; default: return ""; }
     const int st = area == 3 ? block : block + 1;      /* the Shrine of Storms has no block 0 */

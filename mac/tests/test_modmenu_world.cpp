@@ -13,16 +13,16 @@ using namespace modworld;
 static void test_tables()
 {
     int n; const WorldDef* w = worlds(&n);
-    assert(n == 6);
+    assert(n == 8);                                                             /* five worlds, the Nexus, Northern Limit 1 and 2 */
     std::set<std::pair<int,int>> seen;
     for (int i = 0; i < n; i++) {
-        assert(w[i].area >= 1 && w[i].area <= 6 && w[i].block >= 0 && w[i].block <= 3 && w[i].name && *w[i].name);
+        assert(w[i].area >= 1 && w[i].area <= 7 && w[i].block >= 0 && w[i].block <= 3 && w[i].name && *w[i].name);
         assert(find_stage(w[i].area, w[i].block) && find_stage(w[i].area, w[i].block)->point == w[i].point);
         assert(w[i].area == 1 ? w[i].point == -1 : w[i].point == 999);          /* archstone 999 in every world */
         assert(seen.insert({ w[i].area, w[i].block }).second);                  /* no duplicates */
-        assert(archstone_of(w[i].area) == &w[i]);
+        assert(archstone_of(w[i].area) == &w[i] || (w[i].area == 7 && w[i].block == 1));   /* Northern Limit 2 shares its area with NL1 */
     }
-    assert(archstone_of(8) == nullptr && archstone_of(7) == nullptr);
+    assert(archstone_of(8) == nullptr && archstone_of(7) != nullptr && archstone_of(7)->block == 0);
     const BossDef* b = bosses(&n);
     assert(n == 16);
     std::set<std::string> names; std::set<std::pair<int,int>> blocks;
@@ -36,9 +36,9 @@ static void test_tables()
     }
     const StageDef* st = stages(&n);
     std::set<std::pair<int,int>> ss;
-    for (int i = 0; i < n; i++) { assert(st[i].area >= 1 && st[i].area <= 6 && st[i].block >= 0 && st[i].block <= 3); assert(ss.insert({ st[i].area, st[i].block }).second);
+    for (int i = 0; i < n; i++) { assert(st[i].area >= 1 && st[i].area <= 7 && st[i].block >= 0 && st[i].block <= 3); assert(ss.insert({ st[i].area, st[i].block }).second);
                                   assert(st[i].point == 999 || st[i].point == -1 || (st[i].point >= 995 && st[i].point <= 998)); }
-    assert(!find_stage(3, 0) && !find_stage(7, 0) && !find_stage(2, 4));
+    assert(!find_stage(3, 0) && find_stage(7, 0) && find_stage(7, 1) && !find_stage(7, 2) && !find_stage(2, 4));
     /* names */
     assert(stage_tag(2, 0) == "1-1" && stage_tag(2, 3) == "1-4" && stage_tag(6, 2) == "2-3" && stage_tag(4, 0) == "3-1" && stage_tag(3, 1) == "4-1" && stage_tag(3, 3) == "4-3" && stage_tag(5, 2) == "5-3");
     assert(stage_tag(1, 0) == "Hub" && stage_tag(8, 1) == "");
@@ -194,7 +194,7 @@ static void test_machine()
       uint64_t t0 = s.now; s.tick(); assert(s.places == 0); while (s.places == 0 && s.now - t0 < 10000000) s.tick();
       assert(s.places == 1 && s.now - t0 >= s.c.hold_us - 60000); }
     { /* unknown block: refuse */
-      Sim s; enqueue(s.m, go(7, 0, 999, 0, 0, 0), s.c); s.run(3); assert(s.fail == "Cannot warp there" && s.warps == 0); }
+      Sim s; enqueue(s.m, go(7, 5, 999, 0, 0, 0), s.c); s.run(3); assert(s.fail == "Cannot warp there" && s.warps == 0); }
     { /* a warp that never starts, and one that never ends */
       Sim s; s.warp_works = false; enqueue(s.m, go(4, 0, 999, 0, 0, 0), s.c); s.run(3); assert(s.warps == 1); s.run(120); assert(s.fail == "Warp did not start" && !s.m.busy());
       Sim t; t.load_us = 100000000; enqueue(t.m, go(4, 0, 999, 0, 0, 0), t.c); t.c.load_timeout_us = 5000000; t.run(500); assert(t.fail == "Warp timed out" && t.places == 0 && !t.m.busy()); }
@@ -246,7 +246,7 @@ static void test_rows()
     st.player = false; r = RowOut(); build_rows(r, L_TELEPORT, st); assert(!r.rows[4].enabled && !r.rows[5].enabled && !r.rows[3].enabled);
     st.player = true;
     r = RowOut(); build_rows(r, L_WORLDS, st);
-    assert(r.rows.size() == 7 && r.rows[0].label == "Nexus" && r.rows[1].label == "Boletarian Palace" && r.rows[6].kind == modui::Row::BACK && r.ids[6] == W_BACK);
+    assert(r.rows.size() == 9 && r.rows[0].label == "Nexus" && r.rows[1].label == "Boletarian Palace" && r.rows[8].kind == modui::Row::BACK && r.ids[8] == W_BACK);
     r = RowOut(); build_rows(r, L_BOSSES, st);
     assert(r.rows.size() == 17 && r.ids[0] == W_BOSS0 && r.ids[15] == W_BOSS0 + 15 && r.rows[0].label == "1-1  Phalanx" && r.rows[0].value == "Boletarian Palace");
     assert(r.rows[10].label == "4-1  Adjudicator" && r.rows[15].label == "5-3  Maiden Astraea");

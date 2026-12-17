@@ -6177,3 +6177,20 @@ Next: find what the 99th-open stall waits on (likely the dir=0 SPURS queue the g
 QueuePopBody, or another SPU workload), using the RPCS3 log as the reference.
 Unresolved NIDs still seen: cellAudioSetPortLevel, cellSpursLFQueueDetachLv2EventQueue,
 cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntryCount.
+
+322. **Northern Limit 2 enemies: they exist but are never activated (collision index -1); an experimental mod activates them (2026-12-17; US lift, mod menu build).**
+     - Found in m07_01_00_00.msb (MSB1, big-endian) and SCRIPT/m07_01_00_00.lua (Shift-JIS comments): 21 enemy parts (type 2): 16 x c2120 (the game's name: "Shadow Man",
+       translucent, think/NpcParam 212000, 310 HP), c1030 (ent 812, the boss-death dummy), c2130 (Shadow Woman), c4040 / c7050 / c7090. The 29 "unused" parts (type 10 = DummyEnemy) are
+       never turned into characters (the character manager holds n = 21 = the type-2 count); they are the unfinished 2nd and 3rd members of the groups of 3 (entity ids 721, 722, 726 ...).
+       The lua is complete and expects 13 candelabra (objects 1007-1019, events 20-32): each hides its group (SetDrawEnable false in Second_Initialize) and shows it when the candelabra is destroyed
+       (OnEvent_20..32), deaths 40-104 are watched; the "shadow" objects 3020+ do not exist in the MSB. NL1 (7,0) uses the same engine path.
+     - Why nothing appears: every type-2 part of 7,0 and 7,1 has collision index -1 (typedata +0x1C); finished maps have real ones (m02_00: 764...; m03_02: 368-401). The game then never activates the
+       characters: they stay at 0,0,0 with flag 0x200000 (fl310 ...00200040) even standing 2 m from them (tested at 3 spots). The mod menu's Spawn page also refuses them ("coll -1 -> not").
+     - Fix that works (tested): give every enemy part a valid collision index (112, any NL2 collision part, 104-147 in the table; 104-107 and 122-124 made the characters fall into the void at y -1097, 108-121 stood on
+       the floor). With it all 21 are active at their MSB positions standing on the floor (y 96.5 / 76.5 / 46.5 ...), flags 0x00190040, and with the lua hide removed they render (translucent figures, screenshot
+       testenv/stress/runs/nl2h/shot.png). tools/make_nl2_enemies.py writes mods/50-NL2-enemies-EXPERIMENTAL.zip (MSB + lua); the files it makes are byte-identical to the tested ones.
+     - NOT proven: that they attack or chase (in 18 s with the player 11-13 m away, in god mode, none moved or aggroed; the translucent Shadow Man may need its own trigger / the destroyed candelabra, or a navmesh
+       link), that the mods/ loader picks up this archive (tested with a hard-linked game copy, not through game_mods), that the right collision per enemy matters for far groups (they were active from 50-250 m
+       away with 112, so probably not), the candelabra objects (1007-1019) and the shadow objects, EU / Asia / Japan.
+     - Test aid: DES_MODMENU_TEST_SPAWNPAGE="<sec>:chrs,<tag>" logs every placed enemy's slot, entity id, think / npc, team, HP, flags, position and distance to the player ([nl2] lines).
+     - Repro: python tools/make_nl2_enemies.py game; put the zip in mods/; DES_MODMENU=1 DES_WARP_AT=60:7,1,999 DES_TELEPORT_AT=80:140,96.5,-1 DES_MODMENU_TEST_SPAWNPAGE="90:chrs,a" (US disc, mod menu build; DES_GOD=1).
