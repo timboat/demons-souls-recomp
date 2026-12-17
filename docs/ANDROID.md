@@ -137,18 +137,32 @@ saves. `DES_APP_SUFFIX=.name` picks another id.
 You need a 64-bit ARM device with Android 11 or newer and Vulkan, about 14 GB of free storage, and your own disc
 image (`.iso` or Redump `.zip`, with its `.dkey` beside it if it is encrypted) on the device.
 
-1. Install [Termux](https://termux.dev) (from F-Droid or its GitHub releases; the Play Store copy is not tested).
-2. In Termux:
+1. Install `DemonsSouls-android-shell.apk` from the release and open it. The app shows five steps, one at a
+   time, and ticks each by itself. You type nothing.
+2. **Allow access to your files.** The button opens the right Android page: switch on "Allow access to manage
+   all files" and go back.
+3. **Your disc image.** The app looks in Download, ROMs, Documents and the first levels of shared storage for a
+   Demon's Souls `.iso` or `.zip` (or a dumped disc folder) and shows what it found, with the `.dkey` file
+   beside it. If it finds nothing, or the wrong one, use the button to choose the file in Android's file
+   picker. Nothing is copied.
+4. **Get Termux.** If [Termux](https://termux.dev) is missing, the button opens its F-Droid page: tap
+   "Download APK", open the file to install it, and come back.
+5. **Build the game.** The button copies one command and opens Termux. In Termux press and hold on the screen,
+   tap Paste, press Enter. Allow Termux file access and the battery question if it asks. The build takes about
+   20 minutes; keep it on the charger. The app shows the step and the time left. It downloads the Termux
+   packages, the key file that decrypts the game, and the 1.04 update, and asks nothing else. If it stops,
+   press the button and paste again: it goes on where it was.
 
-   ```
-   curl -fLO https://github.com/timboat/demons-souls-recomp/releases/latest/download/termux_build.sh
-   bash termux_build.sh /sdcard/Download/yourdisc.iso
-   ```
+When `libmain.so` appears in `/sdcard/DemonsSoulsRecomp/lib` the app shows the usual first screen with PLAY, and
+the script brings the app to the front by itself.
 
-   Allow Termux access to storage when it asks. Keep it on the charger. It asks once before it downloads the key
-   file that decrypts the game. If it stops, run the same command again: it goes on where it was.
-3. Install `DemonsSouls-android-shell.apk` from the same release, open it, press **Allow access** and switch on
-   "All files access", go back, and press PLAY.
+The command is `DES_GUIDED=1 bash <(curl -fsSL https://github.com/timboat/demons-souls-recomp/releases/latest/download/termux_build.sh)`.
+Without the app, run the script yourself: `bash termux_build.sh` finds the disc image on its own, or give it the
+path: `bash termux_build.sh /sdcard/Download/yourdisc.iso`.
+
+Why the clipboard and not a button that runs it: Termux accepts a command from another app only after
+`allow-external-apps=true` is written to `~/.termux/termux.properties` and the app is granted Termux's
+`RUN_COMMAND` permission, which means typing in Termux first. Paste is the fewest steps without that.
 
 The game files and `libmain.so` are in `/sdcard/DemonsSoulsRecomp`; saves stay in the app's own folder. Any other
 app that may write shared storage could change that library and so run code inside this app: give that right only

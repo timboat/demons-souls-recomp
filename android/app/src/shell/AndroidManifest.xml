@@ -5,4 +5,8 @@
      Whoever can write that folder can put code into this app. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- The guided first run (SetupScreen.java) asks whether Termux, where the game is built, is installed. -->
+    <queries>
+        <package android:name="com.termux" />
+    </queries>
 </manifest>

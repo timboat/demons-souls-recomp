@@ -1026,9 +1026,9 @@ fn us_disc(port: &Path) -> bool {
     matches!(game_info(Some(port)).title_id.as_str(), "" | "BLUS30443")
 }
 
-/// The disc has the true-shape camera hunks: the US, Asia and Japan ones (not Europe).
+/// The disc has the true-shape camera hunks: the US, Europe, Asia and Japan ones (every disc).
 fn shape_disc(port: &Path) -> bool {
-    matches!(game_info(Some(port)).title_id.as_str(), "" | "BLUS30443" | "BCAS20071" | "BCJS30022")
+    matches!(game_info(Some(port)).title_id.as_str(), "" | "BLUS30443" | "BLES00932" | "BCAS20071" | "BCJS30022")
 }
 
 /// The Randomiser's mode (DES_RANDOM) for a game copy, None when it is not one.

@@ -1051,8 +1051,8 @@ function renderPlayMode() {
 function renderLinuxExtras() {
   const id = status?.game.titleId;
   const otherDisc = !!id && id !== "BLUS30443";
-  // the true shape has its camera hunks for the US, Asia and Japan discs (not Europe); the mod menu for the US one
-  const noShape = !!id && !["BLUS30443", "BCAS20071", "BCJS30022"].includes(id);
+  // the true shape has its camera hunks for every disc (US, Europe, Asia, Japan); the mod menu for the US one
+  const noShape = !!id && !["BLUS30443", "BLES00932", "BCAS20071", "BCJS30022"].includes(id);
   $("screen-shape-row").classList.toggle("region-off", noShape);
   $("mod-menu-row").classList.toggle("region-off", otherDisc);
   const lacking = (row: string) => $(row).classList.contains("feature-off");

@@ -2,19 +2,25 @@
 patches/lifted-code.patch into another region's lift.
 
     port_screen_arena.py <lifted tree: dir with recompiled/> <arena fn> <culling-frustum fn> <camera-matrix fn>
-                         <arg-matrix fn> [label]
+                         <arg-matrix fn> [label] [--nl <stage-start fn 1> <stage-start fn 2>]
 
 The four functions are the region's counterparts of the US func_0003B3B8 (the heap init with three
 "0xC4 << 16"), func_0012F100, func_0012FAB8 and func_00CD3CE0, as 8 hex digits (find them by code shape: tools/fmatch.py,
 and for the arena the unique 0xC4 size among the 13 look-alike heap inits). The block of helper code and the comments
 are read from the US patch itself; the line edits are found by shape (the camera's +0x50 fov load, the register loaded
 from +0x54 and its divide, `fpr[1] * pool` / `fdiv(.., fpr[2])` in the argument builder) and each is asserted to
-match exactly once. Run on the unpatched US lift it reproduces the US patch's hunks. Edit a copy of an unpatched
+match exactly once. --nl also carries the Northern Limits 2 stage-start edit (NOTES fix 320, the two NL_BLOCK lines of the
+US patch; the US functions are func_00179018 and func_0017A158): each line is inserted after the three lines the US patch
+shows before it, which must occur exactly once in the function. Run on the unpatched US lift it reproduces the US patch's hunks. Edit a copy of an unpatched
 (or already region-patched) lift, then write the patch with tools/mkpatch_lift.py. The tree's files must be LF.
 """
 import re, sys, os, glob, subprocess
-tree, arena, f100, fab8, cd3 = sys.argv[1:6]
+NL = None
+if '--nl' in sys.argv:
+    k = sys.argv.index('--nl'); NL = sys.argv[k + 1:k + 3]; assert len(NL) == 2, '--nl takes two functions'
+    del sys.argv[k:k + 3]
 if len(sys.argv) > 7 or len(sys.argv) < 6: sys.exit(__doc__)
+tree, arena, f100, fab8, cd3 = sys.argv[1:6]
 USP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'patches', 'lifted-code.patch')
 patch = open(USP, encoding='utf-8', newline='').read().split('\n')
 
@@ -117,7 +123,28 @@ def fix_arena(body):
           "     * loader waits forever (m07_0000.tpf.dcx, 13.8 MB, Northern Limits). 0x1800000 here fits M99_0000 (15.8 MB) too. */\n")
     return sub1(body, r'^(void func_[0-9A-F]{8}\(ppu_context\* ctx\) \{\n)', lambda m: m.group(1) + cm, re.M)
 
+def nl_hunk(n):
+    # (the three context lines before the n-th NL_BLOCK insertion in the US patch, the inserted lines), all without the diff prefix
+    idx = [k for k, l in enumerate(patch) if l.startswith('+        /* NL_BLOCK')]
+    assert len(idx) == 2, idx
+    i = idx[n]
+    ctxl = [l[1:] for l in patch[i - 3:i]]
+    assert all(l.startswith(' ') for l in patch[i - 3:i]), patch[i - 3:i]
+    add = [patch[i][1:], patch[i + 1][1:]]
+    assert patch[i + 1].startswith('+') and not patch[i + 2].startswith('+'), patch[i:i + 3]
+    return '\n'.join(ctxl) + '\n', '\n'.join(add) + '\n'
+
+def fix_nl(n):
+    anchor, add = nl_hunk(n)
+    def f(body):
+        assert body.count(anchor) == 1, ('NL_BLOCK anchor', n, body.count(anchor))
+        return body.replace(anchor, anchor + add)
+    return f
+
 p = locate(arena); edit_func(p, arena, fix_arena)
+if NL:
+    for n, fn in enumerate(NL):
+        edit_func(locate(fn), fn, fix_nl(n))
 note = ('/* %s: found by code shape, not by the US address: the culling frustum func_%s, the render matrix from a camera func_%s and the\n * render matrix from arguments func_%s are the US func_0012F100 / func_0012FAB8 / func_00CD3CE0 (NOTES fix 248); the file-cap arena\n * func_%s is the US func_0003B3B8 (NOTES fix 258). */\n' % (sys.argv[6], f100, fab8, cd3, arena)) if len(sys.argv) > 6 else None
 p = locate(f100); edit_func(p, f100, fix_f100, B16, note)
 p = locate(fab8); edit_func(p, fab8, fix_fab8)

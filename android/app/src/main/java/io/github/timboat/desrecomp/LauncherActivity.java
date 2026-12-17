@@ -51,8 +51,23 @@ public class LauncherActivity extends Activity {
         WindowManager.LayoutParams lp = getWindow().getAttributes();
         lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         getWindow().setAttributes(lp);
-        setContentView(new Screen(this));
+        // The shell APK with no game yet: the guided first run (SetupScreen), until the library is there.
+        if (!GameLibrary.isBundled(this) && !(new File(GameLibrary.gameDir(this), "PS3_GAME/USRDIR/EBOOT.elf").isFile()
+                && GameLibrary.haveLibrary(this))) {
+            setup = new SetupScreen(this);
+            setContentView(setup);
+            setup.requestFocus();
+        } else setContentView(new Screen(this));
         hideBars();
+    }
+
+    private SetupScreen setup;
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == SetupScreen.PICK && setup != null)
+            setup.picked(result == RESULT_OK && data != null ? data.getData() : null);
     }
 
     private void hideBars() {

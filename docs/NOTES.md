@@ -3953,7 +3953,7 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      same hunks the US patch has (the hook block, the log line, DES_CAM_FOV / des_cam_aspect at the fov and the aspect divide, the three 0xC4 -> 0x180 arena
      sizes), made by a script that finds each place by its shape in the function (the camera's +0x50 fov load and the divide of the register loaded from +0x54;
      `0xC4 << 16` x 3 in the file-cap heap init) and asserts that the aspect register is not rewritten before its divide. Run on the unpatched US lift it
-     reproduces the US patch's hunks line for line. EU: not done (no EU disc or EBOOT on the machine that did this; see below).
+     reproduces the US patch's hunks line for line. EU: done later, fix 323.
    - **The functions** (US -> Asia / Japan / Asia 1.04 / Japan 1.04). The three camera builders (fmatch.py scores, the Asia ones are not exact: registers
      and TOC offsets differ; the 1.04 ones are exact, only the TOC slot of the data-pool pointer differs):
      culling frustum 0012F100 -> 00134098 / 00133C68 / 0012D1D8 / 0012D160; render matrix from a camera 0012FAB8 -> 00134AD8 / 001346A8 / 0012DB90 / 0012DB18;
@@ -3975,7 +3975,7 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      "Northern Limit 1" (the HUD says 北限1). That shows the Japan lift's hunks, not the Japan disc.
    - **Japan 1.04: not run.** The patch applies to the unpatched Japan 1.04 lift, the three touched chunk files compile (clang-cl -fsyntax-only), and its camera
      functions are the same text as the Asia 1.04 ones (exact fmatch both ways).
-   - **EU: not touched.** `lifted-code-eu.patch` is made by tools/port_patch_eu.py from an EU lift and an address map; neither the EU disc nor its EBOOT is on the
+   - **EU: not touched here (done in fix 323).** `lifted-code-eu.patch` is made by tools/port_patch_eu.py from an EU lift and an address map; neither the EU disc nor its EBOOT is on the
      machine that did this, so the EU functions could not be looked at. The same script (tools/port_screen_arena.py) takes the four EU function addresses;
      find them as above (the arena: the one of 13 look-alike heap inits with 0xC4), or regenerate the EU patch with port_patch_eu.py now that lifted-code.patch has
      both hunks (`--check` already says the EU patch is out of date).
@@ -5529,7 +5529,7 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      `ld_pres_layout` is changed but was never compiled), macOS (`des_screen.c` turns `DES_SCREEN` off on Apple: the Metal
      presenter has no picture aspect) and Android are untested; (7) the EU, Asia and Japan patches (`lifted-code-eu.patch` ...)
      are generated from the US one (`tools/port_patch_eu.py`, `--check` now says OUT OF DATE) and have not been regenerated,
-     so those releases ignore `DES_SCREEN`; **(Asia, Japan and their 1.04 patches have the hunks since fix 311; EU still ignores `DES_SCREEN`.)** (8) performance was not measured beyond a frame-rate glance.
+     so those releases ignore `DES_SCREEN`; **(Asia, Japan and their 1.04 patches have the hunks since fix 311, Europe since fix 323.)** (8) performance was not measured beyond a frame-rate glance.
 
 249. **Lower internal resolutions (360p, 480p), 4:3 and other window shapes: one setting on every platform (branch
      lower-resolutions, 2026-12-13; D3D12, Vulkan, the launchers):** asked for a 360p / 480p option and a 4:3 window for weak
@@ -6034,6 +6034,38 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      is the US lift); the Items page's list by hand, Spawn hostile enemies, souls rows; the classic launcher's new box and the Tauri
      launcher's Windows row were not run (the classic launcher is compiled by CI; the Tauri side by cargo / vitest only);
      Linux / macOS were not run (their code paths are unchanged apart from the shared `#ifdef _WIN32` blocks; read, not built).
+
+323. **Europe (BLES-00932): true 4:3 (fixes 248 / 311), the Northern Limits 1 arena (fix 258) and the Northern Limits 2 stage start (fix 320) (branch gap-eu, 2026-12-17):**
+   - `patches/lifted-code-eu.patch` had none of the three (it was made before them; fix 311 left EU for want of a disc). Now it has all of them, as the same hunks the
+     US patch has. Made with `tools/port_screen_arena.py`, which now takes `--nl <fn 1> <fn 2>` for fix 320's two NL_BLOCK lines (each inserted after the three lines the
+     US patch shows before it; the script asserts that those occur exactly once in the function).
+   - **The EU functions** (US -> EU; the address map of tools/us2eu_map.py says every one is an identical piece of code, "code" kind, and the script's shape asserts passed
+     on them): arena 0003B3B8 -> **0003BFA0** (ppu_recomp_012; the only function in the whole EU lift with `0xC4 << 16`, three times); culling frustum 0012F100 -> 001300C8
+     and render matrix from a camera 0012FAB8 -> 00130A80 (ppu_recomp_016); render matrix from arguments 00CD3CE0 -> 00CD5758 (ppu_recomp_074); stage start 00179018 ->
+     00179F00 and 0017A158 -> 0017B040 (ppu_recomp_018). The register choices are the US ones (fpr[31] / fpr[11], fpr[0] / fpr[8], fpr[1] / fpr[2]).
+   - The patch was **not regenerated** with port_patch_eu.py (it applied to a fresh EU lift as it was; `--check` still says it was made from an older lifted-code.patch: other
+     US hunks since then are still missing from the EU patch). The new patch = the old one plus these hunks (diff of the unpatched lift against the edited copy,
+     tools/mkpatch_lift.py, the old header line kept); it applied to a fresh copy of the unpatched lift to the same files, and setup's own patch_sync updated an installed lift
+     from the old patch to the new one (4 files: ppu_recomp_012 / 016 / 018 / 074).
+   - **Tested** (Windows, scratch kit testenv\eukit from the EU disc: the real `setup/run.py install` with the disc zip and its .dkey, jobs 6, then the build; own game copy per
+     run, empty save, muted; a first-time start walked by PAD_SCRIPT: START, START, Cross, Down, Cross [Brightness], 14 x Down + Cross [Options], Cross [name Tester],
+     4 x Down + Cross [Create Profile], then Cross every 4 s; the tutorial is on screen at about 260 s):
+     - The build with the OLD EU patch (baseline): boots to PRESS START BUTTON (English text, Namco Bandai Partners licence line) and plays on to the tutorial;
+       `DES_SCREEN=4:3` logs "this build's lifted code has no camera hunks ... the picture stays 16:9".
+     - The new build, `DES_SCREEN=4:3 DES_ASPECT_LOG=1 DES_SIZE=1280x960`: no such line; the log has F100 (fov 0.75049, aspect 1.7778 (16/9) -> used 1.33333, far 3000) and CD3CE0
+       (16/9 -> 1.33333, main view far 3000; the options / profile screens' own view fov 1.5708) lines, the same numbers as the US; the window picture is a true 4:3 (Options,
+       Create Profile, the tutorial with the full HUD and a normal-looking character). 0 crash lines in every run.
+     - `DES_WARP_AT=290:7,0,999 DES_GOD=1` from the tutorial: new build opens map/m07/m07_0000.tpf.dcx and m07_0001, shows "Northern Limit 1" with the character in the fog /
+       ground (the grey scene of fix 311); the baseline build opens m07_0000.tpf.dcx once and sits on NOW LOADING (Patches, the Hyena) for the 130 s after (A/B, same exe
+       otherwise: it is the 0xC4 arena).
+     - `DES_WARP_AT=290:7,1,999`: new build opens map/m07_01_00_00 (its arealoadlist, msb, mcg / mcp, l000Xb1.hkx) and draws a hall with the player (the HUD still says
+       "Northern Limit 1", as on the US).
+     - NL2 A/B: the baseline build, same warp, reads the block-0 list (m07_00_00_00.arealoadlist, .mcg, .mcp), never opens m07_01 and shows the HUD over a flat grey screen
+       (no geometry) for the 110 s after the warp.
+     - The launcher's true-shape row is now offered for BLES00932 (mac/launcher/src/main.ts noShape, src-tauri lib.rs shape_disc; the classic
+     launcher's help text; the English and Portuguese hint strings said "US disc only").
+   - **Not tested:** the EU lift on a real second language (the run is English text; the disc has En, Fr, De, Es, It), a long session, 16:10 / 21:9 shapes on EU, the Linux build,
+     the EU launcher flow (install from the Tauri launcher), the old EU patch's other staleness (see above).
 
 260. **Randomiser runs: a world and saves per playthrough (tools/make_random.py; 2026-12-16):**
     - Before: one random/seed.txt and one random/gamedata, so every randomiser character shared one world.
