@@ -1,0 +1,18 @@
+# Test branch only: engine tests on a Mac runner (no game files).
+name: Mac check
+on:
+  push:
+    branches: [ci-final-check]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: brew install ninja cmake || true
+      - name: Toolkit with this port's patch
+        run: python3 mac/setup_steps.py toolkit
+      - name: Engine tests
+        run: mac/test.sh
