@@ -269,6 +269,7 @@ UNISEX = 3                               # equipModelGender: 1 men only, 2 women
 FIRST_MIRACLE = 2000                     # Magic.param: sorceries from 1000, miracles from 2000
 ATTACK_SPELLS = (1000, 1001, 1008, 1010, 1011, 1017, 1021)    # sorceries that hurt on their own
 TRIES = 4000
+MIN_DURABILITY = 30    # a starting weapon below this is left out (Storm Ruler 10, Broken Sword 11)
 
 
 def placed_npcs(usr):
@@ -313,14 +314,15 @@ def gear_tables(bnd, defs, got):
         weapons[i] = {'cat': wp.get(i, 'weaponCategory'), 'weight': wp.get(i, 'weight'),
                       'need': tuple(wp.get(i, 'proper' + s) for s in ('Strength', 'Agility', 'Magic', 'Faith')),
                       'magic': wp.get(i, 'enableMagic'), 'miracle': wp.get(i, 'enableMiracle'),
-                      'got': (0, i) in got and i != FIST}
+                      'got': (0, i) in got and i != FIST and wp.get(i, 'durabilityMax') >= MIN_DURABILITY}
     armour = {}
     for i in pr.rows:
         for field, flag, none in ARMOUR_SLOTS:
             if pr.get(i, flag):
                 armour[i] = (field, pr.get(i, 'weight'), pr.get(i, 'equipModelGender') == UNISEX,
                              (0x10000000, i) in got and i != none)
-    spells = {i: (mg.get(i, 'slotLength'), mg.get(i, 'faithForGet')) for i in mg.rows}
+    spells = {i: (mg.get(i, 'slotLength'), mg.get(i, 'faithForGet')) for i in mg.rows
+              if not mg.get(i, 'disableOffline')}          # Resurrection, Banish: online only
     return weapons, armour, spells
 
 

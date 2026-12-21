@@ -116,6 +116,31 @@ class Gear(unittest.TestCase):
             miracles = mr.class_spells(old(3, spells=(2010, 2011)), 13, SPELLS, random.Random(seed)).values()
             self.assertTrue(set(miracles) <= {2010, 2011, 2004} and len(set(miracles)) == 2, miracles)
 
+    def test_pool_leaves_out_online_spells_and_fragile_weapons(self):
+        class Table:
+            def __init__(self, rows):
+                self.rows = rows
+
+            def get(self, rid, field):
+                return self.rows[rid].get(field, 0)
+
+        tables = {
+            'equipparamweapon': Table({100: {'durabilityMax': 10}, 200: {'durabilityMax': 11},
+                                       300: {'durabilityMax': 30}, 400: {'durabilityMax': 200}}),
+            'equipparamprotector': Table({}),
+            'magic': Table({2005: {'slotLength': 1, 'disableOffline': 1}, 2010: {'slotLength': 1}}),
+        }
+        real = mr.Param, mr.bundle_entry
+        mr.Param, mr.bundle_entry = lambda entry, fields: entry, lambda bnd, name: tables[name]
+        try:
+            weapons, _, spells = mr.gear_tables(
+                None, {'EquipParamWeapon': 0, 'EquipParamProtector': 0, 'MagicParam': 0},
+                {(0, i) for i in (100, 200, 300, 400)})
+        finally:
+            mr.Param, mr.bundle_entry = real
+        self.assertEqual(sorted(i for i, w in weapons.items() if w['got']), [300, 400])
+        self.assertEqual(sorted(spells), [2010])
+
     def test_random_start_is_seeded_and_changes_only_the_classes(self):
         def run(seed):
             chara = Chara({r: dict(old(1, left=20), baseStr=12, baseDex=10, baseMag=10, baseFai=10)

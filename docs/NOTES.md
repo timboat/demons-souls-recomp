@@ -6237,6 +6237,8 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       Requirements are met one-handed; a bow counts str x 1.5 (the Thief's own Short Bow needs that). Spells: same school and count, no
       more slots, faithForGet within the class's Faith, an attack sorcery kept where there was one. Stats, rings, goods unchanged.
     - Pool: weapons and armour in map treasures, GetRateItem rewards, drops of placed characters and ShopLineupParam; no upgraded ids.
+      Left out: spells with Magic.param disableOffline (Resurrection, Banish) and weapons with durabilityMax below 30 (Storm
+      Ruler 10, Broken Sword 11). A class's own weapons stay allowed.
     - --start own / DES_RANDOM_START=own keeps the original loadouts; "start" is in RANDOM_BUILT.txt and the run's settings.txt.
       RANDOM_SPOILER.txt has a section per class.
     - Test: tools/tests/test_make_random_start.py (made-up data). On the US disc, several seeds, the written params re-read and checked
