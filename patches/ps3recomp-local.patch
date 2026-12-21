@@ -44,10 +44,10 @@ index 250d8d2c..b5af789b 100644
      #
 diff --git a/include/ps3emu/host_input.h b/include/ps3emu/host_input.h
 new file mode 100644
-index 00000000..c2dfd084
+index 0000000..2e53cfb
 --- /dev/null
 +++ b/include/ps3emu/host_input.h
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,80 @@
 +/*
 + * ps3recomp - keyboard and mouse state handed to the host pad (cellPad.c)
 + *
@@ -79,6 +79,8 @@ index 00000000..c2dfd084
 + *   pointer_x/y      the cursor in the picture while a menu is open, in menu
 + *                    layout units (1280 x 720) * 10
 + *   pointer_valid    1 while pointer_x/y are inside the picture
++ *   unfocused        written by the window: 1 while it does not have the focus
++ *                    (cellPad stops rumble then; 0 where nothing writes it)
 + *
 + * Plain C, header only: cellPad.c, the Metal backend, the window host and the
 + * tests share it.
@@ -103,7 +105,8 @@ index 00000000..c2dfd084
 +    _Atomic uint32_t captured;
 +    _Atomic int32_t  pointer_x, pointer_y;
 +    _Atomic uint32_t pointer_valid;
-+    uint32_t         reserved[3];
++    _Atomic uint32_t unfocused;
++    uint32_t         reserved[2];
 +} ps3_host_input;
 +
 +_Static_assert(sizeof(ps3_host_input) == 64, "ps3_host_input layout");
@@ -6101,7 +6104,7 @@ index 00000000..d9edd4de
 +
 +#endif /* PS3RECOMP_VDEC_MF_H */
 diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
-index afdd93d..11fac24 100644
+index afdd93d..abf42e7 100644
 --- a/libs/input/cellPad.c
 +++ b/libs/input/cellPad.c
 @@ -9,6 +9,23 @@
@@ -6297,7 +6300,7 @@ index afdd93d..11fac24 100644
   * -------------------------------------------------------------------------*/
  
  #define PAD_RUMBLE_HOLD_MS     1000   /* one SDL request lasts this long ... */
-@@ -179,16 +316,43 @@ static u32 pad_status_take(u32 port)
+@@ -179,16 +316,47 @@ static u32 pad_status_take(u32 port)
  typedef struct {
      u16 lo, hi;                 /* what the host motors were last asked for */
      unsigned long long sent_ms; /* when (pad_now_ms), 0 = nothing to renew */
@@ -6306,6 +6309,10 @@ index afdd93d..11fac24 100644
  static PadRumble s_rumble[PAD_MAX_HOST_PORTS];
  
 -static unsigned long long pad_now_ms(void);
++/* No vibration while the game's window does not have the focus (Demon's Souls NOTES fix 331). s_rumble
++ * keeps what the title last asked for: the motors get zero until the focus is back, then that again. */
++static int s_rumble_muted;
++
 +/* Strength in percent from PS3_RUMBLE / PS3_RUMBLE_STRENGTH: 0 = off. */
 +static int pad_rumble_strength_from(const char* on, const char* strength)
 +{
@@ -6346,16 +6353,31 @@ index afdd93d..11fac24 100644
  }
  
  /* ---------------------------------------------------------------------------
-@@ -197,6 +361,43 @@ static void pad_rumble_levels(u8 small_on, u8 large, u16* lo, u16* hi)
+@@ -197,6 +365,58 @@ static void pad_rumble_levels(u8 small_on, u8 large, u16* lo, u16* hi)
  
  #if PAD_BACKEND_XINPUT
  
++#include "pad_win_route.h"              /* XInput slots and SDL pads -> PS3 ports */
++#include "pad_win_sdl.h"                /* PlayStation pads through SDL2.dll, when it is there */
++
++/* The foreground window belongs to this process (the game's, or the on-screen keyboard's). */
++static int pad_app_focused(void)
++{
++    HWND fg = GetForegroundWindow();
++    DWORD pid = 0;
++    if (fg) GetWindowThreadProcessId(fg, &pid);
++    return pid == GetCurrentProcessId();
++}
++static int (*s_focus_probe)(void) = pad_app_focused;   /* a test puts its own here */
++
 +/* Every XInput pad has the Xbox layout (A B X Y, LB RB, LT RT): the renderer shows Xbox button icons for it
 + * (rsx_tex_pack.c, Demon's Souls NOTES fix 163) while the pad is what was used last. A PlayStation pad reaches
 + * XInput through DS4Windows or Steam Input, looking like an Xbox pad, but the real one is still on the HID list:
 + * while a Sony game controller (USB vendor 054C) is connected, keep the PS3 icons. Checked every 2 s. */
++static volatile int s_port0_is_sdl;   /* port 0 is an SDL (PlayStation) pad */
 +int ps3_host_pad_is_xbox(void)
 +{
++    if (s_port0_is_sdl) return 0;
 +    static ULONGLONG s_at;
 +    static int s_xbox = 1;
 +    const ULONGLONG now = GetTickCount64();
@@ -6390,7 +6412,7 @@ index afdd93d..11fac24 100644
  /* Deadzone for analog sticks (same as XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE) */
  #define PAD_STICK_DEADZONE  7849
  #define PAD_TRIGGER_THRESHOLD 30
-@@ -234,21 +435,41 @@ static int pad_xinput_load(void)
+@@ -234,21 +454,57 @@ static int pad_xinput_load(void)
      return 0;
  }
  
@@ -6415,12 +6437,6 @@ index afdd93d..11fac24 100644
 -        normalized = (float)(raw + deadzone) / (float)(32767 - deadzone);
 -    else
 -        normalized = 0.0f;
--
--    /* Map -1.0..1.0 to 0..255 with center at 128 */
--    int val = (int)(normalized * 127.0f) + 128;
--    if (val < 0) val = 0;
--    if (val > 255) val = 255;
--    return (u8)val;
 +    static double outer = -1.0;
 +    if (outer < 0.0) {
 +        const char* e = getenv("PAD_STICK_OUTER");
@@ -6443,10 +6459,31 @@ index afdd93d..11fac24 100644
 +    if (vy > 255) vy = 255;
 +    *out_x = (u8)vx;
 +    *out_y = (u8)(256 - vy);
++}
+ 
+-    /* Map -1.0..1.0 to 0..255 with center at 128 */
+-    int val = (int)(normalized * 127.0f) + 128;
+-    if (val < 0) val = 0;
+-    if (val > 255) val = 255;
+-    return (u8)val;
++/* XInput and SDL have digital buttons only: pressure 0 or 255. */
++static void pad_digital_pressure(PadHostState* t)
++{
++    const u16 btns = t->buttons;
++    t->press_up       = (btns & CELL_PAD_CTRL_UP)       ? 255 : 0;
++    t->press_down     = (btns & CELL_PAD_CTRL_DOWN)     ? 255 : 0;
++    t->press_left     = (btns & CELL_PAD_CTRL_LEFT)     ? 255 : 0;
++    t->press_right    = (btns & CELL_PAD_CTRL_RIGHT)    ? 255 : 0;
++    t->press_triangle = (btns & CELL_PAD_CTRL_TRIANGLE) ? 255 : 0;
++    t->press_circle   = (btns & CELL_PAD_CTRL_CIRCLE)   ? 255 : 0;
++    t->press_cross    = (btns & CELL_PAD_CTRL_CROSS)    ? 255 : 0;
++    t->press_square   = (btns & CELL_PAD_CTRL_SQUARE)   ? 255 : 0;
++    t->press_l1       = (btns & CELL_PAD_CTRL_L1)       ? 255 : 0;
++    t->press_r1       = (btns & CELL_PAD_CTRL_R1)       ? 255 : 0;
  }
  
  /* Keyboard fallback for port 0.
-@@ -258,8 +479,8 @@ static u8 pad_xinput_stick_to_u8(short raw, short deadzone)
+@@ -258,8 +514,8 @@ static u8 pad_xinput_stick_to_u8(short raw, short deadzone)
   * it can be watched but not played. That is what The Simpsons Arcade Game hit:
   * it reached its attract loop and no input existed to start a game.
   *
@@ -6457,7 +6494,7 @@ index afdd93d..11fac24 100644
   * read only while a window of THIS process is in the foreground, so typing in
   * another application does not drive the game. Set PAD_NO_KEYBOARD=1 to
   * disable it entirely.
-@@ -268,8 +489,12 @@ static u8 pad_xinput_stick_to_u8(short raw, short deadzone)
+@@ -268,8 +524,12 @@ static u8 pad_xinput_stick_to_u8(short raw, short deadzone)
   * 1/2 = L2/R2, Enter = START, Tab = SELECT. The left stick mirrors the d-pad
   * so a title that reads the stick instead is playable too. */
  #ifdef _WIN32
@@ -6470,7 +6507,7 @@ index afdd93d..11fac24 100644
      HWND fg = GetForegroundWindow();
      if (!fg) return 0;
      DWORD pid = 0;
-@@ -277,23 +502,714 @@ static int pad_host_window_focused(void)
+@@ -277,23 +537,714 @@ static int pad_host_window_focused(void)
      return pid == GetCurrentProcessId();
  }
  
@@ -6573,7 +6610,7 @@ index afdd93d..11fac24 100644
 +                vk_of[i] = v ? (int)v : 'A' + i;
 +            }
 +        }
-     }
++    }
 +    return vk_of[us_letter - 'A'];
 +}
 +/* Keys for the game layouts (fix 73 review): a key or mouse button that is already down when the
@@ -6592,7 +6629,7 @@ index afdd93d..11fac24 100644
 +    if (s_key_gate) s_key_stale[vk] = 1;
 +    return !s_key_stale[vk];
 +}
- 
++
 +/* Key bindings of the souls layout (Demon's Souls NOTES fix 103). The defaults are the layout below;
 + * PAD_KEYS="<action>=<key>[+<key>];..." (the launcher's Controls window writes it) replaces an action's keys,
 + * "<action>=" unbinds it. Keys: a letter or digit (by position like the defaults, fix 69, unless
@@ -7072,7 +7109,7 @@ index afdd93d..11fac24 100644
 +            }
 +            if (phase == 1) btns |= dir > 0 ? CELL_PAD_CTRL_UP : CELL_PAD_CTRL_DOWN;   /* wheel forward = up */
 +        }
-+    }
+     }
 +    hs->buttons = btns;
 +    hs->connected = 1;
 +
@@ -7192,13 +7229,13 @@ index afdd93d..11fac24 100644
 +    hs->trigger_l2 = (u8)((btns & CELL_PAD_CTRL_L2) ? 255 : 0);
 +    hs->trigger_r2 = (u8)((btns & CELL_PAD_CTRL_R2) ? 255 : 0);
 +}
-+
+ 
 +static void pad_poll_keyboard_basic(PadHostState* hs)
 +{
      static const struct { int vk; u16 btn; } map[] = {
          { VK_UP,     CELL_PAD_CTRL_UP },      { VK_DOWN,  CELL_PAD_CTRL_DOWN },
          { VK_LEFT,   CELL_PAD_CTRL_LEFT },    { VK_RIGHT, CELL_PAD_CTRL_RIGHT },
-@@ -306,7 +1222,7 @@ static void pad_poll_keyboard(void)
+@@ -306,7 +1257,7 @@ static void pad_poll_keyboard(void)
  
      u16 btns = 0;
      for (unsigned i = 0; i < sizeof map / sizeof map[0]; i++)
@@ -7207,12 +7244,12 @@ index afdd93d..11fac24 100644
  
      hs->buttons   = btns;
      hs->connected = 1;
-@@ -317,10 +1233,100 @@ static void pad_poll_keyboard(void)
+@@ -317,10 +1268,100 @@ static void pad_poll_keyboard(void)
      hs->analog_rx = hs->analog_ry = 128;
      hs->trigger_l2 = (u8)((btns & CELL_PAD_CTRL_L2) ? 255 : 0);
      hs->trigger_r2 = (u8)((btns & CELL_PAD_CTRL_R2) ? 255 : 0);
 +}
- 
++
 +/* The keyboard (and in the souls layout the mouse) drives port 0 whether or not an XInput pad is
 + * there (Demon's Souls NOTES fix 73). Before, it was only read with no pad on port 0, so a pad that
 + * was merely switched on -- or a virtual one (Steam, DS4Windows, ViGEm) -- made Enter / START and
@@ -7232,7 +7269,7 @@ index afdd93d..11fac24 100644
 +    if (off < 0) off = getenv("PAD_NO_KEYBOARD") ? 1 : 0;
 +    s_dbg_kb = 0;
 +    if (off) { s_kbm_active = 0; return; }   /* no keyboard: the pad's icons */
-+
+ 
 +    PadHostState* hs = &s_host_state[0];
 +    const int pad = hs->connected;
 +    static int kb_last = 0;   /* the keyboard / mouse was used more recently than the pad */
@@ -7306,11 +7343,11 @@ index afdd93d..11fac24 100644
 -      if (!said && btns) { said = 1;
 -          printf("[cellPad] keyboard fallback active on port 0 (no XInput device)\n");
 +      if (!said && kb_input) { said = 1;
-+          printf("[cellPad] keyboard input on port 0 (%s)\n", pad ? "merged with the XInput pad" : "no XInput pad");
++          printf("[cellPad] keyboard input on port 0 (%s)\n", pad ? "merged with the controller" : "no controller");
            fflush(stdout); } }
  }
  #endif
-@@ -334,28 +1340,44 @@ static void pad_poll_keyboard(void)
+@@ -334,28 +1375,120 @@ static void pad_poll_keyboard(void)
  #define PAD_EMPTY_RECHECK_MS 1000
  static unsigned long long s_pad_empty_until[PAD_MAX_HOST_PORTS];
  
@@ -7326,6 +7363,82 @@ index afdd93d..11fac24 100644
 +static int s_xi_follow = -1;   /* PAD_PORT0_FOLLOW, read on the first poll */
 +
 +#include "pad_xi_route.h"
++
++/* Sources are XInput slots 0-3 and SDL pads 4-7 (pad_win_route.h); s_xi_slot_of_port holds the source of
++ * each port and s_xi_port0_slot that of port 0. */
++static PadWinRoute s_route;
++static int s_xi_ok[PAD_MAX_HOST_PORTS];
++static u16 s_sent_lo[PWR_SOURCES], s_sent_hi[PWR_SOURCES];   /* what each source's motors were last set to */
++static unsigned long long s_sent_ms[PWR_SOURCES];
++
++/* Every source's motors: the level of the port it is behind, zero when it is behind none or the window
++ * has no focus. Only changes are sent; an SDL request lasts PAD_RUMBLE_HOLD_MS and is renewed. Call with
++ * the poll lock held. */
++static void pad_win_motors(void)
++{
++    const unsigned long long now = pad_now_ms();
++    for (int s = 0; s < PWR_SOURCES; s++) {
++        const int present = s < PWR_SDL0 ? s_xi_ok[s] : s_pws_pad[s - PWR_SDL0] != NULL;
++        if (!present) { s_sent_lo[s] = s_sent_hi[s] = 0; continue; }
++        u16 lo = 0, hi = 0;
++        for (int port = 0; port < PAD_MAX_HOST_PORTS && !s_rumble_muted; port++)
++            if (s_xi_slot_of_port[port] == s) { lo = s_rumble[port].lo; hi = s_rumble[port].hi; break; }
++        const int renew = s >= PWR_SDL0 && (lo || hi) && now - s_sent_ms[s] >= PAD_RUMBLE_RENEW_MS;
++        if (lo == s_sent_lo[s] && hi == s_sent_hi[s] && !renew) continue;
++        s_sent_lo[s] = lo;
++        s_sent_hi[s] = hi;
++        s_sent_ms[s] = now;
++        if (s >= PWR_SDL0) {
++            s_pws.SDL_GameControllerRumble(s_pws_pad[s - PWR_SDL0], lo, hi, (lo || hi) ? PAD_RUMBLE_HOLD_MS : 0);
++        } else if (p_xi_set_state) {
++            XINPUT_VIBRATION vib;
++            vib.wLeftMotorSpeed  = (WORD)lo;
++            vib.wRightMotorSpeed = (WORD)hi;
++            p_xi_set_state((DWORD)s, &vib);
++        }
++    }
++}
++
++static void pad_rumble_focus(void)
++{
++    const int muted = !s_focus_probe();
++    if (muted == s_rumble_muted) return;
++    s_rumble_muted = muted;
++    if (getenv("PS3_RUMBLE_LOG"))
++        fprintf(stderr, "[cellPad] rumble %s\n", muted ? "stopped: the window lost the focus" : "back: focus");
++}
++
++/* One SDL pad's state, in the same form as an XInput one (same stick deadzone and trigger threshold). */
++static void pad_read_sdl(int k, PadHostState* t)
++{
++    static const struct { u8 sdl; u16 cell; } map[] = {
++        { PWS_BTN_BACK, CELL_PAD_CTRL_SELECT }, { PWS_BTN_LSTICK, CELL_PAD_CTRL_L3 },
++        { PWS_BTN_RSTICK, CELL_PAD_CTRL_R3 },   { PWS_BTN_START, CELL_PAD_CTRL_START },
++        { PWS_BTN_UP, CELL_PAD_CTRL_UP },       { PWS_BTN_RIGHT, CELL_PAD_CTRL_RIGHT },
++        { PWS_BTN_DOWN, CELL_PAD_CTRL_DOWN },   { PWS_BTN_LEFT, CELL_PAD_CTRL_LEFT },
++        { PWS_BTN_LSHOULDER, CELL_PAD_CTRL_L1 }, { PWS_BTN_RSHOULDER, CELL_PAD_CTRL_R1 },
++        { PWS_BTN_Y, CELL_PAD_CTRL_TRIANGLE },  { PWS_BTN_B, CELL_PAD_CTRL_CIRCLE },
++        { PWS_BTN_A, CELL_PAD_CTRL_CROSS },     { PWS_BTN_X, CELL_PAD_CTRL_SQUARE } };
++    PwsPad* p = s_pws_pad[k];
++    u16 btns = 0;
++    for (size_t i = 0; i < sizeof map / sizeof map[0]; i++)
++        if (s_pws.SDL_GameControllerGetButton(p, map[i].sdl)) btns |= map[i].cell;
++    int l2 = s_pws.SDL_GameControllerGetAxis(p, PWS_AXIS_L2), r2 = s_pws.SDL_GameControllerGetAxis(p, PWS_AXIS_R2);
++    l2 = l2 < 0 ? 0 : l2 * 255 / 32767;
++    r2 = r2 < 0 ? 0 : r2 * 255 / 32767;
++    if (l2 > PAD_TRIGGER_THRESHOLD) btns |= CELL_PAD_CTRL_L2;
++    if (r2 > PAD_TRIGGER_THRESHOLD) btns |= CELL_PAD_CTRL_R2;
++    int a[4];
++    for (int i = 0; i < 4; i++) a[i] = s_pws.SDL_GameControllerGetAxis(p, PWS_AXIS_LX + i);
++    /* SDL's Y is positive down, XInput's positive up. */
++    pad_xinput_stick((short)a[0], (short)(a[1] <= -32767 ? 32767 : -a[1]), PAD_STICK_DEADZONE, &t->analog_lx, &t->analog_ly);
++    pad_xinput_stick((short)a[2], (short)(a[3] <= -32767 ? 32767 : -a[3]), PAD_STICK_DEADZONE, &t->analog_rx, &t->analog_ry);
++    t->connected = 1;
++    t->buttons = btns;
++    t->trigger_l2 = (u8)l2;
++    t->trigger_r2 = (u8)r2;
++    pad_digital_pressure(t);
++}
 +
  static void pad_poll_xinput(void)
  {
@@ -7361,7 +7474,7 @@ index afdd93d..11fac24 100644
          XINPUT_GAMEPAD* gp = &state.Gamepad;
  
          /* Map XInput buttons to PS3 CELL_PAD_CTRL_* */
-@@ -377,33 +1399,57 @@ static void pad_poll_xinput(void)
+@@ -377,44 +1510,68 @@ static void pad_poll_xinput(void)
          if (gp->wButtons & XINPUT_GAMEPAD_A)              btns |= CELL_PAD_CTRL_CROSS;
          if (gp->wButtons & XINPUT_GAMEPAD_X)              btns |= CELL_PAD_CTRL_SQUARE;
  
@@ -7388,7 +7501,7 @@ index afdd93d..11fac24 100644
 +        t[i].trigger_l2 = gp->bLeftTrigger;
 +        t[i].trigger_r2 = gp->bRightTrigger;
  
-         /* Pressure-sensitive buttons: XInput has digital only, so 0 or 255 */
+-        /* Pressure-sensitive buttons: XInput has digital only, so 0 or 255 */
 -        s_host_state[i].press_up       = (btns & CELL_PAD_CTRL_UP)       ? 255 : 0;
 -        s_host_state[i].press_down     = (btns & CELL_PAD_CTRL_DOWN)     ? 255 : 0;
 -        s_host_state[i].press_left     = (btns & CELL_PAD_CTRL_LEFT)     ? 255 : 0;
@@ -7399,48 +7512,61 @@ index afdd93d..11fac24 100644
 -        s_host_state[i].press_square   = (btns & CELL_PAD_CTRL_SQUARE)   ? 255 : 0;
 -        s_host_state[i].press_l1       = (btns & CELL_PAD_CTRL_L1)       ? 255 : 0;
 -        s_host_state[i].press_r1       = (btns & CELL_PAD_CTRL_R1)       ? 255 : 0;
-+        t[i].press_up       = (btns & CELL_PAD_CTRL_UP)       ? 255 : 0;
-+        t[i].press_down     = (btns & CELL_PAD_CTRL_DOWN)     ? 255 : 0;
-+        t[i].press_left     = (btns & CELL_PAD_CTRL_LEFT)     ? 255 : 0;
-+        t[i].press_right    = (btns & CELL_PAD_CTRL_RIGHT)    ? 255 : 0;
-+        t[i].press_triangle = (btns & CELL_PAD_CTRL_TRIANGLE) ? 255 : 0;
-+        t[i].press_circle   = (btns & CELL_PAD_CTRL_CIRCLE)   ? 255 : 0;
-+        t[i].press_cross    = (btns & CELL_PAD_CTRL_CROSS)    ? 255 : 0;
-+        t[i].press_square   = (btns & CELL_PAD_CTRL_SQUARE)   ? 255 : 0;
-+        t[i].press_l1       = (btns & CELL_PAD_CTRL_L1)       ? 255 : 0;
-+        t[i].press_r1       = (btns & CELL_PAD_CTRL_R1)       ? 255 : 0;
++        pad_digital_pressure(&t[i]);
 +        act[i] = pad_xi_state_active(&t[i]);
-     }
++    }
 +
-+    const int p0 = follow ? pad_xi_pick_port0(s_xi_port0_slot, ok, act) : (ok[0] ? 0 : -1);
++    /* PlayStation pads XInput does not see (SDL2.dll), then which pad is behind which port. */
++    pws_update(now);
++    int sdl_ok[PWS_PADS], sdl_act[PWS_PADS];
++    PadHostState u[PWS_PADS];
++    for (int k = 0; k < PWS_PADS; k++) {
++        pad_host_release(&u[k]);
++        sdl_ok[k] = s_pws_pad[k] != NULL;
++        if (sdl_ok[k]) pad_read_sdl(k, &u[k]);
++        sdl_act[k] = sdl_ok[k] && pad_xi_state_active(&u[k]);
++    }
++
++    const int p0 = pwr_pick_port0(&s_route, s_xi_port0_slot, follow, ok, act, sdl_ok, sdl_act, now);
 +    if (p0 >= 0 && p0 != s_xi_port0_slot) {
-+        printf("[cellPad] port 0 <- XInput slot %d%s\n", p0,
++        printf("[cellPad] port 0 <- %s %d%s\n", p0 < PWR_SDL0 ? "XInput slot" : "SDL pad", p0 % PWR_SDL0,
 +               follow ? " (follows the pad in use)" : "");
 +        fflush(stdout);
 +    }
 +    if (p0 >= 0) s_xi_port0_slot = p0;
-+    /* The new map is built aside and each entry stored once, so cellPadSetActDirect on another thread never
-+     * reads a half-built one. XInput holds the motors at what they were last set to and SetActDirect sends
-+     * only changes: a slot that moves to another port gets that port's current level, so the pad that gave
-+     * up port 0 stops a rumble still running and the pad that took it gets it. */
-+    int map[PAD_MAX_HOST_PORTS];
-+    pad_xi_port_map(follow ? s_xi_port0_slot : 0, map);
-+    for (int port = 0; port < PAD_MAX_HOST_PORTS; port++) {
-+        if (map[port] == s_xi_slot_of_port[port]) continue;
-+        s_xi_slot_of_port[port] = map[port];
-+        if (p_xi_set_state && ok[map[port]]) {
-+            XINPUT_VIBRATION vib;
-+            vib.wLeftMotorSpeed  = (WORD)s_rumble[port].lo;
-+            vib.wRightMotorSpeed = (WORD)s_rumble[port].hi;
-+            p_xi_set_state((DWORD)map[port], &vib);
-+        }
-+    }
-+    for (int port = 0; port < PAD_MAX_HOST_PORTS; port++)
-+        s_host_state[port] = t[s_xi_slot_of_port[port]];
++    s_port0_is_sdl = p0 >= PWR_SDL0;
++    int src[PAD_MAX_HOST_PORTS];
++    pwr_ports(p0, ok, sdl_ok, src);
++    for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) {
++        s_xi_ok[i] = ok[i];
++        s_xi_slot_of_port[i] = src[i];
++        if (src[i] < 0) pad_host_release(&s_host_state[i]);
++        else s_host_state[i] = src[i] < PWR_SDL0 ? t[src[i]] : u[src[i] - PWR_SDL0];
+     }
++    /* XInput holds the motors at what they were last set to: a pad that moves to another port gets that
++     * port's level, so the one that gave up port 0 stops a rumble still running. */
++    pad_rumble_focus();
++    pad_win_motors();
  }
  
  static void pad_init_backend(void)
-@@ -443,12 +1489,34 @@ static u8 pad_sdl_trigger_to_u8(int raw)
+ {
+     /* XInput needs no explicit init, only the run-time load of the DLL */
+     pad_xinput_load();
++    pws_init();
+ }
+ 
+ static void pad_shutdown_backend(void)
+ {
+-    /* XInput needs no explicit shutdown */
++    /* No motor left running. SDL stays loaded for the next cellPadInit. */
++    memset(s_rumble, 0, sizeof s_rumble);
++    pad_win_motors();
++    pws_close_all();
+ }
+ 
+ #endif /* PAD_BACKEND_XINPUT */
+@@ -443,14 +1600,37 @@ static u8 pad_sdl_trigger_to_u8(int raw)
      return (u8)val;
  }
  
@@ -7471,12 +7597,17 @@ index afdd93d..11fac24 100644
      SDL_GameController* gc = s_sdl_controllers[i];
 -    if (!gc) return;
      PadRumble* r = &s_rumble[i];
+-    const int on = r->lo || r->hi;
+-    SDL_GameControllerRumble(gc, r->lo, r->hi, on ? PAD_RUMBLE_HOLD_MS : 0);
 +    r->dirty = 0;
 +    if (!gc) return;
-     const int on = r->lo || r->hi;
-     SDL_GameControllerRumble(gc, r->lo, r->hi, on ? PAD_RUMBLE_HOLD_MS : 0);
++    const u16 lo = s_rumble_muted ? 0 : r->lo, hi = s_rumble_muted ? 0 : r->hi;   /* fix 331 */
++    const int on = lo || hi;
++    SDL_GameControllerRumble(gc, lo, hi, on ? PAD_RUMBLE_HOLD_MS : 0);
      r->sent_ms = on ? pad_now_ms() : 0;
-@@ -500,6 +1568,32 @@ static void pad_sdl_close(int p, int gone)
+ }
+ 
+@@ -500,6 +1680,32 @@ static void pad_sdl_close(int p, int gone)
      pad_host_release(&s_host_state[p]);
  }
  
@@ -7509,7 +7640,7 @@ index afdd93d..11fac24 100644
  /* Open every game controller SDL lists that no port has yet. */
  static void pad_sdl_scan(void)
  {
-@@ -507,29 +1601,39 @@ static void pad_sdl_scan(void)
+@@ -507,29 +1713,39 @@ static void pad_sdl_scan(void)
      for (int idx = 0; idx < n; idx++) {
          if (!SDL_IsGameController(idx)) continue;
          const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(idx);
@@ -7557,7 +7688,7 @@ index afdd93d..11fac24 100644
      }
  }
  
-@@ -541,6 +1645,14 @@ static void pad_sdl_hotplug(int force)
+@@ -541,6 +1757,14 @@ static void pad_sdl_hotplug(int force)
      int got;
      /* SDL_JOYAXISMOTION (0x600) up to the touch events (0x700): every
       * joystick and game controller event, which only this file uses. */
@@ -7572,7 +7703,7 @@ index afdd93d..11fac24 100644
      while ((got = SDL_PeepEvents(ev, 32, SDL_GETEVENT, SDL_JOYAXISMOTION, SDL_JOYAXISMOTION + 0xFF)) > 0)
          for (int i = 0; i < got; i++)
              if (ev[i].type == SDL_JOYDEVICEADDED || ev[i].type == SDL_JOYDEVICEREMOVED ||
-@@ -560,11 +1672,48 @@ static void pad_sdl_hotplug(int force)
+@@ -560,11 +1784,54 @@ static void pad_sdl_hotplug(int force)
      pad_sdl_scan();
  }
  
@@ -7616,12 +7747,18 @@ index afdd93d..11fac24 100644
 +    }
      SDL_GameControllerUpdate();
      pad_sdl_hotplug(0);
++    /* The window's focus, as its owner records it (ps3emu/host_input.h; fix 331). */
++    { const int muted = atomic_load(&ps3_pad_host_input()->unfocused) != 0;
++      if (muted != s_rumble_muted) {
++          s_rumble_muted = muted;
++          for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) pad_sdl_rumble_send(i);
++      } }
  
 +    const PadInputMap* map = pad_map();
      for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) {
          SDL_GameController* gc = s_sdl_controllers[i];
          if (!gc) {
-@@ -575,43 +1724,65 @@ static void pad_poll_sdl2(void)
+@@ -575,43 +1842,65 @@ static void pad_poll_sdl2(void)
  
          s_host_state[i].connected = 1;
  
@@ -7716,7 +7853,7 @@ index afdd93d..11fac24 100644
  
          /* Pressure: SDL has digital buttons, so 0 or 255 */
          s_host_state[i].press_up       = (btns & CELL_PAD_CTRL_UP)       ? 255 : 0;
-@@ -625,10 +1796,12 @@ static void pad_poll_sdl2(void)
+@@ -625,10 +1914,12 @@ static void pad_poll_sdl2(void)
          s_host_state[i].press_l1       = (btns & CELL_PAD_CTRL_L1)       ? 255 : 0;
          s_host_state[i].press_r1       = (btns & CELL_PAD_CTRL_R1)       ? 255 : 0;
      }
@@ -7729,7 +7866,7 @@ index afdd93d..11fac24 100644
      if (!s_sdl_inited) {
          if (SDL_WasInit(SDL_INIT_GAMECONTROLLER) == 0) {
              /* The game is not always the focused app: on macOS its window
-@@ -643,13 +1816,30 @@ static void pad_init_backend(void)
+@@ -643,13 +1934,30 @@ static void pad_init_backend(void)
               * cared. SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=0 in the
               * environment still wins over this. */
              SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -7760,7 +7897,7 @@ index afdd93d..11fac24 100644
      /* Open any controllers already connected */
      pad_sdl_hotplug(1);
  }
-@@ -684,7 +1874,13 @@ static void pad_shutdown_backend(void)
+@@ -684,7 +1992,13 @@ static void pad_shutdown_backend(void)
  static unsigned long long pad_now_ms(void)
  {
  #ifdef _WIN32
@@ -7775,7 +7912,7 @@ index afdd93d..11fac24 100644
  #else
      struct timespec ts;
      clock_gettime(CLOCK_MONOTONIC, &ts);
-@@ -693,6 +1889,516 @@ static unsigned long long pad_now_ms(void)
+@@ -693,6 +2007,516 @@ static unsigned long long pad_now_ms(void)
  #endif
  }
  
@@ -8292,7 +8429,7 @@ index afdd93d..11fac24 100644
  static void pad_poll_backend(void)
  {
      static unsigned long long s_last_ms = 0;
-@@ -706,17 +2412,68 @@ static void pad_poll_backend(void)
+@@ -706,17 +2530,68 @@ static void pad_poll_backend(void)
      for (int _i = 0; _i < PAD_MAX_HOST_PORTS; _i++) s_data_fresh[_i] = 1;
  
  #if PAD_BACKEND_XINPUT
@@ -8363,7 +8500,7 @@ index afdd93d..11fac24 100644
  /* ---------------------------------------------------------------------------
   * API implementations
   * -----------------------------------------------------------------------*/
-@@ -735,6 +2492,7 @@ s32 cellPadInit(u32 max_connect)
+@@ -735,6 +2610,7 @@ s32 cellPadInit(u32 max_connect)
      if (max_connect == 0 || max_connect > 127)
          return CELL_PAD_ERROR_INVALID_PARAMETER;
  
@@ -8371,7 +8508,7 @@ index afdd93d..11fac24 100644
      s_pad_initialized = 1;
      s_max_connect = max_connect > CELL_PAD_MAX_PORT_NUM ? CELL_PAD_MAX_PORT_NUM : max_connect;
      memset(s_port_setting, 0, sizeof(s_port_setting));
-@@ -742,7 +2500,9 @@ s32 cellPadInit(u32 max_connect)
+@@ -742,7 +2618,9 @@ s32 cellPadInit(u32 max_connect)
          pad_host_release(&s_host_state[i]);
  
      pad_lock();
@@ -8381,7 +8518,7 @@ index afdd93d..11fac24 100644
      pad_unlock();
  
      /* Do an initial poll to detect connected controllers */
-@@ -765,7 +2525,9 @@ s32 cellPadEnd(void)
+@@ -765,7 +2643,9 @@ s32 cellPadEnd(void)
          return CELL_PAD_ERROR_NOT_OPENED;
  
      pad_lock();
@@ -8391,7 +8528,7 @@ index afdd93d..11fac24 100644
      pad_unlock();
  
      s_pad_initialized = 0;
-@@ -786,6 +2548,86 @@ void cellPad_poll(void)
+@@ -786,6 +2666,86 @@ void cellPad_poll(void)
   * were fixed.) These used to be redeclared here with a 64-bit address
   * parameter, which conflicts with the header now that it is included. */
  
@@ -8478,7 +8615,7 @@ index afdd93d..11fac24 100644
  s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
  {
      { static int _once = 0;
-@@ -865,6 +2707,7 @@ skip_inject: ;
+@@ -865,6 +2825,7 @@ skip_inject: ;
          len = CELL_PAD_LEN_CHANGE_PRESS_ON;
  
      data->len = len;
@@ -8486,7 +8623,7 @@ index afdd93d..11fac24 100644
      /* Finalize this call's packet freshness before any injected hold budget
       * advances. len=0 drain reads still build the ordinary payload, but do
       * not consume a PAD_FILE report. See the emission contract below. */
-@@ -875,6 +2718,20 @@ skip_inject: ;
+@@ -875,6 +2836,20 @@ skip_inject: ;
              if (!s_data_fresh[port_no]) data->len = 0;   /* nothing new: end the drain */
              else                        s_data_fresh[port_no] = 0;
          }
@@ -8507,7 +8644,7 @@ index afdd93d..11fac24 100644
      }
      /* button[0] is reserved and 0 on hardware; button[1] carries the pad mode
       * in its high nibble (0x7) and len/2 in its low one. GH3 drops any packet
-@@ -947,13 +2804,33 @@ skip_inject: ;
+@@ -947,13 +2922,33 @@ skip_inject: ;
                    held[i]--;
                    data->button[CELL_PAD_BTN_OFFSET_DIGITAL1] |= (u16)(ev[i].mask & 0xFF);
                    data->button[CELL_PAD_BTN_OFFSET_DIGITAL2] |= (u16)((ev[i].mask >> 8) & 0xFF);
@@ -8543,7 +8680,7 @@ index afdd93d..11fac24 100644
      /* PAD_FILE=<path> -- closed-loop input. Each poll, if the file holds a
       * button mask (same encoding as PAD_SCRIPT), press it for a fixed number
       * of positive guest reports and empty the file on admission. A driver
-@@ -967,6 +2844,7 @@ skip_inject: ;
+@@ -967,6 +2962,7 @@ skip_inject: ;
       *   echo 0x0040 4 > pad.txt  # DOWN for 4 reports (menus auto-repeat a
       *                            # long hold; the default is 40)
       */
@@ -8551,7 +8688,7 @@ index afdd93d..11fac24 100644
      { static int s_pf = -1; static char pf_path[512];
        static unsigned held_mask = 0; static int held_n = 0;
        if (s_pf < 0) { const char* e = getenv("PAD_FILE");
-@@ -978,11 +2856,25 @@ skip_inject: ;
+@@ -978,11 +2974,25 @@ skip_inject: ;
                if (f) {
                    char buf[64]; buf[0] = 0;
                    if (fgets(buf, sizeof buf, f)) {
@@ -8582,7 +8719,7 @@ index afdd93d..11fac24 100644
                    }
                    fclose(f);
                    if (held_n > 0) { FILE* w = fopen(pf_path, "wb"); if (w) fclose(w); }
-@@ -1015,6 +2907,30 @@ skip_inject: ;
+@@ -1015,6 +3025,30 @@ skip_inject: ;
        if (s_st && pad_clock(s_t0) >= s_from && pad_clock(s_t0) < s_until) { hs->analog_lx = s_v[0]; hs->analog_ly = s_v[1];
                    hs->analog_rx = s_v[2]; hs->analog_ry = s_v[3];
                    hs->connected = 1; }
@@ -8613,7 +8750,7 @@ index afdd93d..11fac24 100644
        /* PAD_SWEEP=<seconds per step>: walk the sticks through a fixed set of
         * deflections instead of holding one. Guessing a single stick position and
         * re-running costs ~5 minutes a try; a sweep answers "can input move the
-@@ -1042,8 +2958,16 @@ skip_inject: ;
+@@ -1042,8 +3076,16 @@ skip_inject: ;
                  fprintf(stderr, "[PADSWEEP] step %d: l=(%u,%u) r=(%u,%u)%c", k,
                          steps[k][0], steps[k][1], steps[k][2], steps[k][3], 10); } }
          } } }
@@ -8632,7 +8769,7 @@ index afdd93d..11fac24 100644
      data->button[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_X]  = hs->analog_lx;
      data->button[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_Y]  = hs->analog_ly;
  
-@@ -1092,6 +3016,8 @@ skip_inject: ;
+@@ -1092,6 +3134,8 @@ skip_inject: ;
          data->button[CELL_PAD_BTN_OFFSET_SENSOR_Z] = 512;
          data->button[CELL_PAD_BTN_OFFSET_SENSOR_G] = 512;
      }
@@ -8641,7 +8778,7 @@ index afdd93d..11fac24 100644
      }  /* end connected block */
  
  emit:
-@@ -1122,6 +3048,21 @@ emit:
+@@ -1122,6 +3166,21 @@ emit:
       * PAD_ALWAYS_CHANGE=1 restores the old always-a-packet behaviour. */
      {
          unsigned int ea = (unsigned int)(uintptr_t)data_guest;
@@ -8663,7 +8800,7 @@ index afdd93d..11fac24 100644
          vm_write32((unsigned long long)ea + 0, (unsigned int)data->len);   /* len (s32) */
          for (int _i = 0; _i < CELL_PAD_MAX_CODES; _i++)                    /* button[] u16 */
              vm_write16((unsigned long long)ea + 4 + (unsigned int)_i * 2, data->button[_i]);
-@@ -1395,31 +3336,42 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
+@@ -1395,31 +3454,40 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
  
      param = GUEST_PTR(param, CellPadActParam*);
  
@@ -8689,16 +8826,19 @@ index afdd93d..11fac24 100644
 +    r->hi = hi;
  
  #if PAD_BACKEND_XINPUT
-     /* XInput keeps the motors at what they were last set to: no renewal. */
+-    /* XInput keeps the motors at what they were last set to: no renewal. */
 -    if (s_host_state[port_no].connected) {
-+    if (changed && s_host_state[port_no].connected) {
-         XINPUT_VIBRATION vib;
-         vib.wLeftMotorSpeed  = (WORD)lo;
-         vib.wRightMotorSpeed = (WORD)hi;
+-        XINPUT_VIBRATION vib;
+-        vib.wLeftMotorSpeed  = (WORD)lo;
+-        vib.wRightMotorSpeed = (WORD)hi;
 -        if (p_xi_set_state) p_xi_set_state((DWORD)port_no, &vib);
-+        const int slot = port_no < PAD_MAX_HOST_PORTS ? s_xi_slot_of_port[port_no] : (int)port_no;
-+        if (p_xi_set_state) p_xi_set_state((DWORD)slot, &vib);
-     }
+-    }
++    /* XInput keeps the motors at what they were last set to: no renewal (SDL pads: the poll's). The focus is
++     * asked here too: a request between the focus loss and the next poll must not start the motors. */
++    pad_lock();
++    pad_rumble_focus();
++    pad_win_motors();
++    pad_unlock();
  #endif
  
  #if PAD_BACKEND_SDL2
@@ -8715,10 +8855,10 @@ index afdd93d..11fac24 100644
  
 diff --git a/libs/input/host_input_cocoa.h b/libs/input/host_input_cocoa.h
 new file mode 100644
-index 00000000..11ed121d
+index 0000000..9fd296c
 --- /dev/null
 +++ b/libs/input/host_input_cocoa.h
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,203 @@
 +/*
 + * ps3recomp - AppKit events -> the keyboard/mouse pad's ps3_host_input block
 + *
@@ -8835,6 +8975,7 @@ index 00000000..11ed121d
 +        }
 +    }
 +    if (![NSApp isActive]) hic_focus_lost(s);
++    atomic_store(&s->in->unfocused, ![NSApp isActive] || (w && ![w isKeyWindow]));   /* rumble stops (cellPad.c) */
 +}
 +
 +/* 1 = the event was the pad's (swallow it), 0 = pass it on to AppKit. */
@@ -8923,7 +9064,7 @@ index 00000000..11ed121d
 +#endif /* PS3RECOMP_HOST_INPUT_COCOA_H */
 diff --git a/libs/input/host_input_sdl.h b/libs/input/host_input_sdl.h
 new file mode 100644
-index 00000000..4d2a29c8
+index 0000000..cd3eabd
 --- /dev/null
 +++ b/libs/input/host_input_sdl.h
 @@ -0,0 +1,270 @@
@@ -9136,8 +9277,8 @@ index 00000000..4d2a29c8
 +
 +    switch (e->type) {
 +    case SDL_WINDOWEVENT:
-+        if (e->window.event == SDL_WINDOWEVENT_FOCUS_GAINED) s->focused = 1;
-+        else if (e->window.event == SDL_WINDOWEVENT_FOCUS_LOST) { s->focused = 0; hisdl_focus_lost(s); }
++        if (e->window.event == SDL_WINDOWEVENT_FOCUS_GAINED) { s->focused = 1; atomic_store(&in->unfocused, 0); }
++        else if (e->window.event == SDL_WINDOWEVENT_FOCUS_LOST) { s->focused = 0; hisdl_focus_lost(s); atomic_store(&in->unfocused, 1); }
 +        else if (e->window.event == SDL_WINDOWEVENT_LEAVE) atomic_store(&in->pointer_valid, 0);
 +        return;
 +    case SDL_MOUSEMOTION: {
@@ -10144,9 +10285,261 @@ index 0000000..405157a
 +  #pragma GCC diagnostic pop
 +#endif
 +#endif
+diff --git a/libs/input/pad_win_route.h b/libs/input/pad_win_route.h
+new file mode 100644
+index 0000000..41ef9a8
+--- /dev/null
++++ b/libs/input/pad_win_route.h
+@@ -0,0 +1,69 @@
++/* Which pad plays as which PS3 port on Windows when XInput and SDL pads are both there (cellPad.c
++ * pad_poll_xinput, Demon's Souls NOTES fix 332). Plain functions over plain arrays, so
++ * tests/test_pad_win_sdl.c checks them without a pad.
++ *
++ * A source is 0-3 (XInput slot) or 4-7 (SDL pad 0-3, a PlayStation pad XInput does not see).
++ *
++ * DS4Windows (and similar tools) show a PlayStation pad as a virtual XInput pad and may leave the real
++ * one visible, so one press arrives twice. Port 0 takes one source only, never a mix, and XInput wins:
++ * an SDL pad takes port 0 from a connected XInput pad only after it was in use for PWR_TAKEOVER_MS while
++ * every XInput pad was idle. The virtual twin reports well inside that time. */
++#ifndef PAD_WIN_ROUTE_H
++#define PAD_WIN_ROUTE_H
++
++#include "pad_xi_route.h"
++
++#define PWR_SDL0        4
++#define PWR_SOURCES     8
++#define PWR_TAKEOVER_MS 150
++
++typedef struct { unsigned long long since[4]; } PadWinRoute;   /* SDL pad k in use alone since (0: not) */
++
++/* The source for port 0, -1: none. prev: the one it had. follow = 0 (PAD_PORT0_FOLLOW=0): XInput slot 0,
++ * and when that slot is empty the first SDL pad. */
++static int pwr_pick_port0(PadWinRoute* r, int prev, int follow,
++                          const int xi_ok[4], const int xi_act[4],
++                          const int sdl_ok[4], const int sdl_act[4], unsigned long long now)
++{
++    int any_xi = 0, any_xi_act = 0;
++    for (int i = 0; i < 4; i++) { any_xi |= xi_ok[i]; any_xi_act |= xi_ok[i] && xi_act[i]; }
++    for (int k = 0; k < 4; k++) {
++        if (sdl_ok[k] && sdl_act[k] && !any_xi_act) { if (!r->since[k]) r->since[k] = now ? now : 1; }
++        else r->since[k] = 0;
++    }
++    if (!follow) {
++        if (xi_ok[0]) return 0;
++        for (int k = 0; k < 4; k++) if (sdl_ok[k]) return PWR_SDL0 + k;
++        return -1;
++    }
++    const int prev_xi  = prev >= 0 && prev < 4 ? prev : -1;
++    const int prev_sdl = prev >= PWR_SDL0 && prev < PWR_SOURCES && sdl_ok[prev - PWR_SDL0] ? prev - PWR_SDL0 : -1;
++    if (any_xi_act) return pad_xi_pick_port0(prev_xi, xi_ok, xi_act);
++    if (prev_sdl >= 0 && sdl_act[prev_sdl]) return prev;
++    for (int k = 0; k < 4; k++)
++        if (r->since[k] && (!any_xi || now - r->since[k] >= PWR_TAKEOVER_MS)) return PWR_SDL0 + k;
++    if (prev_sdl >= 0) return prev;
++    if (any_xi) return pad_xi_pick_port0(prev_xi, xi_ok, xi_act);
++    for (int k = 0; k < 4; k++) if (sdl_ok[k]) return PWR_SDL0 + k;
++    return -1;
++}
++
++/* src[port] = source behind the port, -1: nothing. p0 is on port 0. XInput slot i stays on port i (the one
++ * p0 displaces from port 0 takes p0's port), SDL pads fill the ports left over. */
++static void pwr_ports(int p0, const int xi_ok[4], const int sdl_ok[4], int src[4])
++{
++    for (int i = 0; i < 4; i++) src[i] = -1;
++    if (p0 >= 0) src[0] = p0;
++    for (int i = 1; i < 4; i++) if (xi_ok[i] && i != p0) src[i] = i;
++    if (xi_ok[0] && p0 != 0) {
++        int to = p0 > 0 && p0 < 4 ? p0 : -1;
++        for (int i = 0; i < 4 && to < 0; i++) if (src[i] < 0) to = i;
++        if (to >= 0) src[to] = 0;
++    }
++    for (int k = 0; k < 4; k++) {
++        if (!sdl_ok[k] || p0 == PWR_SDL0 + k) continue;
++        for (int i = 0; i < 4; i++) if (src[i] < 0) { src[i] = PWR_SDL0 + k; break; }
++    }
++}
++
++#endif
+diff --git a/libs/input/pad_win_sdl.h b/libs/input/pad_win_sdl.h
+new file mode 100644
+index 0000000..6db7529
+--- /dev/null
++++ b/libs/input/pad_win_sdl.h
+@@ -0,0 +1,171 @@
++/* PlayStation pads on Windows through SDL2.dll, beside XInput (cellPad.c, Demon's Souls NOTES fix 332).
++ *
++ * XInput does not see a DualSense, DualShock 4 or DualShock 3. SDL2's HIDAPI drivers do. The DLL is loaded
++ * at run time from the exe's own folder (setup/build.py puts it there): nothing links against it and no SDL
++ * headers are needed. Without it, or with PS3_PAD_SDL=0, the game has XInput, keyboard and mouse as before.
++ *
++ * Only PlayStation pads are opened, and SDL's XInput, DirectInput, raw input and other HIDAPI drivers are
++ * off, so no pad XInput has is read twice. Steam Input hides the real pad from SDL by itself
++ * (SDL_GAMECONTROLLER_IGNORE_DEVICES). DS4Windows: see pad_win_route.h. */
++#ifndef PAD_WIN_SDL_H
++#define PAD_WIN_SDL_H
++
++#include <windows.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#define PWS_PADS 4
++#define PWS_SONY_VENDOR 0x054C
++
++/* The part of SDL2's ABI used here (stable across SDL 2.x). */
++typedef struct PwsPad PwsPad;   /* SDL_GameController */
++#define PWS_INIT_GAMECONTROLLER 0x00002000u
++/* SDL_GameControllerButton */
++enum { PWS_BTN_A, PWS_BTN_B, PWS_BTN_X, PWS_BTN_Y, PWS_BTN_BACK, PWS_BTN_GUIDE, PWS_BTN_START,
++       PWS_BTN_LSTICK, PWS_BTN_RSTICK, PWS_BTN_LSHOULDER, PWS_BTN_RSHOULDER,
++       PWS_BTN_UP, PWS_BTN_DOWN, PWS_BTN_LEFT, PWS_BTN_RIGHT };
++/* SDL_GameControllerAxis */
++enum { PWS_AXIS_LX, PWS_AXIS_LY, PWS_AXIS_RX, PWS_AXIS_RY, PWS_AXIS_L2, PWS_AXIS_R2 };
++/* SDL_GameControllerType */
++enum { PWS_TYPE_PS3 = 3, PWS_TYPE_PS4 = 4, PWS_TYPE_PS5 = 7 };
++
++#define PWS_FUNCS(X) \
++    X(void, SDL_SetMainReady, (void)) \
++    X(int, SDL_SetHint, (const char*, const char*)) \
++    X(int, SDL_InitSubSystem, (uint32_t)) \
++    X(const char*, SDL_GetError, (void)) \
++    X(int, SDL_JoystickEventState, (int)) \
++    X(int, SDL_GameControllerEventState, (int)) \
++    X(void, SDL_GameControllerUpdate, (void)) \
++    X(int, SDL_NumJoysticks, (void)) \
++    X(int, SDL_IsGameController, (int)) \
++    X(int32_t, SDL_JoystickGetDeviceInstanceID, (int)) \
++    X(uint16_t, SDL_JoystickGetDeviceVendor, (int)) \
++    X(int, SDL_GameControllerTypeForIndex, (int)) \
++    X(PwsPad*, SDL_GameControllerOpen, (int)) \
++    X(void, SDL_GameControllerClose, (PwsPad*)) \
++    X(int, SDL_GameControllerGetAttached, (PwsPad*)) \
++    X(const char*, SDL_GameControllerName, (PwsPad*)) \
++    X(uint8_t, SDL_GameControllerGetButton, (PwsPad*, int)) \
++    X(int16_t, SDL_GameControllerGetAxis, (PwsPad*, int)) \
++    X(int, SDL_GameControllerRumble, (PwsPad*, uint16_t, uint16_t, uint32_t))
++
++typedef struct {
++#define PWS_FIELD(ret, name, args) ret (__cdecl *name) args;
++    PWS_FUNCS(PWS_FIELD)
++#undef PWS_FIELD
++} PwsApi;
++
++static PwsApi  s_pws;
++static int     s_pws_ready;               /* SDL is loaded and its controller subsystem is up */
++static int     s_pws_tried;
++static PwsPad* s_pws_pad[PWS_PADS];
++static int32_t s_pws_id[PWS_PADS];
++static unsigned long long s_pws_scan_ms;
++
++/* <the exe's folder>\SDL2.dll, never one from the current folder or PATH. */
++static HMODULE pws_open_dll(void)
++{
++    wchar_t path[1024];
++    const DWORD n = GetModuleFileNameW(NULL, path, 1024);
++    if (!n || n >= 1024) return NULL;
++    wchar_t* slash = wcsrchr(path, L'\\');
++    if (!slash || (slash + 1 - path) + 9 >= 1024) return NULL;
++    wcscpy(slash + 1, L"SDL2.dll");
++    return LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
++}
++
++static void pws_init(void)
++{
++    if (s_pws_tried) return;
++    s_pws_tried = 1;
++    const char* off = getenv("PS3_PAD_SDL");
++    if (off && off[0] == '0') return;
++    HMODULE m = pws_open_dll();
++    if (!m) {
++        printf("[cellPad] no SDL2.dll beside the game: PlayStation pads need DS4Windows or Steam Input\n");
++        return;
++    }
++    int missing = 0;
++#define PWS_LOAD(ret, name, args) \
++    s_pws.name = (ret (__cdecl *) args)(void (*)(void))GetProcAddress(m, #name); missing |= !s_pws.name;
++    PWS_FUNCS(PWS_LOAD)
++#undef PWS_LOAD
++    if (missing) {
++        printf("[cellPad] SDL2.dll is too old: PlayStation pads not read\n");
++        FreeLibrary(m);
++        return;
++    }
++    static const char* const hints[][2] = {
++        { "SDL_NO_SIGNAL_HANDLERS", "1" },
++        { "SDL_XINPUT_ENABLED", "0" }, { "SDL_DIRECTINPUT_ENABLED", "0" },
++        { "SDL_JOYSTICK_RAWINPUT", "0" }, { "SDL_JOYSTICK_WGI", "0" },
++        { "SDL_JOYSTICK_HIDAPI", "0" },
++        { "SDL_JOYSTICK_HIDAPI_PS3", "1" }, { "SDL_JOYSTICK_HIDAPI_PS4", "1" }, { "SDL_JOYSTICK_HIDAPI_PS5", "1" },
++        { "SDL_JOYSTICK_HIDAPI_PS4_RUMBLE", "1" }, { "SDL_JOYSTICK_HIDAPI_PS5_RUMBLE", "1" },   /* rumble over Bluetooth */
++        { "SDL_JOYSTICK_THREAD", "1" },                       /* sees pads plugged in later, no window needed */
++        { "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1" },      /* as XInput: read without focus */
++    };
++    for (size_t i = 0; i < sizeof hints / sizeof hints[0]; i++) s_pws.SDL_SetHint(hints[i][0], hints[i][1]);
++    s_pws.SDL_SetMainReady();
++    if (s_pws.SDL_InitSubSystem(PWS_INIT_GAMECONTROLLER) != 0) {
++        printf("[cellPad] SDL: %s: PlayStation pads not read\n", s_pws.SDL_GetError());
++        return;
++    }
++    s_pws.SDL_JoystickEventState(0);        /* nothing reads the event queue: keep it empty */
++    s_pws.SDL_GameControllerEventState(0);
++    s_pws_ready = 1;
++    printf("[cellPad] SDL2.dll loaded: PlayStation pads are read directly\n");
++}
++
++/* Open and close pads. A new pad takes the lowest free place; a new device is looked for twice a second. */
++static void pws_update(unsigned long long now)
++{
++    if (!s_pws_ready) return;
++    s_pws.SDL_GameControllerUpdate();
++    for (int k = 0; k < PWS_PADS; k++)
++        if (s_pws_pad[k] && !s_pws.SDL_GameControllerGetAttached(s_pws_pad[k])) {
++            printf("[cellPad] SDL pad %d disconnected\n", k);
++            s_pws.SDL_GameControllerClose(s_pws_pad[k]);
++            s_pws_pad[k] = NULL;
++            s_pws_scan_ms = 0;
++        }
++    if (s_pws_scan_ms && now - s_pws_scan_ms < 500) return;
++    s_pws_scan_ms = now;
++    const int n = s_pws.SDL_NumJoysticks();
++    for (int idx = 0; idx < n; idx++) {
++        if (!s_pws.SDL_IsGameController(idx)) continue;
++        const int type = s_pws.SDL_GameControllerTypeForIndex(idx);
++        if (s_pws.SDL_JoystickGetDeviceVendor(idx) != PWS_SONY_VENDOR &&
++            type != PWS_TYPE_PS3 && type != PWS_TYPE_PS4 && type != PWS_TYPE_PS5) continue;
++        const int32_t id = s_pws.SDL_JoystickGetDeviceInstanceID(idx);
++        if (id < 0) continue;
++        int free_k = -1, open = 0;
++        for (int k = 0; k < PWS_PADS; k++) {
++            if (s_pws_pad[k] && s_pws_id[k] == id) open = 1;
++            if (!s_pws_pad[k] && free_k < 0) free_k = k;
++        }
++        if (open || free_k < 0) continue;
++        PwsPad* p = s_pws.SDL_GameControllerOpen(idx);
++        if (!p) { printf("[cellPad] SDL pad %d: open failed: %s\n", idx, s_pws.SDL_GetError()); continue; }
++        s_pws_pad[free_k] = p;
++        s_pws_id[free_k] = id;
++        const char* nm = s_pws.SDL_GameControllerName(p);
++        printf("[cellPad] SDL pad %d connected: %s\n", free_k, nm ? nm : "?");
++        fflush(stdout);
++    }
++}
++
++static void pws_close_all(void)
++{
++    for (int k = 0; k < PWS_PADS; k++)
++        if (s_pws_pad[k]) {
++            s_pws.SDL_GameControllerRumble(s_pws_pad[k], 0, 0, 0);
++            s_pws.SDL_GameControllerClose(s_pws_pad[k]);
++            s_pws_pad[k] = NULL;
++        }
++}
++
++#endif
 diff --git a/libs/input/pad_xi_route.h b/libs/input/pad_xi_route.h
 new file mode 100644
-index 00000000..deb61c15
+index 0000000..eba8f11
 --- /dev/null
 +++ b/libs/input/pad_xi_route.h
 @@ -0,0 +1,40 @@
@@ -10183,7 +10576,7 @@ index 00000000..deb61c15
 +}
 +
 +/* map[port] = slot: port 0 and the port numbered like p0 swap, the rest stay. p0 < 0 or 0: identity. */
-+static void pad_xi_port_map(int p0, int map[4])
++static inline void pad_xi_port_map(int p0, int map[4])
 +{
 +    for (int i = 0; i < 4; i++) map[i] = i;
 +    if (p0 > 0 && p0 < 4) { map[0] = p0; map[p0] = 0; }
@@ -10697,12 +11090,328 @@ index 0000000..3d1f080
 +    printf("test_pad_sdl_route: ok\n");
 +    return 0;
 +}
+diff --git a/libs/input/tests/test_pad_win_sdl.c b/libs/input/tests/test_pad_win_sdl.c
+new file mode 100644
+index 0000000..7693d82
+--- /dev/null
++++ b/libs/input/tests/test_pad_win_sdl.c
+@@ -0,0 +1,310 @@
++/* PlayStation pads beside XInput on Windows, and rumble without focus (Demon's Souls NOTES fixes 331, 332):
++ * a DualSense XInput does not see is port 0; a DS4Windows-style virtual XInput twin wins, so one press is
++ * never seen twice; rumble reaches the pad behind the port; no motor runs while the window is not in front
++ * and the title's last request comes back with the focus; without SDL2.dll nothing changes.
++ *
++ * Windows only. From the ps3recomp root:
++ *   clang -std=gnu17 -I include -D_CRT_SECURE_NO_WARNINGS libs/input/tests/test_pad_win_sdl.c \
++ *         -o test_pad_win_sdl.exe -luser32 && test_pad_win_sdl.exe
++ *
++ * No controller is needed: XInput and SDL are fakes. With a real SDL2.dll beside the exe, a last part loads
++ * it the way the game does and drives a virtual DualSense through it.
++ */
++#include "../cellPad.c"
++#undef NDEBUG
++#include <assert.h>
++uint8_t* vm_base;
++uint32_t ppu_vm_size;
++int g_resv_store_active;
++uint32_t g_ww_lo, g_ww_hi;
++void ppu_resv_break_store(uint64_t ea) { (void)ea; }
++void ps3_ww_report_inline(uint32_t a, uint64_t v, int w) { (void)a; (void)v; (void)w; }
++int spu_coh_is_reserved(uint32_t a) { (void)a; return 0; }
++u32 cellGcm_flip_request_count(void) { return 0; }
++void spu_coh_notify_write(uint32_t a) { (void)a; }
++void spu_lockline_lock(void) {}
++void spu_lockline_unlock(void) {}
++volatile long g_osk_host_window_open;
++int ps3_host_client_to_guest(int cx, int cy, int cw, int ch, float* gx, float* gy)
++{ (void)cx; (void)cy; (void)cw; (void)ch; (void)gx; (void)gy; return 0; }
++
++/* ---- the fake XInput ---------------------------------------------------------- */
++static int s_plugged[4];
++static XINPUT_GAMEPAD s_gp[4];
++static WORD s_motor_lo[4], s_motor_hi[4];
++static DWORD WINAPI fake_get(DWORD i, XINPUT_STATE* st)
++{
++    if (i >= 4 || !s_plugged[i]) return ERROR_DEVICE_NOT_CONNECTED;
++    st->Gamepad = s_gp[i];
++    return ERROR_SUCCESS;
++}
++static DWORD WINAPI fake_set(DWORD i, XINPUT_VIBRATION* v)
++{
++    if (i < 4) { s_motor_lo[i] = v->wLeftMotorSpeed; s_motor_hi[i] = v->wRightMotorSpeed; }
++    return ERROR_SUCCESS;
++}
++
++/* ---- the fake SDL: device k is one PlayStation pad -------------------------------- */
++typedef struct { int here, attached; uint16_t vendor; uint8_t btn[21]; int16_t axis[6]; uint16_t lo, hi; uint32_t ms; int calls; } Fake;
++static Fake s_dev[4];
++static int dev_of(int idx) { for (int d = 0; d < 4; d++) if (s_dev[d].here && !idx--) return d; return -1; }
++static void __cdecl f_update(void) {}
++static int __cdecl f_num(void) { int n = 0; for (int d = 0; d < 4; d++) n += s_dev[d].here; return n; }
++static int __cdecl f_isgc(int i) { return dev_of(i) >= 0; }
++static int32_t __cdecl f_id(int i) { return 100 + dev_of(i); }
++static uint16_t __cdecl f_vendor(int i) { return s_dev[dev_of(i)].vendor; }
++static int __cdecl f_type(int i) { (void)i; return 0; }
++static PwsPad* __cdecl f_open(int i) { Fake* f = &s_dev[dev_of(i)]; f->attached = 1; return (PwsPad*)f; }
++static void __cdecl f_close(PwsPad* p) { ((Fake*)p)->attached = 0; }
++static int __cdecl f_attached(PwsPad* p) { return ((Fake*)p)->here; }
++static const char* __cdecl f_name(PwsPad* p) { (void)p; return "Fake DualSense"; }
++static uint8_t __cdecl f_button(PwsPad* p, int b) { return ((Fake*)p)->btn[b]; }
++static int16_t __cdecl f_axis(PwsPad* p, int a) { return ((Fake*)p)->axis[a]; }
++static int __cdecl f_rumble(PwsPad* p, uint16_t lo, uint16_t hi, uint32_t ms)
++{ Fake* f = (Fake*)p; f->lo = lo; f->hi = hi; f->ms = ms; f->calls++; return 0; }
++
++static int s_focused = 1;
++static int fake_focus(void) { return s_focused; }
++
++static void reset(int sdl)
++{
++    pws_close_all();
++    memset(s_plugged, 0, sizeof s_plugged); memset(s_gp, 0, sizeof s_gp);
++    memset(s_motor_lo, 0, sizeof s_motor_lo); memset(s_motor_hi, 0, sizeof s_motor_hi);
++    memset(s_dev, 0, sizeof s_dev);
++    memset(s_rumble, 0, sizeof s_rumble);
++    memset(&s_route, 0, sizeof s_route);
++    memset(s_xi_ok, 0, sizeof s_xi_ok);
++    memset(s_sent_lo, 0, sizeof s_sent_lo); memset(s_sent_hi, 0, sizeof s_sent_hi);
++    s_xi_port0_slot = -1; s_port0_is_sdl = 0;
++    for (int i = 0; i < 4; i++) s_xi_slot_of_port[i] = i;
++    s_focused = 1; s_rumble_muted = 0;
++    s_pws_ready = sdl; s_pws_scan_ms = 0;
++    _putenv("PAD_PORT0_FOLLOW="); s_xi_follow = -1;
++}
++static void poll(void) { memset(s_pad_empty_until, 0, sizeof s_pad_empty_until); s_pws_scan_ms = 0; pad_poll_xinput(); }
++static void wait_takeover(void) { Sleep(PWR_TAKEOVER_MS + 40); }
++static void plug_ds(int d) { s_dev[d].here = 1; s_dev[d].vendor = PWS_SONY_VENDOR; }
++static void set_act(u8 small_on, u8 large)
++{
++    CellPadActParam* p = (CellPadActParam*)(vm_base + 0x100);
++    p->motor[CELL_PAD_ACTUATOR_PARAM_SMALL] = small_on;
++    p->motor[CELL_PAD_ACTUATOR_PARAM_LARGE] = large;
++    assert(cellPadSetActDirect(0, (CellPadActParam*)(uintptr_t)0x100) == CELL_OK);
++}
++#define BTN(port) (s_host_state[port].buttons)
++
++static void test_route(void)
++{
++    PadWinRoute r; memset(&r, 0, sizeof r);
++    int none[4] = {0}, one0[4] = {1, 0, 0, 0}, src[4];
++    assert(pwr_pick_port0(&r, -1, 1, none, none, none, none, 1000) == -1);
++    assert(pwr_pick_port0(&r, -1, 1, none, none, one0, none, 1000) == 4);    /* only an SDL pad */
++    assert(pwr_pick_port0(&r, -1, 1, one0, none, one0, none, 1000) == 0);    /* both idle: XInput */
++    memset(&r, 0, sizeof r);
++    assert(pwr_pick_port0(&r, 0, 1, one0, none, one0, one0, 1000) == 0);     /* SDL just pressed: wait */
++    assert(pwr_pick_port0(&r, 0, 1, one0, none, one0, one0, 1100) == 0);
++    assert(pwr_pick_port0(&r, 0, 1, one0, none, one0, one0, 1150) == 4);     /* alone for long enough */
++    assert(pwr_pick_port0(&r, 4, 1, one0, none, one0, none, 1200) == 4);     /* idle: stays */
++    assert(pwr_pick_port0(&r, 4, 1, one0, one0, one0, one0, 1300) == 0);     /* XInput in use wins */
++    memset(&r, 0, sizeof r);
++    assert(pwr_pick_port0(&r, -1, 0, none, none, one0, none, 1000) == 4);    /* FOLLOW=0, slot 0 empty */
++    assert(pwr_pick_port0(&r, 4, 0, one0, none, one0, one0, 2000) == 0);     /* FOLLOW=0: slot 0 */
++
++    int xi01[4] = {1, 1, 0, 0}, sdl2[4] = {1, 1, 0, 0};
++    pwr_ports(0, xi01, sdl2, src); assert(src[0] == 0 && src[1] == 1 && src[2] == 4 && src[3] == 5);
++    pwr_ports(1, xi01, none, src); assert(src[0] == 1 && src[1] == 0 && src[2] == -1 && src[3] == -1);
++    pwr_ports(4, xi01, sdl2, src); assert(src[0] == 4 && src[1] == 1 && src[2] == 0 && src[3] == 5);
++    int xi2[4] = {0, 0, 1, 0};
++    pwr_ports(2, xi2, none, src);  assert(src[0] == 2 && src[1] == -1 && src[2] == -1);
++    int all[4] = {1, 1, 1, 1};
++    pwr_ports(0, all, sdl2, src);  assert(src[0] == 0 && src[3] == 3);
++}
++
++static void test_dualsense_alone(void)
++{
++    reset(1);
++    plug_ds(0);
++    s_dev[1].here = 1; s_dev[1].vendor = 0x045E;          /* not a PlayStation pad: left to XInput */
++    poll();
++    assert(s_host_state[0].connected && !s_host_state[1].connected && !s_dev[1].attached);
++    assert(ps3_host_pad_is_xbox() == 0);
++    s_dev[0].btn[PWS_BTN_A] = 1; s_dev[0].btn[PWS_BTN_Y] = 1; s_dev[0].btn[PWS_BTN_BACK] = 1;
++    s_dev[0].axis[PWS_AXIS_LY] = -32768;                  /* SDL: up */
++    s_dev[0].axis[PWS_AXIS_RX] = 32767;
++    s_dev[0].axis[PWS_AXIS_R2] = 32767;
++    poll();
++    assert((BTN(0) & (CELL_PAD_CTRL_CROSS | CELL_PAD_CTRL_TRIANGLE | CELL_PAD_CTRL_SELECT | CELL_PAD_CTRL_R2)) ==
++           (CELL_PAD_CTRL_CROSS | CELL_PAD_CTRL_TRIANGLE | CELL_PAD_CTRL_SELECT | CELL_PAD_CTRL_R2));
++    assert(s_host_state[0].press_cross == 255 && s_host_state[0].trigger_r2 == 255);
++    assert(s_host_state[0].analog_ly < 10 && s_host_state[0].analog_rx > 245);
++    s_dev[0].here = 0;                                    /* unplugged */
++    poll();
++    assert(!s_host_state[0].connected);
++}
++
++static void test_ds4windows(void)
++{
++    reset(1);
++    s_plugged[0] = 1; plug_ds(0);                         /* the virtual pad and the real one */
++    poll();
++    assert(s_xi_port0_slot == 0);
++    /* The real pad reports first, with a button DS4Windows maps elsewhere (cross -> circle). */
++    s_dev[0].btn[PWS_BTN_A] = 1;
++    poll();
++    assert(!(BTN(0) & CELL_PAD_CTRL_CROSS) && s_xi_port0_slot == 0);
++    s_gp[0].wButtons = XINPUT_GAMEPAD_B;
++    for (int i = 0; i < 4; i++) {
++        poll();
++        assert((BTN(0) & (CELL_PAD_CTRL_CROSS | CELL_PAD_CTRL_CIRCLE)) == CELL_PAD_CTRL_CIRCLE);
++        Sleep(60);
++    }
++}
++
++static void test_both(void)
++{
++    reset(1);
++    s_plugged[0] = 1; plug_ds(0);                         /* an idle receiver in slot 0, a DualSense in use */
++    poll();
++    s_dev[0].btn[PWS_BTN_B] = 1;
++    poll();
++    assert(s_xi_port0_slot == 0);
++    wait_takeover();
++    poll();
++    assert(s_xi_port0_slot == PWR_SDL0 && (BTN(0) & CELL_PAD_CTRL_CIRCLE));
++    assert(s_host_state[1].connected && !BTN(1));         /* the receiver moved to a free port */
++    s_dev[0].btn[PWS_BTN_B] = 0;
++    s_gp[0].wButtons = XINPUT_GAMEPAD_X;                  /* the Xbox pad takes over at once */
++    poll();
++    assert(s_xi_port0_slot == 0 && (BTN(0) & CELL_PAD_CTRL_SQUARE));
++    assert(s_host_state[1].connected);
++}
++
++static void test_rumble_and_focus(void)
++{
++    reset(1);
++    plug_ds(0);
++    poll();
++    set_act(1, 100);
++    assert(s_dev[0].lo == 100 * 257 && s_dev[0].hi == 65535 && s_dev[0].ms == PAD_RUMBLE_HOLD_MS);
++    int calls = s_dev[0].calls;
++    poll();
++    assert(s_dev[0].calls == calls);                      /* not renewed yet */
++    s_sent_ms[PWR_SDL0] -= PAD_RUMBLE_RENEW_MS;
++    poll();
++    assert(s_dev[0].calls == calls + 1 && s_dev[0].hi == 65535);
++
++    s_focused = 0;                                        /* focus lost: stopped by the next poll */
++    poll();
++    assert(s_dev[0].lo == 0 && s_dev[0].hi == 0 && s_dev[0].ms == 0);
++    calls = s_dev[0].calls;
++    set_act(0, 200);                                      /* ignored, but remembered */
++    s_sent_ms[PWR_SDL0] -= PAD_RUMBLE_RENEW_MS;
++    poll();
++    assert(s_dev[0].calls == calls && s_dev[0].lo == 0);
++    s_focused = 1;
++    poll();
++    assert(s_dev[0].lo == 200 * 257 && s_dev[0].hi == 0);
++
++    reset(1);                                             /* XInput the same way */
++    s_plugged[0] = s_plugged[1] = 1;
++    poll();
++    set_act(1, 50);
++    assert(s_motor_lo[0] == 50 * 257 && s_motor_hi[0] == 65535 && s_motor_hi[1] == 0);
++    s_focused = 0;
++    set_act(1, 60);                                       /* the request itself sees the loss */
++    assert(s_motor_lo[0] == 0 && s_motor_hi[0] == 0);
++    s_gp[1].wButtons = XINPUT_GAMEPAD_A;                  /* pads swap while unfocused: still silent */
++    poll();
++    assert(s_motor_lo[0] == 0 && s_motor_lo[1] == 0);
++    s_focused = 1;
++    poll();
++    assert(s_motor_lo[1] == 60 * 257 && s_motor_hi[1] == 65535 && s_motor_lo[0] == 0);
++    pad_shutdown_backend();
++    assert(s_motor_lo[1] == 0 && s_motor_hi[1] == 0);
++}
++
++static void test_no_sdl(void)
++{
++    reset(0);
++    plug_ds(0);
++    poll();
++    assert(!s_host_state[0].connected && !s_dev[0].attached);
++    s_plugged[2] = 1;
++    poll();
++    assert(s_xi_port0_slot == 2 && s_host_state[0].connected && !s_host_state[2].connected);
++    set_act(1, 0);
++    assert(s_motor_hi[2] == 65535);
++}
++
++/* The real DLL, loaded as the game loads it, with a virtual DualSense. */
++static int s_vlo, s_vhi;
++static int __cdecl v_rumble(void* u, uint16_t lo, uint16_t hi) { (void)u; s_vlo = lo; s_vhi = hi; return 0; }
++static void test_real_dll(void)
++{
++    HMODULE m = pws_open_dll();
++    if (!m) { printf("test_pad_win_sdl: no SDL2.dll beside the test, real-DLL part skipped\n"); return; }
++    /* SDL_VirtualJoystickDesc, version 1 */
++    struct { uint16_t version, type, naxes, nbuttons, nhats, vendor, product, padding; uint32_t button_mask, axis_mask;
++             const char* name; void* userdata; void* update; void* set_player;
++             int (__cdecl *rumble)(void*, uint16_t, uint16_t); void* triggers; void* led; void* effect; } d;
++    int (__cdecl *attach)(const void*) = (void*)GetProcAddress(m, "SDL_JoystickAttachVirtualEx");
++    void* (__cdecl *joy)(PwsPad*) = (void*)GetProcAddress(m, "SDL_GameControllerGetJoystick");
++    int (__cdecl *vbutton)(void*, int, uint8_t) = (void*)GetProcAddress(m, "SDL_JoystickSetVirtualButton");
++    assert(attach && joy && vbutton);
++    reset(0);
++    s_pws_tried = 0;
++    _putenv("PS3_PAD_SDL=");
++    pws_init();
++    assert(s_pws_ready);
++    memset(&d, 0, sizeof d);
++    d.version = 1; d.type = 1 /* game controller */; d.naxes = 6; d.nbuttons = 21;
++    d.vendor = PWS_SONY_VENDOR; d.product = 0x0CE6; d.name = "Virtual DualSense";
++    d.button_mask = 0x7FFF; d.axis_mask = 0x3F; d.rumble = v_rumble;
++    assert(attach(&d) >= 0);
++    poll();
++    int k = 0;
++    while (k < PWS_PADS && !s_pws_pad[k]) k++;
++    assert(k < PWS_PADS && s_host_state[0].connected && s_xi_port0_slot == PWR_SDL0 + k);
++    vbutton(joy(s_pws_pad[k]), PWS_BTN_A, 1);
++    poll();
++    assert(BTN(0) & CELL_PAD_CTRL_CROSS);
++    set_act(1, 100);
++    assert(s_vlo == 100 * 257 && s_vhi == 65535);
++    s_focused = 0;
++    poll();
++    assert(s_vlo == 0 && s_vhi == 0);
++    s_focused = 1;
++    poll();
++    assert(s_vlo == 100 * 257);
++    pad_shutdown_backend();
++    assert(s_vlo == 0 && s_vhi == 0);
++    printf("test_pad_win_sdl: real SDL2.dll ok\n");
++}
++
++int main(void)
++{
++    p_xi_get_state = fake_get; p_xi_set_state = fake_set; s_xi_tried = 1;
++    s_focus_probe = fake_focus;
++    s_pws_tried = 1;
++    s_pws.SDL_GameControllerUpdate = f_update; s_pws.SDL_NumJoysticks = f_num; s_pws.SDL_IsGameController = f_isgc;
++    s_pws.SDL_JoystickGetDeviceInstanceID = f_id; s_pws.SDL_JoystickGetDeviceVendor = f_vendor;
++    s_pws.SDL_GameControllerTypeForIndex = f_type; s_pws.SDL_GameControllerOpen = f_open;
++    s_pws.SDL_GameControllerClose = f_close; s_pws.SDL_GameControllerGetAttached = f_attached;
++    s_pws.SDL_GameControllerName = f_name; s_pws.SDL_GameControllerGetButton = f_button;
++    s_pws.SDL_GameControllerGetAxis = f_axis; s_pws.SDL_GameControllerRumble = f_rumble;
++    vm_base = (uint8_t*)VirtualAlloc(NULL, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
++    assert(vm_base);
++    s_pad_initialized = 1;
++
++    test_route();
++    test_dualsense_alone();
++    test_ds4windows();
++    test_both();
++    test_rumble_and_focus();
++    test_no_sdl();
++    reset(0);
++    test_real_dll();
++    printf("test_pad_win_sdl: ok\n");
++    return 0;
++}
 diff --git a/libs/input/tests/test_pad_xi_route.c b/libs/input/tests/test_pad_xi_route.c
 new file mode 100644
-index 00000000..325141a7
+index 0000000..c739c76
 --- /dev/null
 +++ b/libs/input/tests/test_pad_xi_route.c
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,215 @@
 +/* cellPad's XInput slots -> PS3 ports (Demon's Souls NOTES fix 204, GitHub #47): a pad that XInput put
 + * in slot 1-3 drives port 0 (the one a single-player game reads) when it is the pad in use or the only
 + * one; a pad in use takes port 0 from an idle one (a receiver or virtual pad in slot 0); every pad keeps
@@ -10750,6 +11459,8 @@ index 00000000..325141a7
 +    if (i < 4) { s_motor_lo[i] = v->wLeftMotorSpeed; s_motor_hi[i] = v->wRightMotorSpeed; }
 +    return ERROR_SUCCESS;
 +}
++
++static int focused(void) { return 1; }   /* no window here: cellPad stops rumble without the focus */
 +
 +static void reset(int follow)
 +{
@@ -10801,6 +11512,7 @@ index 00000000..325141a7
 +    p_xi_get_state = fake_get;
 +    p_xi_set_state = fake_set;
 +    s_xi_tried = 1;
++    s_focus_probe = focused;
 +
 +    /* #47: the 360 pad alone in slot 1 (the MSI pad, slot 0, unplugged): it is port 0. */
 +    reset(1);

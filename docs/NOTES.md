@@ -6243,3 +6243,18 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
        and the update from the previous three versions).
      - Needs a device (nothing was installed on the Thor or the Pixel): keyboard and mouse beside a pad on Bluetooth and on the 2.4 GHz dongle; pad plugged and unplugged while playing; the app sent to the
        background and back (queue back at 20 ms in `[audio-rate]`); a Bluetooth pad connecting while sound plays; the Thor's built-in pad plus a Bluetooth pad.
+
+331. **Rumble stops while the game window does not have the focus (branch pads-ps-rumble, 2026-12-21; unit tests only, no pad test).**
+     - cellPad.c keeps what the title last asked for in `s_rumble` and sends zero to every motor while unfocused; requests made then are remembered and not sent. The focus coming back sends the last request again.
+     - Windows: focused means the foreground window belongs to the game's process (the on-screen keyboard counts). Checked on every poll and on every cellPadSetActDirect.
+     - Linux (SDL window events, host_input_sdl.h) and macOS (hic_tick, host_input_cocoa.h) write `ps3_host_input.unfocused`; the SDL2 pad backend reads it. Android writes nothing, so it does not change there.
+
+332. **DualSense and DualShock 4 on Windows without Steam Input or DS4Windows (branch pads-ps-rumble, 2026-12-21; fake pads and SDL's virtual pad only, no real pad test).**
+     - XInput does not see these pads. SDL2.dll is loaded at run time from the exe's folder (pad_win_sdl.h): no link dependency, no headers. Without it, or with PS3_PAD_SDL=0, nothing changes.
+     - SDL opens PlayStation pads only, through its HIDAPI PS3 / PS4 / PS5 drivers. Its XInput, DirectInput, raw input, WGI and other HIDAPI drivers are off, so an XInput pad is never read twice. Steam Input hides the real pad from SDL itself.
+     - DS4Windows can leave the real pad visible beside its virtual XInput pad. Port 0 reads one source, never a mix, and XInput wins: an SDL pad takes port 0 from a connected XInput pad only after 150 ms in use while every XInput pad is idle (pad_win_route.h).
+     - XInput slots, the port 0 follow rule (fixes 204-206; PAD_PORT0_FOLLOW=0) and keyboard + mouse are as before. SDL pads take the ports left over. While port 0 is an SDL pad the game shows PS3 button icons.
+     - DualShock 3: SDL 2.32 needs a special Windows driver for it. Not tried.
+     - SDL2 2.32.10 (zlib licence) comes from SDL's GitHub release, pinned in setup/deps.json (zip and DLL hashes). setup/build.py puts it beside the exe after a build. A failed download prints one line and the build goes on.
+     - Tests, no game or pad needed: libs/input/tests/test_pad_win_sdl.c (routing, DS4Windows twin, rumble and focus, no SDL2.dll, and the real SDL2.dll with a virtual DualSense when it lies beside the test), setup/tests/test_deps.py (Sdl2Dll).
+     - Not tested: a real DualSense / DualShock 4 (USB and Bluetooth, buttons, sticks, rumble, unplugging), DS4Windows and Steam Input running, the macOS and Linux builds of this branch, the game itself with a pad.
