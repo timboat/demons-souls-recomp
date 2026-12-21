@@ -23,7 +23,7 @@ KEEP_AROUND_MARK_S = 90            # seconds of recording kept before / after ea
 NOTABLE = re.compile(r'\berror|\bfail(ed|ure|s)?\b|not found|missing|exception|crash|abort|null-read|exit-chain'
                      r'|\bwarn|refus|reject|cannot|could not|timed out|\bstall|unsupported(?!=)|unknown'
                      # sound and pad lines that settle GitHub #47 / #48 (NOTES fixes 204, 205)
-                     r'|^\[cellAtrac\]|ran dry|^\[audio-rate\]|^\[cellSail\]|^\[cellPad\] port 0 <-'
+                     r'|^\[cellAtrac\]|^\[cellAudio\]|ran dry|^\[audio-rate\]|^\[cellSail\]|^\[cellPad\] port 0 <-'
                      r'|^\[live-draw\] texture colour flags', re.I)
 NOT_NOTABLE = re.compile(r'^\[(WAIT|evt|live-draw\] frame)')
 
@@ -194,7 +194,7 @@ def trim(perf_text):
     else:                                          # no marks: keep the last 20 minutes
         last = max(t for t, _ in timed)
         win = [(last - 20 * 60 * 10 ** 6, last)]
-    out = [ln for t, ln in timed if ln.split()[2:3] == ['info'] or any(a <= t <= b for a, b in win)]
+    out = [ln for t, ln in timed if ln.split()[2:3] in (['info'], ['sndinfo']) or any(a <= t <= b for a, b in win)]
     return ''.join(out), len(marks)
 
 
