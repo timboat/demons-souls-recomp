@@ -17,6 +17,7 @@ const VK: Record<number, string> = {
   8: "BACK", 9: "TAB", 13: "ENTER", 18: "ALT", 20: "CAPS", 32: "SPACE", 33: "PGUP", 34: "PGDN", 35: "END",
   36: "HOME", 37: "LEFT", 38: "UP", 39: "RIGHT", 40: "DOWN", 45: "INS", 46: "DEL",
   113: "F2", 114: "F3", 115: "F4", 116: "F5", 117: "F6", 121: "F10",
+  166: "BBACK", 167: "BFWD", // what some mouse software makes of the side buttons
   186: "SEMICOLON", 187: "EQUALS", 188: "COMMA", 189: "MINUS", 190: "PERIOD", 191: "SLASH", 192: "GRAVE",
   219: "LBRACKET", 220: "BACKSLASH", 221: "RBRACKET", 222: "QUOTE",
 };
@@ -34,6 +35,7 @@ export function keyNameOf(ev: { code: string; keyCode: number }, byLetter: boole
   if (vk === 18 && ev.code === "AltRight") return "RALT";
   if (vk >= 48 && vk <= 57) return String(vk - 48);
   if (vk >= 96 && vk <= 105) return `NUM${vk - 96}`;
+  if (vk >= 124 && vk <= 135) return `F${vk - 111}`; // F13..F24: extra mouse buttons
   if (vk >= 65 && vk <= 90) {
     const at = /^Key([A-Z])$/.exec(ev.code);
     return at && !byLetter ? at[1] : String.fromCharCode(vk);
@@ -159,6 +161,7 @@ export function initWinKeys() {
     const name = keyNameOf(ev, view!.byLetter);
     if (name === null) note(t("controls.keyTaken"));
     else if (name) take(name);
+    else note(t("controls.keyUnknown", { key: ev.key && ev.key !== "Unidentified" ? ev.key : `${ev.code || "?"} ${ev.keyCode}` }));
   }, true);
   window.addEventListener("mousedown", (ev) => {
     eatClick = false; // a bind whose click never came (the button was released elsewhere)

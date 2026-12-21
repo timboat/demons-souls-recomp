@@ -1,8 +1,10 @@
 Mods folder
 ===========
 
-Put Demon's Souls mods here as you download them (.zip, .7z or .rar from Nexus Mods) -- no unpacking, no
-copying files around. The next start of the normal game plays with them (the window title says "with mods").
+To install a mod: put its archive (.zip, .7z or .rar, as downloaded from Nexus Mods) in this folder and start the
+normal game. Nothing else is needed. Do not unpack the archive. If the mod's page says to "replace the files" or to
+copy them into the game's folder, skip that: the port does it, on a copy. An unpacked mod in this folder is not used.
+The window title says "with mods" when mods are in use.
 To stop using a mod, take its archive out of this folder. To play without any, start with DES_MODS=0.
 
 What happens: the game files the archives change are put into game_mods/, a copy of game/ made of hard links

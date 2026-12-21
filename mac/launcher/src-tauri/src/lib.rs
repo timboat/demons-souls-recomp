@@ -67,7 +67,7 @@ const SOURCES_BRANCH: &str = "main";
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
-    /// Launcher UI language: "en" (the default) or "pt-BR".
+    /// Launcher UI language: "en" or "pt-BR"; empty = never chosen, the page takes the system's (boot.ts).
     pub ui_lang: String,
     /// The port folder: a checkout with port/build_mac and game/. Empty = found on its own.
     pub port_dir: String,
@@ -217,7 +217,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            ui_lang: "en".into(),
+            ui_lang: String::new(),
             port_dir: String::new(),
             game_lang: String::new(),
             fps: "60".into(),
@@ -2107,6 +2107,17 @@ fn list_mods() -> ModsView {
     ModsView { packs: mods::list(&dir), dir: s(&dir), dump_dir: s(&mods_dump_dir()) }
 }
 
+/// The mod archives in the game folder's mods/ (tools/make_mods.py), for the Mods section.
+#[tauri::command]
+fn list_mod_archives() -> Result<Vec<String>, String> {
+    Ok(mods::archives(&port_root(&load_settings_file()).ok_or("no port folder yet")?.join("mods")))
+}
+
+/// Runs before the page: boot.ts shows the first frame in this language, with this system's words.
+fn start_script(ui_lang: &str) -> String {
+    format!("window.__dsStart = {};", serde_json::json!({ "lang": ui_lang, "os": std::env::consts::OS }))
+}
+
 #[tauri::command]
 fn get_settings() -> Settings {
     load_settings_file()
@@ -3511,6 +3522,7 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri::plugin::Builder::<tauri::Wry>::new("ds-start").js_init_script(start_script(&load_settings_json().ui_lang)).build())
         .manage(AppState::default())
         .setup(|app| {
             sync_app_icon(app.handle());
@@ -3554,6 +3566,7 @@ pub fn run() {
             list_screens,
             coop_lan_code,
             list_mods,
+            list_mod_archives,
             random_runs,
             win_languages,
             prepare_language,

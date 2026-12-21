@@ -287,7 +287,8 @@ pub type Keys = [String; 2];
 /// Easy mode's key (keys_poll refuses it).
 pub fn is_key_name(name: &str) -> bool {
     const NAMED: &str = "LMB RMB MMB MB4 MB5 SPACE SHIFT RSHIFT CTRL RCTRL ALT RALT TAB ENTER BACK CAPS UP DOWN \
-        LEFT RIGHT INS DEL HOME END PGUP PGDN F2 F3 F4 F5 F6 F10 NUM0 NUM1 NUM2 NUM3 NUM4 NUM5 NUM6 NUM7 NUM8 \
+        LEFT RIGHT INS DEL HOME END PGUP PGDN F2 F3 F4 F5 F6 F10 F13 F14 F15 F16 F17 F18 F19 F20 \
+        F21 F22 F23 F24 BBACK BFWD NUM0 NUM1 NUM2 NUM3 NUM4 NUM5 NUM6 NUM7 NUM8 \
         NUM9 MINUS EQUALS LBRACKET RBRACKET BACKSLASH SEMICOLON QUOTE COMMA PERIOD SLASH GRAVE";
     let single = name.len() == 1 && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
     single || NAMED.split_whitespace().any(|k| k == name)

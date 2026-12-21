@@ -6336,3 +6336,22 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Test: tools/tests/test_make_random_ai.py (made-up data).
     - To confirm in the game: moved-in enemies notice and attack; every world still loads (a bundle grows by up to about 26% of
       script text, and the room in the game's Lua memory is not known); Asia / Japan / Europe discs (only the US files were read).
+
+339. **Launcher: extra mouse buttons, Quality "Custom", first-frame language, the Custom rate line, mods help (branch launcher-fixes, 2026-12-21).**
+    - Mouse buttons 4 and 5: no fault found in the Windows Controls page. In Edge (headless, simulated back / forward buttons) they bind as MB4 / MB5
+      and the page does not navigate. What did fail: Windows has only five mouse buttons (VK_XBUTTON2 is the last), so a mouse's own software sends the
+      others as keys, and the page dropped keys it did not know without a word. Now F13-F24 and the browser back / forward keys (BBACK, BFWD) can be
+      bound in both launchers and in cellPad.c (PAD_KEYS), an unusable key is named, and a line says how to set up button 6 and up.
+    - macOS / Linux: the game takes Button4 to Button8, but the web view may not report them (WebKit, not checked on a device), so the mouse
+      column has a list to pick from while it waits, as the controller column had.
+    - Quality "Custom" did nothing: its handler returned, because Custom only named "the values match no profile". It now opens anti-aliasing, sharpening and
+      anisotropic filtering under it (the same settings as in the folded picture section) and stays open while they are changed.
+    - Language: index.html's fallback words were Portuguese and stood until get_settings answered. They are English now (onepage.test.ts compares them with
+      i18n.ts), the page stays hidden (class "booting") until boot.ts has translated it, and lib.rs start_script hands it the saved language before it
+      loads. With no saved choice (ui_lang empty, now the default) the first system language the launcher has is used, else English. Existing installs
+      have "en" saved and keep it.
+    - The line over the "u" of Custom rate: .set-card .opt's padding overrode .opt.sub's indent, so the elbow line ran through the name.
+    - Mods: the section says an archive in the mods folder is all it takes and lists the archives there (list_mod_archives, the same rule as
+      make_mods.mod_archives), on every system. Same words in mods/README.txt and README.md.
+    - Checks: tsc, vitest, cargo test, selftest_patches.py, and the built page in headless Edge with a stubbed backend. Not run: the launcher itself (WebView2),
+      a real mouse, the game, macOS, Linux.

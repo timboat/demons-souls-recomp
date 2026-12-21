@@ -109,6 +109,9 @@ function keyName(code: string): string | null {
 
 /** MouseEvent.button -> the game's mouse button name. */
 const MOUSE_BUTTONS = ["Left", "Middle", "Right", "Button4", "Button5"];
+/** Mouse inputs offered in the list: the game takes all of them, the web view reports five buttons at most
+ *  (fewer on some systems). */
+const MOUSE_INPUTS = ["Left", "Right", "Middle", "Button4", "Button5", "Button6", "Button7", "Button8", "WheelUp", "WheelDown"];
 /** Gamepad standard mapping index -> SDL GameController name. */
 const PAD_INDEX = [
   "a", "b", "x", "y", "leftshoulder", "rightshoulder", "lefttrigger", "righttrigger",
@@ -130,7 +133,7 @@ const PAD_LABEL = new Map(PAD_INPUTS);
 /** Canonical spelling of a name read from the file (the game ignores case). */
 const CANON = new Map<string, string>();
 for (const d of DEVICES) for (const v of Object.values(DEFAULTS[d])) for (const n of v) CANON.set(n.toLowerCase(), n);
-for (const n of [...MOUSE_BUTTONS, "Button6", "Button7", "Button8", "WheelUp", "WheelDown", "Escape"]) CANON.set(n.toLowerCase(), n);
+for (const n of [...MOUSE_INPUTS, "Escape"]) CANON.set(n.toLowerCase(), n);
 for (const [n] of PAD_INPUTS) CANON.set(n, n);
 const canon = (n: string) => CANON.get(n.toLowerCase()) ?? n;
 
@@ -250,12 +253,13 @@ export function renderControls() {
         startCapture(d, c.id);
       });
       td.appendChild(cell);
-      if (capturing && d === "controller") {
+      if (capturing && d !== "keyboard") {
         const sel = document.createElement("select");
         sel.className = "pad-pick";
-        sel.append(new Option(t("controls.pickPad"), ""), ...PAD_INPUTS.map(([n, label]) => new Option(label, n)));
+        const inputs = d === "controller" ? PAD_INPUTS : MOUSE_INPUTS.map((n) => [n, inputLabel(d, n)]);
+        sel.append(new Option(t("controls.pickPad"), ""), ...inputs.map(([n, label]) => new Option(label, n)));
         sel.addEventListener("click", (ev) => ev.stopPropagation());
-        sel.addEventListener("change", () => sel.value && bind("controller", c.id, sel.value));
+        sel.addEventListener("change", () => sel.value && bind(d, c.id, sel.value));
         td.appendChild(sel);
       }
       if (names.length && !capturing) {
@@ -341,7 +345,7 @@ window.addEventListener("blur", () => {
 });
 
 function onMouseDown(ev: MouseEvent) {
-  if (!visible()) return;
+  if (!visible() || (ev.target as HTMLElement).closest?.(".pad-pick")) return; // the list's own clicks
   const name = MOUSE_BUTTONS[ev.button];
   if (capture?.dev === "mouseButtons" && name) {
     ev.preventDefault();

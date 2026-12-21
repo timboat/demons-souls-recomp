@@ -1966,6 +1966,11 @@ static const KeyDef KEYDEFS[] = {
     {L"HOME", VK_HOME, L"Home"}, {L"END", VK_END, L"End"}, {L"PGUP", VK_PRIOR, L"Page Up"},
     {L"PGDN", VK_NEXT, L"Page Down"}, {L"F2", VK_F2, L"F2"}, {L"F3", VK_F3, L"F3"}, {L"F4", VK_F4, L"F4"},
     {L"F5", VK_F5, L"F5"}, {L"F6", VK_F6, L"F6"}, {L"F7", VK_F7, L"F7"}, {L"F10", VK_F10, L"F10"},
+    // F13..F24 and the browser keys: what mouse software makes of a gaming mouse's extra buttons (NOTES fix 339)
+    {L"F13", VK_F13, L"F13"}, {L"F14", VK_F14, L"F14"}, {L"F15", VK_F15, L"F15"}, {L"F16", VK_F16, L"F16"},
+    {L"F17", VK_F17, L"F17"}, {L"F18", VK_F18, L"F18"}, {L"F19", VK_F19, L"F19"}, {L"F20", VK_F20, L"F20"},
+    {L"F21", VK_F21, L"F21"}, {L"F22", VK_F22, L"F22"}, {L"F23", VK_F23, L"F23"}, {L"F24", VK_F24, L"F24"},
+    {L"BBACK", VK_BROWSER_BACK, L"Browser back"}, {L"BFWD", VK_BROWSER_FORWARD, L"Browser fwd"},
     {L"NUM0", VK_NUMPAD0, L"Num 0"}, {L"NUM1", VK_NUMPAD1, L"Num 1"}, {L"NUM2", VK_NUMPAD2, L"Num 2"},
     {L"NUM3", VK_NUMPAD3, L"Num 3"}, {L"NUM4", VK_NUMPAD4, L"Num 4"}, {L"NUM5", VK_NUMPAD5, L"Num 5"},
     {L"NUM6", VK_NUMPAD6, L"Num 6"}, {L"NUM7", VK_NUMPAD7, L"Num 7"}, {L"NUM8", VK_NUMPAD8, L"Num 8"},

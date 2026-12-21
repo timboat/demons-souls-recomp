@@ -77,6 +77,23 @@ pub fn list(dir: &Path) -> Vec<ModPack> {
     out
 }
 
+/// The mod archives in the game folder's `mods/` that tools/make_mods.py plays (its mod_archives()),
+/// in the order it uses them.
+pub fn archives(dir: &Path) -> Vec<String> {
+    let Ok(rd) = fs::read_dir(dir) else { return Vec::new() };
+    let mut v: Vec<String> = rd
+        .flatten()
+        .filter(|e| e.path().is_file())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| {
+            let l = n.to_lowercase();
+            !n.starts_with('.') && [".zip", ".7z", ".rar"].iter().any(|x| l.ends_with(x))
+        })
+        .collect();
+    v.sort_by_key(|n| n.to_lowercase());
+    v
+}
+
 /// PS3_MODS: the enabled packs in order, without duplicates or names the list
 /// cannot carry; None when there are none (no packs, the default).
 pub fn env_list(enabled: &[String]) -> Option<String> {
@@ -108,6 +125,19 @@ mod tests {
         let v: Vec<String> = ["HD UI", "a,b", "Warm", "HD UI", "../x", ""].iter().map(|s| s.to_string()).collect();
         assert_eq!(env_list(&v).as_deref(), Some("HD UI,Warm"));
         assert_eq!(env_list(&[]), None);
+    }
+
+    #[test]
+    fn archives_are_the_ones_make_mods_plays() {
+        let d = std::env::temp_dir().join(format!("rl-mod-archives-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        assert!(archives(&d).is_empty());
+        fs::create_dir_all(d.join("folder.zip")).unwrap();
+        for n in ["b mod.RAR", "A mod.zip", "c.7z", ".hidden.zip", "README.txt", "choices.txt"] {
+            fs::write(d.join(n), b"x").unwrap();
+        }
+        assert_eq!(archives(&d), ["A mod.zip", "b mod.RAR", "c.7z"]);
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

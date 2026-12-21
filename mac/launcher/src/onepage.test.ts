@@ -29,7 +29,7 @@ const CONTROLS = `ui-lang play hero-capture home-blocker-act inst-key inst-redum
 
 /** The everyday settings, open on the Play page, card by card (the classic launcher's sections). */
 const CARDS: Record<string, string[]> = {
-  "sec-picture": ["fps-rate", "custom-fps", "res-scale", "window-mode", "window-size", "aspect", "screen-shape", "display", "vsync", "preset", "show-fps"],
+  "sec-picture": ["fps-rate", "custom-fps", "res-scale", "window-mode", "window-size", "aspect", "screen-shape", "display", "vsync", "preset", "q-aa", "q-sharpen", "q-aniso", "show-fps"],
   "sec-world": ["game-copy", "random-run", "br-souls", "random-hp", "game-lang", "char-name", "video", "ffmpeg-warn", "skip-intro"],
   "sec-options": ["god-mode", "easy-mode", "omniroll", "mana-regen", "mod-menu", "vrr", "power-save", "audio-mute", "keep-awake"],
   "sec-coop": ["coop", "coop-join", "coop-code"],
@@ -40,7 +40,7 @@ const FOLDS: Record<string, string[]> = {
   "more-picture": ["upscale", "aa", "sharpen", "aniso", "gamma-on", "gamma", "vibrance", "contrast", "vignette", "grain", "lut-pick", "lut-clear", "lut-preset", "lut-strength", "hdr"],
   "more-window": ["game-window-icon", "game-icon", "finder-icon", "shadow-scale", "pin-cores", "gpu-warm", "keys-by-letter", "record", "no-rebuild", "tex-dump", "sc-clear", "make-shortcut", "steam-add", "steam-remove"],
   "more-media": ["ffmpeg-avcodec", "pick-avcodec", "ffmpeg-avutil", "pick-avutil"],
-  "more-mods": ["mods-refresh", "mods-open", "mods-list", "mods-dump", "mods-dump-open"],
+  "more-mods": ["mods-open-win", "mods-archive-list", "mods-refresh", "mods-open", "mods-list", "mods-dump", "mods-dump-open"],
   "more-status": ["disc-path", "disc-open", "status-list", "open-log"],
   "more-trouble": ["report-play", "report-capture", "report-notes", "report-sessions", "glog", "glog-filter", "pad-log", "stall-sample", "verbose-log", "extra-env", "preview", "reset"],
 };
@@ -102,6 +102,19 @@ describe("the one Play page", () => {
     for (const id of ["src-info", "update-check", "update-auto", "upd-install", "rebuild-result", "win-setup-card", "card-prereqs", "card-port", "card-run", "log", "start"])
       expect(inside(id, "#view-updates"), id).toBe(true);
     expect(inside("card-run", "#upd-install")).toBe(true);
+  });
+
+  it("shows no other language before the script runs: the words in the page are the English ones, hidden until then", () => {
+    const en = STRINGS.en as Record<string, string>;
+    const bad = Array.from(doc.querySelectorAll<HTMLElement>("[data-i18n]"))
+      .filter((e) => e.textContent!.trim() && e.textContent !== en[e.dataset.i18n!])
+      .map((e) => `${e.dataset.i18n}: ${e.textContent}`);
+    expect(bad).toEqual([]);
+    expect(html).toContain('<html lang="en" class="booting">');
+  });
+
+  it("shows the mod archives on every system", () => {
+    for (const id of ["mods-open-win", "mods-archive-list", "mods-archive-count"]) expect(byId(id)!.closest("[data-os]"), id).toBeNull();
   });
 
   it("offers macOS's own fullscreen on macOS only", () => {
@@ -212,7 +225,7 @@ describe("Windows (the build has no SDL, Metal or texture packs)", () => {
   it("hides those rows there and offers its own cards", () => {
     for (const id of ["vsync", "display", "show-fps", "game-window-icon", "mods-section", "input-mode", "mouse-on", "stall-sample", "controls-test", "report-card"])
       expect(byId(id)!.closest("[data-os]")?.getAttribute("data-os"), id).toBe("macos linux");
-    for (const id of ["mods-open-win", "textures-open-win", "repair-win", "report-win", "win-keys", "win-keys-reset"])
+    for (const id of ["textures-open-win", "repair-win", "report-win", "win-keys", "win-keys-reset"])
       expect(byId(id)!.closest("[data-os]")?.getAttribute("data-os"), id).toBe("windows");
   });
 

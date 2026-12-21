@@ -249,6 +249,9 @@ fn the_play_pages_open_sections_are_kept_and_change_no_game_setting() {
     // an older launcher.json has no uiOpen: every folded section starts closed
     let st: Settings = serde_json::from_str(r#"{"uiLang":"en"}"#).unwrap();
     assert!(st.ui_open.is_empty());
+    // no choice of language yet: the page takes the system's
+    assert_eq!(serde_json::from_str::<Settings>("{}").unwrap().ui_lang, "");
+    assert!(start_script("pt-BR").contains(r#""lang":"pt-BR""#) && start_script("").contains(std::env::consts::OS));
     let st: Settings = serde_json::from_str(r#"{"uiOpen":["more-trouble","more-mods"]}"#).unwrap();
     assert_eq!(st.ui_open, ["more-trouble", "more-mods"]);
     let back = serde_json::to_value(&st).unwrap();
