@@ -6336,3 +6336,32 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Test: tools/tests/test_make_random_ai.py (made-up data).
     - To confirm in the game: moved-in enemies notice and attack; every world still loads (a bundle grows by up to about 26% of
       script text, and the room in the game's Lua memory is not known); Asia / Japan / Europe discs (only the US files were read).
+
+346. **macOS: tools/lift_opt.py on by default, user-interactive QoS on the threads a frame waits on (branch mac-perf, 2026-12-21; NOT run or built on a Mac).**
+    - *lift_opt.* mac/rebuild.sh built the lifter's output as it is. It now passes -DDS_LIFT_OPT=ON with drain,mem,so,cs,cr,vscr,vbyte,nan,tail: Android's
+      arm64 set (fix 240) without noalias (it hangs the clang-cl build, fix 324). vbyte is in because its NEON form is chosen by __aarch64__, not by Android.
+      project/CMakeLists.txt has the same defaults for an arm64 Mac; Linux, Android and Windows are unchanged. `DES_LIFT_OPT=0` turns it off, `DES_LIFT_OPT_PASSES=a,b,...` picks passes.
+      Costs: all lifted files compile once more, a second copy of the C++ (about 440 MB) in port/build_mac/lift_opt, and lift_opt.py runs at every configure
+      (69 s in one process on the busy Windows PC; the Mac uses all cores).
+    - *QoS.* Our own threads asked for no class, so they ran at QOS_CLASS_DEFAULT. ps3_thread_name() on macOS now also asks for QOS_CLASS_USER_INTERACTIVE when
+      the name is on the list in include/ps3emu/thread_qos.h: guest main, HighGraphics, ChrInsMan, ChrProxy, Havok and its helper, the sound mixer threads, all
+      SPU / SPURS threads, and the frame clock (boot_main's vblank_ticker, which drains the FIFO and draws; named "rsx render" on macOS now). Loading,
+      decompression, trophies and network stay at the default. The audio mix thread keeps its real-time policy. `DES_MAC_QOS=0` (at run time) turns it off.
+      Log: "[qos] ppu main: user-interactive", or "not set (error N)".
+    - win32_compat.c's SetThreadPriority also sets a class, but calls pthread_setschedparam first, which takes a thread out of the QoS system. No thread
+      on the list goes through it on macOS, so it was left alone. Do not add such a call to one of them.
+    - Checked on Windows only: lift_opt with these passes on the US lift (no writer of g_trampoline_fn left). Units 000, 013, 040, 075, 126, the function table and
+      ppu_opt_rt.cpp of the result compile for arm64-apple-macos13 with LLVM 23 and stand-in system headers (not Apple's SDK or compiler). Unit 013's code: 2575 -> 1274 KB. The weak
+      reference to ppu_pgcls in spu_coherency.c links to the hidden definition with ld64.lld. mac/tests/test_thread_qos.c's name list passes; its QoS half was only syntax-checked.
+    - To do on the Mac (repo at this commit, plugged in, nothing else running):
+      1. `mac/rebuild.sh toolkit` then `mac/test.sh -R thread_qos` (must pass: it reads the class back), then the whole `mac/test.sh`.
+      2. Old code, own folder: `DES_BUILD=$PWD/port/build_mac_nolo DES_LIFT_OPT=0 mac/rebuild.sh build`. New: `mac/rebuild.sh build`. The configure output must say "Lift optimiser: 130 files, ...
+         (drain,mem,so,cs,cr,vscr,vbyte,nan,tail)". If the configure step sits for minutes in lift_opt.py, stop it: its worker processes hang (then -j 1 in project/CMakeLists.txt, as on Windows).
+         Note the build times and any warning or link error (duplicate or undefined ppu_pgcls, ppu_drain_slow, func_*).
+      3. Start `mac/play.sh`. logs/last_run_err.txt must have "[qos] ... user-interactive" for ppu main, ppu HighGraphics, rsx render, spu job, and no "not set". With DES_MAC_QOS=0: no [qos] line.
+      4. Play: title, load a save, Nexus, 1-1 to the first gate, one death and reload, one archstone trip, a movie, save and quit. Look for a hang at boot, a crash, wrong
+         physics or animation, exploded vertices, wrong shading, missing sound. If something is wrong: DES_LIFT_OPT=0 first; then drop passes from the end (tail, nan, vbyte, vscr) with DES_LIFT_OPT_PASSES.
+      5. Speed, same save, standing at the Boletarian Palace start and at the Valley spot, 120 s each after a 60 s warm-up, 3 alternated rounds, DES_FPS=unlimited and then 60:
+         A = DES_BUILD=port/build_mac_nolo DES_MAC_QOS=0, B = DES_MAC_QOS=0, C = defaults. B against A is lift_opt, C against B is QoS. Take the frames published a second (mean, lowest second)
+         and the uneven share from the window's stats line (PS3RECOMP_HOST_STATS=1), and the game's CPU time over the run (ps -o time).
+      6. C for 20 minutes at 60: sound without gaps, menus and other apps still responsive, loading screens not longer than with B.

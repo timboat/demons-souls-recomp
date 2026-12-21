@@ -24,7 +24,9 @@
 #
 # Each step prints "==> <step>" first (the launcher's progress bar reads them) and "==> done" at the end.
 # Everything it writes (game/, port/, deps/, .venv/) is game-derived or fetched, and .gitignore'd.
-# Environment: mac/env.sh (DES_ISO, DES_KEY, DES_KEYS, JOBS, PY).
+# Environment: mac/env.sh (DES_ISO, DES_KEY, DES_KEYS, JOBS, PY), and for the build step (NOTES fix 346):
+#   DES_LIFT_OPT=0  build from the lifter's output as it is, not tools/lift_opt.py's rewrite of it (default: the rewrite)
+#   DES_LIFT_OPT_PASSES=a,b,...  the rewrite's passes. Passed every time: a cached CMake value would hide a new default
 set -e
 setopt pipefail
 here=${0:A:h}
@@ -111,7 +113,10 @@ for s in $steps; do
         # CMake and Ninja: the venv's (setup/requirements.txt), after anything on PATH
         path+=("$DES_VENV/bin")
         # DS_AVX2=OFF: on arm64 the SPU and VMX helpers take their exact scalar paths
+        lift_opt=ON; [ "${DES_LIFT_OPT:-1}" = 0 ] && lift_opt=OFF
         cmake -S "$DES_ROOT/project" -B "$DES_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Fast -DDS_BOOT_HARNESS=ON -DDS_AVX2=OFF \
+              -DDS_LIFT_OPT=$lift_opt \
+              -DDS_LIFT_OPT_PASSES="${DES_LIFT_OPT_PASSES:-drain,mem,so,cs,cr,vscr,vbyte,nan,tail}" \
               -DPS3RECOMP_FFMPEG_RUNTIME=ON \
               -DPS3RECOMP_DIR="$DES_ROOT/deps/ps3recomp" -DRECOMP_DIR="$DES_ROOT/port/recompiled" \
               -DSPU_DIR="$DES_ROOT/port/spu" -DPython3_EXECUTABLE="$VPY" ||
