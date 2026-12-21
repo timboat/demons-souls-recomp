@@ -712,7 +712,8 @@ def mod_icons(usr, mod_usr, textures, keys=None, hud=None):
     """The icons for the atlases that mod_usr (game_mods/PS3_GAME/USRDIR) has changed from usr (game/PS3_GAME/USRDIR):
     <textures>/kbm/<KEY>_kbm_mod_<name>.png and xbox/<KEY>_xbox_mod_<name>.png. Files of an earlier set of mods are
     removed. -> files written, or None when they were up to date (kbm/mod_icons.txt: art versions, bindings, the
-    atlases' files). DES_MOD_HUD_ICONS=1 (hud): also where the mod has taken the button off."""
+    atlases' files, and on its last line the icon files made: one deleted since is made again). DES_MOD_HUD_ICONS=1 (hud):
+    also where the mod has taken the button off."""
     global U
     keys = keys or read_bindings()
     hud = os.environ.get('DES_MOD_HUD_ICONS', '') == '1' if hud is None else hud
@@ -739,9 +740,11 @@ def mod_icons(usr, mod_usr, textures, keys=None, hud=None):
     sig = '\n'.join(['%d %d %d' % (VERSION, XBOX_VERSION, hud), signature(keys)] + sums)
     try:
         with open(stamp, encoding='utf-8') as f:
-            if f.read().strip() == sig:
-                return None
-    except OSError:
+            was, _, names = f.read().strip().rpartition('\nmade=')
+        if was == sig and all(os.path.isfile(os.path.join(textures, *n.split('/'))) for n in names.split('|') if n):
+            return None
+        os.remove(stamp)   # until all of it is written: a run that was stopped halfway is done again
+    except (OSError, UnicodeError):
         if not files and not old:
             return None
     made = []
@@ -776,7 +779,7 @@ def mod_icons(usr, mod_usr, textures, keys=None, hud=None):
             os.remove(p)
     os.makedirs(dirs['kbm'], exist_ok=True)
     with open(stamp, 'w', encoding='utf-8', newline='\n') as f:
-        f.write(sig + '\n')
+        f.write(sig + '\nmade=' + '|'.join(os.path.relpath(p, textures).replace(os.sep, '/') for p in made) + '\n')
     return len(made)
 
 

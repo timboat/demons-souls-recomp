@@ -327,7 +327,7 @@ Pictures with text (NOW LOADING, YOU DIED, area titles) are still English.
   | HD Font (7) | Works (sharper text at higher resolutions); USA / Europe only |
   | HemEnv Lighting (70) | Works |
   | Modern Loading Screens (71) | Works |
-  | Royal HUD, all 6 versions (57) | Works (pick one); stacks with the other HUD mods. It takes the L / R / square badges on the HUD's item slots and the eye icon beside the area name off; `DES_MOD_HUD_ICONS=1` puts key / Xbox badges back on the slots |
+  | Royal HUD, all 6 versions (57) | Works (pick one); stacks with the other HUD mods. Its art has no L / R / square badges on the item slots and no eye icon beside the area name (checked in Big Status Icons); `DES_MOD_HUD_ICONS=1` draws key / Xbox badges on the slots |
   | Soul values (51) | Works; stacks with the HUD mods |
   | Gray outline removal (8) | Partly: the line around loading screens turns dark instead of going away |
   | Open Nexus Pantheon (18) | Loads |

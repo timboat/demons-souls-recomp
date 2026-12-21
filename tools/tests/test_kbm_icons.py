@@ -75,6 +75,17 @@ im = k.Image.open(glob.glob(os.path.join(tx, 'kbm', '*Menu00.png'))[0])
 check('the mod\'s change is kept', im.crop((264, 312, 432, 352)).getchannel('A').getextrema()[1] == 0)
 check('the buttons are drawn', k.cell_diff(im.crop((192, 32, 224, 64)), menu00.crop((192, 32, 224, 64))) > k.SAME_CELL)
 check('up to date the second time', k.mod_icons(USR, usr, tx, keys, hud=False) is None)
+os.remove(glob.glob(os.path.join(tx, 'xbox', '*_mod_*.png'))[0])
+check('a deleted file is made again', k.mod_icons(USR, usr, tx, keys, hud=False) == 2 and len(names(tx)) == 2, names(tx))
+save, k.Image.Image.save = k.Image.Image.save, None   # a run that fails halfway, with other settings
+try:
+    k.mod_icons(USR, usr, tx, keys, hud=True)
+    check('the failing run fails', False)
+except TypeError:
+    pass
+finally:
+    k.Image.Image.save = save
+check('done again after a run that failed', k.mod_icons(USR, usr, tx, keys, hud=False) == 2, names(tx))
 check('the badges too when asked', k.mod_icons(USR, usr, tx, keys, hud=True) == 4, names(tx))
 keys['attack'] = ['X']
 check('again after a key change', k.mod_icons(USR, usr, tx, keys, hud=False) == 2, names(tx))
@@ -88,6 +99,7 @@ check('a button the mod changed stays the mod\'s', im.crop((160, 0, 192, 32)).ge
 
 # 5. another set of mods without menu art: the old files go
 check('unchanged menu art: nothing made', k.mod_icons(USR, USR, tx, keys, hud=False) == 0)
+check('... and up to date after that', k.mod_icons(USR, USR, tx, keys, hud=False) is None)
 check('... and the old files are gone', names(tx) == [], names(tx))
 check('nothing changed in a fresh folder: no folder made',
       k.mod_icons(USR, USR, os.path.join(WORK, 'none'), keys, hud=False) is None and not os.path.exists(os.path.join(WORK, 'none')))

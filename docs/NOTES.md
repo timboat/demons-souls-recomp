@@ -6350,7 +6350,8 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       has another KEY, no file matches and the menus fall back to the PS3 buttons, with keyboard and pad alike. (A textures\replace file is not involved: an icon file always wins over it.)
       Now make_mods.py calls kbm_icons.mod_icons() at each start with mods: for DSFont24_1000 / Menu00 / Menu08 that game_mods has changed it works the KEY out from the file (texture_key = the
       runtime's hash; gives the three known KEYs exactly), draws our cells into the mod's atlas and saves <KEY>_kbm_mod_<name>.png and <KEY>_xbox_mod_<name>.png. Again only when the mods' files, the key
-      bindings or the art change (kbm\mod_icons.txt); files of an earlier set of mods are removed. No runtime change.
+      bindings or the art change, or one of its files is gone (kbm\mod_icons.txt); files of an earlier set of mods are removed when
+      another set is played (with every mod taken out they stay; nothing in the plain game has their KEYs). No runtime change.
     - Only cells where the mod still has the game's button are drawn (mean difference up to 4 of 255; Royal HUD's saved-again cells measure 0.0 to 0.42). An atlas of another size is left alone (HD fonts).
     - **Royal HUD, the HUD itself: the mod's own art, not changed.** It has emptied the L / R / square badges of the item slots in Menu08 (FE_key_L / _R / _Square), so there is no button to redraw.
       DES_MOD_HUD_ICONS=1 draws the keyboard / Xbox badges there anyway. The icon beside the area name is eye_BG_s (Menu08 300,276-374,323) + icon_eye_normal1 (Menu00 264,313-303,352): the mod has emptied both,
