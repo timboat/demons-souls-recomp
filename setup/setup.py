@@ -52,6 +52,8 @@ PS3RECOMP_COMMIT = '4e8f3ca87a3e1d87bb83b8b7e9348fe2685cd514'   # v0.18.0, what 
 # What to tell you to run: the Linux launchers (linux/setup.sh, the AppImage) set these
 SETUP_NAME = os.environ.get('DS_SETUP_NAME') or 'SETUP.bat'
 PLAY_HINT = os.environ.get('DS_PLAY_HINT') or 'Double-click DemonsSoulsLauncher.exe to play.'
+NO_LAUNCHER_HINT = ('The launcher could not be downloaded. Double-click PLAY.bat to play; BUILD.bat tries the download '
+                    'again.')
 RPCS3_LINUX_RELEASES = 'https://api.github.com/repos/RPCS3/rpcs3-binaries-linux/releases/latest'
 RPCS3_WIN_RELEASES = 'https://api.github.com/repos/RPCS3/rpcs3-binaries-win/releases/latest'
 # 7-Zip's own standalone 7zr.exe: unpacks RPCS3's .7z where Windows' tar.exe cannot (Windows 10 and Windows
@@ -1337,7 +1339,8 @@ def install(args):
     import cleanup
     with progress.stage('cleanup'):
         cleanup.safe_run(root=ROOT)
-    say('\nAll done. ' + PLAY_HINT)
+    have = os.name != 'nt' or os.path.isfile(os.path.join(ROOT, update.LAUNCHER)) or 'DS_PLAY_HINT' in os.environ
+    say('\nAll done. ' + (PLAY_HINT if have else NO_LAUNCHER_HINT))
 
 
 def main():

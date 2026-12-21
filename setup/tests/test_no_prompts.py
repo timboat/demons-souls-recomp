@@ -320,6 +320,48 @@ class Updates(Gui):
             self.assertEqual(f.read(), new)
         self.assertFalse(os.path.exists(os.path.join(self.tmp.name, 'deps', 'DemonsSoulsLauncher-Windows.exe')))
 
+    # --- the classic launcher of older releases (NOTES fix 347) ---
+
+    def exe(self, name, data=None):
+        p = os.path.join(self.tmp.name, name)
+        if data is not None:
+            with open(p, 'wb') as f:
+                f.write(data)
+        return p
+
+    def ensure(self, **patches):
+        with mock.patch.object(update.os, 'name', 'nt'), mock.patch.multiple(update, **patches), \
+                redirect_stdout(io.StringIO()) as out:
+            update.ensure_launcher(self.tmp.name)
+        return self.events(out.getvalue())
+
+    def test_classic_goes_when_the_tauri_one_is_there(self):
+        self.exe('DemonsSoulsLauncher.exe', b'MZ WebView2')
+        old = self.exe('DemonsSoulsLauncher-classic.exe', b'MZ classic')
+        ev = self.ensure(update_launcher=mock.Mock(side_effect=AssertionError('nothing to download')))
+        self.assertFalse(os.path.exists(old))
+        self.assertIn('shortcut', ev[-1]['text'])
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows file locks')
+    def test_running_classic_stays_and_nothing_fails(self):
+        self.exe('DemonsSoulsLauncher.exe', b'MZ WebView2')
+        old = self.exe('DemonsSoulsLauncher-classic.exe', b'MZ classic')
+        with open(old, 'rb'):   # like a running program: it cannot be deleted
+            ev = self.ensure(LAUNCHER='DemonsSoulsLauncher.exe')
+        self.assertTrue(os.path.exists(old))
+        self.assertEqual(ev[-1]['level'], 'warn')
+
+    def test_build_offline_keeps_the_classic_and_names_play_bat(self):
+        old = self.exe('DemonsSoulsLauncher-classic.exe', b'MZ classic')
+        ev = self.ensure(release=mock.Mock(side_effect=OSError('offline')))
+        self.assertTrue(os.path.exists(old), 'the only launcher here is never deleted')
+        self.assertIn('PLAY.bat', ev[-1]['text'])
+
+    def test_build_survives_a_bad_launcher_download(self):
+        import progress
+        ev = self.ensure(update_launcher=mock.Mock(side_effect=progress.Failure('download_hash', 'bad hash')))
+        self.assertEqual([e['ev'] for e in ev], ['msg'])   # a warning, no error event
+
 
 class Folders(unittest.TestCase):
     def test_path_problems(self):

@@ -40,7 +40,6 @@ export interface SetupInfo {
   cores: number;
   running: string | null;
   launcherVersion: string;
-  classic: string | null;
   /** The kit has setup\run.py (Rebuild runs here; an older kit uses BUILD.bat in Updates > Install / rebuild). */
   runPy?: boolean;
 }

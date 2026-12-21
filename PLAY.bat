@@ -280,7 +280,8 @@ rem A setup or build running in this folder (logs\setup.lock, its process alive)
 if exist "%D%\logs\setup.lock" call :lock_live
 if defined LOCKED goto locked
 rem DES_BUILD_CHECKED=1: the Tauri launcher has already asked setup\run.py status and decided (rebuilt, or the player
-rem chose the old build): no test, no rebuild window. DES_LAUNCHER keeps its meaning for the classic launcher.
+rem chose the old build): no test, no rebuild window. With DES_LAUNCHER alone (an older launcher)
+rem the rebuild window opens.
 if "%DES_BUILD_CHECKED%"=="1" goto play
 call :stale
 if not defined STALE goto play

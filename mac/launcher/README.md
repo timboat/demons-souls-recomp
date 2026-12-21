@@ -29,7 +29,7 @@ D3D12). Game > Play mode adds what the Windows and Linux launchers had: the game
 models, boss rush with its souls), co-op Host / Join (the host's join code on its network), god mode, easy
 mode, OmniRoll and mana regeneration (DES_GAME, DES_BOSS_RUSH, DES_BR_SOULS, DES_COOP, DES_COOP_JOIN,
 DES_GOD, DES_EASY, DES_OMNIROLL, DES_MANA_REGEN). The four discs (USA, Europe, Asia, Japan) are accepted.
-With the Randomiser a **Run** choice lists its runs and "New run", as the classic launchers do (each its
+With the Randomiser a **Run** choice lists its runs and "New run", as the older launchers do (each its
 own world and saves; DES_RANDOM_RUN; NOTES fix 260).
 
 Linux builds need WebKitGTK (`libwebkit2gtk-4.1-dev` and Tauri's usual packages); `npm run tauri build`
@@ -106,7 +106,7 @@ checkout works today.
 ## Pages
 
 The sidebar has five pages: **Play**, **Saves & trophies**, **Controls**, **Updates** and **Credits**.
-Play is one open page, like the classic Windows launcher: a header with the art from the player's game
+Play is one open page, like the old classic Windows launcher: a header with the art from the player's game
 files, "BLUS30443 · version 01.00", the build date and the frame rate, the last save, and **Play** /
 Stop (**Capture this frame** in debug mode); the bars for whatever blocks Play or for news from
 Updates, the install card; then every everyday setting at once in four cards (**Picture**: frame rate,

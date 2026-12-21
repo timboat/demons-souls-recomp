@@ -3445,26 +3445,13 @@ async fn list_trophies(run: Option<u32>) -> Result<trophies::TrophyList, String>
 }
 
 /// Before the window: on Windows, the WebView2 runtime must be there. When it is not, a message
-/// box explains it and offers DemonsSoulsLauncher-classic.exe; false = do not start the window.
+/// box says so (win.rs); false = do not start the window.
 pub fn webview2_ready() -> bool {
-    if win::webview2_present() {
-        return true;
+    let ok = win::webview2_present();
+    if !ok {
+        win::message_box("Demon's Souls", &win::no_window_text(None));
     }
-    let classic = setup::classic_exe(None);
-    let text = if classic.is_some() {
-        "This launcher needs Microsoft Edge WebView2, which this PC does not have (Windows 11 and most Windows 10 PCs \
-         do). Nothing is installed by the launcher.\n\nOpen the classic launcher (DemonsSoulsLauncher-classic.exe) instead?"
-    } else {
-        "This launcher needs Microsoft Edge WebView2, which this PC does not have (Windows 11 and most Windows 10 PCs \
-         do). Nothing is installed by the launcher. Use the classic launcher, DemonsSoulsLauncher-classic.exe, from the \
-         release ZIP."
-    };
-    if win::message_box("Demon's Souls", text, classic.is_some()) {
-        if let Some(c) = classic {
-            let _ = Command::new(&c).current_dir(c.parent().unwrap_or(Path::new("."))).spawn();
-        }
-    }
-    false
+    ok
 }
 
 /// GUI smoke tests only (a debug build with DS_LAUNCHER_OFFSCREEN set): the window is shown far
@@ -3491,6 +3478,7 @@ fn offscreen_for_tests(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    win::report_failed_start();
     // a launcher renamed aside by an update (update.py put()) is not needed any more
     setup::remove_old_exe();
     tauri::Builder::default()
@@ -3513,6 +3501,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .setup(|app| {
+            win::window_is_up(); // Tauri makes the window before it calls this
             sync_app_icon(app.handle());
             let args: Vec<String> = std::env::args().collect();
             let st = app.state::<AppState>();
@@ -3542,7 +3531,6 @@ pub fn run() {
             setup::setup_quit,
             setup::setup_query,
             setup::setup_last_events,
-            setup::open_classic,
             setup::setup_report,
             setup::setup_report_save,
             setup::setup_remember_key,

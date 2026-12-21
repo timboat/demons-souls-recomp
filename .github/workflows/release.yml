@@ -1,10 +1,8 @@
-# Release downloads: one ZIP per platform (Windows with both launchers already in it, macOS, Linux), and the
+# Release downloads: one ZIP per platform (Windows with the launcher already in it, macOS, Linux), and the
 # Windows launcher on its own as DemonsSoulsLauncher-Windows.exe (setup/update.py's launcher step puts it into git
 # clones). They hold no game code: the game is still built on each player's PC from their own disc.
-# Windows has two launchers, both this repo's own programs, built here so the exes carry no paths or names from
-# anyone's PC: DemonsSoulsLauncher.exe = the Tauri launcher (mac/launcher: setup and updates in its window,
-# gui_design.md Phase 1) and DemonsSoulsLauncher-classic.exe = project/launcher (every option; the fallback when
-# WebView2 is missing). Runs when a release is published, or by hand for an existing tag.
+# DemonsSoulsLauncher.exe is the Tauri launcher (mac/launcher), built here so the exe carries no paths or names from
+# anyone's PC. Runs when a release is published, or by hand for an existing tag.
 name: Release downloads
 
 on:
@@ -71,7 +69,7 @@ jobs:
           New-Item -ItemType Directory -Force out | Out-Null
           Copy-Item src-tauri/target/release/demons-souls-launcher.exe out/DemonsSoulsLauncher.exe
 
-      - name: Check it (no Visual C++ runtime, the WebView2 mark copy_to_root.cmake looks for, no game files)
+      - name: Check it (no Visual C++ runtime, the WebView2 mark setup/runstate.py looks for, no game files)
         shell: pwsh
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
@@ -82,7 +80,7 @@ jobs:
           # api-ms-win-crt-* is the Universal CRT, part of Windows 10 and 11; VCRUNTIME/MSVCP would need the redist
           if ($deps -match 'VCRUNTIME|MSVCP') { throw "the launcher links the Visual C++ runtime" }
           if (-not (Select-String -Path out/DemonsSoulsLauncher.exe -Pattern 'WebView2' -SimpleMatch -Quiet)) {
-            throw "no WebView2 string: the game build's copy_to_root.cmake would overwrite it with the classic launcher"
+            throw "no WebView2 string: setup/runstate.py is_tauri_launcher would take it for the old classic launcher"
           }
           python scripts/check_bundle.py --max-mb 40 out/DemonsSoulsLauncher.exe
           if ($LASTEXITCODE) { exit 1 }
@@ -108,30 +106,6 @@ jobs:
           name: launcher-windows
           path: tauri
 
-      - name: Build DemonsSoulsLauncher-classic.exe (static C runtime, so nothing has to be installed)
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force out | Out-Null   # copy_to_root.cmake copies into it; it does not create it
-          cmake -S project/launcher -B build -G "Visual Studio 17 2022" -A x64 `
-            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded "-DDS_LAUNCHER_DEST=$PWD/out"
-          if ($LASTEXITCODE) { exit 1 }
-          cmake --build build --config Release
-          if ($LASTEXITCODE) { exit 1 }
-          # copy_to_root.cmake writes DemonsSoulsLauncher-classic.exe (and DemonsSoulsLauncher.exe, replaced below)
-          if (!(Test-Path out/DemonsSoulsLauncher-classic.exe)) { throw "the classic launcher was not built" }
-
-      - name: Check it needs no Visual C++ runtime
-        shell: pwsh
-        run: |
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC" -Recurse -Filter dumpbin.exe |
-                     Where-Object FullName -like '*Hostx64\x64*' | Select-Object -First 1
-          $deps = & $dumpbin.FullName /dependents out/DemonsSoulsLauncher-classic.exe | Out-String
-          $deps
-          if ($deps -match 'VCRUNTIME|MSVCP|api-ms-win-crt') { throw "the classic launcher links the dynamic C runtime" }
-          $deps = & $dumpbin.FullName /dependents tauri/DemonsSoulsLauncher.exe | Out-String
-          if ($deps -match 'VCRUNTIME|MSVCP') { throw "the launcher links the Visual C++ runtime" }
-
       - name: One ZIP per platform (Windows with the launcher in it, macOS, Linux)
         shell: pwsh
         run: |
@@ -139,8 +113,7 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           @'
           # Three downloads, each only what its platform uses (the shared tools, patches, project and docs in all):
-          #   DemonsSoulsRecomp-<tag>-Windows.zip   no linux/ or mac/; DemonsSoulsLauncher.exe (Tauri) and
-          #                                         DemonsSoulsLauncher-classic.exe added
+          #   DemonsSoulsRecomp-<tag>-Windows.zip   no linux/ or mac/; DemonsSoulsLauncher.exe added
           #   DemonsSoulsRecomp_<tag>-macOS.zip     no linux/ and no .bat files
           #   DemonsSoulsRecomp_<tag>-Linux.zip     no mac/ (except mac/setup_steps.py, which linux/native/build.sh
           #                                         runs) and no .bat files
@@ -154,8 +127,7 @@ jobs:
           src = zipfile.ZipFile('src.zip')
           files = [(i.filename[len('src/'):], i, src.read(i)) for i in src.infolist() if not i.is_dir()]
           launcher = open('tauri/DemonsSoulsLauncher.exe', 'rb').read()
-          classic = open('out/DemonsSoulsLauncher-classic.exe', 'rb').read()
-          assert b'WebView2' in launcher and b'WebView2' not in classic   # copy_to_root.cmake's test
+          assert b'WebView2' in launcher   # setup/runstate.py is_tauri_launcher's test
           PAD_MAP = 'linux/native/input.toml'   # android/push_game.sh pushes it from every download
           def is_bat(p): return '/' not in p and p.lower().endswith('.bat')
           plats = {
@@ -171,7 +143,6 @@ jobs:
               out = [(rel, i.external_attr, data) for rel, i, data in files if keep(rel)]
               if plat == 'Windows':
                   out.append(('DemonsSoulsLauncher.exe', 0, launcher))
-                  out.append(('DemonsSoulsLauncher-classic.exe', 0, classic))
               out.append(('VERSION', 0, (tag + '\n').encode()))   # the launcher shows it; updates compare it
               with zipfile.ZipFile(name, 'w', zipfile.ZIP_DEFLATED) as z:
                   for rel, attr, data in out:
@@ -184,7 +155,7 @@ jobs:
               assert not bad, bad
               rel = [n[len(top):] for n in names]
               must = {'Windows': ['SETUP.bat', 'BUILD.bat', 'PLAY.bat', 'DemonsSoulsLauncher.exe',
-                                  'DemonsSoulsLauncher-classic.exe', 'setup/update.py', 'setup/run.py', 'setup/deps.json'],
+                                  'setup/update.py', 'setup/run.py', 'setup/deps.json'],
                       'macOS':   ['mac/install.sh', 'mac/play.sh', 'setup/setup.py'],
                       'Linux':   ['linux/native/install.sh', 'linux/native/play.sh', 'linux/play.sh', 'linux/setup.sh',
                                   'mac/setup_steps.py', 'setup/setup.py']}[plat]

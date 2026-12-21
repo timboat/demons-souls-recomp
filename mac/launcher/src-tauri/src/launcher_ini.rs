@@ -1,6 +1,7 @@
 //! `launcher.ini` next to PLAY.bat as the shared settings store on Windows (gui_design.md R3): the
-//! classic launcher (project/launcher/launcher.cpp), tools/kbm_icons.py and build.py read it, and
-//! update.py keeps it. This launcher
+//! older classic launcher, tools/kbm_icons.py and build.py read it, and update.py keeps it. (The classic,
+//! project/launcher/launcher.cpp, is gone since NOTES fix 347; the names below are its, in git's history.)
+//! This launcher
 //! - turns **every** key into Play's environment exactly as launcher.cpp's `game_env` does
 //!   (`game_env`; a variable the classic clears is cleared here too), so a choice made in the classic
 //!   window plays the same from here;
@@ -44,7 +45,7 @@ pub const PICS: &[(&str, &str, &[Option<&str>], usize)] = &[
     ("pic_screen", "DES_SCREEN", &[None, Some("4:3"), Some("5:4"), Some("16:10"), Some("21:9"), Some("window")], 0),
 ];
 
-/// Every variable game_env sets or clears (the test reads launcher.cpp and fails on one missing here).
+/// Every variable game_env sets or clears (a test fails on one missing here).
 pub const ENV_NAMES: &[&str] = &[
     "LD_ASPECT", "LD_UPSCALE", "DES_SIZE", "DES_ASPECT", "DES_UPSCALE", "DES_SCREEN", "DES_FPS", "LD_RES_SCALE", "DES_RES_SCALE", "LD_RES_SCALE_SHADOW", "DES_GAME", "DES_BOSS_RUSH", "DES_BR_SOULS",
     "DES_RANDOM", "DES_RANDOM_HP", "DES_RANDOM_RUN", "DES_FULLSCREEN", "DES_MOVIES", "DES_GOD", "DES_EASY", "DES_RECORD", "LD_TEX_DUMP", "PAD_KEYS_BY_LETTER", "PAD_KEYS",
@@ -899,44 +900,10 @@ mod tests {
         }
     }
 
-    /// Every DES_/LD_/PS3_/PAD_ name launcher.cpp's game_env sets is in ENV_NAMES (or PICS).
     #[test]
-    fn every_classic_variable_is_mapped() {
-        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../project/launcher/launcher.cpp");
-        let Ok(text) = std::fs::read_to_string(&src) else { return };
-        let text = text.replace("\r\n", "\n"); // a CRLF checkout (the release runner)
-        let start = text.find("static wstring game_env(").expect("game_env in launcher.cpp");
-        let body = &text[start..start + text[start..].find("\n}\n").unwrap()];
-        let mut names = Vec::new();
-        for (i, _) in body.match_indices("L\"") {
-            let rest = &body[i + 2..];
-            let n: String = rest.chars().take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_').collect();
-            if ["DES_", "LD_", "PS3_", "PAD_"].iter().any(|p| n.starts_with(p)) && rest[n.len()..].starts_with('"') {
-                names.push(n);
-            }
-        }
-        // the resolution and picture variables are set from launcher_res.h's tables
-        let res_h = std::fs::read_to_string(src.with_file_name("launcher_res.h")).expect("launcher_res.h");
-        for (i, _) in res_h.match_indices("L\"") {
-            let rest = &res_h[i + 2..];
-            let n: String = rest.chars().take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_').collect();
-            if ["DES_", "LD_", "PS3_"].iter().any(|p| n.starts_with(p)) && rest[n.len()..].starts_with('"') {
-                names.push(n);
-            }
-        }
-        assert!(names.len() > 25, "{names:?}");
-        for n in &names {
-            assert!(ENV_NAMES.contains(&n.as_str()), "launcher.cpp sets {n}, launcher_ini.rs does not");
-        }
-        // and the PICS table's variables
-        let pics_src = &res_h[res_h.find("inline constexpr PicOpt PICS[]").unwrap()..];
-        for (_, var, _, _) in PICS {
-            assert!(pics_src.contains(&format!("L\"{var}\"")), "{var}");
-            assert!(ENV_NAMES.contains(var));
-        }
-        // the [controls] names and defaults
-        for (name, def) in ACTIONS {
-            assert!(text.contains(&format!("{{L\"{name}\", L\"")) && text.contains(&format!("L\"{def}\"}}")), "{name}={def}");
+    fn every_variable_game_env_sets_is_named() {
+        for (n, _) in game_env(&Ini::parse(""), &[]) {
+            assert!(ENV_NAMES.contains(&n.as_str()), "{n}");
         }
     }
 
@@ -1093,23 +1060,11 @@ mod controls {
     }
 
     #[test]
-    fn actions_and_key_names_are_the_classic_s() {
-        let cpp = include_str!("../../../../project/launcher/launcher.cpp");
-        let actions = &cpp[cpp.find("static const Action ACTIONS[]").unwrap()..];
-        let actions = &actions[..actions.find("};").unwrap()];
+    fn default_keys_are_key_names() {
         for (name, def) in ACTIONS {
-            let want = format!("{{L\"{name}\", ");
-            let line = &actions[actions.find(&want).unwrap_or_else(|| panic!("{name}"))..];
-            assert!(line[..line.find('}').unwrap()].ends_with(&format!("L\"{def}\"")), "{name}");
+            assert!(def.split('+').all(is_key_name), "{name}={def}");
         }
-        assert_eq!(actions.matches("{L\"").count(), ACTIONS.len());
-        let defs = &cpp[cpp.find("static const KeyDef KEYDEFS[]").unwrap()..];
-        let defs = &defs[..defs.find("};").unwrap()];
-        for part in defs.split("{L\"").skip(1) {
-            let name = &part[..part.find('"').unwrap()];
-            assert_eq!(is_key_name(name), name != "F7", "{name}");
-        }
-        assert!(is_key_name("W") && is_key_name("7") && !is_key_name("w") && !is_key_name("F1"));
+        assert!(is_key_name("W") && is_key_name("7") && !is_key_name("w") && !is_key_name("F1") && !is_key_name("F7"));
     }
 
     #[test]

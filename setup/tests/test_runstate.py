@@ -95,7 +95,7 @@ class Stale(Tree):
         os.utime(exe, (time.time() - 60, time.time() - 60))
         touch(self.root, 'update_pending.txt')
         self.assertTrue(runstate.stale(self.root))
-        # an exe built after the marker (BUILD.bat by hand, the classic launcher's rule): not stale any more
+        # an exe built after the marker (BUILD.bat by hand): not stale any more
         os.utime(exe, (time.time() + 60, time.time() + 60))
         self.assertFalse(runstate.stale(self.root))
 

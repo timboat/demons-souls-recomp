@@ -1,6 +1,6 @@
 //! The Randomiser's runs, `<port>/random/runs/<n>/` (tools/make_random.py, NOTES fix 260): one world
 //! (seed) and its saves each. Read only: nothing under `random/` is ever written, moved or removed
-//! here. The rules are the classic launcher's (project/launcher/launcher.cpp: scan_runs, restore_run).
+//! here. The rules are the old classic launcher's (scan_runs, restore_run).
 
 use serde::Serialize;
 use std::collections::BTreeSet;

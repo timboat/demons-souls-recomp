@@ -22,7 +22,7 @@ const CONTROLS = `ui-lang play hero-capture home-blocker-act inst-key inst-redum
   pick-avutil audio-mute trophy-refresh saves-refresh saves-backup-all saves-export-zip saves-import-zip saves-open-port
   saves-user saves-open-rpcs3 saves-open-backups saves-keep controls-reset controls-open input-mode mouse-on mouse-sens
   mouse-invert mouse-invert-x mouse-dz mouse-capture rumble-on rumble-strength rumble-test win-setup-go win-check-go
-  win-deep-go win-classic-go prereq-fix prereq-brew setup-cancel prereq-recheck port-dir pick-port-dir find-port-dirs jobs
+  win-deep-go prereq-fix prereq-brew setup-cancel prereq-recheck port-dir pick-port-dir find-port-dirs jobs
   start cancel copy-log src-pull src-rebuild update-check app-open update-auto glog-refresh glog-follow glog-filter
   glog-errors glog-copy glog-open glog-sessions report-play report-capture report-refresh report-notes extra-env pad-log
   stall-sample verbose-log reset`.split(/\s+/);

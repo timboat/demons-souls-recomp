@@ -1,7 +1,7 @@
 // The Windows setup in the launcher window: the SetupController on Tauri's API, the Setup view
 // taking over Home while the kit has no build, updates of the game folder (checked at start and
 // every 6 h; quiet when offline), Play's stale check, and Updates' Install / repair, Check for
-// updates, Remove everything but the game, More settings (classic window).
+// updates, Remove everything but the game.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -150,11 +150,6 @@ function wireAdvanced() {
     hooks.showView("setup");
     await ctl.runAndShow({ op: "cleanup", args: ["--deep"] });
   };
-  show($("win-classic-row"), !!info?.classic);
-  $("win-classic-title").textContent = st("adv.classic");
-  $("win-classic-text").textContent = st("adv.classicText");
-  $("win-classic-go").textContent = st("adv.classicGo");
-  $("win-classic-go").onclick = () => void invoke("open_classic").catch((e) => ($("win-check-msg").textContent = String(e)));
 }
 
 /** run.py update --check (a git clone or a release ZIP alike). Offline: a quiet line, never an error. */

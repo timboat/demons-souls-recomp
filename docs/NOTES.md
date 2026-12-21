@@ -6336,3 +6336,23 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Test: tools/tests/test_make_random_ai.py (made-up data).
     - To confirm in the game: moved-in enemies notice and attack; every world still loads (a bundle grows by up to about 26% of
       script text, and the room in the game's Lua memory is not known); Asia / Japan / Europe discs (only the US files were read).
+
+347. **The classic Windows launcher is gone (branch drop-classic, 2026-12-21; unit tests only, nothing run on a clean Windows).**
+    - Removed: project/launcher (launcher.cpp, launcher_res.h, copy_to_root.cmake), its CMake target, its release step and place in the ZIP, the
+      "More settings (classic window)" row, and the tests that read its source. The Tauri launcher (mac/launcher) is the only one on Windows.
+    - The game build only ever made the classic. A git clone gets the Tauri exe from the newest release (setup/update.py update_launcher, digest-checked) at
+      the end of SETUP.bat and of an update, and now also after BUILD.bat when the folder has none or still a classic one (ensure_launcher; never fails the
+      build). Building it on the player's PC would need Rust and Node. Offline: a message that PLAY.bat starts the game and the next BUILD.bat tries again.
+    - DemonsSoulsLauncher-classic.exe is deleted after an update or build, only when DemonsSoulsLauncher.exe is the Tauri one. Running: it stays, with a
+      message. Desktop shortcuts to it stop working; the message and README.md say so. DES_KEEP_LAUNCHER=1 still means no launcher is downloaded.
+    - An update started by a classic launcher: it closes, its script runs update.py and the new BUILD.bat, then starts DemonsSoulsLauncher.exe. So
+      `update.py --check / --install`, PLAY.bat's DES_LAUNCHER without DES_BUILD_CHECKED, and setup/rebuild_window.bat stay.
+    - No WebView2: a message box names Microsoft's WebView2 Runtime with its address and says PLAY.bat still starts the game (win.rs no_window_text). A damaged
+      WebView2 made Tauri panic with nothing on screen; a panic hook now shows the same box with the error until the window is made.
+    - launcher.ini is unchanged; every key the classic wrote is still read and passed to the game.
+    - Lost with it (only the classic had these on Windows): Co-op Host asking the router for the internet join code, or saying that this connection cannot host
+      (docs/COOP.md: send the public IPv4 address instead); the spelling check of a join code before Play; the question to make a report right after a
+      crash (Report is under Troubleshooting); `--play` with no window, ending with the game's exit code (the Tauri --play opens its window; --exit-with-game
+      closes it after a normal end); menu entries for the F12 captures, frame-timing recordings and models folders; the message for a badly typed
+      Extra variable; a window on PCs without WebView2.
+    - Not checked: a real Windows with WebView2 missing or damaged, a real update from v2026.12.17, a git clone's SETUP.bat, the release workflow.

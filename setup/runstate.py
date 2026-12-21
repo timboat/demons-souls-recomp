@@ -2,7 +2,7 @@
 
   state(root)          {step id: 'done' | 'todo'} from the done markers each step writes only after success
   stale(root)          PLAY.bat's test: the patches differ from the ones the last full build was made from, or
-                       update_pending.txt is there (the classic launcher's "update applied, not built yet")
+                       update_pending.txt is there (an update applied, not built yet)
   game_running(root)   DemonsSoulsRecomp.exe of this kit is running
   acquire / release    logs/setup.lock = {"op", "pid", "start"}, created exclusively; stale when the pid is gone
   status(root)         the payload of run.py status (docs/LAUNCHER.md)
@@ -100,8 +100,8 @@ PENDING = 'update_pending.txt'
 
 
 def update_pending(root):
-    """update_pending.txt (an update applied, its build not finished) is there and newer than the exe: the classic
-    launcher's build_pending() rule (an exe built after it means it was built by hand since)."""
+    """update_pending.txt (an update applied, its build not finished) is there and newer than the exe (an
+    exe built after it means it was built by hand since)."""
     m = _p(root, PENDING)
     if not os.path.isfile(m):
         return False
@@ -112,8 +112,8 @@ def update_pending(root):
 
 
 def set_update_pending(root, on):
-    """Written by run.py update when a build must follow, removed by a good full build (as the classic launcher's
-    update script does): a build stopped half-way is still offered after a restart, by either launcher."""
+    """Written by run.py update when a build must follow, removed by a good full build: a build stopped
+    half-way is still offered after a restart."""
     m = _p(root, PENDING)
     try:
         if on:
@@ -136,7 +136,8 @@ def stale(root):
 
 
 def is_tauri_launcher(path):
-    """The Tauri launcher has "WebView2" in it; the classic Win32 one does not (copy_to_root.cmake's same test)."""
+    """The Tauri launcher has "WebView2" in it; the classic Win32 one (gone since NOTES
+    fix 347, still in older folders) does not."""
     try:
         with open(path, 'rb') as f:
             prev = b''
