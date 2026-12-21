@@ -6354,12 +6354,12 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       The game never sees `~txn*` files. An older build ignores them, so do not go back to one while a `~txn0` is there.
     - Changed behaviour: a save the game ends with an error now changes nothing (before, the files written so far stayed). A folder with no files in
       it is not listed as a save. A second save or load at the same time waits (10 s, then BUSY): both would use the same callback memory. Files whose content is the
-      same are not written again. A read-only save file still makes the save fail.
+      same are not written again. A read-only save file still makes the save fail; a read-only PARAM.SFO or PARAM.PFD just stays as it is (as before).
     - Moving loose saves back (fix 200) also survives an interruption now: PARAM.SFO moves last and the next run goes on.
-    - Cost: 3 to 5 flushes. The commit of 262144 bytes + a delete took 26 to 217 ms here on a busy NVMe drive (before: 1 ms), with the two pictures 50 to 84 ms. The log
-      says `[cellSaveData] written to disk in N ms`. The game's log shows other file calls between two save callbacks, so it seems to save on its own thread; check it.
+    - Cost: 4 flushes plus one per changed file. The commit of 262144 bytes + a delete took 26 to 217 ms here on a busy NVMe drive (before: 1 ms), with the two pictures 50 to 84 ms. The log
+      says `[cellSaveData] written to disk in N ms`. The game's log shows other file calls between two save callbacks, so it seems to save on its own thread, and on a PS3 this call takes long too; check it.
     - Test: libs/system/tests/test_savedata_crash.c, through the real entry points: a process killed after every disk step, the recovery killed after every step,
       a model of a power cut (any unflushed rename / create / delete lost, unflushed data cut, zeroed or old), every step failing once or from then on,
-      files held open. With either of two folder flushes taken out, the power model fails, as it should. Run on Windows only; the POSIX code was compiled for
+      files held open, read-only files. With either of two folder flushes taken out, the power model fails, as it should. Run on Windows only; the POSIX code was compiled for
       Android (NDK) and never run. test_savedata_param_sfo.c was adapted.
     - Relies on: a drive that honours a flush, an atomic rename. Under Proton the folder flush (FlushFileBuffers on a directory) is assumed to reach fsync; not checked.

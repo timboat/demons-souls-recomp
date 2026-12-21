@@ -13460,7 +13460,7 @@ index 5a1d37fa..e90953a4 100644
          strncpy(s_title_id, tmp, sizeof(s_title_id) - 1);
          s_title_id[sizeof(s_title_id) - 1] = '\0';
 diff --git a/libs/system/cellSaveData.c b/libs/system/cellSaveData.c
-index 1fb1b12..e4aeaac 100644
+index 1fb1b12..4017ec1 100644
 --- a/libs/system/cellSaveData.c
 +++ b/libs/system/cellSaveData.c
 @@ -7,6 +7,7 @@
@@ -13656,7 +13656,6 @@ index 1fb1b12..e4aeaac 100644
 +static void savedata_recover_all(void)
 +{
 +    if (s_txn_recovered) return;
-+    s_txn_recovered = 1;
 +    adopt_gamedata_root();
 +    char dir[1024 + 300];
 +#ifdef _WIN32
@@ -13687,6 +13686,7 @@ index 1fb1b12..e4aeaac 100644
 +    }
 +    closedir(dp);
 +#endif
++    __atomic_store_n(&s_txn_recovered, 1, __ATOMIC_RELEASE);
 +}
 +
 +/* A folder with nothing in it (but our own files): a first save that was interrupted. It is not listed. */
@@ -13716,11 +13716,15 @@ index 1fb1b12..e4aeaac 100644
  /* Enumerate save directories matching a prefix. Returns count, fills dirList up to max. */
  static u32 enumerate_save_dirs(const char* prefix, CellSaveDataDirList* dirList, u32 max)
  {
-@@ -453,10 +661,11 @@ static u32 enumerate_save_dirs(const char* prefix, CellSaveDataDirList* dirList,
+@@ -453,10 +661,15 @@ static u32 enumerate_save_dirs(const char* prefix, CellSaveDataDirList* dirList,
  
      adopt_gamedata_root();
      ensure_dirs(s_save_root);
-+    if (savedata_lock()) { savedata_recover_all(); savedata_unlock(); }
++    /* only the first time: a list must not wait for a save that is being written */
++    if (!__atomic_load_n(&s_txn_recovered, __ATOMIC_ACQUIRE) && savedata_lock()) {
++        savedata_recover_all();
++        savedata_unlock();
++    }
  
  #ifdef _WIN32
      {
@@ -13729,7 +13733,7 @@ index 1fb1b12..e4aeaac 100644
          snprintf(search, sizeof(search), "%s\\*", s_save_root);
          for (char* p = search; *p; p++) {
              if (*p == '/') *p = '\\';
-@@ -474,6 +683,9 @@ static u32 enumerate_save_dirs(const char* prefix, CellSaveDataDirList* dirList,
+@@ -474,6 +687,9 @@ static u32 enumerate_save_dirs(const char* prefix, CellSaveDataDirList* dirList,
                  continue;
              if (prefix && prefix[0] && strncmp(fd.cFileName, prefix, strlen(prefix)) != 0)
                  continue;
@@ -13739,7 +13743,7 @@ index 1fb1b12..e4aeaac 100644
              if (count < max && dirList) {
                  memset(&dirList[count], 0, sizeof(CellSaveDataDirList));
                  strncpy(dirList[count].dirName, fd.cFileName,
-@@ -497,7 +709,7 @@ static u32 enumerate_save_dirs(const char* prefix, CellSaveDataDirList* dirList,
+@@ -497,7 +713,7 @@ static u32 enumerate_save_dirs(const char* prefix, CellSaveDataDirList* dirList,
              /* Check it's a directory */
              char full[1024];
              snprintf(full, sizeof(full), "%s/%s", s_save_root, de->d_name);
@@ -13748,7 +13752,7 @@ index 1fb1b12..e4aeaac 100644
                  continue;
              if (prefix && prefix[0] && strncmp(de->d_name, prefix, strlen(prefix)) != 0)
                  continue;
-@@ -518,7 +730,7 @@ static u32 enumerate_save_dirs(const char* prefix, CellSaveDataDirList* dirList,
+@@ -518,7 +734,7 @@ static u32 enumerate_save_dirs(const char* prefix, CellSaveDataDirList* dirList,
  /* System metadata belongs to the service, not the guest file list. */
  static int savedata_system_file(const char* name)
  {
@@ -13757,7 +13761,7 @@ index 1fb1b12..e4aeaac 100644
  }
  
  static u32 savedata_content_type(const char* name)
-@@ -531,50 +743,50 @@ static u32 savedata_content_type(const char* name)
+@@ -531,50 +747,50 @@ static u32 savedata_content_type(const char* name)
      return CELL_SAVEDATA_FILETYPE_NORMALFILE;
  }
  
@@ -13852,7 +13856,7 @@ index 1fb1b12..e4aeaac 100644
  /* Enumerate files in a save directory. Returns count, fills fileList up to max. */
  static u32 enumerate_save_files(const char* save_path,
                                   CellSaveDataFileStat* fileList, u32 max)
-@@ -595,7 +807,7 @@ static u32 enumerate_save_files(const char* save_path,
+@@ -595,7 +811,7 @@ static u32 enumerate_save_files(const char* save_path,
                  continue;
              if (count < max && fileList) {
                  memset(&fileList[count], 0, sizeof(CellSaveDataFileStat));
@@ -13861,7 +13865,7 @@ index 1fb1b12..e4aeaac 100644
                  strncpy(fileList[count].fileName, fd.cFileName,
                          CELL_SAVEDATA_FILENAME_SIZE - 1);
                  ULARGE_INTEGER sz;
-@@ -632,7 +844,7 @@ static u32 enumerate_save_files(const char* save_path,
+@@ -632,7 +848,7 @@ static u32 enumerate_save_files(const char* save_path,
  #endif
              if (count < max && fileList) {
                  memset(&fileList[count], 0, sizeof(CellSaveDataFileStat));
@@ -13870,7 +13874,7 @@ index 1fb1b12..e4aeaac 100644
                  strncpy(fileList[count].fileName, de->d_name,
                          CELL_SAVEDATA_FILENAME_SIZE - 1);
                  fileList[count].st_size = (u64)st.st_size;
-@@ -660,7 +872,42 @@ static u32 enumerate_save_files(const char* save_path,
+@@ -660,7 +876,42 @@ static u32 enumerate_save_files(const char* save_path,
      return count;
  }
  
@@ -13914,7 +13918,7 @@ index 1fb1b12..e4aeaac 100644
  static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
  {
      if (!set) return CELL_SAVEDATA_ERROR_PARAM;
-@@ -686,8 +933,19 @@ static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
+@@ -686,8 +937,19 @@ static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
      }
  #endif
  
@@ -13934,7 +13938,7 @@ index 1fb1b12..e4aeaac 100644
          FILE* fp = fopen(file_path, "rb");
          if (!fp) {
              printf("[cellSaveData] file read: cannot open '%s'\n", file_path);
-@@ -710,61 +968,44 @@ static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
+@@ -710,61 +972,44 @@ static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
  
      case CELL_SAVEDATA_FILEOP_WRITE:
      case CELL_SAVEDATA_FILEOP_WRITE_NOTRUNC: {
@@ -14022,7 +14026,7 @@ index 1fb1b12..e4aeaac 100644
      /* SAVEDATA_DIRECTORY is the last path component of the save directory */
      const char* dir = save_path;
      for (const char* q = save_path; *q; q++)
-@@ -780,35 +1021,25 @@ static void write_param_sfo(const char* save_path, const CellSaveDataSystemFileP
+@@ -780,35 +1025,25 @@ static void write_param_sfo(const char* save_path, const CellSaveDataSystemFileP
  
      uint8_t buf[4096];
      size_t n = ps3_psf_build(buf, sizeof buf, dir, title, sub, detail, param->attribute, lp);
@@ -14069,7 +14073,7 @@ index 1fb1b12..e4aeaac 100644
      if (got >= 4 && buf[0] == 0 && buf[1] == 'P' && buf[2] == 'S' && buf[3] == 'F') {
          uint32_t attr = 0;
          if (ps3_psf_parse(buf, got, param->title, sizeof param->title, param->subTitle, sizeof param->subTitle,
-@@ -846,6 +1077,10 @@ static void read_param_sfo(const char* save_path, CellSaveDataSystemFileParam* p
+@@ -846,6 +1081,10 @@ static void read_param_sfo(const char* save_path, CellSaveDataSystemFileParam* p
   * waits for this to reach 0 so it never cuts a save file short. */
  static volatile int s_savedata_busy;
  int ps3_savedata_busy(void) { return __atomic_load_n(&s_savedata_busy, __ATOMIC_ACQUIRE); }
@@ -14080,7 +14084,7 @@ index 1fb1b12..e4aeaac 100644
  
  static s32 savedata_execute_run(const char* dirName, int is_save,
                                  CellSaveDataSetBuf* setBuf,
-@@ -860,7 +1095,14 @@ static s32 savedata_execute(const char* dirName, int is_save,
+@@ -860,7 +1099,14 @@ static s32 savedata_execute(const char* dirName, int is_save,
                               void* userdata)
  {
      __atomic_add_fetch(&s_savedata_busy, 1, __ATOMIC_ACQ_REL);
@@ -14096,7 +14100,7 @@ index 1fb1b12..e4aeaac 100644
      __atomic_sub_fetch(&s_savedata_busy, 1, __ATOMIC_ACQ_REL);
      return r;
  }
-@@ -877,7 +1119,10 @@ static s32 savedata_execute_run(const char* dirName, int is_save,
+@@ -877,7 +1123,10 @@ static s32 savedata_execute_run(const char* dirName, int is_save,
      char save_path[1024];
      build_save_path(save_path, sizeof(save_path), dirName);
  
@@ -14108,7 +14112,7 @@ index 1fb1b12..e4aeaac 100644
  
      printf("[cellSaveData] %s dir='%s' (new=%d)\n",
             is_save ? "SAVE" : "LOAD", dirName, is_new);
-@@ -901,6 +1146,7 @@ static s32 savedata_execute_run(const char* dirName, int is_save,
+@@ -901,6 +1150,7 @@ static s32 savedata_execute_run(const char* dirName, int is_save,
          if (!fileList) return CELL_SAVEDATA_ERROR_INTERNAL;
          if (!is_new) {
              fileNum = enumerate_save_files(save_path, fileList, file_list_max);
@@ -14116,7 +14120,7 @@ index 1fb1b12..e4aeaac 100644
          }
      }
  
-@@ -928,7 +1174,7 @@ static s32 savedata_execute_run(const char* dirName, int is_save,
+@@ -928,7 +1178,7 @@ static s32 savedata_execute_run(const char* dirName, int is_save,
              statGet.dir.st_ctime = (s64)hst.st_ctim.tv_sec;
  #endif
          }
@@ -14125,7 +14129,7 @@ index 1fb1b12..e4aeaac 100644
      }
  
      statGet.fileNum = fileNum;
-@@ -964,11 +1210,10 @@ static s32 savedata_execute_run(const char* dirName, int is_save,
+@@ -964,11 +1214,10 @@ static s32 savedata_execute_run(const char* dirName, int is_save,
  
      /* Write PARAM.SFO if stat set provided params and we're saving */
      if (is_save && statSet.setParam) {
@@ -14138,7 +14142,7 @@ index 1fb1b12..e4aeaac 100644
      }
  
      /* Each NEXT callback requests one operation. LAST ends the sequence;
-@@ -998,6 +1243,17 @@ static s32 savedata_execute_run(const char* dirName, int is_save,
+@@ -998,6 +1247,17 @@ static s32 savedata_execute_run(const char* dirName, int is_save,
          return CELL_SAVEDATA_ERROR_CBRESULT;
      }
  
@@ -14156,7 +14160,7 @@ index 1fb1b12..e4aeaac 100644
      printf("[cellSaveData] %s complete for '%s'\n",
             is_save ? "SAVE" : "LOAD", dirName);
      return CELL_OK;
-@@ -1259,6 +1515,15 @@ s32 cellSaveDataAutoSave2(u32 version, const char* dirName,
+@@ -1259,6 +1519,15 @@ s32 cellSaveDataAutoSave2(u32 version, const char* dirName,
                             CellSaveDataFileCallback funcFile,
                             u32 container, void* userdata)
  {
@@ -14172,7 +14176,7 @@ index 1fb1b12..e4aeaac 100644
      dirName = savedata_host_str(dirName);
      printf("[cellSaveData] AutoSave2(version=%u, dir='%s')\n",
             version, dirName ? dirName : "<null>");
-@@ -1276,7 +1541,7 @@ s32 cellSaveDataAutoSave2(u32 version, const char* dirName,
+@@ -1276,7 +1545,7 @@ s32 cellSaveDataAutoSave2(u32 version, const char* dirName,
       * carries the same defect for each of them. Fixing those needs list/file
       * marshalling that dispatch_func_stat does not do yet, so they are left
       * alone until a title actually reaches one. */
@@ -14220,10 +14224,10 @@ index c4eb87db..d9241409 100644
  /* Dialog and other one-shot completions carry their own OPD, rather than a
 diff --git a/libs/system/ps3_save_txn.h b/libs/system/ps3_save_txn.h
 new file mode 100644
-index 0000000..4a00ee0
+index 0000000..88f1886
 --- /dev/null
 +++ b/libs/system/ps3_save_txn.h
-@@ -0,0 +1,612 @@
+@@ -0,0 +1,619 @@
 +/*
 + * Crash-safe writes for the savedata HLE. Header-only, no guest dependencies, so a host test can include it alone.
 + *
@@ -14783,12 +14787,19 @@ index 0000000..4a00ee0
 +        const int same = (o->flags & SAVE_TXN_DEL) ? r == 0 : r == 1 && size == o->size && !memcmp(live, o->data, size);
 +        free(live);
 +        if (same) { free(o->data); o->data = NULL; continue; }
-+        /* a file the player made read-only is refused, as before; rename would not ask */
++        /* A file the player made read-only is refused, as before; rename would not ask. Deleting one is refused on
++         * Windows only. PARAM.SFO and PARAM.PFD just stay as they are, also as before: the save itself goes on. */
 +#ifdef _WIN32
-+        if (r != 0 && _access(path, 2) != 0) {
++        const int locked = r != 0 && _access(path, 2) != 0;
 +#else
-+        if (r != 0 && access(path, W_OK) != 0) {
++        const int locked = r != 0 && !(o->flags & SAVE_TXN_DEL) && access(path, W_OK) != 0;
 +#endif
++        if (locked && (!strcmp(o->name, "PARAM.SFO") || !strcmp(o->name, "PARAM.PFD"))) {
++            printf("[cellSaveData] '%s' is read-only and stays as it is\n", path);
++            free(o->data); o->data = NULL;
++            continue;
++        }
++        if (locked) {
 +            printf("[cellSaveData] file write: '%s' is read-only\n", path);
 +            for (; i < t->n; i++) t->ops[n++] = t->ops[i];   /* keep the list consistent for save_txn_clear */
 +            t->n = n;
@@ -14838,10 +14849,10 @@ index 0000000..4a00ee0
 +#endif /* PS3_SAVE_TXN_H */
 diff --git a/libs/system/tests/test_savedata_crash.c b/libs/system/tests/test_savedata_crash.c
 new file mode 100644
-index 0000000..56a4a1f
+index 0000000..9fd45cd
 --- /dev/null
 +++ b/libs/system/tests/test_savedata_crash.c
-@@ -0,0 +1,610 @@
+@@ -0,0 +1,631 @@
 +/* Crash-safe saves (ps3_save_txn.h), through the real cellSaveData entry points. Every interruption must leave the
 + * whole old save or the whole new one.
 + *
@@ -14884,6 +14895,7 @@ index 0000000..56a4a1f
 +void ps3_ww_report_inline(uint32_t a, uint64_t v, int w) { (void)a; (void)v; (void)w; }
 +int spu_coh_is_reserved(uint32_t a) { (void)a; return 0; }
 +void spu_coh_notify_write(uint32_t a) { (void)a; }
++void spu_coh_notify_write_ppu(uint32_t a) { (void)a; }   /* arm64 */
 +void spu_lockline_lock(void) {}
 +void spu_lockline_unlock(void) {}
 +void ps3_hle_register_ctx(uint32_t nid, const char* name, void (*fn)(ppu_context*)) { (void)nid; (void)name; (void)fn; }
@@ -15422,6 +15434,26 @@ index 0000000..56a4a1f
 +        chmod(p, 0644);
 +#endif
 +        CHECK(do_save(&NEW) == CELL_OK && load_sees(&b, "new"), "writable again");
++        /* a read-only PARAM.SFO never stopped a save: it stays, the rest is saved */
++        snprintf(p, sizeof p, "%s/PARAM.SFO", slot_dir);
++        snap_write(&a, slot_dir); reboot();
++#ifdef _WIN32
++        _chmod(p, _S_IREAD);
++#else
++        chmod(p, 0444);
++#endif
++        if (fopen(p, "r+b") == NULL)
++            CHECK(do_save(&NEW) == CELL_OK && load_sees(&b, "old"), "read-only PARAM.SFO");
++#ifdef _WIN32
++        _chmod(p, _S_IREAD | _S_IWRITE);
++#else
++        chmod(p, 0644);
++        /* deleting a read-only file works here, and goes on working */
++        snprintf(p, sizeof p, "%s/GONE.DAT", slot_dir);
++        snap_write(&a, slot_dir); reboot(); chmod(p, 0444);
++        CHECK(do_save(&NEW) == CELL_OK && load_sees(&b, "new"), "delete of a read-only file");
++#endif
++        snap_write(&b, slot_dir); reboot();
 +    }
 +    {   /* the title may not name our files, and does not see them */
 +        static const file_req r[] = { {WR, 1, "~txn0", 0, 10, 'z'} }; static const save_script s = {"z", r, 1};
