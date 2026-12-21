@@ -13,7 +13,7 @@ folder: nothing in game/ is changed). The disc has all the pieces but never join
   - Navmesh: m07_01_00_00.nvmbnd made from the area's loose .nvm files, and its line in the area's load list.
   - Lua: the enemies are not hidden until a candelabra is destroyed (the shadows meant to stand there do not exist).
 
---coll N       give every enemy collision part N instead (112 = what fix 322 tested)
+--coll N       give every enemy collision part N instead (104-147 on the US disc; 112 = what fix 322 tested)
 --no-ai, --no-navmesh   leave that part out (to find out in the game which part does what)
 
 Reach the area with DES_WARP_AT=<sec>:7,1,999 or the mod menu's Teleport page. Not tested in the game yet: whether
@@ -87,6 +87,8 @@ def region_under(meshes, pos):
 def nvm_files(usr):
     """[(file name, bytes)] of the area's loose navmeshes, in name order."""
     d = mr.find(usr, 'MAP', BLOCK)
+    if not d:
+        sys.exit('MAP/%s is not in the game folder' % BLOCK)
     return [(f, mr.rd(os.path.join(d, f))) for f in sorted(os.listdir(d), key=str.lower) if f.lower().endswith('.nvm')]
 
 
@@ -121,6 +123,8 @@ def patch_msb(data, meshes, npc_rows, coll=None):
     lists = mr.msb_read(data)
     parts = mr.msb_section(lists, 'PARTS_PARAM_ST')[2]
     kind = [struct.unpack_from('>i', e, 4)[0] for e in parts]
+    if coll is not None and not (0 <= coll < len(parts) and kind[coll] == HIT):
+        sys.exit('--coll %d is not a collision part of %s' % (coll, BLOCK))
     by_name = {mr.ent_name(e).lower(): i for i, e in enumerate(parts) if kind[i] in (HIT, NAVMESH)}
     placed, left = [], []
     for i, e in enumerate(parts):
@@ -246,7 +250,11 @@ def main():
     ap.add_argument('--no-ai', action='store_true', help='without the script bundle')
     ap.add_argument('--no-navmesh', action='store_true', help='without the navmesh bundle')
     a = ap.parse_args()
-    files = build(os.path.join(a.game, mr.USR), a.coll, not a.no_ai, not a.no_navmesh)
+    usr = os.path.join(a.game, mr.USR)
+    if not os.path.isdir(usr):
+        sys.exit('%s is not a game folder (no %s in it)' % (a.game, mr.USR))
+    files = build(usr, a.coll, not a.no_ai, not a.no_navmesh)
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with zipfile.ZipFile(a.out, 'w', zipfile.ZIP_DEFLATED) as z:
         for rel, data in files.items():
             z.writestr(rel, data)

@@ -15,6 +15,7 @@ import make_random as mr                        # noqa: E402
 import souls_formats as sf                      # noqa: E402
 from test_make_item_catalog import bnd3, dcx    # noqa: E402
 
+
 def nvm(y, x0, x1):
     """A flat square floor at height y, x0..x1 by 0..10."""
     v = [(x0, y, 0), (x1, y, 0), (x1, y, 10), (x0, y, 10)]
@@ -100,6 +101,11 @@ class Msb(unittest.TestCase):
     def test_one_part_for_all(self):
         p = read_parts(nl.patch_msb(msb(self.PARTS), MESHES, {7: 0}, 4)[0])
         self.assertEqual([coll(e) for e in p[:3]], [4, 4, 4])
+
+    def test_only_a_collision_part_will_do(self):
+        for bad in (-1, 0, 6, 9):                # none, an enemy, a navmesh, past the end
+            with self.assertRaises(SystemExit):
+                nl.patch_msb(msb(self.PARTS), MESHES, {7: 0}, bad)
 
 
 def world(event, ai):

@@ -6346,7 +6346,12 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Navmesh: MAP/M07_01_00_00 has 43 loose nXXXXb1.nvm + n_layout.nvm, but no .nvmbnd, and its .arealoadlist does not name one (Northern Limit 1
       has the file but not the line). The .mcp lists the 43 rooms. n0035B1 has the group bits of n0034B1 in the MSB (a slip: h0035B1 has its own).
     - Collision index: navmesh nXXXX and collision hXXXX cover the same floor (42 of 43 by a rough check of their extents, h0001B1 not confirmed; no enemy is on it), and every enemy stands on a navmesh
-      (gap 0.0-0.5 m). Fix 322 gave them all part 112, whose floor none of them stands on; the finished maps use the enemy's own.
+      (gap 0.0-0.5 m). Fix 322 gave them all part 112 (h0008B1), whose floor none of them stands on. The finished maps mostly use the enemy's own: of 952
+      placed enemies on 16 maps, 651 have the number of the navmesh under them and 36 another number of the same group; 265 have neither.
+      A guess, not checked in the code: the game moves an enemy only while the room of its collision part is near the player. The parts 104-107 that
+      made enemies fall in fix 322 are rooms 0-3, at the test spot (140, 96.5, -1), so enemies of rooms that were not loaded would have dropped; and with 112
+      (37 m away) they may have stood only because they were frozen. It does not explain 122-124 (rooms 18-20, over 100 m away). So
+      `--coll 112` is not proof of a good index, only fix 322's state again.
     - Events: the lua only hides and shows the enemies (SetDrawEnable); nothing in it turns their AI on or off.
     - tools/make_nl2_enemies.py now also writes SCRIPT/m07.luabnd.dcx.sdat (shared scripts, the m07 event scripts, AI library, the 4 AI scripts these
       enemies need, copied from the other worlds), m07_01_00_00.nvmbnd, the load list line, each enemy's own collision and the n0035B1 bits.
