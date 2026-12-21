@@ -55,6 +55,18 @@
       "licence": "https://go.microsoft.com/fwlink/?LinkId=2086102",
       "downloads_mb": 1000,
       "note": "xwin then downloads Microsoft's C runtime + Windows SDK (about 1 GB, 700 MB on disk) into deps/xwin"
+    },
+    "sdl2": {
+      "name": "SDL 2.32.10",
+      "version": "2.32.10",
+      "url": "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10-win32-x64.zip",
+      "sha256": "6cf9706eefd0a4a06dc764007934d428afaf029fabdd408a9e646048c91e18fb",
+      "dll_sha256": "b37740a72a7a9706216df9f0134894bb7a850b356fd149398c67d874cbcfacb4",
+      "size_mb": 1,
+      "unpack": "zip",
+      "dest": "deps/sdl2",
+      "licence": "https://www.libsdl.org/license.php",
+      "note": "Windows only: SDL2.dll beside the game reads PlayStation pads (zlib licence). Optional: without it the game has XInput, keyboard and mouse."
     }
   }
 }

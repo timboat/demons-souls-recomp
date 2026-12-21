@@ -22,7 +22,7 @@ takes that path on Windows too, without Visual Studio.
 usage: BUILD.bat [--jobs N] [ninja targets...]
        build.py --runtime-only [--jobs N]   (cross toolchain: ps3recomp's runtime alone, no game needed)
 """
-import glob, hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, time, urllib.request
+import glob, hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile, threading, time, urllib.request, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import netcert                                                   # noqa: E402
 import progress                                                  # noqa: E402
@@ -1170,6 +1170,7 @@ def finish(rc, avx2, full=True):
             os.remove(v3)
         say(f'\n  built {os.path.join(BUILD, "DemonsSoulsRecomp.exe")}')
         kbm_icons()
+        sdl2_dll()
     return rc
 
 
@@ -1204,6 +1205,42 @@ def kbm_icons():
             say(f'  trophy popup font: {n} letters')
     except Exception as e:   # noqa: BLE001 -- an optional extra
         say(f'  keyboard / mouse button icons not made ({e}); the game shows the PS3 buttons')
+
+
+def sdl2_dll():
+    """Windows: SDL2.dll beside the exe, for PlayStation pads without DS4Windows or Steam Input (docs/NOTES.md
+    fix 332). SDL's own release, pinned in deps.json; SDL2.dll is kept in deps/sdl2. Optional: without it the
+    game has XInput, keyboard and mouse, so a failed download never stops the build."""
+    if os.name != 'nt' or not os.path.isdir(BUILD):   # the Proton kit built on Linux leaves pads to Steam
+        return
+    pin = DEPS['deps']['sdl2']
+    kept = os.path.join(ROOT, *pin['dest'].split('/'), 'SDL2.dll')
+
+    def good(path):
+        if not os.path.isfile(path):
+            return False
+        with open(path, 'rb') as f:
+            return hashlib.sha256(f.read()).hexdigest() == pin['dll_sha256']
+    try:
+        if not good(kept):
+            import dl
+            os.makedirs(os.path.dirname(kept), exist_ok=True)
+            zipped = os.path.join(os.path.dirname(kept), 'SDL2.zip')
+            say(f'  downloading {pin["name"]} (PlayStation pads, open source, 1 MB): {pin["url"]}')
+            dl.fetch(pin['url'], zipped, pin['sha256'], pin['name'], tries=2, timeout=30)
+            with zipfile.ZipFile(zipped) as z, open(kept + '.part', 'wb') as f:
+                f.write(z.read('SDL2.dll'))
+            os.replace(kept + '.part', kept)
+            os.remove(zipped)
+        if not good(kept):
+            raise OSError('SDL2.dll does not match its checksum')
+        out = os.path.join(BUILD, 'SDL2.dll')
+        if not good(out):
+            shutil.copyfile(kept, out)
+    except Exception as e:   # noqa: BLE001 -- an optional extra
+        if isinstance(e, progress.Failure) and e.code == 'cancelled':
+            raise
+        say(f'  SDL2.dll not set up ({e}); PlayStation pads then need DS4Windows or Steam Input')
 
 
 def sync_patches():

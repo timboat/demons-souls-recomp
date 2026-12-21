@@ -6213,3 +6213,50 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       lift_opt vs base: +15.7% fps, -8.5% CPU per frame at locked 60. v3 on top: +0.1% fps, +0.4% CPU per frame at locked 60, within noise.
     - Checks: lift_opt output is byte-identical run to run; tools/tests, setup/tests pass (test_make_mods needs 4 path arguments); mac/tests: the same errors as a clean HEAD~ (posix scripts / wrap_spu_elf on Windows).
     - Not checked: a real CPU without v3, a Linux/Mac build of this branch.
+
+325. **Android controller and audio (GitHub #74): keyboards and mice are not pads, port 0 follows the pad in use, the audio device is reopened (branch android-input-audio, 2026-12-21; compile-checked only, no device test yet).**
+     - Cause of the dead pad (from the player's two logs, ISSUE74_ANALYSIS.md, checked against the source): SDL's Android joystick filter admits any device with a d-pad or joystick source, so a gaming
+       keyboard and a 2.4 GHz mouse receiver are listed as joysticks with a default game controller mapping. `pad_sdl_scan` opened every such device and gave it the lowest free port: keyboard = port 0,
+       mouse = port 1, the Xbox pad = port 2. The game reads port 0 only. With the pad alone it was port 0. An 8BitDo dongle re-enumerates as several devices (new instance ids and names) and each took the lowest free
+       port. Nothing on Android moved port 0 to the pad in use (Windows has that since fix 204).
+     - `pad_sdl_scan` (deps/ps3recomp/libs/input/cellPad.c, all non-Windows hosts: Android, Linux, macOS): after the open it asks the mapping. A pad has the A button and a left stick or a d-pad
+       (`SDL_GameControllerHasButton` A and `HasAxis` LEFTX or `HasButton` DPAD_UP; before SDL 2.0.14 two axes and four buttons of the joystick). Anything else is closed, logged once as
+       `[cellPad] SDL ignoring non-pad <idx>: <name> (instance, A button, stick, d-pad, type)` and its instance id remembered (32 ids), so the 1 s rescan does not open it again. PS3_PAD_ACCEPT_ALL=1 turns the
+       filter off. The joystick type is only logged: a keyboard with a default mapping reports as a game controller, and rejecting guitar, drum or dance pad types would break titles that use them.
+     - Port 0 follows the pad in use (`pad_sdl_follow_port0`, after every poll, under the poll and SDL locks that also hold hot-plug and cellPadSetActDirect). Same rule as fix 204 (pad_xi_route.h's
+       `pad_xi_pick_port0`): the pad on port 0 keeps it while it is in use; else the lowest pad in use takes it; nobody in use: it stays, and when port 0 has no pad the lowest port with one moves in. The swap covers controller,
+       instance id, GUID history, Nintendo layout flag and this poll's state, so every pad has exactly one port and a reconnecting pad still finds its own. Rumble belongs to the port: both ports are sent their level again,
+       which stops the rumble on the pad that gave up port 0. Log: `[cellPad] port 0 <- SDL controller <name> (was port N, instance I; follows the pad in use)`. PAD_PORT0_FOLLOW=0 keeps what a pad got.
+     - Audio (deps/ps3recomp/libs/audio/cellAudio.c, SDL backend; the Android parts are `#ifdef __ANDROID__`). Not proven from the logs that a dead stream was ever the cause: both logs show a healthy queue to the end. What the logs do
+       show is fixed: (1) the blocks dropped on purpose while the app is in the background counted as the device running dry, and each of those raised the held queue by a block, to 57 ms for the rest of the session
+       (the player's log: three trips to the background). The ratchet is now skipped while the app is in the background, while the device is closed, and for 1 s after a stall of the mixing thread of more than 1 s (a frozen
+       process); when the app is back the queue is filled to the target with silence at once. (2) A watchdog (audio_stall.h): the queue is looked at every 250 ms; 4 looks in a row with the queue more than 6 blocks
+       over the target and not drained by a block, or the device not reporting PLAYING, are a stall; the device is closed and opened again (OpenSL ES allows one at a time), then the queue is refilled. Log:
+       `[cellAudio] device stalled (queue N ms), reopening the device`. (3) SDL_AUDIODEVICEADDED / REMOVED for an output device (a Bluetooth or USB pad or headset coming or going) logs the queue level and,
+       when it is not within 1.5 s of an open, reopens the device 300 ms later (not in the background). At most one reopen per 2 s; a failed reopen is retried every second, after 5 failures every 30 s (next-allowed time, signed difference; review fix: the 30 s wait wrapped and retried every 5 ms). (4) If the foreground event
+       is missed (the background flag would drop every block for good), the flag is cleared 3 s or more after it was set, once SDL's window has the input focus flag (`SDL_WINDOW_INPUT_FOCUS`; review fix: `SDL_GetKeyboardFocus` alone would stay set in the background. SDL2's Android source is not on the review PC, so how the flag follows the activity is not checked). AUDIO_REOPEN=0 turns (2) to (4) off. Windows (WASAPI) is not touched.
+       The AAudio driver idea is not done.
+     - Tests, no game needed. libs/input/tests/test_pad_sdl_route.c and libs/audio/tests/test_audio_stall.c are plain C and ran here on Windows (clang): the report's device list (keyboard, mouse, Xbox pad, 8BitDo nodes that
+       re-enumerate) ends with the pad on port 0, the others ignored and opened once, each pad on one port; the stall rule on a healthy, a dead, a draining, a backgrounded, a paused and a hitching queue, the reopen intervals (also across the wrap of the millisecond counter) and the missed-foreground rule. test_pad_hotplug.c got the two SDL fakes the pad filter needs and runs with PAD_PORT0_FOLLOW=0 (compiled with the NDK clang, not run). libs/input/tests/test_pad_sdl_ports.c
+       runs cellPad.c itself over a fake SDL (as test_pad_hotplug.c) and needs Linux or macOS: compiled with the NDK clang (syntax only), not run.
+       The Android build of cellPad.c and cellAudio.c compiles with the NDK (aarch64, API 29, -Wall: no new warnings); the Windows (XInput) cellPad.c compiles. patch: regenerated with regen_patch.py; setup/selftest_patches.py passes (fresh apply
+       and the update from the previous three versions).
+     - Needs a device (nothing was installed on the Thor or the Pixel): keyboard and mouse beside a pad on Bluetooth and on the 2.4 GHz dongle; pad plugged and unplugged while playing; the app sent to the
+       background and back (queue back at 20 ms in `[audio-rate]`); a Bluetooth pad connecting while sound plays; the Thor's built-in pad plus a Bluetooth pad.
+
+331. **Rumble stops while the game window does not have the focus (branch pads-ps-rumble, 2026-12-21; unit tests only, no pad test).**
+     - cellPad.c keeps what the title last asked for in `s_rumble` and sends zero to every motor while unfocused; requests made then are remembered and not sent. The focus coming back sends the last request again.
+     - Windows: focused means the foreground window belongs to the game's process (the on-screen keyboard counts). Checked on every poll and on every cellPadSetActDirect.
+     - Linux (SDL window events, host_input_sdl.h) and macOS (hic_tick, host_input_cocoa.h) write `ps3_host_input.unfocused`; the SDL2 pad backend reads it. Android writes nothing, so it does not change there.
+
+332. **DualSense and DualShock 4 on Windows without Steam Input or DS4Windows (branch pads-ps-rumble, 2026-12-21; fake pads and SDL's virtual pad only, no real pad test).**
+     - XInput does not see these pads. SDL2.dll is loaded at run time from the exe's folder (pad_win_sdl.h): no link dependency, no headers. Without it, or with PS3_PAD_SDL=0, nothing changes.
+     - SDL is started on a thread of its own, which then only handles window messages: SDL's HIDAPI device watcher is a hidden window on the starting thread, and a pad plugged in later is
+       noticed only if that thread does so (read in SDL3's SDL_hidapi.c; SDL 2.32 assumed the same, not checked). Started on the cellPadInit thread it would have depended on which guest thread polls.
+     - SDL opens PlayStation pads only, through its HIDAPI PS3 / PS4 / PS5 drivers. Its XInput, DirectInput, raw input, WGI and other HIDAPI drivers are off, so an XInput pad is never read twice. Steam Input hides the real pad from SDL itself.
+     - DS4Windows can leave the real pad visible beside its virtual XInput pad. Port 0 reads one source, never a mix, and XInput wins: an SDL pad takes port 0 from a connected XInput pad only after 150 ms in use while every XInput pad is idle (pad_win_route.h).
+     - XInput slots, the port 0 follow rule (fixes 204-206; PAD_PORT0_FOLLOW=0) and keyboard + mouse are as before. SDL pads take the ports left over. While port 0 is an SDL pad the game shows PS3 button icons.
+     - DualShock 3: SDL 2.32 needs a special Windows driver for it. Not tried.
+     - SDL2 2.32.10 (zlib licence) comes from SDL's GitHub release, pinned in setup/deps.json (zip and DLL hashes). setup/build.py puts it beside the exe after a build. A failed download prints one line and the build goes on.
+     - Tests, no game or pad needed: libs/input/tests/test_pad_win_sdl.c (routing, DS4Windows twin, rumble and focus, no SDL2.dll, and the real SDL2.dll with a virtual DualSense when it lies beside the test), setup/tests/test_deps.py (Sdl2Dll).
+     - Not tested: a real DualSense / DualShock 4 (USB and Bluetooth, buttons, sticks, rumble, unplugging), DS4Windows and Steam Input running, the macOS and Linux builds of this branch, the game itself with a pad.

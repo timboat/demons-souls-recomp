@@ -3,8 +3,8 @@ rem Launches the native PC build of Demon's Souls (BLUS-30443, ps3recomp static 
 rem Run SETUP.bat once first. Game files: game\   Saves: gamedata\dev_hdd0\home\00000001\savedata
 rem
 rem Controls: an Xbox (XInput) controller is used when one is plugged in (A = Cross, B = Circle, X = Square,
-rem Y = Triangle, LB/RB = L1/R1, LT/RT = L2/R2, Back = Select). A DualShock/DualSense needs Steam Input or
-rem DS4Windows to show up as an Xbox pad. Without a controller, keyboard + mouse:
+rem Y = Triangle, LB/RB = L1/R1, LT/RT = L2/R2, Back = Select). A DualSense or DualShock 4 is read through
+rem SDL2.dll (the build puts it beside the game); Steam Input and DS4Windows work too. Without a controller, keyboard + mouse:
 rem   WASD move   mouse camera (IJKL also)   LMB attack (R1)   Shift strong attack (R2)
 rem   RMB block (L1)   Ctrl parry (L2)   Space roll/dash/back (Circle)   E interact/confirm (Cross)
 rem   F two-hand (Triangle)   R use item (Square)   Tab or middle mouse lock on (R3)   C (L3)

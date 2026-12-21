@@ -20,7 +20,7 @@ class Pins(unittest.TestCase):
 
     def test_shape(self):
         self.assertIsInstance(self.deps['need_gb'], int)
-        for name in ('python', 'mingit', 'portablegit', 'llvm', 'xwin'):
+        for name in ('python', 'mingit', 'portablegit', 'llvm', 'xwin', 'sdl2'):
             d = self.deps['deps'][name]
             for k in ('name', 'version', 'url', 'unpack', 'dest'):
                 self.assertTrue(d.get(k), f'{name}.{k}')
@@ -50,6 +50,48 @@ class Pins(unittest.TestCase):
         self.assertIn('-Dep mingit', read('SETUP.bat'))
         self.assertIn('-Dep mingit', read('BUILD.bat'))
         self.assertIn('-Dep portablegit', read('ANDROID.bat'))
+
+
+@unittest.skipUnless(os.name == 'nt', 'SDL2.dll is a Windows file')
+class Sdl2Dll(unittest.TestCase):
+    """build.sdl2_dll: SDL2.dll beside the exe from a pinned zip (here a file:// URL), and never a failed build."""
+
+    def run_step(self, sha_ok=True, dll_ok=True, there=True):
+        import build
+        with tempfile.TemporaryDirectory() as t:
+            src = os.path.join(t, 'src.zip')
+            if there:
+                with zipfile.ZipFile(src, 'w') as z:
+                    z.writestr('SDL2.dll', b'MZ fake sdl')
+            sha = lambda b: hashlib.sha256(b).hexdigest()
+            data = b''
+            if there:
+                with open(src, 'rb') as f:
+                    data = f.read()
+            pin = {'name': 'Fake SDL', 'url': 'file:///' + src.replace('\\', '/'), 'dest': 'deps/sdl2',
+                   'sha256': sha(data) if sha_ok else '0' * 64, 'dll_sha256': sha(b'MZ fake sdl') if dll_ok else '0' * 64}
+            exe_dir = os.path.join(t, 'port', 'build_opt')
+            os.makedirs(exe_dir)
+            old = build.ROOT, build.BUILD, build.DEPS
+            build.ROOT, build.BUILD, build.DEPS = t, exe_dir, {'deps': {'sdl2': pin}}
+            try:
+                build.sdl2_dll()
+                build.sdl2_dll()   # a second build
+            finally:
+                build.ROOT, build.BUILD, build.DEPS = old
+            return os.path.isfile(os.path.join(exe_dir, 'SDL2.dll'))
+
+    def test_copied_beside_the_exe(self):
+        self.assertTrue(self.run_step())
+
+    def test_wrong_zip_hash(self):
+        self.assertFalse(self.run_step(sha_ok=False))
+
+    def test_wrong_dll_hash(self):
+        self.assertFalse(self.run_step(dll_ok=False))
+
+    def test_download_fails(self):
+        self.assertFalse(self.run_step(there=False))
 
 
 @unittest.skipUnless(os.name == 'nt' and shutil.which('powershell'), 'Windows PowerShell')

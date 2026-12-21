@@ -225,8 +225,11 @@ cutscene camera. Saves go to `gamedata/`, logs to `logs/`.
 
 ### Controls
 
-An Xbox (XInput) controller works when plugged in; a DualShock / DualSense needs Steam Input or DS4Windows.
-Keyboard + mouse work alongside it, and whichever you touch last takes over.
+An Xbox (XInput) controller works when plugged in. A DualSense or DualShock 4 should work too, with no extra
+tool: the build puts SDL2.dll beside the game for this. This is new and not yet tested with a real pad. A
+DualShock 3 needs a Windows driver that SDL supports and is untested. Steam Input and DS4Windows work as before. `PS3_PAD_SDL=0` turns the direct PlayStation support off.
+Keyboard + mouse work alongside the pad, and whichever you touch last takes over. Vibration stops while the
+game window does not have the focus.
 
 | key | action | key | action |
 |---|---|---|---|
