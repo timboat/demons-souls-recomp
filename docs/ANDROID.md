@@ -154,6 +154,10 @@ image (`.iso` or Redump `.zip`, with its `.dkey` beside it if it is encrypted) o
    packages, the key file that decrypts the game, and the 1.04 update, and asks nothing else. If it stops,
    press the button and paste again: it goes on where it was.
 
+**If the keys cannot be downloaded** (very slow or blocked network): run the same command again on a good Wi-Fi,
+or open the two links the script prints in the phone's browser, save both files to Download, and run the command
+again. The script finds them there and checks them before use.
+
 When `libmain.so` appears in `/sdcard/DemonsSoulsRecomp/lib` the app shows the usual first screen with PLAY, and
 the script brings the app to the front by itself.
 

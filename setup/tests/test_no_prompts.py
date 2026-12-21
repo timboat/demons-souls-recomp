@@ -154,10 +154,10 @@ class Questions(Gui):
 
     def test_keys_download_is_not_a_question(self):
         calls = []
-        def fake_run(cmd, **k):
-            calls.append(cmd)
-            return subprocess.CompletedProcess(cmd, 1, '', 'fatal: Could not resolve host: raw.githubusercontent.com')
-        with mock.patch.object(setup.subprocess, 'run', fake_run), redirect_stdout(io.StringIO()):
+        def fake_fetch():
+            calls.append(1)
+            return 1, '', 'fatal: Could not resolve host: raw.githubusercontent.com'
+        with mock.patch.object(setup, 'run_fetch_keys', fake_fetch), redirect_stdout(io.StringIO()):
             self.assertFalse(setup.decrypt_without_rpcs3('EBOOT.BIN', True))
         self.assertEqual(len(calls), 1)   # fetch_keys.py ran without a question
         self.assertEqual(setup.DECRYPT_WHY, 'network')

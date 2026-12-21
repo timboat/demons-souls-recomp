@@ -6213,3 +6213,14 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       lift_opt vs base: +15.7% fps, -8.5% CPU per frame at locked 60. v3 on top: +0.1% fps, +0.4% CPU per frame at locked 60, within noise.
     - Checks: lift_opt output is byte-identical run to run; tools/tests, setup/tests pass (test_make_mods needs 4 path arguments); mac/tests: the same errors as a clean HEAD~ (posix scripts / wrap_spu_elf on Windows).
     - Not checked: a real CPU without v3, a Linux/Mac build of this branch.
+
+334. **Termux: "could not get the keys ... timed out after 180 seconds" (player report, Europe disc; branch termux-keys).**
+    - tools/fetch_keys.py fetches two small files (32 KB and 18 KB; 13 KB and 5 KB with gzip). It had a 60 s socket timeout, one try, no gzip, no output while
+      downloading, and setup.py killed it after 180 s with its output captured. urllib applies the timeout to each address in turn and raw.githubusercontent.com
+      has 4 IPv4 + 4 IPv6 addresses, so unreachable ones can use up the 180 s. The player's exact cause is not known (no log beyond the message).
+    - Now: 20 s without data = retry (4 tries per file), IPv4 and IPv6 addresses alternated, gzip, progress lines, setup.py passes them through (backstop 1500 s).
+      SHA-256 check unchanged.
+    - By hand: key_vault*.cpp / .h in DES_KEY_DIR, /sdcard/DemonsSoulsRecomp, /sdcard/Download or ~/Downloads are used if the SHA-256 matches.
+    - --lift-only (Termux) no longer says "using RPCS3 instead" (RPCS3 does not run there); the failure text says what to do on a phone.
+    - setup.py showed only the last line of fetch_keys' error ("They come from: URL"), not the reason; the reason is one line now.
+    - Tested on Windows with a local fake server (setup/tests/test_fetch_keys.py). Not tested on Android / Termux.
