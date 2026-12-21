@@ -1,5 +1,6 @@
 """Add Arabic presentation forms (U+FE80-U+FEFC, lam-alef ligatures included) and Arabic punctuation to the
-Demon's Souls English fonts (../gamefiles.py says which folder; Japanese on the Japan disc) (dsfont24 = menus, talkfont24 = dialogue / subtitles).
+Demon's Souls English fonts, or the Japan disc's own (dsfont24 = menus, talkfont24 = dialogue / subtitles;
+../gamefiles.py says which folder).
 
 The glyphs are rendered from Noto Sans Arabic (SIL OFL 1.1). Where they go on the glyph page, in order:
   1. the empty bottom of the text page (below the last ink row), packed in rows;

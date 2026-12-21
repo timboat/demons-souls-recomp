@@ -208,7 +208,7 @@ def layout(usrdir, out):
         dst = os.path.join(out, 'MOVIE', 'ds_title.pam')
         try:
             make_ar_title_movie.build(os.path.join(usrdir, 'MOVIE', 'ds_title.pam'), dst)
-        except Exception as e:        # the rest of the translation does not need it
+        except (Exception, SystemExit) as e:   # (it exits when the movie does not fit) the rest does not need it
             if os.path.exists(dst):
                 os.remove(dst)
             print(f'MOVIE/ds_title.pam: not made ({type(e).__name__}: {e}): the title movie keeps its own logo')

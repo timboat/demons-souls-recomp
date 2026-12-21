@@ -31,7 +31,12 @@ them back. Never commit game files or the game's own text here.
    the disc's English is back. `game\arabic_backup` is gone after either.
 
 Eight strings stay English on the European disc: six the USA disc does not have and two button hints that name other
-buttons there. So does the copyright line, and everything the translation leaves out on every disc.
+buttons there. So does the copyright line, and everything the translation leaves out on every disc. While Arabic is installed, the
+European disc uses the USA letters, so accented letters (é, ü, ...) in a character's name are not drawn; on the
+Japanese disc a few kana in names are not.
+
+The Windows and Linux launchers have the Language list. The Mac app and Android do not: there, only the command in
+step 1 is available, and it has not been tried on either.
 
 ## Checking a translation
 
@@ -40,8 +45,8 @@ buttons there. So does the copyright line, and everything the translation leaves
 
 The first needs no game files (structure, ids, control codes). The second compares with the disc in `game`: the
 `<?tags?>` and % codes of each string, ids, number of lines, and whether the fonts have every character. It changes
-nothing. Exit code 0: no errors; 1: errors; 2: it could not check. Run it against a game folder with no translation
-installed. It does not tell whether a text fits its box or reads well.
+nothing. Exit code 0: no errors; 1: errors; 2: it could not check. With a translation installed in that folder it
+stops (code 2): take it out first with `translations.py apply en`. It does not tell whether a text fits its box or reads well.
 
 ## Design note: an overlay in place of replaced files (not built)
 

@@ -10,7 +10,7 @@ are not closed. With --game it also compares every string with the text it repla
   - # and %% (both mean something to the game) and the number of lines;
   - glyphs: every character must be in both of the disc's fonts, or be one the translation adds, or already be in the
     text it replaces.
-It reads the game files and writes nothing. Messages name strings by "file, group, id" and never print game text.
+The game folder must hold the disc's own text: with a translation installed it is refused. It reads the game files and writes nothing. Messages name strings by "file, group, id" and never print game text.
 Exit code: 0 no errors (warnings are possible), 1 errors, 2 it could not check.
 
 The text file (translation.json "text") is {"menu" | "item": {group id: {string id: text}}}. "to_game" names a Python
@@ -239,6 +239,12 @@ def main(argv=None):
     if text is not None:
         print(f"{t.get('name', '?')}: {sum(len(s) for g in text.values() for s in g.values())} strings")
     if text is not None and a.game:
+        import translations
+        cur = translations.installed(a.game)
+        if cur:
+            print(f"{cur['name']} is installed in {a.game}, so the disc's own text is not there to compare with. Take it "
+                  'out first: translations.py apply en.')
+            return 2
         usrdir = os.path.join(os.path.abspath(a.game), 'PS3_GAME', 'USRDIR')
         release = gamefiles.release_of(usrdir)
         if release is None:

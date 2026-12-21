@@ -38,8 +38,9 @@ def vover(a, b):
 
 
 # literal (non-FMG) Text shapes the reviewers asked to translate: the literal -> (FMG id in menu.msgbnd, string id).
-# The European disc's menu.drb already reads that very string (its text has it), so nothing is changed there. The shape is switched to read that FMG string (apply_ar.py EXTRA adds it). Growing the STR section instead to hold
-# the Arabic made the game stall at boot, so the file size stays the same.
+# The shape is switched to read that FMG string (apply_ar.py EXTRA adds it). Growing the STR section instead to hold
+# the Arabic made the game stall at boot, so the file size stays the same. The European disc's menu.drb already reads
+# that string (its text has it), so nothing is changed there.
 RETARGET = {'HUD表示': (70, 6104)}    # options menu "HUD" (the font has no 表示)
 
 

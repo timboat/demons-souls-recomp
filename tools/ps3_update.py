@@ -240,7 +240,10 @@ def take_out_translation(game):
     first; the launcher builds it again, from the updated files, at the next Play."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'translations'))
     import translations
-    name = translations.remove(game)
+    try:
+        name = translations.remove(game)
+    except SystemExit as e:
+        raise UpdateError('%s The update was not installed.' % e)
     if name:
         log('  %s translation taken out before the update (choose it again to build it from the updated files)' % name)
 

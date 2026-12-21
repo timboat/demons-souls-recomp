@@ -8,8 +8,9 @@ Three kinds of choice:
   - "official": the European disc's other languages (French, German, Spanish, Italian). They are on the disc already:
     the launcher only sets the environment the entry gives (PS3_LANG), nothing is installed.
   - "translation": a custom translation in translations/<folder>/ (its translation.json says which discs it is for and
-    which script installs it). It takes the place of the disc's original text (gamefiles.py says which files). Installing builds its files from the player's own game files and keeps the originals;
-    removing puts them back. Only one translation is installed at a time.
+    which script installs it). It takes the place of the disc's original text (gamefiles.py says which files).
+    Installing builds its files from the player's own game files and keeps the originals; removing puts them back.
+    Only one translation is installed at a time.
 
 `apply` prints one line per step and ends with "OK <id>" (exit 0), or prints the reason on stderr (exit 1).
 `list` prints {"disc": "US" | "EU" | "ASIA" | "JAPAN" | null, "installed": <id> | null, "choices": [...]}, each choice

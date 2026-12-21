@@ -12,6 +12,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -201,7 +202,51 @@ class Check(Base):
                 self.assertEqual(ct.main([t['folder']]), 0, out.getvalue())
 
 
+    def test_an_installed_translation_is_refused(self):
+        d = make_translation(self.tmp, self.GOOD)
+        game = make_game(self.tmp, 'US')
+        os.makedirs(os.path.join(game, 'arabic_backup'))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(ct.main([d, '--game', game]), 2)
+        self.assertIn('Arabic is installed', out.getvalue())
+
+
+class Movie(Base):
+    def test_a_title_movie_that_does_not_fit_leaves_the_rest(self):
+        """make_ar_title_movie.build() exits (SystemExit) then."""
+        try:
+            import apply_ar
+        except ImportError as e:       # numpy / Pillow
+            self.skipTest(str(e))
+
+        def movie(src, dst):
+            write(dst, b'half')
+            raise SystemExit('the movie does not fit')
+
+        def copy(src, dst):
+            if src != dst:
+                shutil.copyfile(src, dst)
+        usr, out = os.path.join(self.tmp, 'usr'), os.path.join(self.tmp, 'out')
+        write(os.path.join(usr, 'MENU', 'menu.tpf'), b'tpf')
+        fake = {n: mock.Mock(build=copy) for n in ('make_ar_title', 'make_ar_hud', 'make_ar_banners')}
+        fake['make_ar_title_movie'] = mock.Mock(build=movie)
+        with mock.patch.dict(sys.modules, fake), mock.patch.object(apply_ar.drb_rtl, 'main'), \
+                mock.patch('shutil.which', return_value='ffmpeg'), contextlib.redirect_stdout(io.StringIO()):
+            apply_ar.layout(usr, out)
+        self.assertTrue(os.path.isfile(os.path.join(out, 'MENU', 'menu.tpf')))
+        self.assertFalse(os.path.exists(os.path.join(out, 'MOVIE', 'ds_title.pam')))
+
+
 class Update(Base):
+    def test_a_translation_that_cannot_come_out_stops_the_update(self):
+        import ps3_update
+        game = make_game(self.tmp, 'ASIA')
+        with mock.patch.object(tr, 'installed', return_value={'name': 'Test'}), \
+                mock.patch.object(tr, 'run_installer', return_value=1):
+            with self.assertRaises(ps3_update.UpdateError):
+                ps3_update.take_out_translation(game)
+
     def test_a_translation_comes_out_before_the_update(self):
         import ps3_update
         game = make_game(self.tmp, 'ASIA')

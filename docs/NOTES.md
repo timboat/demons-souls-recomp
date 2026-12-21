@@ -6353,8 +6353,11 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - "English" on the European and Asian discs set no PS3_LANG, so the game took the PC's language: a French Windows played in French
       with English chosen. The choice (and any translation) now sets PS3_LANG=en there.
     - tools/ps3_update.py takes an installed translation out before installing 1.04: over it, the two would mix, and removing the
-      translation later would bring 1.00 texts back.
-    - translations/check_translation.py: placeholders, control codes, ids, glyphs of a translation folder.
+      translation later would bring 1.00 texts back. If it cannot be taken out, the update is not installed.
+    - translations/check_translation.py: placeholders, control codes, ids, glyphs of a translation folder. It refuses a
+      game folder with a translation installed (it would compare the translation with itself).
+    - Side effects while Arabic is installed: FONT/EU without accented letters (names typed with them); on Japan a few kana that the
+      disc's own text never uses are overwritten.
     - Tested: tools/tests/test_translations.py (made-up data); the built USA files are byte-identical to those before; built, installed
       and removed again on file copies of the European disc and of Asia / Japan 1.04 (all files back to the original bytes). The
       1.04 trees used the European and USA discs' copies of the fonts (same file sizes in the Asian / Japanese file lists).
