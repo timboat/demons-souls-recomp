@@ -1696,7 +1696,12 @@ fn run_repair() -> Result<(), String> {
         return Err("REPAIR.bat is not in the game folder".into());
     }
     let mut cmd = Command::new("cmd");
-    cmd.args(["/d", "/c", "start", "", "cmd", "/c", "REPAIR.bat"]).current_dir(&root);
+    // the bat by its full path: in a network folder cmd cannot make it the current directory (GitHub issue #45)
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.raw_arg(format!("/d /c start \"\" cmd /d /c call \"{}\"", root.join("REPAIR.bat").display()));
+    }
     no_console(&mut cmd).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 

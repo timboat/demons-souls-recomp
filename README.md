@@ -359,11 +359,13 @@ of the Mac's launcher app; on Windows the **Mod menu** box in the launcher, or `
 
 The setup records every file of your disc (size and checksum) in `game/.disc_record.json`. A repair compares the
 game folder with that record and reads only the missing or damaged files back from your disc image or dumped folder.
-Running SETUP again does not do this: it only warns when files are missing or have the wrong size.
+Running SETUP again only warns when files are missing or have the wrong size. The one exception: if `EBOOT.BIN` is
+missing, SETUP repairs the bad files itself without asking.
 
 - **Windows:** close the game, then press **Check and repair game files** in the launcher, under Troubleshooting (the
   classic launcher has it under **Folders**), or run **`REPAIR.bat`**. You can drag your disc image onto `REPAIR.bat`.
 - **Linux and Mac:** `.venv/bin/python setup/repair.py` in the port's folder. Add `--image PATH` if the image moved.
+- **AppImage (Steam Deck / Proton):** run the AppImage with `repair`. Give `--image` a full path.
 
 `check` only reports. `repair` replaces after asking. `--full` also compares the content of every file, which takes a
 few minutes and finds damage that keeps the size. Examples: `REPAIR.bat check --full`, `REPAIR.bat repair --full`.
@@ -372,9 +374,12 @@ few minutes and finds damage that keeps the size. Examples: `REPAIR.bat check --
 - An image of another disc or with other content is refused before any game file changes.
 - Saves, `gamedata`, mods, texture packs and files you added are not touched. A file of the disc that you changed by
   hand counts as damaged. The replaced files are kept in `repair_backup/`, delete it when the game works.
-- Files that update 1.04 replaced are checked against the update and repaired from its package (kept in `updates/`,
-  or downloaded again). Files a translation replaced are only checked for being there.
+- Files that update 1.04 replaced are checked against the update and repaired from its package (the one in `updates/`,
+  or downloaded again). On an older install, `check` needs that package to compare them; `repair` asks to get it.
+  Files a translation replaced are only checked for being there.
 - An install made before the record existed needs the disc image the first time. It is read once to make the record.
+  Use the image you installed from. If it cannot be shown to be that one and installed files differ from it in
+  content, it is refused. If you are sure it is good, run `repair --trust-image`.
 - If a repair is interrupted, run it again.
 
 ## Reporting stutters and crashes

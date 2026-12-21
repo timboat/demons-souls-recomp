@@ -6223,5 +6223,8 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       image after matching it to the install. Bad files are staged in game/.repair_tmp, all verified, then moved; old ones go to repair_backup/.
     - Update 1.04: tools/ps3_update.py records what it wrote ("written" in game/.update); without that list the package is needed. Translations: files with
       an original in game/*_backup are only checked for being there. Hard-linked copies (game_*) that shared a replaced file are linked to the new one.
+    - Without a record the image is proven by the manifest's stream_sha256. Unproven images must match every installed file
+      in content, unless --trust-image. check writes no record.
+    - AppImage: `repair` command. Only the key file the repair itself fetched is deleted (not setup/cleanup.py's plan).
     - Checks: setup/tests/test_repair.py (small fake discs). Not checked: a real disc or install, a real update package, the launcher buttons.
 

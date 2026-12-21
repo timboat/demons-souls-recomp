@@ -13,7 +13,11 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 for p in (os.path.join(ROOT, 'setup'), os.path.join(ROOT, 'tools'), os.path.join(ROOT, 'mac', 'tests')):
     sys.path.insert(0, p)
 
+import cleanup  # noqa: E402
+import disc_cleanup  # noqa: E402
 import ds_fixtures  # noqa: E402
+import progress  # noqa: E402
+import ps3_update  # noqa: E402
 import iso_extract  # noqa: E402
 import repair  # noqa: E402
 import setup  # noqa: E402
@@ -62,6 +66,9 @@ class Base(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         self.addCleanup(setup.set_region, setup.REGION)
+        progress.set_root(self.root)   # events and cancel.request in the fake kit, not in this repository
+        self.addCleanup(progress.set_root, None)
+        self.addCleanup(progress._state.update, cancel=False, cancel_t=0.0, step=None, error=None)
         self.install()
 
     def install(self):
@@ -71,6 +78,7 @@ class Base(unittest.TestCase):
         for old, new in udf_rename.disc_paths(self.iso).items():
             if old != new and os.path.exists(self.game + old):
                 os.replace(self.game + old, self.game + new)
+        self.stream = stream
         repair.record_install(self.root, self.iso, 'BLUS30443', stream)
         write(os.path.join(self.game, '.extracted'), (self.iso + '\n').encode())
         self.clean = snapshot(self.game)
@@ -125,6 +133,37 @@ class Repair(Base):
         os.remove(self.path(A))
         self.repair(image=dump)
         self.assertEqual(snapshot(self.game), self.clean)
+
+    def test_folder_dump_with_junk_added_later(self):
+        dump = os.path.join(self.tmp, 'dump')
+        shutil.copytree(self.game, dump, ignore=shutil.ignore_patterns('.*'))
+        for rel in ('PS3_GAME/.DS_Store', 'PS3_GAME/USRDIR/Thumbs.db', 'PS3_GAME/USRDIR/my note.txt'):
+            write(os.path.join(dump, *rel.split('/')), b'junk')
+        os.remove(self.path(A))
+        self.repair(image=dump)
+        self.assertEqual(snapshot(self.game), self.clean)
+
+    def test_missing_translated_file_is_verified(self):
+        write(os.path.join(self.game, 'arabic_backup', 'sound.bin'), b's' * 3000)
+        os.remove(self.path(S))
+        other = os.path.join(self.tmp, 'other.iso')
+        ds_fixtures.make_iso(other, extra=dict(EXTRA, **{'/PS3_GAME/USRDIR/SOUND.BIN': b'Z' * 3000}))
+        self.assert_refused(other)
+        self.assertEqual(self.repair(), 1)
+        self.assertEqual(read(self.path(S)), b's' * 3000)
+
+    def test_cancel_and_progress(self):
+        os.remove(self.path(A))
+        write(os.path.join(self.root, 'logs', 'cancel.request'), b'')
+        with mock.patch.object(progress, '_write_stdout'), self.assertRaises(SystemExit) as e:
+            self.repair()
+        self.assertEqual(e.exception.code, 2)
+        self.assertFalse(os.path.exists(self.path(A)))
+        os.remove(os.path.join(self.root, 'logs', 'cancel.request'))
+        progress._state.update(cancel=False, cancel_t=0.0)
+        self.repair()
+        with open(progress.events_path(), encoding='utf-8') as f:
+            self.assertIn('"ev":"progress"', f.read())
 
     def test_zip_source(self):
         import zipfile
@@ -220,11 +259,79 @@ class Legacy(Base):
         with self.assertRaisesRegex(repair.Refused, 'disc image'):
             repair.check(self.root, {}, {})
 
-    def test_record_made_from_the_image(self):
+    def manifest(self, kind='iso', sizes=None, stream=True):
+        disc_cleanup.write_phase_a(self.root, kind=kind, image=self.iso, region_key='us', title_id='BLUS30443',
+                                   expected_sizes=sizes or self.stream['sizes'], stream=self.stream if stream else None)
+
+    def test_the_installed_from_image_is_trusted(self):
+        self.manifest()
         write(self.path(S), b'x' * 3000)
         self.assertEqual(self.repair(), 1)      # the content is compared without --full this first time
         self.assertEqual(read(self.path(S)), b's' * 3000)
         self.assertIsNotNone(repair.load_record(self.root))
+
+    def test_damaged_image_is_refused(self):
+        """A good install, and an image that has since been damaged without changing size."""
+        self.manifest()
+        data = read(self.iso).replace(b's' * 3000, b'Z' * 3000)
+        write(self.iso, data)
+        with self.assertRaisesRegex(repair.Refused, 'not the same file'):
+            self.repair()
+        self.assertEqual(read(self.path(S)), b's' * 3000)
+        self.assertIsNone(repair.load_record(self.root))
+
+    def test_unproven_image_needs_trust(self):
+        write(self.path(S), b'x' * 3000)
+        with self.assertRaisesRegex(repair.Refused, 'trust-image'):
+            self.repair()
+        self.assertEqual(read(self.path(S)), b'x' * 3000)
+        self.assertIsNone(repair.load_record(self.root))
+        self.assertEqual(self.repair(trust_image=True), 1)
+        self.assertEqual(read(self.path(S)), b's' * 3000)
+
+    def test_unproven_image_restores_missing_files(self):
+        os.remove(self.path(A))
+        self.assertEqual(self.repair(), 1)
+        self.assertEqual(read(self.path(A)), b'a' * 5000)
+
+    def test_check_writes_no_record(self):
+        write(self.path(S), b'x' * 3000)
+        before = snapshot(self.game)
+        self.assertEqual(repair.check(self.root, {'image': self.iso}, {}), [(S, 'content')])
+        self.assertEqual(snapshot(self.game), before)
+
+    def test_declined_writes_no_record(self):
+        os.remove(self.path(A))
+        with mock.patch.object(setup, 'ask', return_value='n'), self.assertRaises(repair.Refused):
+            repair.repair(self.root, {'image': self.iso}, {})
+        self.assertIsNone(repair.load_record(self.root))
+
+    def dump_install(self, junk):
+        """A folder dump install from before the record, as setup.copy_folder_dump made it."""
+        dump = os.path.join(self.tmp, 'dump')
+        shutil.copytree(self.game, dump, ignore=shutil.ignore_patterns('.*'))
+        for rel, data in junk.items():
+            write(os.path.join(dump, *rel.split('/')), data)
+        shutil.rmtree(self.game)
+        with mock.patch.object(setup, 'GAME', self.game):
+            sizes = setup.copy_folder_dump(dump)
+        write(os.path.join(self.game, '.extracted'), (dump + '\n').encode())
+        self.manifest('folder', sizes, stream=False)
+        return dump
+
+    def test_folder_dump_with_junk_from_the_start(self):
+        dump = self.dump_install({'.DS_Store': b'j' * 77, 'PS3_GAME/.DS_Store': b'k' * 99})
+        os.remove(self.path(A))
+        self.assertEqual(self.repair(image=dump), 1)
+        self.assertEqual(read(self.path(A)), b'a' * 5000)
+
+    def test_folder_dump_with_files_added_later(self):
+        dump = self.dump_install({})
+        write(os.path.join(dump, 'PS3_GAME', 'note.txt'), b'n' * 41)
+        write(os.path.join(dump, 'PS3_GAME', '.DS_Store'), b'j' * 77)
+        os.remove(self.path(A))
+        self.assertEqual(self.repair(image=dump), 1)
+        self.assertFalse(os.path.exists(self.path('PS3_GAME/note.txt')))
 
     def test_other_content_is_not_adopted(self):
         other = os.path.join(self.tmp, 'other.iso')
@@ -258,7 +365,42 @@ class Update(Base):
 
     def test_without_the_list_it_is_not_compared(self):
         self.marker(written=False)
-        self.assertEqual(self.bad(True), [])
+        self.assertEqual(self.bad(), [])
+        with self.assertRaisesRegex(repair.Refused, 'only checked for being there'):
+            self.bad(True)
+
+    def test_old_install_is_compared_with_the_package(self):
+        self.marker(written=False)
+        write(self.path(S), b'cut')
+        with mock.patch.object(repair, 'find_update', return_value=('pkg', 'keys')) as find, \
+             mock.patch.object(repair, 'update_contents', return_value={S: self.NEW}):
+            with mock.patch.object(setup, 'load_config', return_value={}), \
+                 mock.patch.object(setup, 'ask', return_value=''):
+                self.assertEqual(repair.run(self.root, 'auto', False, {'image': self.iso}), 0)
+        self.assertTrue(find.called)
+        self.assertEqual(read(self.path(S)), self.NEW)
+        self.assertEqual(self.bad(True), [])     # the list was noted: no package needed any more
+
+    def test_check_deletes_only_the_key_it_fetched(self):
+        self.marker(written=False)
+        pkg = os.path.join(self.root, 'updates', 'BLUS30443.pkg')
+        key = os.path.join(self.tmp, 'demons-souls-recomp', 'keys', 'self_keys.txt')
+        write(pkg, b'pkg')
+
+        def fetch():
+            write(key, b'k')
+            return key
+        for had in (False, True):
+            if had:
+                write(key, b'mine')
+            with mock.patch.object(repair, 'ROOT', self.root), mock.patch.object(setup, 'load_config', return_value={}), \
+                 mock.patch.object(setup, 'fetch_update_keys', fetch), mock.patch.object(setup, 'use_release'), \
+                 mock.patch.object(cleanup, 'default_keys_file', return_value=key), \
+                 mock.patch.object(ps3_update, 'find', return_value=pkg), \
+                 mock.patch.object(repair, 'update_contents', return_value={S: self.NEW}):
+                self.assertEqual(repair.main(['check']), 0)
+            self.assertTrue(os.path.isfile(pkg))
+            self.assertEqual(os.path.isfile(key), had)
 
     def test_repaired_from_the_update(self):
         self.marker()
@@ -305,6 +447,35 @@ class Package(Base):
         self.assertEqual(self.bad(), [('PS3_GAME/USRDIR/ADDED.BIN', 'missing')])
 
 
+class CaseOfAddedFiles(Base):
+    """The disc's folder is MSG, the update package says msg."""
+
+    def install(self):
+        ds_fixtures.make_iso(self.iso, extra=dict(EXTRA, **{'/PS3_GAME/USRDIR/MSG/OLD.BIN': b'o' * 20}))
+        super().install()
+
+    def test_added_file_is_repaired(self):
+        items = {'USRDIR/msg/new.bin': b'added by the update'}
+
+        class Pkg:
+            def items(self):
+                return [(n, n, len(d), 1) for n, d in items.items()]
+
+            def data(self, off, size):
+                return items[off]
+        new = 'PS3_GAME/USRDIR/MSG/new.bin'
+        with mock.patch.object(ps3_update, 'open_update', return_value=(Pkg(), {})), \
+             mock.patch.object(repair, 'find_update', return_value=('pkg', 'keys')):
+            with mock.patch.object(ps3_update, 'title_of', return_value='BLUS30443'), \
+                 mock.patch.object(ps3_update, 'sha256', return_value='0'), mock.patch.object(ps3_update, 'log'):
+                ps3_update.install('pkg', self.game)
+            self.assertIn(new, ps3_update.installed(self.game)['written'])
+            os.remove(self.path(new))
+            os.remove(self.path(A))
+            self.assertEqual(self.repair(), 2)
+        self.assertEqual(read(self.path(new)), b'added by the update')
+
+
 class Setup(Base):
     def step(self):
         with mock.patch.multiple(setup, ROOT=self.root, GAME=self.game,
@@ -328,6 +499,14 @@ class Setup(Base):
         self.step()
         self.assertEqual(snapshot(self.game), self.clean)
         self.assertEqual(os.stat(self.path(S)).st_mtime_ns, good)
+
+    def test_interrupted_update_and_missing_eboot(self):
+        write(os.path.join(self.game, '.disc_files', *S.split('/')), read(self.path(S)))
+        write(self.path(S), b'from the half installed update')
+        os.remove(self.path(E))
+        self.step()                                   # goes on to step_update, which finishes the update
+        self.assertEqual(read(self.path(E)), b'SCE\0' + b'E' * 5000)
+        self.assertEqual(read(self.path(S)), b'from the half installed update')
 
 
 if __name__ == '__main__':

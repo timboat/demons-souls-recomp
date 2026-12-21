@@ -2,14 +2,15 @@
 
   python setup/repair.py                                   check, then offer to repair (REPAIR.bat)
   python setup/repair.py check  [--full] [--image P]       report only. Exit 0 all good, 1 bad files, 2 cannot check
-  python setup/repair.py repair [--full] [--image P] [--key HEX|file.dkey] [--yes]
+  python setup/repair.py repair [--full] [--image P] [--key HEX|file.dkey] [--yes] [--trust-image]
 
 check compares the sizes. --full also compares the content of every file (a few minutes).
 The image is the .iso, Redump .zip or dumped disc folder you installed from. Without --image the recorded one is used.
 
 The record is game/.disc_record.json (every file of the disc: size and sha256), written when the game is extracted. An
 install from before it existed gets one from your disc image the first time, after the image has been matched to the
-installed files.
+installed files. When the image cannot be shown to be the one installed from, and installed files differ from it in
+content, it is refused: --trust-image (command line only) says the image is the good copy.
 
 What is never touched: files the disc does not have (saves, gamedata, mods, texture packs, your own files), files the
 update 1.04 replaced (checked against the update, repaired from its package), and files a translation replaced.
@@ -22,6 +23,7 @@ import os
 import shutil
 import sys
 import time
+from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -29,6 +31,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 
 import disc_cleanup  # noqa: E402
+import progress  # noqa: E402
 import region  # noqa: E402
 
 RECORD = '.disc_record.json'
@@ -45,6 +48,28 @@ class Refused(Exception):
 
 def say(msg=''):
     print(msg, flush=True)
+
+
+def setup_name():
+    return os.environ.get('DS_SETUP_NAME') or 'SETUP.bat'
+
+
+def repair_command():
+    """How this install starts a repair."""
+    if os.environ.get('DS_SETUP_NAME') == 'the AppImage':
+        return 'the AppImage with: repair'
+    return 'REPAIR.bat' if os.name == 'nt' else '.venv/bin/python setup/repair.py'
+
+
+def tick(done, total):
+    """A progress event and the launcher's Cancel, between two files."""
+    progress.progress('game', done, total, 'files')
+    progress.check_cancel()
+
+
+def is_junk(name):
+    """What a file browser leaves in a folder dump: never a file of the disc."""
+    return name.startswith('.') or name.lower() in ('thumbs.db', 'desktop.ini')
 
 
 def sha256(path):
@@ -90,13 +115,13 @@ def target_path(game, rel):
 # --- what the disc holds ----------------------------------------------------------------------------------------
 
 def folder_files(src):
-    """{relative path: full path} of a dumped disc folder, as the setup copies it."""
+    """{relative path: full path} of the disc's files in a dumped disc folder."""
     out = {}
     for d, dirs, files in os.walk(src):
         if os.path.normcase(d) == os.path.normcase(src):
-            dirs[:] = [x for x in dirs if x != 'PS3_UPDATE' and not x.startswith('.')]
-            files = [x for x in files if not x.startswith('.')]
-        for f in files:
+            dirs[:] = [x for x in dirs if x != 'PS3_UPDATE']
+        dirs[:] = [x for x in dirs if not is_junk(x)]
+        for f in (x for x in files if not is_junk(x)):
             p = os.path.join(d, f)
             out[os.path.relpath(p, src).replace(os.sep, '/')] = p
     return out
@@ -133,12 +158,19 @@ def image_title(image):
 
 
 def image_files(image, listing, key):
-    """{relative path: [size, sha256]} of everything on the disc: reads all of it, writes nothing."""
+    """({relative path: [size, sha256]} of everything on the disc, (stream sha256, bytes hashed) or None for a folder):
+    reads all of it, writes nothing."""
     if os.path.isdir(image):
-        return {rel: [size, sha256(src)] for rel, (size, src) in listing.items()}
+        files = {}
+        for i, (rel, (size, src)) in enumerate(listing.items()):
+            tick(i, len(listing))
+            files[rel] = [size, sha256(src)]
+        return files, None
     import iso_extract
-    r = iso_extract.extract(image, None, ['--all'], key, hash_stream=True)
-    return {rel: [size, r['file_sha256'].get(src)] for rel, (size, src) in listing.items()}
+    r = iso_extract.extract(image, None, ['--all'], key, on_file=lambda done, total, name: tick(done, total),
+                            hash_stream=True)
+    return ({rel: [size, r['file_sha256'].get(src)] for rel, (size, src) in listing.items()},
+            (r['sha256'], r['hashed_bytes']))
 
 
 # --- the record -------------------------------------------------------------------------------------------------
@@ -184,12 +216,17 @@ def record_install(root, image, title_id, stream):
         listing = image_listing(image)
         if stream is None:
             say('  recording the game files for later checks...')
-            files = {rel: [size, sha256(src)] for rel, (size, src) in listing.items()}
+            files = {}
+            for i, (rel, (size, src)) in enumerate(listing.items()):
+                tick(i, len(listing))
+                files[rel] = [size, sha256(src)]
         else:
             hashes = stream.get('file_sha256') or {}
             files = {rel: [size, hashes.get(src)] for rel, (size, src) in listing.items()}
         write_record(root, title_id, files)
     except (Exception, SystemExit) as e:   # noqa: BLE001
+        if isinstance(e, SystemExit) and progress.cancelled():
+            raise
         say(f'  (could not record the game files for later checks: {e})')
 
 
@@ -262,8 +299,9 @@ def update_contents(pkg_path, keys_path, title, files):
 
 def expected_files(root, disc, marker, upd):
     """{relative path: (size or None, sha256 or None, source)}: what game/ should hold. source: 'disc', 'update'
-    (size None: replaced by the update and not known more exactly) or 'translation' (only checked for being there).
-    upd: update_contents() or None."""
+    (size None: replaced by the update and not known more exactly), 'translation' or 'part' (changed by an update
+    that was interrupted). The last two are only checked for being there; their sha256 is the disc's file, which is
+    what a missing one is restored from. upd: update_contents() or None."""
     game = os.path.join(root, 'game')
     out = {rel: (v[0], v[1], 'disc') for rel, v in disc.items()}
     low = {k.lower(): k for k in out}
@@ -278,9 +316,13 @@ def expected_files(root, disc, marker, upd):
             if safe_rel(k):
                 k = low.setdefault(k.lower(), k)
                 out[k] = (v[0], v[1], 'update')
+    else:   # .disc_files without a marker: the update was interrupted (only setup's own repair gets this far)
+        for k in backup_tree(os.path.join(game, '.disc_files')):
+            if k in low:
+                out[low[k]] = (None, out[low[k]][1], 'part')
     for k in translated(game):
         if k in low:
-            out[low[k]] = (None, None, 'translation')
+            out[low[k]] = (None, disc.get(low[k], (None, None))[1], 'translation')
     return out
 
 
@@ -288,6 +330,8 @@ def compare(game, expected, full):
     """[(relative path, 'missing'|'size'|'content')], number of files present but not checkable."""
     bad, unchecked = [], 0
     for i, rel in enumerate(sorted(expected)):
+        if full:
+            progress.check_cancel()
         size, sha, _ = expected[rel]
         p = resolve(game, rel)
         if not os.path.isfile(p):
@@ -325,8 +369,8 @@ def warn_if_damaged(root):
     except Exception:   # noqa: BLE001 -- only a warning
         return
     if bad:
-        tool = 'REPAIR.bat' if os.name == 'nt' else 'python setup/repair.py'
-        say(f'  WARNING: {len(bad)} game files are missing or damaged, e.g. {bad[0][0]}. Run {tool} to repair them.')
+        say(f'  WARNING: {len(bad)} game files are missing or damaged, e.g. {bad[0][0]}. '
+            f'Run {repair_command()} to repair them.')
 
 
 # --- the image --------------------------------------------------------------------------------------------------
@@ -366,32 +410,72 @@ class Disc:
             raise Refused(f'the disc image cannot be read: {e}')
 
     def matches(self, files):
-        """The image lists the recorded files with the recorded sizes."""
+        """The image lists the recorded files with the recorded sizes. A folder dump may hold other files besides."""
         a = {k.lower(): v[0] for k, v in self.listing.items()}
         b = {k.lower(): v[0] for k, v in files.items()}
-        if a != b:
-            n = sum(1 for k in set(a) | set(b) if a.get(k) != b.get(k))
+        names = set(b) if os.path.isdir(self.path) else set(a) | set(b)
+        n = sum(1 for k in names if a.get(k) != b.get(k))
+        if n:
             raise Refused(f'this image is not the one the game was installed from ({n} files differ in name or size). '
                           'Nothing was changed.')
 
 
-def adopt(root, disc):
-    """An install from before the record existed: the record is made from the image, if the image is the install's."""
+def junk_sizes(game):
+    """Sizes of the file browser leftovers a folder dump install copied into game/ (they are in its manifest's sizes)."""
+    out = []
+    for d, dirs, files in os.walk(game):
+        top = os.path.normcase(d) == os.path.normcase(game)
+        if top:
+            dirs[:] = [x for x in dirs if x not in ('.disc_files', STAGE)]
+        inside = os.path.relpath(d, game).split(os.sep)
+        for f in files:
+            if top and f in ('.extracted', '.install_manifest.json', '.update', '.no_update', RECORD):
+                continue
+            if is_junk(f) or any(x != '.' and is_junk(x) for x in inside):
+                out.append(os.path.getsize(os.path.join(d, f)))
+    return out
+
+
+def adopt(root, disc, trust=False):
+    """An install from before the record existed: the record is made from the image, if the image is the install's.
+    It is returned, not written: the caller writes it once the player agreed to what follows from it.
+
+    The proof is the sha256 of the image bytes the extraction noted. Without it (a folder dump, another copy of the
+    disc, an install from before that was noted) no installed file may differ from the image in content: nothing then
+    says which of the two is damaged. trust: the player says the image is the good one (or only wants a report)."""
     say('  This install has no record of its files yet. Reading the disc image to make one...')
     game = os.path.join(root, 'game')
-    m = disc_cleanup.load_manifest(root)
-    sizes = ((m or {}).get('disc') or {}).get('sizes')
-    if sizes and sorted(v[0] for v in disc.listing.values()) != sorted(sizes):
-        raise Refused('this image is not the one the game was installed from (its files have other sizes). '
-                      'Nothing was changed.')
-    files = image_files(disc.path, disc.listing, disc.key)
-    changed = translated(game)
-    if os.path.isdir(os.path.join(game, '.disc_files')):
-        changed |= backup_tree(os.path.join(game, '.disc_files'))
+    m = disc_cleanup.load_manifest(root) or {}
+    sizes = (m.get('disc') or {}).get('sizes')
+    folder = os.path.isdir(disc.path)
+    if sizes:
+        have = Counter(v[0] for v in disc.listing.values())
+        other = (Counter(sizes) - Counter(junk_sizes(game))) - have if folder else (Counter(sizes) - have) + (have - Counter(sizes))
+        if other:
+            raise Refused('this image is not the one the game was installed from (its files have other sizes). '
+                          'Nothing was changed.')
+    files, stream = image_files(disc.path, disc.listing, disc.key)
+    if folder and sizes:   # a file added to the dump since the install is not the disc's
+        extra = Counter(v[0] for v in files.values()) - Counter(sizes)
+        for rel in sorted(files):
+            if extra[files[rel][0]] > 0 and not os.path.isfile(resolve(game, rel)):
+                extra[files[rel][0]] -= 1
+                del files[rel]
+    src = m.get('source') or {}
+    noted = src.get('stream_sha256')
+    proven = bool(noted and stream and stream == (noted, src.get('stream_bytes_hashed')))
+    if not proven:
+        check_unproven(root, disc, files, sizes, noted, trust)
+    return {'schema': 1, 'title_id': disc.title, 'files': files}
+
+
+def check_unproven(root, disc, files, sizes, noted, trust):
+    game = os.path.join(root, 'game')
+    changed = translated(game) | backup_tree(os.path.join(game, '.disc_files'))
     own = {k: v for k, v in files.items() if k.lower() not in changed}
     bad, _ = compare(game, {k: (v[0], v[1], 'disc') for k, v in own.items()}, True)
-    content = sum(1 for _, why in bad if why == 'content')
-    gone = len(bad) - content
+    differ = [rel for rel, why in bad if why == 'content']
+    content, gone = len(differ), len(bad) - len(differ)
     limit = max(3, len(own) // 20)
     eboot = USR + 'EBOOT.BIN'
     tested = region.REGIONS[region.from_title_id(disc.title)]['eboot_bin_sha256']
@@ -400,15 +484,36 @@ def adopt(root, disc):
         raise Refused(f'this image does not match the installed game ({content} files differ in content, {gone} in size '
                       'or are missing). Nothing was changed. If the game folder is beyond repair, delete game/ and run '
                       'the setup again.')
-    write_record(root, disc.title, files)
-    return load_record(root)
+    if content and not trust:
+        why = ('it is not the same file the game was installed from' if noted
+               else 'it cannot be shown to be the one the game was installed from')
+        raise Refused(f'{content} installed files differ in content from this image (first: {differ[0]}), and {why}, so '
+                      'the damaged copy may be the image. Nothing was changed. Use the image you installed from. If you '
+                      f'are sure this image is good, run: {repair_command()} repair --trust-image')
 
 
 def fetch_keys(S):
+    import cleanup
+    default = cleanup.default_keys_file()
+    had = os.path.isfile(default)
     k = S.fetch_update_keys()
-    if k:
-        FETCHED_KEYS.append(k)
+    if k and not had and os.path.normcase(os.path.abspath(k)) == os.path.normcase(os.path.abspath(default)):
+        FETCHED_KEYS.append(k)   # only a key file this run made is deleted again
     return k
+
+
+def forget_keys(root):
+    """Deletes the key file this run downloaded, and nothing else (setup/cleanup.py's whole plan is not for here)."""
+    import cleanup
+    while FETCHED_KEYS:
+        k = FETCHED_KEYS.pop()
+        if cleanup.keep_all(root):
+            continue
+        try:
+            os.remove(k)
+            os.rmdir(os.path.dirname(k))
+        except OSError:
+            pass
 
 
 def find_update(S, root, cfg, args):
@@ -435,12 +540,12 @@ def find_update(S, root, cfg, args):
 
 # --- check and repair -------------------------------------------------------------------------------------------
 
-def preflight(root):
+def preflight(root, interrupted_ok=False):
     game = os.path.join(root, 'game')
     if not os.path.isfile(os.path.join(game, '.extracted')):
-        raise Refused('the game files are not fully extracted yet: run the setup (SETUP.bat)')
-    if os.path.isdir(os.path.join(game, '.disc_files')) and not update_marker(game):
-        raise Refused('the install of update 1.04 was interrupted: run the setup (SETUP.bat) first, it finishes it')
+        raise Refused(f'the game files are not fully extracted yet: run the setup ({setup_name()})')
+    if not interrupted_ok and os.path.isdir(os.path.join(game, '.disc_files')) and not update_marker(game):
+        raise Refused(f'the install of update 1.04 was interrupted: run the setup ({setup_name()}) first, it finishes it')
     return game
 
 
@@ -448,7 +553,26 @@ def note_elf(root):
     """EBOOT.elf is made from EBOOT.BIN by the setup, it is not on the disc."""
     usr = os.path.join(root, 'game', 'PS3_GAME', 'USRDIR')
     if not any(os.path.isfile(os.path.join(usr, n)) for n in ('EBOOT.elf', 'EBOOT.ELF')):
-        say('  EBOOT.elf is missing: run the setup (SETUP.bat) to make it again.')
+        say(f'  EBOOT.elf is missing: run the setup ({setup_name()}) to make it again.')
+
+
+def old_update(root):
+    """Update 1.04 is installed and what it wrote was not noted (an install from before that was)."""
+    marker = update_marker(os.path.join(root, 'game'))
+    return bool(marker and not marker.get('written'))
+
+
+def note_written(root, upd):
+    """Keeps the list of the update's files, so later checks do not need its package."""
+    game = os.path.join(root, 'game')
+    marker = update_marker(game)
+    if not marker or marker.get('written') or not upd:
+        return
+    marker['written'] = {k: [len(v), hashlib.sha256(v).hexdigest()] for k, v in upd.items()}
+    p = os.path.join(game, '.update')
+    with open(p + '.tmp', 'w', encoding='utf-8') as f:
+        json.dump(marker, f, indent=1)
+    os.replace(p + '.tmp', p)
 
 
 def check(root, args, cfg, full=False):
@@ -459,7 +583,7 @@ def check(root, args, cfg, full=False):
     if rec is None:
         if args.get('image'):
             disc = Disc(S, root, args, cfg)
-            rec, full = adopt(root, disc), True
+            rec, full = adopt(root, disc, trust=True), True   # report only: nothing is written
         else:
             m = disc_cleanup.load_manifest(root)
             snap = ((m or {}).get('final') or {}).get('files')
@@ -479,7 +603,14 @@ def check(root, args, cfg, full=False):
         if pkg and keys:
             upd = update_contents(pkg, keys, title, rec['files'])
     exp = expected_files(root, rec['files'], marker, upd)
-    return report(root, exp, compare(game, exp, full))
+    bad = report(root, exp, compare(game, exp, full))
+    if upd is None and old_update(root):
+        msg = ('the files of update 1.04 were only checked for being there: put its .pkg in updates/ (or give '
+               f'--update PATH), or run {repair_command()}')
+        if full and not bad:
+            raise Refused(msg)
+        say('  Note: ' + msg + '.')
+    return bad
 
 
 def report(root, expected, result):
@@ -503,12 +634,14 @@ def stage_files(root, bad, expected, disc, upd):
                                                                                     os.path.realpath(game))):
         raise Refused(f'{stage} is a link: remove it and run the repair again')
     want, out, todo = {}, {}, {}
+    from_update = {k.lower(): v for k, v in (upd or {}).items()}   # the disc's folders may differ in case
     for rel, _ in bad:
+        progress.check_cancel()
         size, sha, source = expected[rel]
         target_path(game, rel)
         out[rel] = os.path.join(stage, *rel.split('/'))
         if source == 'update':
-            data = (upd or {}).get(rel)
+            data = from_update.get(rel.lower())
             if data is None:
                 raise Refused(f'{rel} was replaced by update 1.04 but is not in its package: nothing was changed')
             want[rel] = (len(data), hashlib.sha256(data).hexdigest())
@@ -521,8 +654,8 @@ def stage_files(root, bad, expected, disc, upd):
         hit = disc.listing.get(rel) or next((v for k, v in disc.listing.items() if k.lower() == rel.lower()), None)
         if hit is None:
             raise Refused(f'{rel} is not in this disc image: nothing was changed')
-        if source == 'translation':   # gone: the disc's own file comes back
-            size, sha = hit[0], None
+        if source in ('translation', 'part'):   # gone: the disc's own file comes back, checked against the record
+            size = hit[0]
         want[rel] = (hit[0] if size is None else size, sha)
         if sha and os.path.isfile(out[rel]) and os.path.getsize(out[rel]) == size and sha256(out[rel]) == sha:
             continue   # staged by an interrupted run
@@ -531,13 +664,15 @@ def stage_files(root, bad, expected, disc, upd):
         say(f'  reading {len(todo)} files from the disc image...')
         hashes = {}
         if os.path.isdir(disc.path):
-            for rel, src in todo.items():
+            for i, (rel, src) in enumerate(todo.items()):
+                tick(i, len(todo))
                 os.makedirs(os.path.dirname(out[rel]), exist_ok=True)
                 shutil.copyfile(src, out[rel])
         else:
             import iso_extract
             raw = os.path.join(stage, '.raw')
-            r = iso_extract.extract(disc.path, raw, list(todo.values()), disc.key, hash_stream=True)
+            r = iso_extract.extract(disc.path, raw, list(todo.values()), disc.key, hash_stream=True,
+                                    on_file=lambda done, total, name: tick(done, total))
             for rel, name in todo.items():
                 os.makedirs(os.path.dirname(out[rel]), exist_ok=True)
                 os.replace(os.path.join(raw, name.lstrip('/')), out[rel])
@@ -546,6 +681,7 @@ def stage_files(root, bad, expected, disc, upd):
             if want[rel][1] is None:
                 want[rel] = (want[rel][0], hashes.get(rel))
     for rel, p in out.items():
+        progress.check_cancel()
         size, sha = want[rel]
         if not os.path.isfile(p) or os.path.getsize(p) != size or (sha and sha256(p) != sha):
             if os.path.isfile(p):
@@ -602,11 +738,12 @@ def move_into_place(root, staged):
 def repair(root, args, cfg, full=False):
     """Check, then replace the bad files. Returns how many were repaired."""
     import setup as S
-    game = preflight(root)
-    rec, disc = load_record(root), None
+    interrupted_ok = bool(args.get('interrupted_ok'))
+    game = preflight(root, interrupted_ok)
+    rec, disc, new_record = load_record(root), None, False
     if rec is None:
         disc = Disc(S, root, args, cfg)
-        rec, full = adopt(root, disc), True
+        rec, full, new_record = adopt(root, disc, trust=bool(args.get('trust_image'))), True, True
     marker, upd = update_marker(game), None
     pkg = None
     # without the recorded list of what the update wrote, only its package says which files are the update's
@@ -616,6 +753,9 @@ def repair(root, args, cfg, full=False):
     exp = expected_files(root, rec['files'], marker, upd)
     bad = report(root, exp, compare(game, exp, full))
     if not bad:
+        if new_record:
+            write_record(root, rec['title_id'], rec['files'])
+        note_written(root, upd)
         say('  Nothing to repair.')
         return 0
     if not args.get('yes') and S.ask(f'  Replace these {len(bad)} files? [Y/n] ').lower() == 'n':
@@ -628,7 +768,10 @@ def repair(root, args, cfg, full=False):
             disc = Disc(S, root, args, cfg)
         disc.matches(rec['files'])
     staged = stage_files(root, bad, exp, disc, upd)
+    if new_record:
+        write_record(root, rec['title_id'], rec['files'])
     move_into_place(root, staged)
+    note_written(root, upd)
     if any(exp[rel][2] == 'translation' for rel, _ in bad):
         say('  A translated file was missing and the disc\'s own was restored: choose the language again.')
     note_elf(root)
@@ -637,10 +780,11 @@ def repair(root, args, cfg, full=False):
 
 
 def repair_from_setup(args, cfg):
-    """setup.step_game: the game is extracted but EBOOT.BIN is gone. A refusal stops the setup."""
+    """setup.step_game: the game is extracted but EBOOT.BIN is gone. A refusal stops the setup. An interrupted update
+    is no obstacle here: the setup's next step installs it again."""
     import setup as S
     try:
-        repair(S.ROOT, dict(args, yes=True), cfg)
+        repair(S.ROOT, dict(args, yes=True, interrupted_ok=True), cfg)
     except Refused as e:
         S.fail(f'the game files could not be repaired: {e}', 'image_unreadable')
 
@@ -658,6 +802,8 @@ def parse(argv):
             full = True
         elif x == '--yes':
             args['yes'] = True
+        elif x == '--trust-image':
+            args['trust_image'] = True
         elif x in ('--image', '--key', '--update') and a:
             args[x[2:]] = a.pop(0)
         elif not x.startswith('-') and os.path.exists(x):
@@ -681,9 +827,12 @@ def run(root, mode, full, args):
     say('Checking the game files (sizes)...')
     bad = quick_check(root)
     if bad == [] and not full:
-        say('  All files are there with the right size.')
+        old = old_update(root)
+        say('  All files are there.' if old else '  All files are there with the right size.')
+        if old:
+            say('  The files of update 1.04 still have to be compared with its package.')
         full = S.ask('  Also compare the content of every file? It takes a few minutes. [y/N] ').lower() == 'y'
-        if not full:
+        if not full and not old:
             return 0
     repair(root, args, cfg, full)
     return 0
@@ -702,6 +851,7 @@ def main(argv=None):
         say(f'ERROR: {e}')
         return 2
     try:
+        progress.clear_cancel()   # a Cancel left from an earlier setup is not for this run
         if p[0] != 'check' and runstate.game_running(ROOT):
             say('ERROR: the game is running from this folder: close it first')
             return 2
@@ -716,9 +866,7 @@ def main(argv=None):
         say('Stopped. Run the repair again to go on.')
         return 2
     finally:
-        if FETCHED_KEYS:
-            import cleanup
-            cleanup.safe_run(root=ROOT)
+        forget_keys(ROOT)
         runstate.release(ROOT)
 
 
