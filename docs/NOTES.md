@@ -6345,14 +6345,15 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       (69 s in one process on the busy Windows PC; the Mac uses all cores).
     - *QoS.* Our own threads asked for no class, so they ran at QOS_CLASS_DEFAULT. ps3_thread_name() on macOS now also asks for QOS_CLASS_USER_INTERACTIVE when
       the name is on the list in include/ps3emu/thread_qos.h: guest main, HighGraphics, ChrInsMan, ChrProxy, Havok and its helper, the sound mixer threads, all
-      SPU / SPURS threads, and the frame clock (boot_main's vblank_ticker, which drains the FIFO and draws; named "rsx render" on macOS now). Loading,
-      decompression, trophies and network stay at the default. The audio mix thread keeps its real-time policy. `DES_MAC_QOS=0` (at run time) turns it off.
+      SPU / SPURS threads, and the frame clock (boot_main's vblank_ticker, which drains the FIFO and draws; named "rsx render" on macOS now). The guest's loading,
+      decompression, trophy and network threads stay at the default, but the SPU jobs they start run in the shared "spu job" pool, which is user-interactive. The audio mix thread keeps its real-time policy. `DES_MAC_QOS=0` (at run time) turns it off.
       Log: "[qos] ppu main: user-interactive", or "not set (error N)".
     - win32_compat.c's SetThreadPriority also sets a class, but calls pthread_setschedparam first, which takes a thread out of the QoS system. No thread
       on the list goes through it on macOS, so it was left alone. Do not add such a call to one of them.
     - Checked on Windows only: lift_opt with these passes on the US lift (no writer of g_trampoline_fn left). Units 000, 013, 040, 075, 126, the function table and
       ppu_opt_rt.cpp of the result compile for arm64-apple-macos13 with LLVM 23 and stand-in system headers (not Apple's SDK or compiler). Unit 013's code: 2575 -> 1274 KB. The weak
       reference to ppu_pgcls in spu_coherency.c links to the hidden definition with ld64.lld. mac/tests/test_thread_qos.c's name list passes; its QoS half was only syntax-checked.
+      Difference from Android: the lifted code keeps its stack-protector checks here (Android turns them off, fix 240). A small sample shows clang 23 puts the check before the musttail jump.
     - To do on the Mac (repo at this commit, plugged in, nothing else running):
       1. `mac/rebuild.sh toolkit` then `mac/test.sh -R thread_qos` (must pass: it reads the class back), then the whole `mac/test.sh`.
       2. Old code, own folder: `DES_BUILD=$PWD/port/build_mac_nolo DES_LIFT_OPT=0 mac/rebuild.sh build`. New: `mac/rebuild.sh build`. The configure output must say "Lift optimiser: 130 files, ...

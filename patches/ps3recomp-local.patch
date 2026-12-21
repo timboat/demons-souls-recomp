@@ -183,10 +183,10 @@ index da9c592..1fbc089 100644
  #endif
 diff --git a/include/ps3emu/thread_qos.h b/include/ps3emu/thread_qos.h
 new file mode 100644
-index 0000000..d1d1b18
+index 0000000..ba2f0b9
 --- /dev/null
 +++ b/include/ps3emu/thread_qos.h
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,61 @@
 +/*
 + * ps3_thread_qos: user-interactive QoS for the threads a frame waits on (macOS).
 + *
@@ -195,8 +195,9 @@ index 0000000..d1d1b18
 + * frame is a chain of short hand-offs between threads. ps3_thread_name() calls this on the thread it
 + * names; the threads of the list below ask for QOS_CLASS_USER_INTERACTIVE.
 + *
-+ * Not in the list: loading, decompression, saving and network threads (they stay at the default), and
-+ * "audio mix", which has a real-time policy of its own (libs/audio/audio_rt_thread.c).
++ * Not in the list: the guest's loading, decompression, saving and network threads (they stay at the default), and
++ * "audio mix", which has a real-time policy of its own (libs/audio/audio_rt_thread.c). The "spu job" workers are
++ * one pool for all SPU work, so SPU jobs of the loading threads run user-interactive too.
 + *
 + * DES_MAC_QOS=0 turns it off. The first few threads are logged ("[qos] ppu main: user-interactive").
 + * Other systems: only the name list, nothing calls it. Header-only, so a test that links one runtime
@@ -41742,7 +41743,7 @@ index 35052c67..55e9f637 100644
  #define VMX_FUN(name, expr, flush_in, nanmode) \
  VMX_INL void name(VMX_D, VMX_B, uint32_t vscr) { const uint8_t* b = (const uint8_t*)b_; uint8_t r[16]; \
 diff --git a/runtime/ppu/tests/boot_main.cpp b/runtime/ppu/tests/boot_main.cpp
-index a55afb0..d0121c7 100644
+index a55afb0..be155b7 100644
 --- a/runtime/ppu/tests/boot_main.cpp
 +++ b/runtime/ppu/tests/boot_main.cpp
 @@ -42,6 +42,11 @@
@@ -41757,7 +41758,7 @@ index a55afb0..d0121c7 100644
  
  extern "C" {
  uint32_t ppu_load_elf(const char* path);
-@@ -51,6 +56,80 @@ uint32_t ps3_hle_count(void);   /* handlers actually registered, for the milesto
+@@ -51,6 +56,79 @@ uint32_t ps3_hle_count(void);   /* handlers actually registered, for the milesto
  void     ppu_sysprx_register(void);
  void     ppu_fs_register(void);
  int      ppu_run(uint32_t entry_opd, uint32_t stack_top);
@@ -41834,11 +41835,16 @@ index a55afb0..d0121c7 100644
 +#endif
 +extern "C" void ps3_stall_sampler_start(void);
 +#include "ps3emu/timer_slack.h"
-+#include "ps3emu/thread_name.h"
  extern const char* ppu_vfs_root;   /* host dir that PS3 mount points map into */
  /* The status a guest handed to sys_process_exit, published by
   * libs/system/sysPrxForUser.c before it calls the host exit(). A title that
-@@ -73,7 +152,7 @@ void     ps3_load_prx_modules(void) {}
+@@ -70,10 +148,13 @@ void     ps3_load_prx_modules(void) {}
+ #include <string.h>
+ #include <stdlib.h>
+ #include <signal.h>
++#if defined(__APPLE__)
++#include "ps3emu/thread_name.h"   /* vblank_ticker's name and QoS class */
++#endif
  
  #ifdef _WIN32
  #include <windows.h>
@@ -41847,7 +41853,7 @@ index a55afb0..d0121c7 100644
  /* timeBeginPeriod: windows.h is included with WIN32_LEAN_AND_MEAN, which
   * excludes the multimedia timer API, so it must be asked for by name -- and
   * AFTER windows.h, since timeapi.h uses UINT and friends. */
-@@ -118,28 +197,28 @@ char* __cdecl cached_getenv(const char* name)
+@@ -118,28 +199,28 @@ char* __cdecl cached_getenv(const char* name)
          const char* k = s_env[i].key;
          MemoryBarrier();
          if (!k) break;
@@ -41898,7 +41904,7 @@ index a55afb0..d0121c7 100644
      }
      AcquireSRWLockExclusive(&s_env_lock);
      const char* val = NULL; int found = 0;
-@@ -179,10 +258,54 @@ static LONG WINAPI ydkj_crash_filter(EXCEPTION_POINTERS* ep)
+@@ -179,10 +260,54 @@ static LONG WINAPI ydkj_crash_filter(EXCEPTION_POINTERS* ep)
              g_last_hle_nid, g_last_hle_name ? g_last_hle_name : "");
      if (er->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && er->NumberParameters >= 2)
          fprintf(stderr, "[CRASH] %s fault address 0x%llX\n",
@@ -41954,7 +41960,7 @@ index a55afb0..d0121c7 100644
      HMODULE mod = NULL;
      GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
                         GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-@@ -296,6 +419,23 @@ extern "C" int  rsx_metal_backend_pump_messages(void);
+@@ -296,6 +421,23 @@ extern "C" int  rsx_metal_backend_pump_messages(void);
  #  define rsx_backend_init    rsx_metal_backend_init
  #  define rsx_backend_present rsx_metal_backend_present
  #  define rsx_backend_pump    rsx_metal_backend_pump_messages
@@ -41978,7 +41984,7 @@ index a55afb0..d0121c7 100644
  #else
  extern "C" int  rsx_null_backend_init(uint32_t w, uint32_t h, const char* title);
  extern "C" void rsx_null_backend_present(void);
-@@ -306,6 +446,7 @@ extern "C" int  rsx_null_backend_pump_messages(void);
+@@ -306,6 +448,7 @@ extern "C" int  rsx_null_backend_pump_messages(void);
  #endif
  extern "C" void cellGcm_rsx_process_fifo(void);   /* cellGcmSys.c: drain get->put */
  extern "C" void cellGcm_fifo_kick_wait(unsigned ms); /* idle wait, woken by a kick */
@@ -41986,7 +41992,7 @@ index a55afb0..d0121c7 100644
  extern "C" unsigned cellGcm_flip_request_count(void);
  extern "C" unsigned cellGcmGetCurrentDisplayBufferId(void);
  extern "C" int sys_event_queue_inject(unsigned int, unsigned long long, unsigned long long, unsigned long long, unsigned long long);
-@@ -323,6 +464,7 @@ extern "C" int   rsx_live_draw_init(void* hwnd, uint32_t w, uint32_t h,
+@@ -323,6 +466,7 @@ extern "C" int   rsx_live_draw_init(void* hwnd, uint32_t w, uint32_t h,
  extern "C" void  rsx_live_draw_present(uint32_t buffer_id);
  extern "C" uint32_t rsx_live_draw_get_frames(void);
  extern "C" uint32_t rsx_live_draw_get_last_draws(void);
@@ -41994,7 +42000,7 @@ index a55afb0..d0121c7 100644
  extern "C" int   rsx_null_backend_init(uint32_t w, uint32_t h, const char* title);
  extern "C" int   rsx_null_backend_pump_messages(void);
  extern "C" void* rsx_null_backend_get_hwnd(void);
-@@ -376,6 +518,7 @@ static void rsx_present_frame(void)
+@@ -376,6 +520,7 @@ static void rsx_present_frame(void)
      if (s_rsx_live) rsx_live_draw_present(cellGcmGetCurrentDisplayBufferId());
      else            rsx_backend_present();   /* platform backend: D3D12 / Metal / null */
  }
@@ -42002,7 +42008,7 @@ index a55afb0..d0121c7 100644
  static int rsx_pump_messages(void)
  { return s_rsx_live ? rsx_null_backend_pump_messages() : rsx_backend_pump(); }
  
-@@ -386,12 +529,50 @@ static int rsx_pump_messages(void)
+@@ -386,12 +531,50 @@ static int rsx_pump_messages(void)
   * deliberately not counted: they carry no guest frame. */
  static volatile LONG g_frames_presented = 0;
  extern "C" unsigned ppu_boot_frames_presented(void) { return (unsigned)g_frames_presented; }
@@ -42053,7 +42059,7 @@ index a55afb0..d0121c7 100644
  }
  
  /* ---- Guest-PC sampling profiler (PS3_GUEST_PROF=1) -----------------------
-@@ -446,8 +627,14 @@ static DWORD WINAPI guest_prof_thread(LPVOID)
+@@ -446,8 +629,14 @@ static DWORD WINAPI guest_prof_thread(LPVOID)
  
  extern "C" const char* cellGame_get_title(void);   /* PARAM.SFO TITLE, for the caption */
  
@@ -42068,7 +42074,7 @@ index a55afb0..d0121c7 100644
      /* Window caption: $PS3_TITLE wins, else the TITLE field PARAM.SFO already
       * gave cellGame, else a neutral name. It used to fall back to a specific
       * other title, so every port announced itself as that game. */
-@@ -479,23 +666,62 @@ static DWORD WINAPI vblank_ticker(LPVOID)
+@@ -479,23 +668,62 @@ static DWORD WINAPI vblank_ticker(LPVOID)
          rsx_ok = (rsx_backend_init(rsx_w, rsx_h, _title) == 0);
      }
      fprintf(stderr, "[rsx] backend init %s\n", rsx_ok ? "OK -- window open" : "FAILED");
@@ -42135,7 +42141,7 @@ index a55afb0..d0121c7 100644
              cellGcmTickVBlank();
              cellGcmTickFlip();
              /* Present a pending flip BEFORE draining further: the flip fires
-@@ -503,18 +729,47 @@ static DWORD WINAPI vblank_ticker(LPVOID)
+@@ -503,18 +731,47 @@ static DWORD WINAPI vblank_ticker(LPVOID)
               * right now is exactly the completed frame. Presenting on a raw
               * flip-count change after the drain raced the guest's next-frame
               * writes and showed empty or mixed batches. */
@@ -42190,7 +42196,7 @@ index a55afb0..d0121c7 100644
              fired++;
          }
          if (fired >= 240) next_tick = now;   /* fell too far behind -> resync */
-@@ -523,10 +778,7 @@ static DWORD WINAPI vblank_ticker(LPVOID)
+@@ -523,10 +780,7 @@ static DWORD WINAPI vblank_ticker(LPVOID)
           * at 16ms per fence wave's six passes paced the guest to ~7 fps.
           * The real RSX writes those fences in microseconds. */
          if (rsx_ok) {
@@ -42202,7 +42208,7 @@ index a55afb0..d0121c7 100644
              cellGcm_rsx_process_fifo();
          }
          /* YDKJ_INJECT_Q3: the main thread polls q3 (load/state-complete) each frame but
-@@ -538,7 +790,17 @@ static DWORD WINAPI vblank_ticker(LPVOID)
+@@ -538,7 +792,17 @@ static DWORD WINAPI vblank_ticker(LPVOID)
              if(++s_q3 % 8 == 0){ int r=sys_event_queue_inject(qid, 0x1234, 0, 0, 0);
                static int _n=0; if(_n++<12) fprintf(stderr,"[INJQ3] injected q%u event rc=%d\n",qid,r); } }
          if (rsx_ok) {
@@ -42220,7 +42226,7 @@ index a55afb0..d0121c7 100644
              if (getenv("YDKJ_PACETRACE")) {
                  static ULONGLONG s_win=0; static int s_pf=0, s_pres=0; static ULONGLONG s_presms=0;
                  s_pf += fired; s_pres++;
-@@ -934,45 +1196,45 @@ static DWORD WINAPI debug_console(LPVOID param)
+@@ -934,45 +1198,45 @@ static DWORD WINAPI debug_console(LPVOID param)
              dump_threads("console", self);
          } else if (!strcmp(verb, "find32") && sscanf(cmd, "%*s %x", &a) == 1) {
              /* find32 <hex>: every aligned big-endian u32 equal to <hex> in committed
@@ -42295,7 +42301,7 @@ index a55afb0..d0121c7 100644
          } else if (!strcmp(verb, "prof") && sscanf(cmd, "%*s %u %u", &a, &b) >= 1) {
              dbg_prof((DWORD)a, b ? b : 5);
          } else if (!strcmp(verb, "hle")) {
-@@ -1083,8 +1345,130 @@ static LONG WINAPI vm_commit_veh(EXCEPTION_POINTERS* ep)
+@@ -1083,8 +1347,130 @@ static LONG WINAPI vm_commit_veh(EXCEPTION_POINTERS* ep)
  }
  #endif
  
@@ -42426,7 +42432,7 @@ index a55afb0..d0121c7 100644
      /* <PPU ELF> [--username NAME] [--psnr host[:port]], flags in any order. */
      const char* elf = NULL;
      const char* username = NULL;
-@@ -1106,6 +1490,7 @@ int main(int argc, char** argv)
+@@ -1106,6 +1492,7 @@ int main(int argc, char** argv)
  
  #ifdef _WIN32
  #pragma comment(lib, "winmm.lib")
@@ -42434,7 +42440,7 @@ index a55afb0..d0121c7 100644
      timeBeginPeriod(1);   /* 1ms timer resolution: the default ~15.6ms granularity
                             * inflates every sub-15ms wait (the game's event polls,
                             * usleeps) and throttled the whole title. */
-@@ -1136,8 +1521,26 @@ int main(int argc, char** argv)
+@@ -1136,8 +1523,26 @@ int main(int argc, char** argv)
      /* Reserve the full 4 GB guest space; pages commit on first touch via the VEH. */
      AddVectoredExceptionHandler(1, guard_report_veh);  /* diagnose 0x80000001 silent deaths */
      AddVectoredExceptionHandler(1, vm_commit_veh);
@@ -42462,7 +42468,7 @@ index a55afb0..d0121c7 100644
  #else
      vm_base = (uint8_t*)calloc(1, 0xE0000000u);
      ppu_vm_size = 0xE0000000u;
-@@ -1242,7 +1645,8 @@ int main(int argc, char** argv)
+@@ -1242,7 +1647,8 @@ int main(int argc, char** argv)
  #ifdef _WIN32
      fprintf(stderr, "[boot] MAIN guest thread tid=%lu\n", (unsigned long)GetCurrentThreadId());
  #endif

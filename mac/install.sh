@@ -14,7 +14,7 @@ setopt pipefail
 here=${0:A:h}
 source "$here/env.sh"
 
-# What a full install leaves on the disk: the game files about 8 GB, port/ (lift + build) about 1.2 GB,
+# What a full install leaves on the disk: the game files about 8 GB, port/ (lift + build) about 1.7 GB,
 # deps/ and the venv about 0.3 GB; asked for with room for the build on the way.
 NEED_GB=${DES_NEED_GB:-14}
 if [ ! -x "$DES_EXE" ]; then
