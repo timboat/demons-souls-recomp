@@ -25,7 +25,7 @@ Windows, a fresh copy: it first asks where to install (another folder: the kit i
 On Linux the same steps run from linux/setup.sh or the AppImage (docs/LINUX.md); step 2's fallback
 is RPCS3's Linux AppImage and step 6 cross-compiles the Windows exe (setup/build.py).
 """
-import glob, hashlib, json, os, shutil, subprocess, sys, urllib.parse, urllib.request
+import glob, hashlib, json, os, shutil, subprocess, sys, threading, urllib.parse, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
@@ -455,18 +455,43 @@ def offer_update():
     return 3
 
 
+FETCH_KEYS_LIMIT = 1500   # seconds, a backstop only: fetch_keys.py times out and retries by itself
+
+
+def run_fetch_keys():
+    """Runs tools/fetch_keys.py and shows its progress as it comes (docs/NOTES.md fix 334).
+    (exit code, stdout, stderr)."""
+    p = subprocess.Popen([sys.executable, os.path.join(ROOT, 'tools', 'fetch_keys.py')], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors='replace')
+    err = []
+    with p:   # closes the pipes
+        late = threading.Timer(FETCH_KEYS_LIMIT, p.kill)
+        late.start()
+        try:
+            for line in p.stderr:
+                err.append(line)
+                if not line.startswith('error:'):   # the caller says that one
+                    say(line.rstrip())
+            out = p.stdout.read()
+            p.wait()
+        finally:
+            late.cancel()
+            if p.poll() is None:
+                p.kill()
+    return p.returncode, out, ''.join(err)
+
+
 def fetch_update_keys():
     """The key file with the update keys (tools/fetch_keys.py; fetched again if it is from before the update
     support). Its path, or None."""
     try:
-        r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'fetch_keys.py')], capture_output=True,
-                           text=True, timeout=180, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired) as e:
+        code, out, err = run_fetch_keys()
+    except OSError as e:
         say(f'  could not get the keys ({e})')
         return None
-    keys = r.stdout.strip().splitlines()[-1] if r.returncode == 0 and r.stdout.strip() else ''
+    keys = out.strip().splitlines()[-1] if code == 0 and out.strip() else ''
     if not keys or not os.path.isfile(keys):
-        say('  could not get the keys (' + (r.stderr.strip().splitlines() or ['no output'])[-1] + ')')
+        say('  could not get the keys (' + (err.strip().splitlines() or ['no output'])[-1] + ')')
         return None
     runstate.save_state(ROOT, keys_file=keys)   # outside this folder: setup/cleanup.py deletes it from here
     return keys
@@ -742,17 +767,17 @@ def decrypt_without_rpcs3(eboot, tested_bin):
                                   ' the keys go to a private file outside this folder)? [Y/n] ').lower() == 'n':
         DECRYPT_WHY = 'declined'
         return False
+    then = '' if LIFT_ONLY else '; using RPCS3 instead'   # RPCS3 does not run in Termux
     try:
-        r = subprocess.run([sys.executable, fetch], capture_output=True, text=True, timeout=180,
-                           stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        say(f'  could not get the keys ({e}); using RPCS3 instead')
+        code, stdout, err = run_fetch_keys()
+    except OSError as e:
+        say(f'  could not get the keys ({e}){then}')
         DECRYPT_WHY = 'network'
         return False
-    keys = r.stdout.strip().splitlines()[-1] if r.returncode == 0 and r.stdout.strip() else ''
+    keys = stdout.strip().splitlines()[-1] if code == 0 and stdout.strip() else ''
     if not keys or not os.path.isfile(keys):
-        say('  could not get the keys (' + (r.stderr.strip().splitlines() or ['no output'])[-1] + '); using RPCS3 instead')
-        DECRYPT_WHY = progress.classify_text(r.stderr) or 'network'
+        say('  could not get the keys (' + (err.strip().splitlines() or ['no output'])[-1] + ')' + then)
+        DECRYPT_WHY = progress.classify_text(err) or 'network'
         return False
     runstate.save_state(ROOT, keys_file=keys)   # outside this folder: setup/cleanup.py deletes it from here
     out = os.path.join(USRDIR, 'EBOOT.elf')
@@ -767,12 +792,13 @@ def decrypt_without_rpcs3(eboot, tested_bin):
             say('  the decrypt failed (' + ((r.stderr or r.stdout).strip().splitlines() or ['no output'])[-1] + ')')
         if os.path.isfile(out):
             os.remove(out)
-        say('  using RPCS3 instead')
+        if not LIFT_ONLY:
+            say('  using RPCS3 instead')
         DECRYPT_WHY = 'decrypt'
         return False
     if tested_bin and sha256(out) != EBOOT_ELF_SHA256:   # the tested EBOOT.BIN must give the tested EBOOT.elf
         os.remove(out)
-        say('  the decrypted EBOOT.elf is not the expected one; using RPCS3 instead')
+        say(f'  the decrypted EBOOT.elf is not the expected one{then}')
         DECRYPT_WHY = 'mismatch'
         return False
     say('  decrypted without RPCS3')
@@ -796,6 +822,34 @@ def decrypt_failed_gui(eboot):
     fail(f'EBOOT.BIN could not be decrypted ({eboot})', 'eboot_hash')
 
 
+def decrypt_failed_android():
+    """android/termux_build.sh: the key route is the only one (no RPCS3 on Android), so say what can be done there."""
+    why = DECRYPT_WHY or 'decrypt'
+    elf = os.path.join(os.path.realpath(USRDIR), 'EBOOT.elf')
+    say()
+    if why in ('network', 'tls'):
+        import fetch_keys
+        say('The keys that decrypt the game could not be downloaded from GitHub.')
+        say('1. Connect to a good Wi-Fi network and run the same command again. Finished steps are kept.')
+        say('2. If that fails, open these two links in the phone\'s browser and save both files to Download:')
+        say('   ' + fetch_keys.KEY_VAULT_URL)
+        say('   ' + fetch_keys.KEY_VAULT_H_URL)
+        say('   Then run the same command again. It finds them there.')
+        fail('the keys could not be downloaded (see above)', why)
+    if why == 'declined':
+        say('The key file is needed to decrypt the game.')
+        say('Run the same command again and press Enter at the download question.')
+        fail('the key download was declined', 'eboot_hash')
+    if why == 'disk_space':
+        say('Free some space on the phone and run the same command again.')
+        fail('the storage is full', why)
+    say('Run the same command again. If it fails the same way, report it and attach port/termux_build.log.')
+    say('If the setup warned above that EBOOT.BIN is not the tested one, use an unchanged dump of your disc.')
+    say('A decrypted EBOOT.elf made on a computer also works, put here:')
+    say('   ' + elf)
+    fail('EBOOT.BIN could not be decrypted (see above)', 'eboot_hash')
+
+
 def step_decrypt(args, cfg):
     step(2, 'decrypt EBOOT.BIN')
     eboot = os.path.join(USRDIR, 'EBOOT.BIN')
@@ -816,8 +870,7 @@ def step_decrypt(args, cfg):
     if not elf and progress.gui():
         decrypt_failed_gui(eboot)
     if not elf and args.get('lift_only'):   # on an Android device: there is no RPCS3 to fall back to
-        fail('EBOOT.BIN could not be decrypted (see above); put a decrypted EBOOT.elf beside it and run this again',
-             'eboot_hash')
+        decrypt_failed_android()
     if not elf:
         rpcs3 = find_rpcs3(args, cfg)
         # RPCS3 needs Microsoft's Visual C++ runtime, which the setup does not install: download it only when the
