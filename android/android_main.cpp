@@ -40,6 +40,7 @@
 
 int ds_boot_main(int argc, char** argv);
 extern "C" unsigned ppu_boot_frames_presented(void);   // boot_main.cpp: frames shown at a guest flip
+extern "C" void ps3_timer_slack_init(void);   // runtime/diag/timer_slack.c: once; the runner's main calls it too
 extern "C" void ps3_pad_touch_set(uint32_t buttons, uint32_t sticks);   // cellPad.c: port 0's touch source
 
 // The on-screen controls (TouchControls.java) hand their state over here on every change: the PS3 button
@@ -293,6 +294,7 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
     // hand-made or test des.ini still decides everything it names.
     apply_ini(F + "/launcher.ini");
     apply_ini(F + "/des.ini");
+    ps3_timer_slack_init();   // 1 ns timer slack before any thread of ours starts (DES_TIMER_SLACK=0 in des.ini turns it off)
 #ifdef DES_PGO_GEN
     mkdirs((F + "/pgo").c_str());
     __llvm_profile_set_filename((F + "/pgo/des.profraw").c_str());

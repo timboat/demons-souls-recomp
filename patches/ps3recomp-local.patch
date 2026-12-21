@@ -126,7 +126,7 @@ index 00000000..c2dfd084
 +
 +#endif /* PS3EMU_HOST_INPUT_H */
 diff --git a/include/ps3emu/thread_name.h b/include/ps3emu/thread_name.h
-index da9c5928..1884b747 100644
+index da9c592..6090d48 100644
 --- a/include/ps3emu/thread_name.h
 +++ b/include/ps3emu/thread_name.h
 @@ -3,9 +3,9 @@
@@ -142,7 +142,7 @@ index da9c5928..1884b747 100644
   * pthread.h, which a header included this late cannot promise.
   */
  #ifndef PS3EMU_THREAD_NAME_H
-@@ -39,6 +39,31 @@ static inline void ps3_thread_name(const char* fmt, ...)
+@@ -39,6 +39,33 @@ static inline void ps3_thread_name(const char* fmt, ...)
      w[i] = 0;
      set_desc(GetCurrentThread(), w);
  }
@@ -160,6 +160,7 @@ index da9c5928..1884b747 100644
 +}
 +#elif defined(__linux__)
 +#include <sys/prctl.h>
++#include "timer_slack.h"
 +/* Linux: prctl(PR_SET_NAME) names the calling thread (15 characters kept) and, unlike
 + * pthread_setname_np, needs no _GNU_SOURCE. */
 +static inline void ps3_thread_name(const char* fmt, ...)
@@ -170,10 +171,69 @@ index da9c5928..1884b747 100644
 +    vsnprintf(s, sizeof s, fmt, ap);
 +    va_end(ap);
 +    prctl(PR_SET_NAME, (unsigned long)s, 0, 0, 0);
++    ps3_timer_slack_thread();   /* 1 ns timer slack, also for a thread whose creator did not have it */
 +}
  #else
  static inline void ps3_thread_name(const char* fmt, ...) { (void)fmt; }
  #endif
+diff --git a/include/ps3emu/timer_slack.h b/include/ps3emu/timer_slack.h
+new file mode 100644
+index 0000000..57881df
+--- /dev/null
++++ b/include/ps3emu/timer_slack.h
+@@ -0,0 +1,52 @@
++/*
++ * ps3_timer_slack: 1 ns timer slack for the host threads (Linux, Steam Deck, Android).
++ *
++ * The kernel rounds every sleep and timed wait of a thread up to its timer slack so that wake-ups can be
++ * batched; the default is 50 us, and Android's foreground cgroup profile may use more. The frame is a chain
++ * of short hand-offs (guest thread -> render -> present, SPU jobs, the audio clock), each one a timed wait,
++ * so the rounding adds to every link. prctl(PR_SET_TIMERSLACK, 1) takes it away for the calling thread, and
++ * a thread started later inherits it from the thread that started it.
++ *
++ *   ps3_timer_slack_init()    once, first thing in main (before any thread exists): sets the slack for the
++ *                             main thread, so every thread made afterwards inherits it, logs one line, and
++ *                             starts a one-shot check that reads /proc/self/task/<tid>/timerslack_ns.
++ *                             DES_TIMER_SLACK=0 turns all of it off.
++ *   ps3_timer_slack_thread()  at the start of a thread whose creator may not have it (called by
++ *                             ps3_thread_name). Header-only, so a test that links a runtime file alone needs
++ *                             nothing else.
++ *
++ * Windows and macOS: both do nothing.
++ */
++#ifndef PS3EMU_TIMER_SLACK_H
++#define PS3EMU_TIMER_SLACK_H
++
++#if defined(__linux__)
++#include <stdlib.h>
++#include <sys/prctl.h>
++#ifndef PR_SET_TIMERSLACK
++#define PR_SET_TIMERSLACK 29
++#endif
++
++static inline int ps3_timer_slack_wanted(void)
++{
++    const char* e = getenv("DES_TIMER_SLACK");
++    return !(e && e[0] == '0');
++}
++
++static inline void ps3_timer_slack_thread(void)
++{
++    if (ps3_timer_slack_wanted()) prctl(PR_SET_TIMERSLACK, 1UL, 0, 0, 0);
++}
++#else
++static inline void ps3_timer_slack_thread(void) {}
++#endif
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++void ps3_timer_slack_init(void);   /* runtime/diag/timer_slack.c */
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* PS3EMU_TIMER_SLACK_H */
 diff --git a/libs/audio/audio_rt_thread.c b/libs/audio/audio_rt_thread.c
 new file mode 100644
 index 00000000..0f80fdd7
@@ -38113,6 +38173,173 @@ index 00000000..2b16e6c2
 +#else
 +void ps3_stall_sampler_start(void) {}
 +#endif
+diff --git a/runtime/diag/tests/test_timer_slack.c b/runtime/diag/tests/test_timer_slack.c
+new file mode 100644
+index 0000000..fad34c8
+--- /dev/null
++++ b/runtime/diag/tests/test_timer_slack.c
+@@ -0,0 +1,73 @@
++/*
++ * test_timer_slack: ps3_timer_slack_init sets 1 ns slack on the main thread, a thread started after it
++ * inherits it, the thread start hook sets it, and DES_TIMER_SLACK=0 leaves every slack alone. Reads /proc/self/task/<tid>/timerslack_ns,
++ * so it runs on Linux and Android; elsewhere it prints SKIP and succeeds.
++ *
++ *   cc -Iinclude runtime/diag/tests/test_timer_slack.c runtime/diag/timer_slack.c -lpthread -o test_timer_slack
++ *   ./test_timer_slack        (1 ns everywhere)     ./test_timer_slack off   (DES_TIMER_SLACK=0: unchanged)
++ */
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include "ps3emu/timer_slack.h"
++
++#if defined(__linux__)
++#include <pthread.h>
++#include <sys/syscall.h>
++#include <unistd.h>
++
++static long long my_slack(void)
++{
++    char p[64], v[64];
++    snprintf(p, sizeof p, "/proc/self/task/%ld/timerslack_ns", (long)syscall(SYS_gettid));
++    FILE* f = fopen(p, "r");
++    if (!f) return -1;
++    long long ns = fgets(v, sizeof v, f) ? atoll(v) : -1;
++    fclose(f);
++    return ns;
++}
++
++static void* child(void* arg) { *(long long*)arg = my_slack(); return NULL; }
++
++static long long child_slack(void)
++{
++    pthread_t t;
++    long long ns = -2;
++    if (pthread_create(&t, NULL, child, &ns) == 0) pthread_join(t, NULL);
++    return ns;
++}
++
++static void* fresh_thread_call(void* arg)
++{
++    ps3_timer_slack_thread();          /* what ps3_thread_name does at a thread's start */
++    *(long long*)arg = my_slack();
++    return NULL;
++}
++
++int main(int argc, char** argv)
++{
++    int fail = 0;
++    const int off_mode = argc > 1 && !strcmp(argv[1], "off");
++    if (my_slack() < 0) { printf("SKIP: /proc/self/task/<tid>/timerslack_ns not readable here\n"); return 0; }
++    const long long before = my_slack();
++    if (off_mode) setenv("DES_TIMER_SLACK", "0", 1);
++    else unsetenv("DES_TIMER_SLACK");
++
++    ps3_timer_slack_init();
++    long long t_hook = -2;
++    { pthread_t t; if (pthread_create(&t, NULL, fresh_thread_call, &t_hook) == 0) pthread_join(t, NULL); }
++    const long long main_ns = my_slack(), child_ns = child_slack();
++    printf("%s: main %lld, child %lld, thread start hook %lld (slack before: %lld)\n",
++           off_mode ? "off" : "on", main_ns, child_ns, t_hook, before);
++
++    const long long want = off_mode ? before : 1;
++    if (main_ns != want) { printf("FAIL: main thread slack %lld, want %lld\n", main_ns, want); fail++; }
++    if (child_ns != want) { printf("FAIL: child thread slack %lld, want %lld\n", child_ns, want); fail++; }
++    if (t_hook != want) { printf("FAIL: thread start hook left %lld, want %lld\n", t_hook, want); fail++; }
++
++    printf(fail ? "FAILED (%d)\n" : "PASS\n", fail);
++    return fail ? 1 : 0;
++}
++#else
++int main(int argc, char** argv) { (void)argc; (void)argv; printf("SKIP: Linux and Android only\n"); return 0; }
++#endif
+diff --git a/runtime/diag/timer_slack.c b/runtime/diag/timer_slack.c
+new file mode 100644
+index 0000000..af75a2d
+--- /dev/null
++++ b/runtime/diag/timer_slack.c
+@@ -0,0 +1,82 @@
++/*
++ * ps3recomp - 1 ns timer slack for every host thread (Linux, Steam Deck, Android)
++ *
++ * See include/ps3emu/timer_slack.h. DES_TIMER_SLACK=0 turns it off.
++ *
++ * Android may change a thread's slack when the thread moves to another cgroup or scheduling profile (a
++ * performance-hint session does this), so about 10 s after the start a one-shot thread reads
++ * /proc/self/task/<tid>/timerslack_ns for every thread and logs how many are not 1. A line like
++ *   [timer-slack] check: 41 threads, 3 not 1 ns (render=50000 sdl-audio=50000 Thread-9=50000)
++ * is the data to read; a thread that cannot be read is counted as unreadable.
++ */
++#include "ps3emu/timer_slack.h"
++
++#if defined(__linux__)
++#include <dirent.h>
++#include <pthread.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++
++static void* ts_check_thread(void* arg)
++{
++    (void)arg;
++    ps3_timer_slack_thread();
++    sleep(10);
++    int total = 0, bad = 0, unreadable = 0;
++    char list[256];
++    list[0] = 0;
++    DIR* d = opendir("/proc/self/task");
++    if (!d) { fprintf(stderr, "[timer-slack] check: /proc/self/task not readable\n"); return NULL; }
++    struct dirent* e;
++    while ((e = readdir(d)) != NULL) {
++        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
++        char p[96], v[64];
++        total++;
++        snprintf(p, sizeof p, "/proc/self/task/%s/timerslack_ns", e->d_name);
++        FILE* f = fopen(p, "r");
++        if (!f) { unreadable++; continue; }
++        long long ns = -1;
++        if (fgets(v, sizeof v, f)) ns = atoll(v);
++        fclose(f);
++        if (ns < 0) { unreadable++; continue; }
++        if (ns == 1) continue;
++        bad++;
++        size_t len = strlen(list);
++        if (len < sizeof list - 48) {
++            char name[32] = "?";
++            snprintf(p, sizeof p, "/proc/self/task/%s/comm", e->d_name);
++            f = fopen(p, "r");
++            if (f) { if (fgets(name, sizeof name, f)) name[strcspn(name, "\n")] = 0; fclose(f); }
++            snprintf(list + len, sizeof list - len, "%s%s=%lld", len ? " " : "", name, ns);
++        }
++    }
++    closedir(d);
++    fprintf(stderr, "[timer-slack] check: %d threads, %d not 1 ns%s%s%s",
++            total, bad, bad ? " (" : "", list, bad ? ")" : "");
++    if (unreadable) fprintf(stderr, ", %d unreadable", unreadable);
++    fprintf(stderr, "%s\n", bad ? "; a thread above was moved to a profile that resets the slack" : "");
++    return NULL;
++}
++
++void ps3_timer_slack_init(void)
++{
++    static int done;
++    if (__atomic_exchange_n(&done, 1, __ATOMIC_ACQ_REL)) return;
++    if (!ps3_timer_slack_wanted()) {
++        fprintf(stderr, "[timer-slack] off (DES_TIMER_SLACK=0)\n");
++        return;
++    }
++    if (prctl(PR_SET_TIMERSLACK, 1UL, 0, 0, 0) != 0) {
++        fprintf(stderr, "[timer-slack] prctl(PR_SET_TIMERSLACK) failed, left as is\n");
++        return;
++    }
++    fprintf(stderr, "[timer-slack] 1 ns on the main thread, inherited by the threads it starts "
++                    "(DES_TIMER_SLACK=0 turns it off)\n");
++    pthread_t t;
++    if (pthread_create(&t, NULL, ts_check_thread, NULL) == 0) pthread_detach(t);
++}
++#else
++void ps3_timer_slack_init(void) {}
++#endif
 diff --git a/runtime/memory/vm.h b/runtime/memory/vm.h
 index bde031ae..4c2e2784 100644
 --- a/runtime/memory/vm.h
@@ -39046,7 +39273,7 @@ index 35052c67..55e9f637 100644
  #define VMX_FUN(name, expr, flush_in, nanmode) \
  VMX_INL void name(VMX_D, VMX_B, uint32_t vscr) { const uint8_t* b = (const uint8_t*)b_; uint8_t r[16]; \
 diff --git a/runtime/ppu/tests/boot_main.cpp b/runtime/ppu/tests/boot_main.cpp
-index a55afb05..0a686abe 100644
+index a55afb0..79f56f6 100644
 --- a/runtime/ppu/tests/boot_main.cpp
 +++ b/runtime/ppu/tests/boot_main.cpp
 @@ -42,6 +42,11 @@
@@ -39061,7 +39288,7 @@ index a55afb05..0a686abe 100644
  
  extern "C" {
  uint32_t ppu_load_elf(const char* path);
-@@ -51,6 +56,78 @@ uint32_t ps3_hle_count(void);   /* handlers actually registered, for the milesto
+@@ -51,6 +56,79 @@ uint32_t ps3_hle_count(void);   /* handlers actually registered, for the milesto
  void     ppu_sysprx_register(void);
  void     ppu_fs_register(void);
  int      ppu_run(uint32_t entry_opd, uint32_t stack_top);
@@ -39137,10 +39364,11 @@ index a55afb05..0a686abe 100644
 +static int boot_run_guest(uint32_t entry, uint32_t stack_top) { return ppu_run(entry, stack_top); }
 +#endif
 +extern "C" void ps3_stall_sampler_start(void);
++#include "ps3emu/timer_slack.h"
  extern const char* ppu_vfs_root;   /* host dir that PS3 mount points map into */
  /* The status a guest handed to sys_process_exit, published by
   * libs/system/sysPrxForUser.c before it calls the host exit(). A title that
-@@ -73,7 +150,7 @@ void     ps3_load_prx_modules(void) {}
+@@ -73,7 +151,7 @@ void     ps3_load_prx_modules(void) {}
  
  #ifdef _WIN32
  #include <windows.h>
@@ -39149,7 +39377,7 @@ index a55afb05..0a686abe 100644
  /* timeBeginPeriod: windows.h is included with WIN32_LEAN_AND_MEAN, which
   * excludes the multimedia timer API, so it must be asked for by name -- and
   * AFTER windows.h, since timeapi.h uses UINT and friends. */
-@@ -118,28 +195,28 @@ char* __cdecl cached_getenv(const char* name)
+@@ -118,28 +196,28 @@ char* __cdecl cached_getenv(const char* name)
          const char* k = s_env[i].key;
          MemoryBarrier();
          if (!k) break;
@@ -39200,7 +39428,7 @@ index a55afb05..0a686abe 100644
      }
      AcquireSRWLockExclusive(&s_env_lock);
      const char* val = NULL; int found = 0;
-@@ -179,10 +256,54 @@ static LONG WINAPI ydkj_crash_filter(EXCEPTION_POINTERS* ep)
+@@ -179,10 +257,54 @@ static LONG WINAPI ydkj_crash_filter(EXCEPTION_POINTERS* ep)
              g_last_hle_nid, g_last_hle_name ? g_last_hle_name : "");
      if (er->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && er->NumberParameters >= 2)
          fprintf(stderr, "[CRASH] %s fault address 0x%llX\n",
@@ -39256,7 +39484,7 @@ index a55afb05..0a686abe 100644
      HMODULE mod = NULL;
      GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
                         GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-@@ -296,6 +417,23 @@ extern "C" int  rsx_metal_backend_pump_messages(void);
+@@ -296,6 +418,23 @@ extern "C" int  rsx_metal_backend_pump_messages(void);
  #  define rsx_backend_init    rsx_metal_backend_init
  #  define rsx_backend_present rsx_metal_backend_present
  #  define rsx_backend_pump    rsx_metal_backend_pump_messages
@@ -39280,7 +39508,7 @@ index a55afb05..0a686abe 100644
  #else
  extern "C" int  rsx_null_backend_init(uint32_t w, uint32_t h, const char* title);
  extern "C" void rsx_null_backend_present(void);
-@@ -306,6 +444,7 @@ extern "C" int  rsx_null_backend_pump_messages(void);
+@@ -306,6 +445,7 @@ extern "C" int  rsx_null_backend_pump_messages(void);
  #endif
  extern "C" void cellGcm_rsx_process_fifo(void);   /* cellGcmSys.c: drain get->put */
  extern "C" void cellGcm_fifo_kick_wait(unsigned ms); /* idle wait, woken by a kick */
@@ -39288,7 +39516,7 @@ index a55afb05..0a686abe 100644
  extern "C" unsigned cellGcm_flip_request_count(void);
  extern "C" unsigned cellGcmGetCurrentDisplayBufferId(void);
  extern "C" int sys_event_queue_inject(unsigned int, unsigned long long, unsigned long long, unsigned long long, unsigned long long);
-@@ -323,6 +462,7 @@ extern "C" int   rsx_live_draw_init(void* hwnd, uint32_t w, uint32_t h,
+@@ -323,6 +463,7 @@ extern "C" int   rsx_live_draw_init(void* hwnd, uint32_t w, uint32_t h,
  extern "C" void  rsx_live_draw_present(uint32_t buffer_id);
  extern "C" uint32_t rsx_live_draw_get_frames(void);
  extern "C" uint32_t rsx_live_draw_get_last_draws(void);
@@ -39296,7 +39524,7 @@ index a55afb05..0a686abe 100644
  extern "C" int   rsx_null_backend_init(uint32_t w, uint32_t h, const char* title);
  extern "C" int   rsx_null_backend_pump_messages(void);
  extern "C" void* rsx_null_backend_get_hwnd(void);
-@@ -376,6 +516,7 @@ static void rsx_present_frame(void)
+@@ -376,6 +517,7 @@ static void rsx_present_frame(void)
      if (s_rsx_live) rsx_live_draw_present(cellGcmGetCurrentDisplayBufferId());
      else            rsx_backend_present();   /* platform backend: D3D12 / Metal / null */
  }
@@ -39304,7 +39532,7 @@ index a55afb05..0a686abe 100644
  static int rsx_pump_messages(void)
  { return s_rsx_live ? rsx_null_backend_pump_messages() : rsx_backend_pump(); }
  
-@@ -386,12 +527,50 @@ static int rsx_pump_messages(void)
+@@ -386,12 +528,50 @@ static int rsx_pump_messages(void)
   * deliberately not counted: they carry no guest frame. */
  static volatile LONG g_frames_presented = 0;
  extern "C" unsigned ppu_boot_frames_presented(void) { return (unsigned)g_frames_presented; }
@@ -39355,7 +39583,7 @@ index a55afb05..0a686abe 100644
  }
  
  /* ---- Guest-PC sampling profiler (PS3_GUEST_PROF=1) -----------------------
-@@ -446,6 +625,9 @@ static DWORD WINAPI guest_prof_thread(LPVOID)
+@@ -446,6 +626,9 @@ static DWORD WINAPI guest_prof_thread(LPVOID)
  
  extern "C" const char* cellGame_get_title(void);   /* PARAM.SFO TITLE, for the caption */
  
@@ -39365,7 +39593,7 @@ index a55afb05..0a686abe 100644
  static DWORD WINAPI vblank_ticker(LPVOID)
  {
      /* Window caption: $PS3_TITLE wins, else the TITLE field PARAM.SFO already
-@@ -479,23 +661,62 @@ static DWORD WINAPI vblank_ticker(LPVOID)
+@@ -479,23 +662,62 @@ static DWORD WINAPI vblank_ticker(LPVOID)
          rsx_ok = (rsx_backend_init(rsx_w, rsx_h, _title) == 0);
      }
      fprintf(stderr, "[rsx] backend init %s\n", rsx_ok ? "OK -- window open" : "FAILED");
@@ -39432,7 +39660,7 @@ index a55afb05..0a686abe 100644
              cellGcmTickVBlank();
              cellGcmTickFlip();
              /* Present a pending flip BEFORE draining further: the flip fires
-@@ -503,18 +724,47 @@ static DWORD WINAPI vblank_ticker(LPVOID)
+@@ -503,18 +725,47 @@ static DWORD WINAPI vblank_ticker(LPVOID)
               * right now is exactly the completed frame. Presenting on a raw
               * flip-count change after the drain raced the guest's next-frame
               * writes and showed empty or mixed batches. */
@@ -39487,7 +39715,7 @@ index a55afb05..0a686abe 100644
              fired++;
          }
          if (fired >= 240) next_tick = now;   /* fell too far behind -> resync */
-@@ -523,10 +773,7 @@ static DWORD WINAPI vblank_ticker(LPVOID)
+@@ -523,10 +774,7 @@ static DWORD WINAPI vblank_ticker(LPVOID)
           * at 16ms per fence wave's six passes paced the guest to ~7 fps.
           * The real RSX writes those fences in microseconds. */
          if (rsx_ok) {
@@ -39499,7 +39727,7 @@ index a55afb05..0a686abe 100644
              cellGcm_rsx_process_fifo();
          }
          /* YDKJ_INJECT_Q3: the main thread polls q3 (load/state-complete) each frame but
-@@ -538,7 +785,17 @@ static DWORD WINAPI vblank_ticker(LPVOID)
+@@ -538,7 +786,17 @@ static DWORD WINAPI vblank_ticker(LPVOID)
              if(++s_q3 % 8 == 0){ int r=sys_event_queue_inject(qid, 0x1234, 0, 0, 0);
                static int _n=0; if(_n++<12) fprintf(stderr,"[INJQ3] injected q%u event rc=%d\n",qid,r); } }
          if (rsx_ok) {
@@ -39517,7 +39745,7 @@ index a55afb05..0a686abe 100644
              if (getenv("YDKJ_PACETRACE")) {
                  static ULONGLONG s_win=0; static int s_pf=0, s_pres=0; static ULONGLONG s_presms=0;
                  s_pf += fired; s_pres++;
-@@ -934,45 +1191,45 @@ static DWORD WINAPI debug_console(LPVOID param)
+@@ -934,45 +1192,45 @@ static DWORD WINAPI debug_console(LPVOID param)
              dump_threads("console", self);
          } else if (!strcmp(verb, "find32") && sscanf(cmd, "%*s %x", &a) == 1) {
              /* find32 <hex>: every aligned big-endian u32 equal to <hex> in committed
@@ -39592,7 +39820,7 @@ index a55afb05..0a686abe 100644
          } else if (!strcmp(verb, "prof") && sscanf(cmd, "%*s %u %u", &a, &b) >= 1) {
              dbg_prof((DWORD)a, b ? b : 5);
          } else if (!strcmp(verb, "hle")) {
-@@ -1083,8 +1340,96 @@ static LONG WINAPI vm_commit_veh(EXCEPTION_POINTERS* ep)
+@@ -1083,8 +1341,97 @@ static LONG WINAPI vm_commit_veh(EXCEPTION_POINTERS* ep)
  }
  #endif
  
@@ -39672,6 +39900,7 @@ index a55afb05..0a686abe 100644
 +
  int main(int argc, char** argv)
  {
++    ps3_timer_slack_init();   /* Linux/Android: 1 ns timer slack, inherited by every thread (DES_TIMER_SLACK=0 off) */
 +#if defined(__linux__)
 +    pgo_dump_start();
 +#endif
@@ -39689,7 +39918,7 @@ index a55afb05..0a686abe 100644
      /* <PPU ELF> [--username NAME] [--psnr host[:port]], flags in any order. */
      const char* elf = NULL;
      const char* username = NULL;
-@@ -1106,6 +1451,7 @@ int main(int argc, char** argv)
+@@ -1106,6 +1453,7 @@ int main(int argc, char** argv)
  
  #ifdef _WIN32
  #pragma comment(lib, "winmm.lib")
@@ -39697,7 +39926,7 @@ index a55afb05..0a686abe 100644
      timeBeginPeriod(1);   /* 1ms timer resolution: the default ~15.6ms granularity
                             * inflates every sub-15ms wait (the game's event polls,
                             * usleeps) and throttled the whole title. */
-@@ -1136,8 +1482,26 @@ int main(int argc, char** argv)
+@@ -1136,8 +1484,26 @@ int main(int argc, char** argv)
      /* Reserve the full 4 GB guest space; pages commit on first touch via the VEH. */
      AddVectoredExceptionHandler(1, guard_report_veh);  /* diagnose 0x80000001 silent deaths */
      AddVectoredExceptionHandler(1, vm_commit_veh);
@@ -39725,7 +39954,7 @@ index a55afb05..0a686abe 100644
  #else
      vm_base = (uint8_t*)calloc(1, 0xE0000000u);
      ppu_vm_size = 0xE0000000u;
-@@ -1242,7 +1606,8 @@ int main(int argc, char** argv)
+@@ -1242,7 +1608,8 @@ int main(int argc, char** argv)
  #ifdef _WIN32
      fprintf(stderr, "[boot] MAIN guest thread tid=%lu\n", (unsigned long)GetCurrentThreadId());
  #endif
