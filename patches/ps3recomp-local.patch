@@ -13460,10 +13460,18 @@ index 5a1d37fa..e90953a4 100644
          strncpy(s_title_id, tmp, sizeof(s_title_id) - 1);
          s_title_id[sizeof(s_title_id) - 1] = '\0';
 diff --git a/libs/system/cellSaveData.c b/libs/system/cellSaveData.c
-index 1fb1b120..018b4f3f 100644
+index 1fb1b12..e4aeaac 100644
 --- a/libs/system/cellSaveData.c
 +++ b/libs/system/cellSaveData.c
-@@ -38,6 +38,7 @@
+@@ -7,6 +7,7 @@
+ 
+ #include "cellSaveData.h"
+ #include "ps3_psf.h"
++#include "ps3_save_txn.h"
+ #include "ps3emu/guest_call.h"
+ #include "../../runtime/ppu/ppu_memory.h"
+ #include "../../runtime/memory/vm.h"
+@@ -38,6 +39,7 @@
  #  define HOST_MKDIR(p) _mkdir(p)
  #  define HOST_STAT     _stat64
  #  define HOST_STAT_T   struct __stat64
@@ -13471,7 +13479,7 @@ index 1fb1b120..018b4f3f 100644
  #else
  #  include <unistd.h>
  #  include <dirent.h>
-@@ -45,6 +46,12 @@
+@@ -45,6 +47,12 @@
  #  define HOST_MKDIR(p) mkdir(p, 0755)
  #  define HOST_STAT     stat
  #  define HOST_STAT_T   struct stat
@@ -13484,7 +13492,7 @@ index 1fb1b120..018b4f3f 100644
  #endif
  
  /* ---------------------------------------------------------------------------
-@@ -84,9 +91,12 @@ static void ensure_dirs(const char* path)
+@@ -84,9 +92,12 @@ static void ensure_dirs(const char* path)
      HOST_MKDIR(tmp);
  }
  
@@ -13497,7 +13505,7 @@ index 1fb1b120..018b4f3f 100644
      snprintf(buf, buf_size, "%s/%s", s_save_root, dirName);
  #ifdef _WIN32
      for (char* p = buf; *p; p++) {
-@@ -137,6 +147,89 @@ static int dir_has_save(const char* path)
+@@ -137,6 +148,126 @@ static int dir_has_save(const char* path)
      return HOST_STAT(sfo, &st) == 0;
  }
  
@@ -13507,7 +13515,8 @@ index 1fb1b120..018b4f3f 100644
 + * (every save is a folder), so a PARAM.SFO there can only be such a leftover.
 + * Nothing is deleted: a folder that already holds an older save is renamed
 + * aside (<dir>.before-move, -2, ...), and when the folder's save is the newer
-+ * one the loose files go to _misplaced_saves instead. */
++ * one the loose files go to _misplaced_saves instead.
++ * An interruption is harmless: PARAM.SFO, which is what this looks for, moves last, and the next run goes on. */
 +static int move_file(const char* from_dir, const char* name, const char* to_dir)
 +{
 +    char a[1024], b[1024];
@@ -13521,6 +13530,40 @@ index 1fb1b120..018b4f3f 100644
 +    snprintf(out, n, "%s%s", base, suffix);
 +    for (int i = 2; dir_exists(out) && i < 1000; i++)
 +        snprintf(out, n, "%s%s-%d", base, suffix, i);
++}
++
++/* Does `dir` hold a file with the name of one of the files loose in the savedata root? */
++static int strays_collide(const char* dir)
++{
++    int hit = 0;
++#ifdef _WIN32
++    char search[1100];
++    WIN32_FIND_DATAA fd;
++    snprintf(search, sizeof(search), "%s\\*", s_save_root);
++    HANDLE h = FindFirstFileA(search, &fd);
++    if (h == INVALID_HANDLE_VALUE) return 0;
++    do {
++        char full[1400];
++        HOST_STAT_T st;
++        snprintf(full, sizeof(full), "%s/%s", dir, fd.cFileName);
++        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && HOST_STAT(full, &st) == 0) hit = 1;
++    } while (!hit && FindNextFileA(h, &fd));
++    FindClose(h);
++#else
++    DIR* dp = opendir(s_save_root);
++    struct dirent* de;
++    if (!dp) return 0;
++    while (!hit && (de = readdir(dp)) != NULL) {
++        char full[1400];
++        HOST_STAT_T st;
++        snprintf(full, sizeof(full), "%s/%s", s_save_root, de->d_name);
++        if (HOST_STAT(full, &st) != 0 || !S_ISREG(st.st_mode)) continue;
++        snprintf(full, sizeof(full), "%s/%s", dir, de->d_name);
++        hit = HOST_STAT(full, &st) == 0;
++    }
++    closedir(dp);
++#endif
++    return hit;
 +}
 +
 +static void adopt_root_strays(const char* dirName)
@@ -13539,7 +13582,8 @@ index 1fb1b120..018b4f3f 100644
 +    if (dir_has_save(dir) && HOST_STAT(dir_sfo, &ds) == 0 && HOST_STAT_MTIME(ds) >= HOST_STAT_MTIME(rs)) {
 +        unused_name(dest, sizeof(dest), s_save_root, "/_misplaced_saves");
 +    } else {
-+        if (dir_exists(dir)) {
++        /* a folder with no PARAM.SFO and none of the loose files' names is this move, interrupted: go on with it */
++        if (dir_exists(dir) && (dir_has_save(dir) || strays_collide(dir))) {
 +            char aside[1024];
 +            unused_name(aside, sizeof(aside), dir, ".before-move");
 +            if (rename(dir, aside) != 0) {
@@ -13561,7 +13605,7 @@ index 1fb1b120..018b4f3f 100644
 +    HANDLE h = FindFirstFileA(search, &fd);
 +    if (h != INVALID_HANDLE_VALUE) {
 +        do {
-+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
++            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !strcmp(fd.cFileName, "PARAM.SFO")) continue;
 +            if (move_file(s_save_root, fd.cFileName, dest)) moved++; else failed++;
 +        } while (FindNextFileA(h, &fd));
 +        FindClose(h);
@@ -13574,12 +13618,13 @@ index 1fb1b120..018b4f3f 100644
 +            char full[1100];
 +            HOST_STAT_T st;
 +            snprintf(full, sizeof(full), "%s/%s", s_save_root, de->d_name);
-+            if (HOST_STAT(full, &st) != 0 || !S_ISREG(st.st_mode)) continue;
++            if (HOST_STAT(full, &st) != 0 || !S_ISREG(st.st_mode) || !strcmp(de->d_name, "PARAM.SFO")) continue;
 +            if (move_file(s_save_root, de->d_name, dest)) moved++; else failed++;
 +        }
 +        closedir(dp);
 +    }
 +#endif
++    if (move_file(s_save_root, "PARAM.SFO", dest)) moved++; else failed++;
 +    printf("[cellSaveData] %d save file(s) found loose in '%s' moved into '%s'%s\n",
 +           moved, s_save_root, dest, failed ? " (some could not be moved)" : "");
 +}
@@ -13587,7 +13632,444 @@ index 1fb1b120..018b4f3f 100644
  
  /* ---------------------------------------------------------------------------
   * Guest-callback marshalling
-@@ -846,6 +939,10 @@ static void read_param_sfo(const char* save_path, CellSaveDataSystemFileParam* p
+@@ -446,6 +577,83 @@ static s32 dispatch_func_select(uint32_t func_opd, const CellSaveDataDirList* di
+     return result;
+ }
+ 
++/* The save being worked on (see ps3_save_txn.h). One at a time: two threads would also share the callback scratch
++ * area. Its operations are empty outside a save, except while a file is held open by another program. */
++static save_txn s_txn = { .slot = -1 };
++static int s_txn_lock;
++
++static int savedata_lock(void)
++{
++    const uint64_t deadline = save_txn_ms() + 10000;
++    while (__atomic_exchange_n(&s_txn_lock, 1, __ATOMIC_ACQUIRE))
++        if (!save_txn_again(deadline)) return 0;
++    return 1;
++}
++static void savedata_unlock(void) { __atomic_store_n(&s_txn_lock, 0, __ATOMIC_RELEASE); }
++
++/* Once per run, before the first look at the saves (with the lock held): finish what an interrupted run left in any
++ * save folder, so that the list of saves and every folder in it are right. */
++static int s_txn_recovered;
++static void savedata_recover_all(void)
++{
++    if (s_txn_recovered) return;
++    s_txn_recovered = 1;
++    adopt_gamedata_root();
++    char dir[1024 + 300];
++#ifdef _WIN32
++    WIN32_FIND_DATAA fd;
++    snprintf(dir, sizeof(dir), "%s\\*", s_save_root);
++    HANDLE h = FindFirstFileA(dir, &fd);
++    if (h == INVALID_HANDLE_VALUE) return;
++    do {
++        const char* name = fd.cFileName;
++        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
++#else
++    DIR* dp = opendir(s_save_root);
++    struct dirent* de;
++    if (!dp) return;
++    while ((de = readdir(dp)) != NULL) {
++        const char* name = de->d_name;
++#endif
++        save_txn t;
++        if (name[0] == '.') continue;
++        snprintf(dir, sizeof(dir), "%s/%s", s_save_root, name);
++        if (strlen(dir) >= sizeof(t.dir) || !dir_exists(dir)) continue;
++        save_txn_begin(&t, dir);
++        save_txn_clear(&t);
++#ifdef _WIN32
++    } while (FindNextFileA(h, &fd));
++    FindClose(h);
++#else
++    }
++    closedir(dp);
++#endif
++}
++
++/* A folder with nothing in it (but our own files): a first save that was interrupted. It is not listed. */
++static int save_dir_unused(const char* path)
++{
++    int used = 0;
++#ifdef _WIN32
++    char search[1100];
++    WIN32_FIND_DATAA fd;
++    snprintf(search, sizeof(search), "%s\\*", path);
++    HANDLE h = FindFirstFileA(search, &fd);
++    if (h == INVALID_HANDLE_VALUE) return 0;
++    do used = strcmp(fd.cFileName, ".") && strcmp(fd.cFileName, "..") && !save_txn_own_file(fd.cFileName);
++    while (!used && FindNextFileA(h, &fd));
++    FindClose(h);
++#else
++    DIR* dp = opendir(path);
++    struct dirent* de;
++    if (!dp) return 0;
++    while (!used && (de = readdir(dp)) != NULL)
++        used = strcmp(de->d_name, ".") && strcmp(de->d_name, "..") && !save_txn_own_file(de->d_name);
++    closedir(dp);
++#endif
++    return !used;
++}
++
+ /* Enumerate save directories matching a prefix. Returns count, fills dirList up to max. */
+ static u32 enumerate_save_dirs(const char* prefix, CellSaveDataDirList* dirList, u32 max)
+ {
+@@ -453,10 +661,11 @@ static u32 enumerate_save_dirs(const char* prefix, CellSaveDataDirList* dirList,
+ 
+     adopt_gamedata_root();
+     ensure_dirs(s_save_root);
++    if (savedata_lock()) { savedata_recover_all(); savedata_unlock(); }
+ 
+ #ifdef _WIN32
+     {
+-        char search[1024];
++        char search[1024], full[1100];
+         snprintf(search, sizeof(search), "%s\\*", s_save_root);
+         for (char* p = search; *p; p++) {
+             if (*p == '/') *p = '\\';
+@@ -474,6 +683,9 @@ static u32 enumerate_save_dirs(const char* prefix, CellSaveDataDirList* dirList,
+                 continue;
+             if (prefix && prefix[0] && strncmp(fd.cFileName, prefix, strlen(prefix)) != 0)
+                 continue;
++            snprintf(full, sizeof(full), "%s/%s", s_save_root, fd.cFileName);
++            if (save_dir_unused(full))
++                continue;
+             if (count < max && dirList) {
+                 memset(&dirList[count], 0, sizeof(CellSaveDataDirList));
+                 strncpy(dirList[count].dirName, fd.cFileName,
+@@ -497,7 +709,7 @@ static u32 enumerate_save_dirs(const char* prefix, CellSaveDataDirList* dirList,
+             /* Check it's a directory */
+             char full[1024];
+             snprintf(full, sizeof(full), "%s/%s", s_save_root, de->d_name);
+-            if (!dir_exists(full))
++            if (!dir_exists(full) || save_dir_unused(full))
+                 continue;
+             if (prefix && prefix[0] && strncmp(de->d_name, prefix, strlen(prefix)) != 0)
+                 continue;
+@@ -518,7 +730,7 @@ static u32 enumerate_save_dirs(const char* prefix, CellSaveDataDirList* dirList,
+ /* System metadata belongs to the service, not the guest file list. */
+ static int savedata_system_file(const char* name)
+ {
+-    return !strcmp(name, "PARAM.SFO") || !strcmp(name, "PARAM.PFD");
++    return !strcmp(name, "PARAM.SFO") || !strcmp(name, "PARAM.PFD") || save_txn_own_file(name);
+ }
+ 
+ static u32 savedata_content_type(const char* name)
+@@ -531,50 +743,50 @@ static u32 savedata_content_type(const char* name)
+     return CELL_SAVEDATA_FILETYPE_NORMALFILE;
+ }
+ 
+-/* Which files were written as SECUREFILE. A real save records them in
+- * PARAM.PFD; ours keeps one name per line there, and the file stays hidden
+- * from the guest's list (savedata_system_file). Without it every file came
+- * back as NORMALFILE, and a title that looks for its secure payload in the
+- * stat list (The Simpsons Arcade Game) called its own fresh save corrupt. */
+-static void pfd_path(const char* save_path, char* out, size_t n)
+-{
+-    snprintf(out, n, "%s/PARAM.PFD", save_path);
+-#ifdef _WIN32
+-    for (char* p = out; *p; p++) if (*p == '/') *p = '\\';
+-#endif
+-}
+-
+-static int pfd_has(const char* save_path, const char* name)
+-{
+-    char path[1024], line[64];
+-    pfd_path(save_path, path, sizeof(path));
+-    FILE* fp = fopen(path, "rb");
+-    if (!fp) return 0;
+-    int found = 0;
+-    while (!found && fgets(line, sizeof(line), fp)) {
+-        line[strcspn(line, "\r\n")] = 0;
+-        found = !strcmp(line, name);
+-    }
+-    fclose(fp);
+-    return found;
+-}
+-
+-static void pfd_add(const char* save_path, const char* name)
+-{
+-    if (pfd_has(save_path, name)) return;
+-    char path[1024];
+-    pfd_path(save_path, path, sizeof(path));
+-    FILE* fp = fopen(path, "ab");
+-    if (fp) { fprintf(fp, "%s\n", name); fclose(fp); }
+-}
+-
+-static u32 savedata_file_type(const char* save_path, const char* name)
+-{
+-    u32 t = savedata_content_type(name);
+-    return t == CELL_SAVEDATA_FILETYPE_NORMALFILE && pfd_has(save_path, name)
+-         ? CELL_SAVEDATA_FILETYPE_SECUREFILE : t;
+-}
+-
++/* Which files were written as SECUREFILE. A real save records them in
++ * PARAM.PFD; ours keeps one name per line there, and the file stays hidden
++ * from the guest's list (savedata_system_file). Without it every file came
++ * back as NORMALFILE, and a title that looks for its secure payload in the
++ * stat list (The Simpsons Arcade Game) called its own fresh save corrupt. */
++static int pfd_has(const char* name)
++{
++    uint8_t* d; uint32_t n;
++    int found = 0;
++    if (save_txn_get(&s_txn, "PARAM.PFD", &d, &n) != 1) return 0;
++    const size_t len = strlen(name);
++    for (uint32_t i = 0; !found && i < n; ) {
++        uint32_t e = i;
++        while (e < n && d[e] != '\n') e++;
++        uint32_t l = e;
++        while (l > i && d[l - 1] == '\r') l--;
++        found = l - i == len && !memcmp(d + i, name, len);
++        i = e + 1;
++    }
++    free(d);
++    return found;
++}
++
++/* 0, or -1 when the list cannot be read or kept: the save must fail then, not lose the names already in it. */
++static int pfd_add(const char* name)
++{
++    if (pfd_has(name)) return 0;
++    uint8_t* d; uint32_t n;
++    if (save_txn_get(&s_txn, "PARAM.PFD", &d, &n) < 0) return -1;
++    const uint32_t len = (uint32_t)strlen(name);
++    uint8_t* g = (uint8_t*)realloc(d, n + len + 1);
++    if (!g) { free(d); return -1; }
++    memcpy(g + n, name, len);
++    g[n + len] = '\n';
++    return save_txn_stage(&s_txn, "PARAM.PFD", g, n + len + 1);
++}
++
++static u32 savedata_file_type(const char* name)
++{
++    u32 t = savedata_content_type(name);
++    return t == CELL_SAVEDATA_FILETYPE_NORMALFILE && pfd_has(name)
++         ? CELL_SAVEDATA_FILETYPE_SECUREFILE : t;
++}
++
+ /* Enumerate files in a save directory. Returns count, fills fileList up to max. */
+ static u32 enumerate_save_files(const char* save_path,
+                                  CellSaveDataFileStat* fileList, u32 max)
+@@ -595,7 +807,7 @@ static u32 enumerate_save_files(const char* save_path,
+                 continue;
+             if (count < max && fileList) {
+                 memset(&fileList[count], 0, sizeof(CellSaveDataFileStat));
+-                fileList[count].fileType = savedata_file_type(save_path, fd.cFileName);
++                fileList[count].fileType = savedata_file_type(fd.cFileName);
+                 strncpy(fileList[count].fileName, fd.cFileName,
+                         CELL_SAVEDATA_FILENAME_SIZE - 1);
+                 ULARGE_INTEGER sz;
+@@ -632,7 +844,7 @@ static u32 enumerate_save_files(const char* save_path,
+ #endif
+             if (count < max && fileList) {
+                 memset(&fileList[count], 0, sizeof(CellSaveDataFileStat));
+-                fileList[count].fileType = savedata_file_type(save_path, de->d_name);
++                fileList[count].fileType = savedata_file_type(de->d_name);
+                 strncpy(fileList[count].fileName, de->d_name,
+                         CELL_SAVEDATA_FILENAME_SIZE - 1);
+                 fileList[count].st_size = (u64)st.st_size;
+@@ -660,7 +872,42 @@ static u32 enumerate_save_files(const char* save_path,
+     return count;
+ }
+ 
+-/* Execute file callback: read/write/delete files in the save directory */
++/* The list as the save stands: a file whose new content still waits in the journal (another program holds it open)
++ * is listed with that, one waiting for its deletion is not. */
++static u32 overlay_save_files(const char* save_path, CellSaveDataFileStat* list, u32 max, u32 count)
++{
++    for (u32 i = 0; i < s_txn.n; i++) {
++        const save_txn_op* op = &s_txn.ops[i];
++        if (savedata_system_file(op->name)) continue;
++        char full[1100];
++        HOST_STAT_T st;
++        snprintf(full, sizeof(full), "%s/%s", save_path, op->name);
++        const int on_disk = HOST_STAT(full, &st) == 0;
++        const u32 listed = count < max ? count : max;
++        u32 k = 0;
++        while (k < listed && !save_txn_same_name(list[k].fileName, op->name)) k++;
++        if (op->flags & SAVE_TXN_DEL) {
++            if (!on_disk) continue;
++            if (k < listed) memmove(list + k, list + k + 1, (listed - k - 1) * sizeof(*list));
++            count--;
++            continue;
++        }
++        if (!on_disk) {
++            k = count++;
++            if (k < max) {
++                memset(&list[k], 0, sizeof(*list));
++                list[k].fileType = savedata_file_type(op->name);
++                strncpy(list[k].fileName, op->name, CELL_SAVEDATA_FILENAME_SIZE - 1);
++                list[k].st_atime = list[k].st_mtime = list[k].st_ctime = (s64)time(NULL);
++            }
++        }
++        if (k < max && k < count && save_txn_same_name(list[k].fileName, op->name)) list[k].st_size = op->size;
++    }
++    return count;
++}
++
++/* Execute a file callback's request. Reads see the save as it stands; writes and deletes are staged in s_txn and
++ * reach the disk together when the save ends (savedata_execute_run). */
+ static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
+ {
+     if (!set) return CELL_SAVEDATA_ERROR_PARAM;
+@@ -686,8 +933,19 @@ static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
+     }
+ #endif
+ 
++    if (save_txn_own_file(name)) return CELL_SAVEDATA_ERROR_PARAM;
++
+     switch (set->fileOperation) {
+     case CELL_SAVEDATA_FILEOP_READ: {
++        const save_txn_op* op = save_txn_find(&s_txn, name);
++        if (op) {   /* staged by this save, or waiting in the journal */
++            if (op->flags & SAVE_TXN_DEL) return CELL_SAVEDATA_ERROR_ACCESS_ERROR;
++            uint32_t left = set->fileOffset < op->size ? op->size - set->fileOffset : 0;
++            uint32_t n = set->fileSize < set->fileBufSize ? set->fileSize : set->fileBufSize;
++            if (n > left) n = left;
++            memcpy(set->fileBuf, op->data + set->fileOffset * (n != 0), n);
++            return (s32)n;
++        }
+         FILE* fp = fopen(file_path, "rb");
+         if (!fp) {
+             printf("[cellSaveData] file read: cannot open '%s'\n", file_path);
+@@ -710,61 +968,44 @@ static s32 process_file_op(const char* save_path, CellSaveDataFileSet* set)
+ 
+     case CELL_SAVEDATA_FILEOP_WRITE:
+     case CELL_SAVEDATA_FILEOP_WRITE_NOTRUNC: {
+-        ensure_dirs(save_path);
+-        const char* mode;
+-        if (set->fileOperation == CELL_SAVEDATA_FILEOP_WRITE && set->fileOffset == 0) {
+-            mode = "wb";
+-        } else {
+-            mode = "r+b";
+-        }
+-        FILE* fp = fopen(file_path, mode);
+-        if (!fp) {
+-            fp = fopen(file_path, "wb");
+-        }
+-        if (!fp) {
+-            printf("[cellSaveData] file write: cannot open '%s'\n", file_path);
++        uint32_t n = set->fileSize < set->fileBufSize ? set->fileSize : set->fileBufSize;
++        const uint32_t off = set->fileOffset;
++        uint8_t* data = NULL;
++        uint32_t size = 0;
++        if ((u64)off + n > 0x7FFFFFFFu) return CELL_SAVEDATA_ERROR_ACCESS_ERROR;
++        /* a write from the start replaces the file; any other one keeps the rest of it */
++        if ((set->fileOperation != CELL_SAVEDATA_FILEOP_WRITE || off != 0) &&
++            save_txn_get(&s_txn, name, &data, &size) < 0) {
++            printf("[cellSaveData] file write: cannot read '%s'\n", file_path);
+             return CELL_SAVEDATA_ERROR_ACCESS_ERROR;
+         }
+-        if (set->fileOffset > 0) {
+-#ifdef _MSC_VER
+-            _fseeki64(fp, (long long)set->fileOffset, SEEK_SET);
+-#else
+-            fseeko(fp, (off_t)set->fileOffset, SEEK_SET);
+-#endif
+-        }
+-        size_t write_size = (size_t)set->fileSize;
+-        if (write_size > set->fileBufSize) write_size = set->fileBufSize;
+-        size_t wrote = fwrite(set->fileBuf, 1, write_size, fp);
+-        int failed = wrote != write_size;
+-        if (fclose(fp) != 0) failed = 1;
+-        if (!failed && set->fileType == CELL_SAVEDATA_FILETYPE_SECUREFILE)
+-            pfd_add(save_path, name);
+-        return failed ? CELL_SAVEDATA_ERROR_ACCESS_ERROR : (s32)wrote;
++        const uint32_t end = off + n > size ? off + n : size;
++        uint8_t* grown = (uint8_t*)realloc(data, end ? end : 1);
++        if (!grown) { free(data); return CELL_SAVEDATA_ERROR_ACCESS_ERROR; }
++        if (end > size) memset(grown + size, 0, end - size);
++        memcpy(grown + off, set->fileBuf, n);
++        /* a write of nothing past the end leaves the file as long as it was, as on a disk */
++        if (save_txn_stage(&s_txn, name, grown, n ? end : size) != 0) return CELL_SAVEDATA_ERROR_ACCESS_ERROR;
++        if (set->fileType == CELL_SAVEDATA_FILETYPE_SECUREFILE && pfd_add(name) != 0)
++            return CELL_SAVEDATA_ERROR_ACCESS_ERROR;
++        return (s32)n;
+     }
+ 
+     case CELL_SAVEDATA_FILEOP_DELETE:
+-        remove(file_path);
+-        return 0;
++#ifdef _WIN32
++        if (_access(file_path, 0) == 0 && _access(file_path, 2) != 0) return 0;   /* read-only: stays, as before */
++#endif
++        return save_txn_stage(&s_txn, name, NULL, 0) == 0 ? 0 : CELL_SAVEDATA_ERROR_ACCESS_ERROR;
+ 
+     default:
+         return 0;
+     }
+ }
+ 
+-/* Write PARAM.SFO as a real binary PSF (layout in ps3_psf.h). The old simplified text file was not a
+- * PSF, so RPCS3 and a PS3 rejected the save. */
+-static void write_param_sfo(const char* save_path, const CellSaveDataSystemFileParam* param)
++/* Stage PARAM.SFO as a real binary PSF (layout in ps3_psf.h). The old simplified text file was not a
++ * PSF, so RPCS3 and a PS3 rejected the save. 0, or -1 if it could not be staged. */
++static int write_param_sfo(const char* save_path, const CellSaveDataSystemFileParam* param)
+ {
+-    if (!param) return;
+-
+-    char sfo_path[1024];
+-    snprintf(sfo_path, sizeof(sfo_path), "%s/PARAM.SFO", save_path);
+-#ifdef _WIN32
+-    for (char* p = sfo_path; *p; p++) {
+-        if (*p == '/') *p = '\\';
+-    }
+-#endif
+-
+     /* SAVEDATA_DIRECTORY is the last path component of the save directory */
+     const char* dir = save_path;
+     for (const char* q = save_path; *q; q++)
+@@ -780,35 +1021,25 @@ static void write_param_sfo(const char* save_path, const CellSaveDataSystemFileP
+ 
+     uint8_t buf[4096];
+     size_t n = ps3_psf_build(buf, sizeof buf, dir, title, sub, detail, param->attribute, lp);
+-    if (!n) return;
+-
+-    FILE* fp = fopen(sfo_path, "wb");
+-    if (!fp) return;
+-    fwrite(buf, 1, n, fp);
+-    fclose(fp);
++    uint8_t* d = n ? (uint8_t*)malloc(n) : NULL;
++    if (!d) return -1;
++    memcpy(d, buf, n);
++    return save_txn_stage(&s_txn, "PARAM.SFO", d, (uint32_t)n);
+ }
+ 
+ /* Read PARAM.SFO: a binary PSF, or the old simplified text file that earlier builds wrote (existing saves keep
+  * loading; the next save rewrites them as PSF). */
+-static void read_param_sfo(const char* save_path, CellSaveDataSystemFileParam* param)
++static void read_param_sfo(CellSaveDataSystemFileParam* param)
+ {
+     if (!param) return;
+     memset(param, 0, sizeof(CellSaveDataSystemFileParam));
+ 
+-    char sfo_path[1024];
+-    snprintf(sfo_path, sizeof(sfo_path), "%s/PARAM.SFO", save_path);
+-#ifdef _WIN32
+-    for (char* p = sfo_path; *p; p++) {
+-        if (*p == '/') *p = '\\';
+-    }
+-#endif
+-
+-    FILE* fp = fopen(sfo_path, "rb");
+-    if (!fp) return;
+-
+-    uint8_t buf[8192];
+-    size_t got = fread(buf, 1, sizeof buf, fp);
+-    fclose(fp);
++    uint8_t buf[8192], *d;
++    uint32_t got;
++    if (save_txn_get(&s_txn, "PARAM.SFO", &d, &got) != 1) return;
++    if (got > sizeof buf) got = sizeof buf;
++    memcpy(buf, d, got);
++    free(d);
+     if (got >= 4 && buf[0] == 0 && buf[1] == 'P' && buf[2] == 'S' && buf[3] == 'F') {
+         uint32_t attr = 0;
+         if (ps3_psf_parse(buf, got, param->title, sizeof param->title, param->subTitle, sizeof param->subTitle,
+@@ -846,6 +1077,10 @@ static void read_param_sfo(const char* save_path, CellSaveDataSystemFileParam* p
   * waits for this to reach 0 so it never cuts a save file short. */
  static volatile int s_savedata_busy;
  int ps3_savedata_busy(void) { return __atomic_load_n(&s_savedata_busy, __ATOMIC_ACQUIRE); }
@@ -13598,15 +14080,83 @@ index 1fb1b120..018b4f3f 100644
  
  static s32 savedata_execute_run(const char* dirName, int is_save,
                                  CellSaveDataSetBuf* setBuf,
-@@ -860,6 +957,7 @@ static s32 savedata_execute(const char* dirName, int is_save,
+@@ -860,7 +1095,14 @@ static s32 savedata_execute(const char* dirName, int is_save,
                               void* userdata)
  {
      __atomic_add_fetch(&s_savedata_busy, 1, __ATOMIC_ACQ_REL);
+-    const s32 r = savedata_execute_run(dirName, is_save, setBuf, funcStat, funcFile, userdata);
 +    __atomic_add_fetch(&s_savedata_seq, 1, __ATOMIC_ACQ_REL);
-     const s32 r = savedata_execute_run(dirName, is_save, setBuf, funcStat, funcFile, userdata);
++    s32 r = CELL_SAVEDATA_ERROR_BUSY;
++    if (savedata_lock()) {
++        savedata_recover_all();
++        r = savedata_execute_run(dirName, is_save, setBuf, funcStat, funcFile, userdata);
++        save_txn_clear(&s_txn);   /* what an error left staged; the save on the disk has none of it */
++        savedata_unlock();
++    }
      __atomic_sub_fetch(&s_savedata_busy, 1, __ATOMIC_ACQ_REL);
      return r;
-@@ -1259,6 +1357,15 @@ s32 cellSaveDataAutoSave2(u32 version, const char* dirName,
+ }
+@@ -877,7 +1119,10 @@ static s32 savedata_execute_run(const char* dirName, int is_save,
+     char save_path[1024];
+     build_save_path(save_path, sizeof(save_path), dirName);
+ 
+-    int is_new = !dir_has_save(save_path);
++    if (save_txn_begin(&s_txn, save_path) != 0) return CELL_SAVEDATA_ERROR_ACCESS_ERROR;
++
++    const save_txn_op* sfo = save_txn_find(&s_txn, "PARAM.SFO");
++    int is_new = sfo ? (sfo->flags & SAVE_TXN_DEL) != 0 : !dir_has_save(save_path);
+ 
+     printf("[cellSaveData] %s dir='%s' (new=%d)\n",
+            is_save ? "SAVE" : "LOAD", dirName, is_new);
+@@ -901,6 +1146,7 @@ static s32 savedata_execute_run(const char* dirName, int is_save,
+         if (!fileList) return CELL_SAVEDATA_ERROR_INTERNAL;
+         if (!is_new) {
+             fileNum = enumerate_save_files(save_path, fileList, file_list_max);
++            fileNum = overlay_save_files(save_path, fileList, file_list_max, fileNum);
+         }
+     }
+ 
+@@ -928,7 +1174,7 @@ static s32 savedata_execute_run(const char* dirName, int is_save,
+             statGet.dir.st_ctime = (s64)hst.st_ctim.tv_sec;
+ #endif
+         }
+-        read_param_sfo(save_path, &statGet.getParam);
++        read_param_sfo(&statGet.getParam);
+     }
+ 
+     statGet.fileNum = fileNum;
+@@ -964,11 +1210,10 @@ static s32 savedata_execute_run(const char* dirName, int is_save,
+ 
+     /* Write PARAM.SFO if stat set provided params and we're saving */
+     if (is_save && statSet.setParam) {
+-        ensure_dirs(save_path);
+         CellSaveDataSystemFileParam params;
+         memcpy(&params, statSet.setParam, sizeof(params));
+         params.attribute = ps3_bswap32(params.attribute);
+-        write_param_sfo(save_path, &params);
++        if (write_param_sfo(save_path, &params) != 0) { free(fileList); return CELL_SAVEDATA_ERROR_ACCESS_ERROR; }
+     }
+ 
+     /* Each NEXT callback requests one operation. LAST ends the sequence;
+@@ -998,6 +1243,17 @@ static s32 savedata_execute_run(const char* dirName, int is_save,
+         return CELL_SAVEDATA_ERROR_CBRESULT;
+     }
+ 
++    /* All of the save or none of it. An error above ends without this: the title gave the save up, and the one on
++     * the disk is the one before it. */
++    if (s_txn.dirty) {
++        const uint64_t t0 = save_txn_ms();
++        ensure_dirs(save_path);
++        if (is_new) save_txn_sync_dir(s_save_root);   /* the new folder's own name, too */
++        const int bad = save_txn_commit(&s_txn);
++        printf("[cellSaveData] written to disk in %u ms%s\n", (unsigned)(save_txn_ms() - t0), bad ? ": FAILED" : "");
++        if (bad) return CELL_SAVEDATA_ERROR_ACCESS_ERROR;
++    }
++
+     printf("[cellSaveData] %s complete for '%s'\n",
+            is_save ? "SAVE" : "LOAD", dirName);
+     return CELL_OK;
+@@ -1259,6 +1515,15 @@ s32 cellSaveDataAutoSave2(u32 version, const char* dirName,
                             CellSaveDataFileCallback funcFile,
                             u32 container, void* userdata)
  {
@@ -13622,7 +14172,7 @@ index 1fb1b120..018b4f3f 100644
      dirName = savedata_host_str(dirName);
      printf("[cellSaveData] AutoSave2(version=%u, dir='%s')\n",
             version, dirName ? dirName : "<null>");
-@@ -1276,7 +1383,7 @@ s32 cellSaveDataAutoSave2(u32 version, const char* dirName,
+@@ -1276,7 +1541,7 @@ s32 cellSaveDataAutoSave2(u32 version, const char* dirName,
       * carries the same defect for each of them. Fixing those needs list/file
       * marshalling that dispatch_func_stat does not do yet, so they are left
       * alone until a title actually reaches one. */
@@ -13668,6 +14218,1306 @@ index c4eb87db..d9241409 100644
  }
  
  /* Dialog and other one-shot completions carry their own OPD, rather than a
+diff --git a/libs/system/ps3_save_txn.h b/libs/system/ps3_save_txn.h
+new file mode 100644
+index 0000000..4a00ee0
+--- /dev/null
++++ b/libs/system/ps3_save_txn.h
+@@ -0,0 +1,612 @@
++/*
++ * Crash-safe writes for the savedata HLE. Header-only, no guest dependencies, so a host test can include it alone.
++ *
++ * A save is one transaction. While the title's callbacks run, every write and delete is only kept in memory. Then:
++ *   1. all of it goes into ONE journal file in the save folder, with a checksum over the whole file, and is flushed;
++ *   2. the journal is read back. From here on the save counts as made (this is the commit point);
++ *   3. each live file is replaced through a flushed temporary file and an atomic rename; deletes come last;
++ *   4. the journal is made invalid, flushed, and removed.
++ * An interruption before the journal is complete leaves the old save: no live file has been touched, and a journal
++ * with a wrong checksum is ignored. An interruption later leaves a complete journal, and save_txn_begin() finishes
++ * step 3 from it. Repeating step 3 is harmless.
++ *
++ * A live file that another program holds open (antivirus, a sync tool) cannot be replaced on Windows. The journal
++ * then simply stays: reads are answered from it (save_txn_find), and every later save or load of that folder, and
++ * the next start, tries again. A save made meanwhile writes a new journal that includes the old one's files, in
++ * another of the SAVE_TXN_SLOTS names, so a held journal is no obstacle either. The highest sequence number counts.
++ *
++ * The journal is inside the save folder on purpose: a copy, a backup or a restore of the folder takes it along, so
++ * it can never be applied to a save it does not belong to. As a second guard it records what each file held before;
++ * if a file is neither that nor the new content, somebody put other files there, and the journal is set aside
++ * ("~txn.bad"), not applied. The formats of the save files themselves do not change.
++ *
++ * Journal, little-endian: "PS3TXN1\n", u64 sequence, u32 file size, u32 count; count x { char name[16], u32 flags,
++ * u32 old size, u32 old crc, u32 size, bytes }; u32 CRC-32 of everything before it.
++ *
++ * What it relies on: a flush (FlushFileBuffers / fsync / F_FULLFSYNC) that the drive honours, and a rename that is
++ * atomic. Not covered: two games writing the same save folder at the same time.
++ */
++#ifndef PS3_SAVE_TXN_H
++#define PS3_SAVE_TXN_H
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <errno.h>
++#include <fcntl.h>
++#ifdef _WIN32
++#  include <windows.h>
++#  include <io.h>
++#else
++#  include <time.h>
++#  include <unistd.h>
++#endif
++
++/* Test hooks: STEP runs after every step that changed the disk, FAIL (non-zero) makes a step fail beforehand.
++ * Kinds: 'C'reate/truncate, 'W'rite, 'F'lush, 'Z' (invalidate), 'R'ename a to b, 'D'elete, 'S'ync the folder. */
++#ifndef SAVE_TXN_STEP
++#  define SAVE_TXN_STEP(kind, a, b, data, len) ((void)0)
++#  define SAVE_TXN_FAIL(kind, a) 0
++#endif
++#ifndef SAVE_TXN_CHUNK
++#  define SAVE_TXN_CHUNK 0x100000u
++#endif
++#ifndef SAVE_TXN_WAIT_MS   /* how long a blocked file is retried before the journal takes over */
++#  define SAVE_TXN_WAIT_MS 1500
++#endif
++
++#define SAVE_TXN_SLOTS 4
++#define SAVE_TXN_NAME  16
++#define SAVE_TXN_PATH  1100
++enum { SAVE_TXN_DEL = 1, SAVE_TXN_OLD_THERE = 2, SAVE_TXN_OLD_KNOWN = 4 };
++
++typedef struct {
++    char     name[SAVE_TXN_NAME];
++    uint32_t flags;               /* SAVE_TXN_DEL; the OLD_ bits describe the live file at commit time */
++    uint32_t old_size, old_crc;
++    uint8_t* data;                /* the whole new content (never NULL unless a delete) */
++    uint32_t size;
++} save_txn_op;
++
++typedef struct {
++    char         dir[1024];
++    save_txn_op* ops;             /* what differs from the live files: staged now, or pending in a journal */
++    uint32_t     n, cap;
++    uint64_t     seq;             /* highest sequence number seen in this folder */
++    int          slot;            /* the journal that counts, -1 = none */
++    unsigned     valid;           /* bit per slot: holds a complete journal (the one that counts, or an older one) */
++    int          dirty;           /* something was staged since begin */
++} save_txn;
++
++/* ------------------------------------------------------------------ small helpers */
++
++static uint32_t save_txn_crc(uint32_t c, const uint8_t* p, size_t n)
++{
++    static const uint32_t t[16] = {
++        0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu, 0x76DC4190u, 0x6B6B51F4u, 0x4DB26158u, 0x5005713Cu,
++        0xEDB88320u, 0xF00F9344u, 0xD6D6A3E8u, 0xCB61B38Cu, 0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu };
++    c = ~c;
++    while (n--) { c ^= *p++; c = (c >> 4) ^ t[c & 15]; c = (c >> 4) ^ t[c & 15]; }
++    return ~c;
++}
++
++static void save_txn_put32(uint8_t* p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i)); }
++static uint32_t save_txn_get32(const uint8_t* p)
++{
++    return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
++}
++
++static uint64_t save_txn_ms(void)
++{
++#ifdef _WIN32
++    return GetTickCount64();
++#else
++    struct timespec t;
++    clock_gettime(CLOCK_MONOTONIC, &t);
++    return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
++#endif
++}
++
++/* One pause between two tries; 0 when the time is up. */
++static int save_txn_again(uint64_t deadline)
++{
++    if (save_txn_ms() >= deadline) return 0;
++#ifdef _WIN32
++    Sleep(15);
++#else
++    usleep(15000);
++#endif
++    return 1;
++}
++
++static int save_txn_same_name(const char* a, const char* b)
++{
++#ifdef _WIN32
++    return _stricmp(a, b) == 0;
++#else
++    return strcmp(a, b) == 0;
++#endif
++}
++
++/* Our own files in a save folder ("~txn0".., "~txn.tmp", "~txn.bad"): never shown to the title. */
++static int save_txn_own_file(const char* name)
++{
++    return name[0] == '~' && (name[1] | 32) == 't' && (name[2] | 32) == 'x' && (name[3] | 32) == 'n';
++}
++
++static void save_txn_path(char* out, size_t n, const char* dir, const char* name)
++{
++#ifdef _WIN32
++    snprintf(out, n, "%s\\%s", dir, name);
++#else
++    snprintf(out, n, "%s/%s", dir, name);
++#endif
++}
++
++static void save_txn_slot_path(char* out, size_t n, const char* dir, int slot)
++{
++    char name[8] = "~txn0";
++    name[4] = (char)('0' + slot);
++    save_txn_path(out, n, dir, name);
++}
++
++/* ------------------------------------------------------------------ disk steps (0 = done, -1 = failed) */
++
++static int save_txn_flush(FILE* f)
++{
++    if (fflush(f) != 0) return -1;
++#ifdef SAVE_TXN_TEST_NO_FLUSH
++    if (SAVE_TXN_TEST_NO_FLUSH) return 0;
++#endif
++#ifdef _WIN32
++    if (FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f)))) return 0;
++    const DWORD e = GetLastError();
++    return e == ERROR_INVALID_FUNCTION || e == ERROR_NOT_SUPPORTED ? 0 : -1;   /* a file system without it */
++#else
++#  ifdef __APPLE__
++    if (fcntl(fileno(f), F_FULLFSYNC) == 0) return 0;   /* fsync alone leaves the data in the drive's cache */
++#  endif
++    if (fsync(fileno(f)) == 0) return 0;
++    return errno == EINVAL || errno == ENOSYS || errno == ENOTSUP ? 0 : -1;
++#endif
++}
++
++/* Make creates, renames and deletes in the folder last. NTFS journals them in order by itself; the flush there is for
++ * Wine and Proton, where the folder may be on a file system that does not (btrfs). */
++static void save_txn_sync_dir(const char* dir)
++{
++#ifdef _WIN32
++    const HANDLE h = CreateFileA(dir, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
++                                 OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
++    if (h != INVALID_HANDLE_VALUE) { FlushFileBuffers(h); CloseHandle(h); }
++#else
++    const int fd = open(dir, O_RDONLY);
++    if (fd >= 0) { fsync(fd); close(fd); }
++#endif
++    SAVE_TXN_STEP('S', dir, "", NULL, 0);
++}
++
++/* 1 = read (malloc'd, never NULL), 0 = no such file, -1 = there but not readable. */
++static int save_txn_load(const char* path, uint8_t** data, uint32_t* size, uint64_t deadline)
++{
++    *data = NULL; *size = 0;
++    for (;;) {
++        FILE* f = fopen(path, "rb");
++        if (f) {
++            size_t cap = 0x10000, n = 0;
++            uint8_t* b = (uint8_t*)malloc(cap);
++            while (b) {
++                n += fread(b + n, 1, cap - n, f);
++                if (n < cap) break;
++                uint8_t* g = cap < 0x80000000u ? (uint8_t*)realloc(b, cap * 2) : NULL;
++                if (!g) { free(b); b = NULL; break; }
++                b = g; cap *= 2;
++            }
++            const int bad = !b || ferror(f);
++            fclose(f);
++            if (!bad) { *data = b; *size = (uint32_t)n; return 1; }
++            free(b);
++        } else if (errno == ENOENT || errno == ENOTDIR) {
++            return 0;
++        }
++        if (!save_txn_again(deadline)) return -1;
++    }
++}
++
++static int save_txn_write(const char* path, const uint8_t* data, size_t size)
++{
++    if (SAVE_TXN_FAIL('C', path)) return -1;
++    FILE* f = fopen(path, "wb");
++    if (!f) return -1;
++    SAVE_TXN_STEP('C', path, "", NULL, 0);
++    int ok = 1;
++    for (size_t off = 0; ok && off < size; ) {
++        const size_t k = size - off < SAVE_TXN_CHUNK ? size - off : SAVE_TXN_CHUNK;
++        ok = !SAVE_TXN_FAIL('W', path) && fwrite(data + off, 1, k, f) == k;
++        if (ok) SAVE_TXN_STEP('W', path, "", data + off, k);
++        off += k;
++    }
++    ok = ok && !SAVE_TXN_FAIL('F', path) && save_txn_flush(f) == 0;
++    if (fclose(f) != 0) ok = 0;
++    if (ok) SAVE_TXN_STEP('F', path, "", NULL, 0);
++    return ok ? 0 : -1;
++}
++
++static int save_txn_rename(const char* from, const char* to)
++{
++    if (SAVE_TXN_FAIL('R', from)) return -1;
++#ifdef _WIN32
++    if (!MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return -1;
++#else
++    if (rename(from, to) != 0) return -1;
++#endif
++    SAVE_TXN_STEP('R', from, to, NULL, 0);
++    return 0;
++}
++
++static int save_txn_remove(const char* path)
++{
++    if (SAVE_TXN_FAIL('D', path)) return -1;
++    if (remove(path) != 0) return errno == ENOENT ? 0 : -1;
++    SAVE_TXN_STEP('D', path, "", NULL, 0);
++    return 0;
++}
++
++/* A journal must stay dead even if its removal does not reach the disk: break it first, flushed. */
++static int save_txn_kill(const char* path)
++{
++    static const uint8_t zero[8] = {0};
++    int broken = 0;
++    FILE* f = SAVE_TXN_FAIL('Z', path) ? NULL : fopen(path, "r+b");
++    if (f) {
++        broken = fwrite(zero, 1, sizeof zero, f) == sizeof zero && save_txn_flush(f) == 0;
++        if (fclose(f) != 0) broken = 0;
++        if (broken) SAVE_TXN_STEP('Z', path, "", zero, sizeof zero);
++    }
++    const int gone = save_txn_remove(path) == 0;
++    return broken || gone ? 0 : -1;
++}
++
++/* ------------------------------------------------------------------ the operations of a transaction */
++
++static void save_txn_clear(save_txn* t)
++{
++    for (uint32_t i = 0; i < t->n; i++) free(t->ops[i].data);
++    free(t->ops);
++    t->ops = NULL; t->n = t->cap = 0; t->dirty = 0;
++}
++
++/* What the save holds for this name if it differs from the live file, or NULL: look at the live file. */
++static save_txn_op* save_txn_find(const save_txn* t, const char* name)
++{
++    for (uint32_t i = 0; i < t->n; i++)
++        if (save_txn_same_name(t->ops[i].name, name)) return &t->ops[i];
++    return NULL;
++}
++
++/* Takes over `data` (malloc'd; NULL = delete the file). */
++static int save_txn_put(save_txn* t, const char* name, uint8_t* data, uint32_t size)
++{
++    save_txn_op* op = save_txn_find(t, name);
++    if (!op) {
++        if (strlen(name) >= SAVE_TXN_NAME) { free(data); return -1; }
++        if (t->n == t->cap) {
++            const uint32_t cap = t->cap ? t->cap * 2 : 8;
++            save_txn_op* g = (save_txn_op*)realloc(t->ops, cap * sizeof *g);
++            if (!g) { free(data); return -1; }
++            t->ops = g; t->cap = cap;
++        }
++        op = &t->ops[t->n++];
++        memset(op, 0, sizeof *op);
++        strcpy(op->name, name);
++    }
++    free(op->data);
++    op->data = data; op->size = size;
++    op->flags = data ? 0 : SAVE_TXN_DEL;
++    return 0;
++}
++
++static int save_txn_stage(save_txn* t, const char* name, uint8_t* data, uint32_t size)
++{
++    t->dirty = 1;
++    return save_txn_put(t, name, data, size);
++}
++
++/* The content the save now has under `name`: as save_txn_load, the staged one first. */
++static int save_txn_get(const save_txn* t, const char* name, uint8_t** data, uint32_t* size)
++{
++    const save_txn_op* op = save_txn_find(t, name);
++    if (op) {
++        *data = NULL; *size = 0;
++        if (op->flags & SAVE_TXN_DEL) return 0;
++        *data = (uint8_t*)malloc(op->size ? op->size : 1);
++        if (!*data) return -1;
++        memcpy(*data, op->data, op->size);
++        *size = op->size;
++        return 1;
++    }
++    char path[SAVE_TXN_PATH];
++    save_txn_path(path, sizeof path, t->dir, name);
++    return save_txn_load(path, data, size, save_txn_ms() + SAVE_TXN_WAIT_MS);
++}
++
++/* ------------------------------------------------------------------ the journal */
++
++#define SAVE_TXN_HEAD 24u
++#define SAVE_TXN_OP   32u
++
++static uint8_t* save_txn_encode(const save_txn* t, uint64_t seq, uint32_t* size)
++{
++    uint64_t total = SAVE_TXN_HEAD + 4;
++    for (uint32_t i = 0; i < t->n; i++) total += SAVE_TXN_OP + (uint64_t)t->ops[i].size;
++    if (total > 0x7FFFFFFFu) return NULL;
++    uint8_t* b = (uint8_t*)malloc((size_t)total);
++    if (!b) return NULL;
++    memcpy(b, "PS3TXN1\n", 8);
++    save_txn_put32(b + 8, (uint32_t)seq); save_txn_put32(b + 12, (uint32_t)(seq >> 32));
++    save_txn_put32(b + 16, (uint32_t)total); save_txn_put32(b + 20, t->n);
++    uint8_t* p = b + SAVE_TXN_HEAD;
++    for (uint32_t i = 0; i < t->n; i++) {
++        const save_txn_op* o = &t->ops[i];
++        memcpy(p, o->name, SAVE_TXN_NAME);
++        save_txn_put32(p + 16, o->flags); save_txn_put32(p + 20, o->old_size);
++        save_txn_put32(p + 24, o->old_crc); save_txn_put32(p + 28, o->size);
++        if (o->size) memcpy(p + SAVE_TXN_OP, o->data, o->size);
++        p += SAVE_TXN_OP + o->size;
++    }
++    save_txn_put32(p, save_txn_crc(0, b, (size_t)total - 4));
++    *size = (uint32_t)total;
++    return b;
++}
++
++/* 1 = a complete journal, its operations go into `t` (which must have none); 0 = not one; -1 = out of memory. */
++static int save_txn_decode(save_txn* t, const uint8_t* b, uint32_t size, uint64_t* seq)
++{
++    if (size < SAVE_TXN_HEAD + 4 || memcmp(b, "PS3TXN1\n", 8) != 0 || save_txn_get32(b + 16) != size ||
++        save_txn_get32(b + size - 4) != save_txn_crc(0, b, size - 4))
++        return 0;
++    *seq = save_txn_get32(b + 8) | (uint64_t)save_txn_get32(b + 12) << 32;
++    uint32_t left = size - 4 - SAVE_TXN_HEAD;
++    const uint8_t* p = b + SAVE_TXN_HEAD;
++    for (uint32_t i = 0, n = save_txn_get32(b + 20); i < n; i++) {
++        char name[SAVE_TXN_NAME];
++        if (left < SAVE_TXN_OP) goto bad;
++        memcpy(name, p, sizeof name);
++        const uint32_t flags = save_txn_get32(p + 16), sz = save_txn_get32(p + 28);
++        /* a name that could leave the folder is never one of ours */
++        if (sz > left - SAVE_TXN_OP || !name[0] || name[SAVE_TXN_NAME - 1] || strpbrk(name, "/\\:") ||
++            !strcmp(name, ".") || !strcmp(name, "..") || save_txn_own_file(name)) goto bad;
++        uint8_t* d = NULL;
++        if (!(flags & SAVE_TXN_DEL)) {
++            d = (uint8_t*)malloc(sz ? sz : 1);
++            if (!d) { save_txn_clear(t); return -1; }
++            memcpy(d, p + SAVE_TXN_OP, sz);
++        }
++        if (save_txn_put(t, name, d, d ? sz : 0) != 0) { save_txn_clear(t); return -1; }
++        save_txn_op* o = save_txn_find(t, name);
++        o->flags = flags; o->old_size = save_txn_get32(p + 20); o->old_crc = save_txn_get32(p + 24);
++        p += SAVE_TXN_OP + sz; left -= SAVE_TXN_OP + sz;
++    }
++    return 1;
++bad:
++    save_txn_clear(t);
++    return 0;
++}
++
++/* Remove every journal but the one that counts, and the temporary file. 0, or -1 if a complete one is still there. */
++static int save_txn_dispose_older(save_txn* t)
++{
++    char path[SAVE_TXN_PATH];
++    int older_left = 0;
++    for (int k = 0; k < SAVE_TXN_SLOTS; k++) {
++        if (k == t->slot) continue;
++        save_txn_slot_path(path, sizeof path, t->dir, k);
++        if (!(t->valid & (1u << k))) save_txn_remove(path);   /* incomplete, or not there */
++        else if (save_txn_kill(path) == 0) t->valid &= ~(1u << k);
++        else older_left = 1;
++    }
++    save_txn_path(path, sizeof path, t->dir, "~txn.tmp");
++    save_txn_remove(path);
++    return older_left ? -1 : 0;
++}
++
++/* Remove the journals, the one that counts last: an older one must never outlive it. */
++static void save_txn_dispose(save_txn* t)
++{
++    char path[SAVE_TXN_PATH];
++    if (save_txn_dispose_older(t) != 0 || t->slot < 0) return;
++    save_txn_slot_path(path, sizeof path, t->dir, t->slot);
++    if (save_txn_kill(path) == 0) { t->valid &= ~(1u << t->slot); t->slot = -1; }
++}
++
++/* Is the live file what this operation makes of it? 1 yes, 0 no, -1 cannot be read. `foreign` = it is neither the
++ * old content nor the new one, nor what a damaged file looks like (missing, empty, only zeros). */
++static int save_txn_is_done(const save_txn* t, const save_txn_op* o, int* foreign, uint64_t deadline)
++{
++    char path[SAVE_TXN_PATH];
++    uint8_t* live; uint32_t size;
++    save_txn_path(path, sizeof path, t->dir, o->name);
++    *foreign = 0;
++    const int r = save_txn_load(path, &live, &size, deadline);
++    if (r < 0) return -1;
++    if (r == 0) return (o->flags & SAVE_TXN_DEL) != 0;
++    int done = !(o->flags & SAVE_TXN_DEL) && size == o->size && memcmp(live, o->data, size) == 0;
++    if (!done && (o->flags & SAVE_TXN_OLD_KNOWN)) {
++        uint32_t i = 0;
++        while (i < size && !live[i]) i++;
++        *foreign = i < size && !((o->flags & SAVE_TXN_OLD_THERE) && size == o->old_size &&
++                                 save_txn_crc(0, live, size) == o->old_crc);
++    }
++    free(live);
++    return done;
++}
++
++/* Bring the live files to the state of the (committed) operations. 1 = all done, the journals are gone;
++ * 0 = something is in the way, the journal stays. PARAM.SFO after the other writes, since it is what makes the
++ * folder a save; deletes last, so there is no moment without either generation of a file. */
++static int save_txn_apply(save_txn* t)
++{
++    const uint64_t deadline = save_txn_ms() + SAVE_TXN_WAIT_MS;
++    char tmp[SAVE_TXN_PATH], path[SAVE_TXN_PATH];
++    int left = 0, foreign;
++    save_txn_path(tmp, sizeof tmp, t->dir, "~txn.tmp");
++    for (int pass = 0; pass < 3; pass++)
++        for (uint32_t i = 0; i < t->n; i++) {
++            const save_txn_op* o = &t->ops[i];
++            if (pass != ((o->flags & SAVE_TXN_DEL) ? 2 : !strcmp(o->name, "PARAM.SFO"))) continue;
++            if (save_txn_is_done(t, o, &foreign, deadline) == 1) continue;
++            save_txn_path(path, sizeof path, t->dir, o->name);
++            int ok;
++            do ok = pass == 2 ? save_txn_remove(path) == 0
++                              : save_txn_write(tmp, o->data, o->size) == 0 && save_txn_rename(tmp, path) == 0;
++            while (!ok && save_txn_again(deadline));
++            if (!ok) {
++                left++;
++                printf("[cellSaveData] '%s' is in use or cannot be written; its new content is kept in the save folder "
++                       "(~txn%d) and put in place later\n", path, t->slot);
++            }
++        }
++    save_txn_sync_dir(t->dir);
++    if (left) return 0;
++    save_txn_dispose(t);
++    /* a journal that could not be removed describes the live files: harmless, and the next begin tries again */
++    save_txn_clear(t);
++    return 1;
++}
++
++/* Start working with a save folder: finish what an interrupted run left there. 0, or -1 if a journal is there but
++ * cannot be read (nobody can tell then which state the save is in, so neither load nor save may go on). */
++static int save_txn_begin(save_txn* t, const char* dir)
++{
++    memset(t, 0, sizeof *t);
++    snprintf(t->dir, sizeof t->dir, "%s", dir);
++    t->slot = -1;
++    const uint64_t deadline = save_txn_ms() + SAVE_TXN_WAIT_MS;
++    char path[SAVE_TXN_PATH];
++    unsigned junk = 0;
++    for (int k = 0; k < SAVE_TXN_SLOTS; k++) {
++        uint8_t* b; uint32_t size; uint64_t seq = 0;
++        save_txn j;
++        save_txn_slot_path(path, sizeof path, dir, k);
++        const int r = save_txn_load(path, &b, &size, deadline);
++        if (r == 0) continue;
++        memset(&j, 0, sizeof j);
++        const int v = r < 0 ? -1 : save_txn_decode(&j, b, size, &seq);
++        free(b);
++        if (v < 0) {
++            printf("[cellSaveData] cannot read '%s'\n", path);
++            save_txn_clear(t);
++            return -1;
++        }
++        if (v == 0) { junk = 1; continue; }
++        t->valid |= 1u << k;
++        if (t->slot >= 0 && seq <= t->seq) { save_txn_clear(&j); continue; }
++        save_txn_clear(t);
++        t->ops = j.ops; t->n = j.n; t->cap = j.cap; t->seq = seq; t->slot = k;
++    }
++    if (t->slot < 0) {
++        if (junk) {
++            printf("[cellSaveData] '%s': an interrupted save was dropped, the save before it is intact\n", dir);
++            save_txn_dispose(t);
++        }
++        return 0;
++    }
++    for (uint32_t i = 0; i < t->n; i++) {
++        int foreign;
++        save_txn_is_done(t, &t->ops[i], &foreign, deadline);
++        if (!foreign) continue;
++        char bad[SAVE_TXN_PATH];
++        printf("[cellSaveData] '%s': '%s' was changed by something else after an interrupted save; that save is set "
++               "aside as ~txn.bad and the files stay as they are\n", dir, t->ops[i].name);
++        save_txn_clear(t);
++        save_txn_slot_path(path, sizeof path, dir, t->slot);
++        save_txn_path(bad, sizeof bad, dir, "~txn.bad");
++        if (save_txn_dispose_older(t) == 0 && save_txn_rename(path, bad) == 0) {
++            t->valid &= ~(1u << t->slot);
++            t->slot = -1;
++        }
++        save_txn_sync_dir(dir);
++        return 0;
++    }
++    printf("[cellSaveData] '%s': finishing an interrupted save (%u file(s))\n", dir, t->n);
++    save_txn_apply(t);
++    return 0;
++}
++
++/* Make the staged operations last. 0 = the new save is on the disk (in the live files, or in a journal while a file
++ * is held open); -1 = it is not, and the old save is untouched. The folder must exist. */
++static int save_txn_commit(save_txn* t)
++{
++    if (!t->dirty) return 0;
++    const uint64_t deadline = save_txn_ms() + SAVE_TXN_WAIT_MS;
++    char path[SAVE_TXN_PATH];
++    uint32_t n = 0;
++    for (uint32_t i = 0; i < t->n; i++) {   /* describe the live files; leave out what is already there */
++        save_txn_op* o = &t->ops[i];
++        uint8_t* live; uint32_t size;
++        save_txn_path(path, sizeof path, t->dir, o->name);
++        const int r = save_txn_load(path, &live, &size, deadline);
++        o->flags &= SAVE_TXN_DEL;
++        o->old_size = o->old_crc = 0;
++        if (r == 1) {
++            o->flags |= SAVE_TXN_OLD_THERE | SAVE_TXN_OLD_KNOWN;
++            o->old_size = size; o->old_crc = save_txn_crc(0, live, size);
++        } else if (r == 0) {
++            o->flags |= SAVE_TXN_OLD_KNOWN;
++        }
++        const int same = (o->flags & SAVE_TXN_DEL) ? r == 0 : r == 1 && size == o->size && !memcmp(live, o->data, size);
++        free(live);
++        if (same) { free(o->data); o->data = NULL; continue; }
++        /* a file the player made read-only is refused, as before; rename would not ask */
++#ifdef _WIN32
++        if (r != 0 && _access(path, 2) != 0) {
++#else
++        if (r != 0 && access(path, W_OK) != 0) {
++#endif
++            printf("[cellSaveData] file write: '%s' is read-only\n", path);
++            for (; i < t->n; i++) t->ops[n++] = t->ops[i];   /* keep the list consistent for save_txn_clear */
++            t->n = n;
++            return -1;
++        }
++        t->ops[n++] = *o;
++    }
++    t->n = n;
++    if (!n && !t->valid) {   /* the live files are the new save already. With a journal still around, an empty one */
++        t->dirty = 0;        /* takes its place below, so that the older one cannot come back */
++        return 0;
++    }
++
++    uint32_t size = 0;
++    const uint64_t seq = t->seq + 1;
++    uint8_t* b = save_txn_encode(t, seq, &size);
++    if (!b) return -1;
++    int slot = -1;
++    do {   /* any name but that of the journal that counts */
++        for (int k = 0; k < SAVE_TXN_SLOTS && slot < 0; k++) {
++            if (k == t->slot) continue;
++            save_txn_slot_path(path, sizeof path, t->dir, k);
++            uint8_t* back; uint32_t back_size;
++            if (save_txn_write(path, b, size) == 0) {
++                save_txn_sync_dir(t->dir);
++                if (save_txn_load(path, &back, &back_size, deadline) == 1 && back_size == size && !memcmp(back, b, size))
++                    slot = k;
++                free(back);
++            }
++            /* a full disk, or in use: no trace of the attempt */
++            if (slot < 0 && save_txn_kill(path) != 0) t->valid |= 1u << k;
++            else if (slot < 0) t->valid &= ~(1u << k);
++        }
++    } while (slot < 0 && save_txn_again(deadline));
++    free(b);
++    if (slot < 0) {
++        printf("[cellSaveData] '%s': the save could not be written; the save before it is intact\n", t->dir);
++        return -1;
++    }
++    /* the commit point is behind us */
++    t->valid |= 1u << slot;
++    t->slot = slot; t->seq = seq; t->dirty = 0;
++    save_txn_apply(t);
++    return 0;
++}
++
++#endif /* PS3_SAVE_TXN_H */
+diff --git a/libs/system/tests/test_savedata_crash.c b/libs/system/tests/test_savedata_crash.c
+new file mode 100644
+index 0000000..56a4a1f
+--- /dev/null
++++ b/libs/system/tests/test_savedata_crash.c
+@@ -0,0 +1,610 @@
++/* Crash-safe saves (ps3_save_txn.h), through the real cellSaveData entry points. Every interruption must leave the
++ * whole old save or the whole new one.
++ *
++ *   clang -std=gnu17 -w -I include -o test_savedata_crash libs/system/tests/test_savedata_crash.c
++ *   ./test_savedata_crash EMPTY_SCRATCH_DIR [kill | power | rest]     (no third argument: all of it; some minutes on
++ *                                                                      Windows, where making files is slow)
++ *
++ *  kill     a child process saves and ends dead after disk step k, for every k; then the recovery is killed after its
++ *           step j, for every j; then it runs to its end
++ *  power    the steps of a save are recorded; for every point in them, the disk is rebuilt as a power cut may leave
++ *           it: any part of the unflushed renames / creates / deletes missing, unflushed data old, cut, zero or empty
++ *  fail     every step fails once, or every step from it on (full disk): result code, what a load then sees, and what
++ *           is there after the fault is gone
++ *  held     a file is held open by another program (Windows only: elsewhere that does not block a rename)
++ *  other    files put into the folder by hand, zeroed files, read-only files, a first save, an incomplete first save
++ */
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++static void hook_step(int kind, const char* a, const char* b, const void* data, size_t len);
++static int  hook_fail(int kind, const char* a);
++#define SAVE_TXN_STEP(kind, a, b, data, len) hook_step(kind, a, b, data, len)
++#define SAVE_TXN_FAIL(kind, a) hook_fail(kind, a)
++static int no_flush;   /* the "power" part models the flushes itself, and the real ones take most of its time */
++#define SAVE_TXN_TEST_NO_FLUSH no_flush
++#define SAVE_TXN_CHUNK 1500u
++#define SAVE_TXN_WAIT_MS 40
++#include "../cellSaveData.c"
++#ifdef _WIN32
++#  include <process.h>
++#else
++#  include <sys/wait.h>
++#endif
++
++uint8_t* vm_base;
++uint32_t ppu_vm_size;
++int g_resv_store_active;
++uint32_t g_ww_lo, g_ww_hi;
++void ppu_resv_break_store(uint64_t ea) { (void)ea; }
++void ps3_ww_report_inline(uint32_t a, uint64_t v, int w) { (void)a; (void)v; (void)w; }
++int spu_coh_is_reserved(uint32_t a) { (void)a; return 0; }
++void spu_coh_notify_write(uint32_t a) { (void)a; }
++void spu_lockline_lock(void) {}
++void spu_lockline_unlock(void) {}
++void ps3_hle_register_ctx(uint32_t nid, const char* name, void (*fn)(ppu_context*)) { (void)nid; (void)name; (void)fn; }
++ps3_guest_caller_fn g_ps3_guest_caller;
++
++static FILE* out;      /* the test's own output; stdout is the runtime's log and goes nowhere */
++static long checks;
++#define CHECK(c, ...) do { checks++; if (!(c)) { fprintf(out, "FAIL line %d: %s: ", __LINE__, #c); \
++    fprintf(out, __VA_ARGS__); fputc('\n', out); fflush(out); exit(1); } } while (0)
++
++/* ---------------------------------------------------------------- a save folder in memory */
++enum { N_REAL = 9, N_ALL = 15 };
++static const char* const NAMES[N_ALL] = {
++    "01USER.DAT", "102USER.DAT", "2USER.DAT", "BIG.BIN", "GONE.DAT", "ICON0.PNG", "PIC1.PNG", "PARAM.PFD", "PARAM.SFO",
++    "~txn0", "~txn1", "~txn2", "~txn3", "~txn.tmp", "~txn.bad" };
++typedef struct { int there; uint32_t n; uint8_t* d; } blob;
++typedef struct { blob f[N_ALL]; } snap;
++
++static char root[600], slot_dir[700];
++
++static void put_file(const char* dir, const char* name, const uint8_t* d, size_t n)
++{
++    char p[1000]; snprintf(p, sizeof p, "%s/%s", dir, name);
++    FILE* f = fopen(p, "wb"); CHECK(f, "%s", p);
++    CHECK(fwrite(d, 1, n, f) == n, "%s", p); fclose(f);
++}
++static void snap_read(snap* s, const char* dir)
++{
++    memset(s, 0, sizeof *s);
++    for (int i = 0; i < N_ALL; i++) {
++        char p[1000]; snprintf(p, sizeof p, "%s/%s", dir, NAMES[i]);
++        FILE* f = fopen(p, "rb"); if (!f) continue;
++        s->f[i].there = 1; s->f[i].d = malloc(0x10000); s->f[i].n = (uint32_t)fread(s->f[i].d, 1, 0x10000, f);
++        fclose(f);
++    }
++}
++static void snap_free(snap* s) { for (int i = 0; i < N_ALL; i++) free(s->f[i].d); memset(s, 0, sizeof *s); }
++static void wipe(const char* dir)
++{
++    char p[1000];
++    for (int i = 0; i < N_ALL; i++) { snprintf(p, sizeof p, "%s/%s", dir, NAMES[i]); remove(p); }
++}
++static void snap_write(const snap* s, const char* dir)
++{
++    wipe(dir); HOST_MKDIR(dir);
++    for (int i = 0; i < N_ALL; i++) if (s->f[i].there) put_file(dir, NAMES[i], s->f[i].d, s->f[i].n);
++}
++static int snap_same(const snap* a, const snap* b)   /* the save's own files */
++{
++    for (int i = 0; i < N_REAL; i++)
++        if (a->f[i].there != b->f[i].there || a->f[i].n != b->f[i].n ||
++            (a->f[i].n && memcmp(a->f[i].d, b->f[i].d, a->f[i].n))) return 0;
++    return 1;
++}
++static int snap_clean(const snap* s) { for (int i = N_REAL; i < N_ALL; i++) if (s->f[i].there) return 0; return 1; }
++
++/* ---------------------------------------------------------------- the title */
++typedef struct { int op, type; const char* name; uint32_t off, size; int fill; } file_req;
++enum { RD = 0, WR = 1, DEL = 2, NOTR = 3 };
++typedef struct { const char* title; const file_req* r; int n; } save_script;
++
++static const file_req R_OLD[] = {
++    {WR, 0, "01USER.DAT", 0, 3000, 'a'}, {WR, 1, "BIG.BIN", 0, 2000, 'b'}, {WR, 2, NULL, 0, 700, 'c'},
++    {WR, 1, "GONE.DAT", 0, 100, 'd'} };
++static const file_req R_NEW[] = {      /* the delete first, as Demon's Souls does it */
++    {DEL, 1, "01USER.DAT", 0, 0, 0}, {WR, 0, "102USER.DAT", 0, 1700, 'e'}, {WR, 0, "102USER.DAT", 1700, 1300, 'f'},
++    {NOTR, 1, "BIG.BIN", 500, 600, 'g'}, {NOTR, 1, "BIG.BIN", 2500, 100, 'h'}, {WR, 2, NULL, 0, 700, 'c'},
++    {WR, 4, NULL, 0, 900, 'i'}, {DEL, 1, "GONE.DAT", 0, 0, 0} };
++static const file_req R_3RD[] = {
++    {DEL, 1, "102USER.DAT", 0, 0, 0}, {WR, 0, "2USER.DAT", 0, 2900, 'j'}, {WR, 1, "BIG.BIN", 0, 40, 'k'} };
++static const file_req R_BADTYPE[] = { {WR, 0, "01USER.DAT", 0, 50, 'x'}, {WR, 9, "BIG.BIN", 0, 10, 'x'} };
++static const save_script OLD = {"old", R_OLD, 4}, NEW = {"new", R_NEW, 8}, THIRD = {"third", R_3RD, 3},
++                         BADTYPE = {"bad", R_BADTYPE, 2};
++
++static const save_script* cur;      /* NULL = a load */
++static int cur_step, end_result;
++static struct { int is_new, n; char title[130]; char name[16][16]; uint32_t size[16], got[16]; int type[16];
++                uint8_t* d[16]; } seen;
++
++static void callback(u32 opd, u64 cb, u64 get, u64 set, u64 a, u64 b, u64 c, u64 d, u64 e)
++{
++    if (opd == 0x900) {
++        seen.is_new = (int)vm_read32(get + 4);
++        if (cur) {
++            strcpy((char*)vm_base + get + 64, cur->title);
++            vm_write32(set, (u32)get + 64);
++            return;
++        }
++        snprintf(seen.title, sizeof seen.title, "%s", (char*)vm_base + get + 64);
++        seen.n = (int)vm_read32(get + 1632);
++        CHECK(vm_read32(get + 1628) == (u32)seen.n && seen.n <= 16, "count");
++        for (int i = 0; i < seen.n; i++) {
++            const u32 f = vm_read32(get + 1636) + (u32)i * 56;
++            strcpy(seen.name[i], (char*)vm_base + f + 40);
++            seen.type[i] = (int)vm_read32(f);
++            seen.size[i] = (uint32_t)vm_read64(f + 8);
++        }
++        return;
++    }
++    if (!cur) {
++        if (cur_step) seen.got[cur_step - 1] = vm_read32(get);
++        if (cur_step && cur_step <= seen.n) { seen.d[cur_step - 1] = malloc(0x10000);
++                                              memcpy(seen.d[cur_step - 1], vm_base + 0x20000, 0x10000); }
++        if (cur_step == seen.n) { vm_write32(cb, 1); cur_step++; return; }
++        memset(vm_base + 0x20000, 0xEE, 0x10000);
++        vm_write32(set, RD); vm_write32(set + 8, seen.type[cur_step]);
++        strcpy((char*)vm_base + 0x340, seen.name[cur_step]);
++        vm_write32(set + 28, 0x340); vm_write32(set + 36, 0x10000); vm_write32(set + 40, 0x10000);
++        vm_write32(set + 44, 0x20000);
++        cur_step++;
++        return;
++    }
++    if (cur_step) CHECK(vm_read32(get) == cur->r[cur_step - 1].size, "exc size");
++    if (cur_step == cur->n) { vm_write32(cb, (u32)end_result); return; }
++    const file_req* r = &cur->r[cur_step++];
++    vm_write32(set, r->op); vm_write32(set + 8, r->type);
++    if (r->name) { strcpy((char*)vm_base + 0x340, r->name); vm_write32(set + 28, 0x340); }
++    vm_write32(set + 32, r->off); vm_write32(set + 36, r->size); vm_write32(set + 40, r->size);
++    if (r->size) {
++        for (uint32_t i = 0; i < r->size; i++) vm_base[0x20000 + i] = (uint8_t)(r->fill + (i % 7));
++        vm_write32(set + 44, 0x20000);
++    }
++}
++static s32 do_save(const save_script* s)
++{
++    cur = s; cur_step = 0; end_result = 1;
++    return cellSaveDataAutoSave(0, (void*)0x300, 0, (void*)0x200, (void*)0x900, (void*)0xA00, 0, NULL);
++}
++static s32 do_load(void)
++{
++    for (int i = 0; i < 16; i++) free(seen.d[i]);
++    memset(&seen, 0, sizeof seen); cur = NULL; cur_step = 0;
++    return cellSaveDataAutoLoad(0, (void*)0x300, 0, (void*)0x200, (void*)0x900, (void*)0xA00, 0, NULL);
++}
++static void reboot(void) { save_txn_clear(&s_txn); s_txn_recovered = 0; }
++
++/* what the title sees equals this folder */
++static int load_sees(const snap* s, const char* title)
++{
++    if (do_load() != CELL_OK || seen.is_new) return 0;
++    int want = 0;
++    for (int i = 0; i < 7; i++) {
++        if (!s->f[i].there) continue;
++        want++;
++        int k = 0; while (k < seen.n && strcmp(seen.name[k], NAMES[i])) k++;
++        if (k == seen.n || seen.size[k] != s->f[i].n || seen.got[k] != s->f[i].n ||
++            memcmp(seen.d[k], s->f[i].d, s->f[i].n)) return 0;
++        if (seen.type[k] != (strstr(NAMES[i], "USER") ? 0 : i == 5 ? 2 : i == 6 ? 4 : 1)) return 0;
++    }
++    return want == seen.n && !strcmp(seen.title, title);
++}
++
++/* ---------------------------------------------------------------- hooks */
++typedef struct { int kind; char a[16], b[16]; uint8_t* d; size_t n; } event;
++static event* trace; static int n_trace, cap_trace, tracing;
++static long step_no, kill_at = -1;
++static long fail_no, fail_at = -1; static int fail_on; static const char* fail_path; static int fail_kind;
++
++static const char* base_name(const char* p)
++{
++    const char* r = p;
++    for (; *p; p++) if (*p == '/' || *p == '\\') r = p + 1;
++    return r;
++}
++static void hook_step(int kind, const char* a, const char* b, const void* data, size_t len)
++{
++    if (tracing) {
++        if (n_trace == cap_trace) trace = realloc(trace, (cap_trace = cap_trace * 2 + 64) * sizeof *trace);
++        event* e = &trace[n_trace++];
++        memset(e, 0, sizeof *e);
++        e->kind = kind; e->n = len;
++        if (kind != 'S') snprintf(e->a, sizeof e->a, "%s", base_name(a));
++        snprintf(e->b, sizeof e->b, "%s", base_name(b));
++        if (len) { e->d = malloc(len); memcpy(e->d, data, len); }
++    }
++    if (++step_no == kill_at) _exit(77);
++}
++static int hook_fail(int kind, const char* a)
++{
++    if (fail_path) return !strcmp(base_name(a), fail_path) && (!fail_kind || kind == fail_kind);
++    ++fail_no;
++    return fail_at >= 0 && (fail_on ? fail_no >= fail_at : fail_no == fail_at);
++}
++
++/* ---------------------------------------------------------------- kill */
++static const char* self;
++static int child(const char* what, long k)
++{
++    char num[24], dir[620];
++    snprintf(num, sizeof num, "%ld", k);
++#ifdef _WIN32
++    snprintf(dir, sizeof dir, "\"%s\"", root);
++    return (int)_spawnl(_P_WAIT, self, "test", dir, what, num, NULL);
++#else
++    int st = 0;
++    snprintf(dir, sizeof dir, "%s", root);
++    const pid_t p = fork();
++    if (!p) { execl(self, "test", dir, what, num, (char*)NULL); _exit(9); }
++    waitpid(p, &st, 0);
++    return WIFEXITED(st) ? WEXITSTATUS(st) : 99;
++#endif
++}
++
++static int is_whole(const snap* now, const snap* a, const snap* b) { return snap_same(now, a) ? 1 : snap_same(now, b) ? 2 : 0; }
++
++static void test_kill(const char* name, const snap* from, const snap* to, int from_is_empty)
++{
++    int n_old = 0, n_new = 0; long k = 1, recoveries = 0;
++    for (;; k++) {
++        long j = from_is_empty ? 0 : 1; int done = 0;   /* 0 = the recovery is left alone */
++        for (; !done; j++) {
++            snap_write(from, slot_dir);
++            const int r = child(name, k);
++            CHECK(r == 77 || r == 0, "child %s %ld gave %d", name, k, r);
++            if (r == 0) goto all;
++            const int r2 = child("recover", j);
++            CHECK(r2 == 77 || r2 == 0, "recovery %ld/%ld gave %d", k, j, r2);
++            done = r2 == 0;
++            if (!done) CHECK(child("recover", 0) == 0, "second recovery");
++            snap now; snap_read(&now, slot_dir);
++            const int w = is_whole(&now, from, to);
++            CHECK(w, "killed at step %ld, recovery at %ld: a mix of two saves", k, j);
++            CHECK(snap_clean(&now), "killed at step %ld, recovery at %ld: files left behind", k, j);
++            if (done) { if (w == 1) n_old++; else n_new++; }
++            if (done) {
++                reboot();
++                if (w == 1 && from_is_empty) {
++                    CHECK(do_load() == CELL_OK && seen.is_new, "an incomplete first save is no save");
++                    CHECK(enumerate_save_dirs("", NULL, 0) == 0, "nor listed");
++                } else CHECK(load_sees(w == 1 ? from : to, w == 1 ? "old" : cur ? "" : seen.title), "load after recovery");
++            }
++            snap_free(&now); recoveries++;
++        }
++    }
++all:;
++    snap now; snap_read(&now, slot_dir);
++    CHECK(snap_same(&now, to) && snap_clean(&now), "an undisturbed save");
++    snap_free(&now);
++    CHECK(n_old && n_new, "both outcomes were seen");
++    fprintf(out, "kill %-5s: %ld kill points (%d give the old save, %d the new), %ld recoveries%s\n",
++            name, k - 1, n_old, n_new, recoveries, from_is_empty ? "" : ", also killed at every step");
++}
++
++/* ---------------------------------------------------------------- power */
++typedef struct { uint8_t vol[0x10000], dur[0x10000]; uint32_t nv, nd; int dirty; } inode;
++static inode* ino; static int n_ino;
++typedef struct { int kind, a, b, i; } ns_op;     /* pending change of the folder: 'C' a=i, 'R' b=i minus a, 'D' minus a */
++static int id_of(const char* n) { for (int i = 0; i < N_ALL; i++) if (!strcmp(NAMES[i], n)) return i; CHECK(0, "%s", n); return 0; }
++static uint32_t rnd_state = 12345;
++static uint32_t rnd(void) { return rnd_state = rnd_state * 1664525u + 1013904223u; }
++
++static void build(const int* dur_ns, const ns_op* p, int np, uint64_t mask, int variant, snap* s)
++{
++    int ns[N_ALL]; memcpy(ns, dur_ns, sizeof ns);
++    for (int i = 0; i < np; i++) {
++        if (!(mask >> i & 1)) continue;
++        if (p[i].kind == 'C') ns[p[i].a] = p[i].i;
++        if (p[i].kind == 'R') { ns[p[i].b] = p[i].i; if (ns[p[i].a] == p[i].i) ns[p[i].a] = -1; }
++        if (p[i].kind == 'D') ns[p[i].a] = -1;
++    }
++    memset(s, 0, sizeof *s);
++    for (int i = 0; i < N_ALL; i++) {
++        if (ns[i] < 0) continue;
++        const inode* q = &ino[ns[i]];
++        blob* f = &s->f[i];
++        f->there = 1; f->d = malloc(0x10000); f->n = q->nv; memcpy(f->d, q->vol, q->nv);
++        if (!q->dirty) continue;
++        if (variant == 1) { f->n = q->nd; memcpy(f->d, q->dur, q->nd); }
++        if (variant == 2) f->n = q->nv / 2;
++        if (variant == 3) memset(f->d, 0, f->n);
++        if (variant == 4) f->n = 0;
++        if (variant == 5 && f->n > 40) memset(f->d + f->n / 3, 0, f->n / 3);
++    }
++}
++
++static void test_power(const char* name, const snap* start, const snap* a, const snap* b, long* cases)
++{
++    int ns[N_ALL], dur[N_ALL]; ns_op pend[64]; int np = 0; long n = 0; int saw = 0;
++    static uint64_t disks[20001];
++    ino = realloc(ino, (size_t)(n_trace + N_ALL + 1) * sizeof *ino); n_ino = 0;
++    for (int i = 0; i < N_ALL; i++) {
++        ns[i] = -1;
++        if (start->f[i].there) {
++            inode* q = &ino[n_ino]; memset(q, 0, sizeof *q);
++            q->nv = q->nd = start->f[i].n; memcpy(q->vol, start->f[i].d, q->nv); memcpy(q->dur, start->f[i].d, q->nd);
++            ns[i] = n_ino++;
++        }
++        dur[i] = ns[i];
++    }
++    for (int k = 0; k <= n_trace; k++) {
++        const uint64_t all = np ? (~0ull >> (64 - np)) : 0;
++        const int tries = np <= 6 ? 1 << np : 2 * np + 1 + 40;
++        for (int m = 0; m < tries; m++) {
++            const uint64_t mask = np <= 6 ? (uint64_t)m : m == 0 ? all : m <= np ? all & ~(1ull << (m - 1)) :
++                                  m <= 2 * np ? (1ull << (m - np)) - 1 : ((uint64_t)rnd() << 20 ^ rnd()) & all;
++            int any_dirty = 0; for (int i = 0; i < n_ino; i++) any_dirty |= ino[i].dirty;
++            for (int v = 0; v < (any_dirty ? 6 : 1); v++) {
++                snap s, now; build(dur, pend, np, mask, v, &s);
++                /* the same disk again (say, only a file differs whose name never reached the disk)? */
++                uint64_t h = 1469598103934665603ull; int known = 0;
++                for (int i = 0; i < N_ALL; i++) {
++                    h = (h ^ (s.f[i].there ? s.f[i].n + 1 : 0)) * 1099511628211ull;
++                    if (s.f[i].n) h = (h ^ save_txn_crc(0, s.f[i].d, s.f[i].n)) * 1099511628211ull;
++                }
++                for (long i = 0; i < n && !known; i++) known = disks[i] == h;
++                if (known && !(k == n_trace && !np)) { snap_free(&s); continue; }
++                if (n < 20000) disks[n] = h;
++                snap_write(&s, slot_dir); snap_free(&s);
++                reboot();
++                CHECK(do_load() == CELL_OK, "load");
++                snap_read(&now, slot_dir);
++                const int w = is_whole(&now, a, b);
++                CHECK(w && snap_clean(&now), "%s: power cut after step %d/%d, mask %llx, variant %d: %s", name, k, n_trace,
++                      (unsigned long long)mask, v, w ? "files left behind" : "a mix of two saves");
++                if (k == n_trace && !np) CHECK(w == 2, "the finished save is there");
++                if (w == 1 && !a->f[8].there) CHECK(do_load() == CELL_OK && seen.is_new, "no save yet");
++                else CHECK(load_sees(w == 1 ? a : b, seen.title), "load");
++                snap_free(&now); saw |= w; n++;
++            }
++        }
++        if (k == n_trace) break;
++        const event* e = &trace[k];
++        if (e->kind == 'S') { memcpy(dur, ns, sizeof dur); np = 0; continue; }
++        const int f = id_of(e->a);
++        if (e->kind == 'C') {
++            if (ns[f] < 0) { memset(&ino[n_ino], 0, sizeof *ino); ns[f] = n_ino++; pend[np++] = (ns_op){'C', f, 0, ns[f]}; }
++            ino[ns[f]].nv = 0; ino[ns[f]].dirty = 1;
++        } else if (e->kind == 'W') {
++            inode* q = &ino[ns[f]]; memcpy(q->vol + q->nv, e->d, e->n); q->nv += (uint32_t)e->n; q->dirty = 1;
++        } else if (e->kind == 'F' || e->kind == 'Z') {
++            inode* q = &ino[ns[f]];
++            if (e->kind == 'Z') memcpy(q->vol, e->d, e->n);
++            memcpy(q->dur, q->vol, q->nd = q->nv); q->dirty = 0;
++        } else if (e->kind == 'R') {
++            const int g = id_of(e->b);
++            pend[np++] = (ns_op){'R', f, g, ns[f]}; ns[g] = ns[f]; ns[f] = -1;
++        } else if (e->kind == 'D') { pend[np++] = (ns_op){'D', f, 0, 0}; ns[f] = -1; }
++    }
++    CHECK(saw == 3, "%s: both outcomes were seen", name);
++    *cases += n;
++    fprintf(out, "power %-28s: %d steps, %ld disks, each one whole save\n", name, n_trace, n);
++}
++static void trace_save(const snap* from, const save_script* s, const char* blocked, int kind)
++{
++    for (int i = 0; i < n_trace; i++) free(trace[i].d);
++    snap_write(from, slot_dir); reboot();
++    n_trace = 0; tracing = 1; fail_path = blocked; fail_kind = kind;
++    CHECK(do_save(s) == CELL_OK, "save");
++    tracing = 0; fail_path = NULL;
++}
++
++/* ---------------------------------------------------------------- fail */
++static void test_fail(const snap* a, const snap* b)
++{
++    int ok = 0, err = 0, kept = 0;
++    for (fail_on = 0; fail_on < 2; fail_on++)
++        for (long k = 1; ; k++) {
++            snap_write(a, slot_dir); reboot();
++            fail_no = 0; fail_at = k;
++            const s32 r = do_save(&NEW);
++            const long used = fail_no;
++            const char* t = "?";
++            /* a load while the fault is still there */
++            if (r == CELL_OK) { CHECK(load_sees(b, "new"), "fail %ld/%d: saved, but a load sees something else", k, fail_on); t = "new"; ok++; }
++            else {
++                err++;
++                if (load_sees(a, "old")) t = "old";
++                else if (load_sees(b, "new")) { t = "new"; kept++; }   /* could neither finish nor remove the journal */
++                else CHECK(0, "fail %ld/%d: a load sees a mix", k, fail_on);
++            }
++            fail_at = -1; reboot();
++            CHECK(load_sees(!strcmp(t, "new") ? b : a, t), "fail %ld/%d: after the fault", k, fail_on);
++            snap now; snap_read(&now, slot_dir);
++            CHECK(snap_same(&now, !strcmp(t, "new") ? b : a) && snap_clean(&now), "fail %ld/%d: folder", k, fail_on);
++            snap_free(&now);
++            if (used < k) break;
++        }
++    CHECK(ok && err, "both results were seen");
++    fprintf(out, "fail       : %d saves succeeded in spite of a fault, %d were refused (%d of them complete after all)\n",
++            ok, err, kept);
++}
++
++/* ---------------------------------------------------------------- main */
++int main(int argc, char** argv)
++{
++    out = fdopen(dup(fileno(stdout)), "w");
++    setvbuf(out, NULL, _IONBF, 0);
++    if (argc < 2) { fprintf(out, "usage: test_savedata_crash EMPTY_SCRATCH_DIR\n"); return 2; }
++    self = argv[0];
++#ifdef _WIN32
++    freopen("NUL", "w", stdout);
++#else
++    freopen("/dev/null", "w", stdout);
++#endif
++    snprintf(root, sizeof root, "%s", argv[1]);
++    snprintf(slot_dir, sizeof slot_dir, "%s/TEST00000", root);
++    strcpy(s_save_root, root);
++    vm_base = calloc(1, 0x200000);
++    cellSaveData_set_scratch_region(0x100000, 0x20000);
++    strcpy((char*)vm_base + 0x300, "TEST00000");
++    vm_write32(0x200, 16); vm_write32(0x204, 16);
++    g_ps3_guest_caller = callback;
++
++    if (argc == 4) {
++        kill_at = atol(argv[3]) ? atol(argv[3]) : -1;
++        if (!strcmp(argv[2], "recover")) return do_load() == CELL_OK ? 0 : 3;
++        return do_save(!strcmp(argv[2], "first") ? &OLD : !strcmp(argv[2], "new") ? &NEW : &THIRD) == CELL_OK ? 0 : 3;
++    }
++
++    snap none, a, b, c;
++    memset(&none, 0, sizeof none);
++    snap_write(&none, slot_dir);
++    CHECK(do_save(&OLD) == CELL_OK, "save"); snap_read(&a, slot_dir);
++    CHECK(load_sees(&a, "old"), "load old"); CHECK(snap_clean(&a) && a.f[0].there && a.f[7].there && a.f[8].there, "files");
++    CHECK(do_save(&NEW) == CELL_OK, "save"); snap_read(&b, slot_dir);
++    CHECK(load_sees(&b, "new"), "load new"); CHECK(snap_clean(&b), "files");
++    CHECK(!b.f[0].there && b.f[1].n == 3000 && b.f[1].d[1699] == 'e' + 1699 % 7 && b.f[1].d[1700] == 'f' &&
++          b.f[3].n == 2600 && b.f[3].d[499] == 'b' + 499 % 7 && b.f[3].d[500] == 'g' && b.f[3].d[1100] == 'b' + 1100 % 7 &&
++          b.f[3].d[2000] == 0 && b.f[3].d[2499] == 0 && b.f[3].d[2500] == 'h', "offset writes");
++    CHECK(do_save(&THIRD) == CELL_OK, "save"); snap_read(&c, slot_dir);
++    CHECK(load_sees(&c, "third") && c.f[3].n == 40 && c.f[2].n == 2900, "load third");
++
++    /* a save that ends with an error changes nothing */
++    CHECK(do_save(&BADTYPE) != CELL_OK && load_sees(&c, "third"), "refused save");
++    cur = &NEW; cur_step = 0; end_result = -5;
++    CHECK(cellSaveDataAutoSave(0, (void*)0x300, 0, (void*)0x200, (void*)0x900, (void*)0xA00, 0, NULL) != CELL_OK, "given up");
++    CHECK(load_sees(&c, "third"), "after a save the title gave up");
++    fprintf(out, "plain      : save, load, offsets, deletes, a refused save\n");
++
++    const char* part = argc == 3 ? argv[2] : "";
++    if (!*part || !strcmp(part, "kill")) {
++        test_kill("first", &none, &a, 1);
++        test_kill("new", &a, &b, 0);
++    }
++
++    long cases = 0;
++    no_flush = 1;
++    const int power = !*part || !strcmp(part, "power");
++    if (power) {
++        trace_save(&none, &OLD, NULL, 0); test_power("first save", &none, &none, &a, &cases);
++        trace_save(&a, &NEW, NULL, 0); test_power("new over old", &a, &a, &b, &cases);
++    }
++    /* BIG.BIN's replacement fails (every rename of the temporary file does), so the save lives in its journal ... */
++    trace_save(&a, &NEW, "~txn.tmp", 'R');
++    snap held; snap_read(&held, slot_dir);
++    CHECK(held.f[9].there && !snap_same(&held, &a) + !snap_same(&held, &b) >= 1, "journal kept");
++    /* ... a third save goes on top of it, first with the fault gone, then with it still there */
++    { snap w; snap_write(&held, slot_dir); reboot(); CHECK(load_sees(&b, "new"), "from the journal"); snap_read(&w, slot_dir);
++      CHECK(snap_same(&w, &b) && snap_clean(&w), "caught up"); snap_free(&w); }
++    if (power) {
++    trace_save(&held, &THIRD, NULL, 0); test_power("third, a save was waiting", &held, &b, &c, &cases);
++    trace_save(&held, &THIRD, "~txn.tmp", 'R'); test_power("third, still blocked", &held, &b, &c, &cases);
++    fprintf(out, "power      : %ld disks in all\n", cases);
++    }
++    if (*part && strcmp(part, "rest")) { fprintf(out, "%s: passed (%ld checks)\n", part, checks); return 0; }
++
++    no_flush = 0;
++    test_fail(&a, &b);
++
++    /* a journal that cannot be removed must not come back over a later save */
++    snap_write(&a, slot_dir); reboot(); fail_path = "~txn1"; fail_kind = 0;   /* slot 1 unusable */
++    CHECK(do_save(&NEW) == CELL_OK && load_sees(&b, "new"), "slot 1 unusable");
++    snap_write(&held, slot_dir); reboot(); fail_path = "~txn0"; fail_kind = 0;   /* the waiting journal cannot be removed */
++    CHECK(do_save(&THIRD) == CELL_OK && load_sees(&c, "third"), "on top of a journal that stays");
++    reboot(); CHECK(load_sees(&c, "third"), "after a restart, still stuck");
++    CHECK(do_save(&NEW) == CELL_OK, "and again"); fail_path = NULL; reboot();
++    { snap w; CHECK(do_load() == CELL_OK && !strcmp(seen.title, "new"), "the newest save counts"); snap_read(&w, slot_dir);
++      CHECK(snap_clean(&w) && w.f[1].there && !w.f[0].there, "clean"); snap_free(&w); }
++    fprintf(out, "stuck      : a journal that cannot be removed never comes back over a later save\n");
++
++#ifdef _WIN32
++    {   /* another program holds a file open without sharing deletes (a plain fopen does just that) */
++        char p[1000]; FILE* h; snap w;
++        const char* const busy[] = {"BIG.BIN", "GONE.DAT", "PARAM.SFO", "ICON0.PNG", "01USER.DAT"};
++        for (int i = 0; i < 5; i++) {
++            snap_write(&a, slot_dir); reboot();
++            snprintf(p, sizeof p, "%s/%s", slot_dir, busy[i]);
++            h = fopen(p, "rb"); CHECK(h, "%s", p);
++            CHECK(do_save(&NEW) == CELL_OK, "save while %s is held", busy[i]);
++            CHECK(load_sees(&b, "new"), "load while %s is held", busy[i]);
++            snap_read(&w, slot_dir); CHECK(i == 3 ? snap_clean(&w) : w.f[9].there || w.f[10].there, "journal %s", busy[i]); snap_free(&w);
++            reboot(); CHECK(load_sees(&b, "new"), "restart while %s is held", busy[i]);
++            if (i != 1 && i != 4) CHECK(do_save(&THIRD) == CELL_OK && load_sees(&c, "third"), "third while %s is held", busy[i]);
++            fclose(h); reboot();
++            CHECK(load_sees(i != 1 && i != 4 ? &c : &b, i != 1 && i != 4 ? "third" : "new"), "released %s", busy[i]);
++            snap_read(&w, slot_dir); CHECK(snap_same(&w, i != 1 && i != 4 ? &c : &b) && snap_clean(&w), "folder %s", busy[i]);
++            snap_free(&w);
++        }
++        /* exclusively, not even readable: a load of it fails as it would have before, a save does not */
++        snap_write(&a, slot_dir); reboot(); snprintf(p, sizeof p, "%s/GONE.DAT", slot_dir);
++        HANDLE x = CreateFileA(p, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL); CHECK(x != INVALID_HANDLE_VALUE, "%s", p);
++        CHECK(do_save(&NEW) == CELL_OK && load_sees(&b, "new"), "exclusive"); CloseHandle(x);
++        /* a journal nobody can read: neither load nor save goes on, and nothing is touched */
++        snap_write(&held, slot_dir); reboot(); snprintf(p, sizeof p, "%s/~txn0", slot_dir);
++        x = CreateFileA(p, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL); CHECK(x != INVALID_HANDLE_VALUE, "%s", p);
++        CHECK(do_load() == CELL_SAVEDATA_ERROR_ACCESS_ERROR && do_save(&THIRD) == CELL_SAVEDATA_ERROR_ACCESS_ERROR, "journal held");
++        CloseHandle(x); CHECK(load_sees(&b, "new"), "journal released");
++        fprintf(out, "held       : 5 files held one by one, an exclusive lock, a locked journal\n");
++    }
++#endif
++
++    {   /* files put there by hand while a journal waits: they stay, the journal is set aside */
++        snap w; uint8_t mine[64]; memset(mine, 'M', sizeof mine);
++        snap_write(&held, slot_dir); put_file(slot_dir, "BIG.BIN", mine, sizeof mine); reboot();
++        CHECK(do_load() == CELL_OK, "load"); snap_read(&w, slot_dir);
++        CHECK(w.f[3].n == 64 && w.f[3].d[0] == 'M' && w.f[14].there && !w.f[9].there, "set aside"); snap_free(&w);
++        CHECK(do_save(&THIRD) == CELL_OK && do_load() == CELL_OK && !strcmp(seen.title, "third"), "and saving goes on");
++        /* zeroed, emptied, missing: what a damaged disk leaves. The journal repairs it */
++        for (int i = 0; i < 3; i++) {
++            memset(mine, 0, sizeof mine);
++            snap_write(&held, slot_dir); put_file(slot_dir, "BIG.BIN", mine, i ? 0 : sizeof mine);
++            if (i == 2) { char p[1000]; snprintf(p, sizeof p, "%s/BIG.BIN", slot_dir); remove(p); }
++            reboot(); CHECK(load_sees(&b, "new"), "damaged file %d", i);
++        }
++        /* a journal cut anywhere, or with one byte changed, is no journal */
++        for (uint32_t cut = 0; cut < held.f[9].n; cut += 97) {
++            uint8_t* d = malloc(held.f[9].n); memcpy(d, held.f[9].d, held.f[9].n); d[cut] ^= 0x40;
++            snap_write(&a, slot_dir); put_file(slot_dir, "~txn2", d, held.f[9].n); reboot(); CHECK(load_sees(&a, "old"), "changed");
++            snap_write(&a, slot_dir); put_file(slot_dir, "~txn2", held.f[9].d, cut); reboot(); CHECK(load_sees(&a, "old"), "cut");
++            free(d);
++        }
++    }
++    {   /* read-only stays read-only: the save fails and nothing changes */
++        char p[1000]; snprintf(p, sizeof p, "%s/BIG.BIN", slot_dir);
++        snap_write(&a, slot_dir); reboot();
++#ifdef _WIN32
++        _chmod(p, _S_IREAD);
++#else
++        chmod(p, 0444);
++#endif
++        if (save_txn_ms() && fopen(p, "r+b") == NULL)
++            CHECK(do_save(&NEW) == CELL_SAVEDATA_ERROR_ACCESS_ERROR && load_sees(&a, "old"), "read-only");
++#ifdef _WIN32
++        _chmod(p, _S_IREAD | _S_IWRITE);
++#else
++        chmod(p, 0644);
++#endif
++        CHECK(do_save(&NEW) == CELL_OK && load_sees(&b, "new"), "writable again");
++    }
++    {   /* the title may not name our files, and does not see them */
++        static const file_req r[] = { {WR, 1, "~txn0", 0, 10, 'z'} }; static const save_script s = {"z", r, 1};
++        CHECK(do_save(&s) == CELL_SAVEDATA_ERROR_PARAM && load_sees(&b, "new"), "own names");
++    }
++    {   /* saves loose in the root (NOTES fix 200) move into the folder, and an interrupted move goes on */
++        wipe(slot_dir); remove(slot_dir);
++#ifdef _WIN32
++        _rmdir(slot_dir);
++#endif
++        snap w;
++        for (int moved = 0; moved < 4; moved++) {
++            wipe(slot_dir);
++            for (int i = 0; i < N_REAL; i++)
++                if (a.f[i].there) { if (i < moved) HOST_MKDIR(slot_dir); put_file(i < moved ? slot_dir : root, NAMES[i], a.f[i].d, a.f[i].n); }
++            /* adopt_root_strays runs once per run: call its body through a fresh child */
++            CHECK(child("recover", 0) == 0, "child"); snap_read(&w, slot_dir);
++            CHECK(snap_same(&w, &a), "loose files, %d moved before", moved); snap_free(&w);
++        }
++    }
++    wipe(slot_dir);
++#ifdef _WIN32
++    _rmdir(slot_dir);
++#else
++    rmdir(slot_dir);
++#endif
++    fprintf(out, "other      : files put there by hand, damaged files and journals, read-only, loose files\n");
++    fprintf(out, "test_savedata_crash: all passed (%ld checks)\n", checks);
++    return 0;
++}
+diff --git a/libs/system/tests/test_savedata_param_sfo.c b/libs/system/tests/test_savedata_param_sfo.c
+index 3c3b3ef..3ddbeb3 100644
+--- a/libs/system/tests/test_savedata_param_sfo.c
++++ b/libs/system/tests/test_savedata_param_sfo.c
+@@ -106,6 +106,20 @@ static size_t slurp(const char* path, uint8_t* buf, size_t cap)
+     return n;
+ }
+ 
++/* one save of only the PARAM.SFO, and one look at it, as savedata_execute_run does them */
++static void put_sfo(const char* dir, const CellSaveDataSystemFileParam* p)
++{
++    assert(save_txn_begin(&s_txn, dir) == 0);
++    assert(write_param_sfo(dir, p) == 0 && save_txn_commit(&s_txn) == 0);
++    save_txn_clear(&s_txn);
++}
++static void get_sfo(const char* dir, CellSaveDataSystemFileParam* q)
++{
++    assert(save_txn_begin(&s_txn, dir) == 0);
++    read_param_sfo(q);
++    save_txn_clear(&s_txn);
++}
++
+ int main(void)
+ {
+     char root[] = "/tmp/ps3recomp-savedata-sfo-XXXXXX";
+@@ -122,7 +136,7 @@ int main(void)
+     strcpy(p.detail, "Checkpoint 7\nline two");
+     p.attribute = 0x20;
+     strcpy(p.listParam, "CONFIG");
+-    write_param_sfo(dir, &p);
++    put_sfo(dir, &p);
+ 
+     /* the file the writer produced is a PSF with the game-save field set */
+     static uint8_t raw[8192];
+@@ -144,7 +158,7 @@ int main(void)
+     /* and read_param_sfo returns what was written */
+     CellSaveDataSystemFileParam q;
+     memset(&q, 0, sizeof q);
+-    read_param_sfo(dir, &q);
++    get_sfo(dir, &q);
+     assert(strcmp(q.title, p.title) == 0 && strcmp(q.subTitle, p.subTitle) == 0);
+     assert(strcmp(q.detail, p.detail) == 0 && strcmp(q.listParam, p.listParam) == 0);
+     assert(q.attribute == 0x20);
+@@ -152,7 +166,7 @@ int main(void)
+     /* text longer than the field is cut to max_len - 1 and keeps its NUL */
+     memset(p.title, 'T', 127); p.title[127] = 0;
+     memset(p.listParam, 'L', 7); p.listParam[7] = 0;
+-    write_param_sfo(dir, &p);
++    put_sfo(dir, &p);
+     size = slurp(sfo, raw, sizeof raw);
+     read_psf(raw, size, e);
+     assert(e[10].len == 128 && e[8].len == 8);
+@@ -163,11 +177,11 @@ int main(void)
+     fputs("TITLE=Old T\nSUB_TITLE=Old S\nDETAIL=Old D\nATTRIBUTE=5\nLIST_PARAM=LP\n", f);
+     fclose(f);
+     memset(&q, 0, sizeof q);
+-    read_param_sfo(dir, &q);
++    get_sfo(dir, &q);
+     assert(strcmp(q.title, "Old T") == 0 && strcmp(q.subTitle, "Old S") == 0);
+     assert(strcmp(q.detail, "Old D") == 0 && strcmp(q.listParam, "LP") == 0 && q.attribute == 5);
+     /* ...and the next save rewrites it as a PSF */
+-    write_param_sfo(dir, &q);
++    put_sfo(dir, &q);
+     size = slurp(sfo, raw, sizeof raw);
+     read_psf(raw, size, e);
+     check_text(&e[10], "TITLE", 128, "Old T");
 diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
 index 298ee7de..99f5da2d 100644
 --- a/libs/video/cellGcmSys.c

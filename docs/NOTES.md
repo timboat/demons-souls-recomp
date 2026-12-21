@@ -6336,3 +6336,30 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Test: tools/tests/test_make_random_ai.py (made-up data).
     - To confirm in the game: moved-in enemies notice and attack; every world still loads (a bundle grows by up to about 26% of
       script text, and the room in the game's Lua memory is not known); Asia / Japan / Europe discs (only the US files were read).
+
+343. **A save is all old or all new after a crash or a power cut (study idea 4; branch safe-saves, 2026-12-21; unit tests only, not run in the game).**
+    - Before: cellSaveData.c opened the live files with wb / r+b, and deletes ran at once. An autosave is "delete 02USER.DAT, write 202USER.DAT" (262144
+      bytes; the two or three names rotate, seen in the logs), some also write ICON0.PNG and PIC1.PNG. A stop in between left a mix or a cut file, nothing was
+      flushed to the disk, and PARAM.SFO errors were ignored.
+    - Now (libs/system/ps3_save_txn.h, header-only; cellSaveData.c uses it for every write, delete, PARAM.SFO and PARAM.PFD): all operations of a save stay
+      in memory until the game's last callback. They then go into one journal file in the save folder (`~txn0`..`~txn3`, CRC-32 over the whole file), which is
+      flushed and read back: that is the point where the save counts. After it each live file is replaced (`~txn.tmp`, flush, rename), deletes
+      last, then the journal is broken, flushed and removed. The save files' formats and names do not change.
+    - Recovery: at the first savedata call of a run every save folder is checked, and each save or load checks its own folder. A complete journal is applied, an
+      incomplete one is dropped.
+    - A file another program holds open: tried again for 1.5 s, then the save stays in its journal and the game gets OK. Loads read from the journal,
+      later saves include it, and each later save, load or start tries again. A journal that cannot be read at all: save and load return ACCESS_ERROR and touch nothing.
+    - The journal is in the save folder so that backups, restores and copies of the folder take it along. The launchers and the mod menu copy whole folders and
+      replace them whole; they were read, not changed. If a file is neither the old nor the new content (put there by hand), the journal is set aside as `~txn.bad`.
+      The game never sees `~txn*` files. An older build ignores them, so do not go back to one while a `~txn0` is there.
+    - Changed behaviour: a save the game ends with an error now changes nothing (before, the files written so far stayed). A folder with no files in
+      it is not listed as a save. A second save or load at the same time waits (10 s, then BUSY): both would use the same callback memory. Files whose content is the
+      same are not written again. A read-only save file still makes the save fail.
+    - Moving loose saves back (fix 200) also survives an interruption now: PARAM.SFO moves last and the next run goes on.
+    - Cost: 3 to 5 flushes. The commit of 262144 bytes + a delete took 26 to 217 ms here on a busy NVMe drive (before: 1 ms), with the two pictures 50 to 84 ms. The log
+      says `[cellSaveData] written to disk in N ms`. The game's log shows other file calls between two save callbacks, so it seems to save on its own thread; check it.
+    - Test: libs/system/tests/test_savedata_crash.c, through the real entry points: a process killed after every disk step, the recovery killed after every step,
+      a model of a power cut (any unflushed rename / create / delete lost, unflushed data cut, zeroed or old), every step failing once or from then on,
+      files held open. With either of two folder flushes taken out, the power model fails, as it should. Run on Windows only; the POSIX code was compiled for
+      Android (NDK) and never run. test_savedata_param_sfo.c was adapted.
+    - Relies on: a drive that honours a flush, an atomic rename. Under Proton the folder flush (FlushFileBuffers on a directory) is assumed to reach fsync; not checked.
