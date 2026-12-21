@@ -6353,5 +6353,8 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - The line over the "u" of Custom rate: .set-card .opt's padding overrode .opt.sub's indent, so the elbow line ran through the name.
     - Mods: the section says an archive in the mods folder is all it takes and lists the archives there (list_mod_archives, the same rule as
       make_mods.mod_archives), on every system. Same words in mods/README.txt and README.md.
+    - Review: with no saved language the trophy names stayed English on a Portuguese system (list_trophies now gets the page's language);
+      list_mod_archives ran on the main thread at every focus, where a search for the port folder can hold the window (now off it); the
+      mods text says an archive with a program in it is not used.
     - Checks: tsc, vitest, cargo test, selftest_patches.py, and the built page in headless Edge with a stubbed backend. Not run: the launcher itself (WebView2),
       a real mouse, the game, macOS, Linux.

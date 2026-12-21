@@ -3,7 +3,7 @@
 export type Lang = "pt-BR" | "en";
 
 const en = {
-  "mods.archives": "To install a mod, put its archive (.zip, .7z or .rar, as downloaded from Nexus Mods) in the mods folder and press Play. Do not unpack it. Nothing else is needed: if the mod's page says to replace or copy files, skip that. To remove a mod, take its archive out. Mods are used with the normal game only (not boss rush, the Randomiser, co-op or the other copies).",
+  "mods.archives": "To install a mod, put its archive (.zip, .7z or .rar, as downloaded from Nexus Mods) in the mods folder and press Play. Do not unpack it. Nothing else is needed: if the mod's page says to replace or copy files, skip that. An archive with a program in it (a randomiser, for example) is not used. To remove a mod, take its archive out. Mods are used with the normal game only (not boss rush, the Randomiser, co-op or the other copies).",
   "mods.archiveList": "Archives in the mods folder: {n}",
   "mods.noArchives": "No archives in the mods folder.",
   "mods.leadWin": "Replacement textures go in textures\\replace (README.txt there).",
@@ -886,7 +886,7 @@ const en = {
 export type Key = keyof typeof en;
 
 const ptBR: Partial<Record<Key, string>> = {
-  "mods.archives": "Para instalar um mod, coloque o arquivo dele (.zip, .7z ou .rar, como baixado do Nexus Mods) na pasta mods e clique em Jogar. Não descompacte. Nada mais é preciso: se a página do mod manda substituir ou copiar arquivos, pule isso. Para remover um mod, tire o arquivo da pasta. Os mods valem só no jogo normal (não no boss rush, no randomizer, no co-op nem nas outras cópias).",
+  "mods.archives": "Para instalar um mod, coloque o arquivo dele (.zip, .7z ou .rar, como baixado do Nexus Mods) na pasta mods e clique em Jogar. Não descompacte. Nada mais é preciso: se a página do mod manda substituir ou copiar arquivos, pule isso. Um arquivo com um programa dentro (um randomizer, por exemplo) não é usado. Para remover um mod, tire o arquivo da pasta. Os mods valem só no jogo normal (não no boss rush, no randomizer, no co-op nem nas outras cópias).",
   "mods.archiveList": "Arquivos na pasta mods: {n}",
   "mods.noArchives": "Nenhum arquivo na pasta mods.",
   "mods.leadWin": "Texturas substitutas vão em textures\\replace (há um README.txt lá).",

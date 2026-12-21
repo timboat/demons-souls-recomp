@@ -162,7 +162,7 @@ describe("the launcher", () => {
     document.querySelector<HTMLElement>('.nav[data-view="saves"]')!.click();
     await wait();
     expect(argsOf("saves_overview")).toMatchObject({ run: 2 });
-    expect(argsOf("list_trophies")).toEqual({ run: 2 });
+    expect(argsOf("list_trophies")).toEqual({ run: 2, uiLang: "en" });
     expect(byId("saves-run").textContent).toContain("run 2");
     expect(byId("trophy-run").textContent).toContain("run 2");
     byId("saves-backup-all").click();

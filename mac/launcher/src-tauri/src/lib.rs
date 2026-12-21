@@ -2108,7 +2108,8 @@ fn list_mods() -> ModsView {
 }
 
 /// The mod archives in the game folder's mods/ (tools/make_mods.py), for the Mods section.
-#[tauri::command]
+/// Off the main thread: without a saved port folder port_root searches for one, and the page asks at every focus.
+#[tauri::command(async)]
 fn list_mod_archives() -> Result<Vec<String>, String> {
     Ok(mods::archives(&port_root(&load_settings_file()).ok_or("no port folder yet")?.join("mods")))
 }
@@ -3440,11 +3441,15 @@ fn trophy_lang(st: &Settings) -> String {
 }
 
 /// The game's trophies with the unlocks the runtime keeps (Game page): names and icons from the
-/// player's own game/PS3_GAME/TROPDIR, unlocks from <gamedata>/trophies.
+/// player's own game/PS3_GAME/TROPDIR, unlocks from <gamedata>/trophies. `ui_lang`: the page's
+/// language, for a launcher.json that has none yet.
 #[tauri::command]
-async fn list_trophies(run: Option<u32>) -> Result<trophies::TrophyList, String> {
+async fn list_trophies(run: Option<u32>, ui_lang: Option<String>) -> Result<trophies::TrophyList, String> {
     tauri::async_runtime::spawn_blocking(move || -> Result<trophies::TrophyList, String> {
-        let st = load_settings_file();
+        let mut st = load_settings_file();
+        if st.ui_lang.is_empty() {
+            st.ui_lang = ui_lang.unwrap_or_default();
+        }
         let port = port_root(&st).ok_or("no port folder yet")?;
         let run = run_in_use(&st, &port, run);
         let mut list = trophies::list(&game_root(&port), &save_root(&st, &port, run).1, &trophy_lang(&st), true)?;
