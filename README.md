@@ -36,13 +36,14 @@ keeps its own saves.
 
 | disc | serial | text | Redump page (disc key) |
 |---|---|---|---|
-| USA | BLUS-30443 | English (+ the [Arabic translation](#arabic-translation-usa-disc)) | [16199](http://redump.org/disc/16199/) |
+| USA | BLUS-30443 | English | [16199](http://redump.org/disc/16199/) |
 | Europe | BLES-00932 | English, French, German, Spanish, Italian | [28776](http://redump.org/disc/28776/) |
 | Asia | BCAS-20071 | English, Korean, Traditional Chinese | [63200](http://redump.org/disc/63200/) |
 | Japan | BCJS-30022 | Japanese | [59863](http://redump.org/disc/59863/) |
 
-- **Language:** pick it under **Language** in the launcher, or set `PS3_LANG` (`fr`, `de`, `es`, `it`, `ko`,
-  `zh-t`, ...); anything else gives English. The Japan disc is always Japanese.
+- **Language:** pick it under **Language** in the launcher, or set `PS3_LANG` (`en`, `fr`, `de`, `es`, `it`, `ko`,
+  `zh-t`, ...); without it the game uses the language of your PC. A language the disc does not have gives English. The
+  Japan disc is always Japanese. The [Arabic translation](#arabic-translation) can be chosen on every disc.
 - **Europe** is tested through Proton (setup, the tutorial at 30 and 60 fps, the French text). Native macOS: the install
   and a new game into the tutorial (2026-12-05, the version before this one). Not tested yet:
   boss rush, the PC Remaster mod, and the native Linux and Android builds.
@@ -299,14 +300,20 @@ the enemies moved in are copied into each world, so they can act there.
 Its saves are in `random\runs\<n>\gamedata` (saves made before runs existed become run 1) and it has its own
 `game_random\` (hard links, no extra space), rebuilt when you change to a run with another seed or setting.
 
-### Arabic translation (USA disc)
+### Arabic translation
 
 Experimental. Made for this port with **MrSuS60**, **zackcage6** and other native speakers from the Discord:
 menus, items, dialogue and subtitles right to left, the title logo and movie. Pick **العربية (Arabic)** under
 **Language** in the launcher. The first time, it is built from your own game files in about two minutes (the
 originals are kept in `game/arabic_backup`); English puts them back. Without the launcher:
-`.venv\Scripts\python translations\translations.py apply ar` (`apply en` to undo; run it again after an update).
-Pictures with text (NOW LOADING, YOU DIED, area titles) are still English.
+`.venv\Scripts\python translations\translations.py apply ar` (`apply en` to undo; run it again after an update); on the
+European and Asian discs also start the game with `PS3_LANG=en`.
+Pictures with text (NOW LOADING, area titles) are still English.
+
+It was made and tested on the USA disc. It is offered on the European, Asian and Japanese discs too, where it takes
+the place of English (Japanese on the Japan disc) but has not been tried in the game yet; a few strings those discs
+word differently stay as they are. What to look at, on the European disc for example, and how to check a translation:
+[translations/README.md](translations/README.md).
 
 ## Mods
 

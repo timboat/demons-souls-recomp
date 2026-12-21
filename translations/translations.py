@@ -4,12 +4,13 @@
   python translations/translations.py apply <id> [--game DIR]     make the game folder match a choice
 
 Three kinds of choice:
-  - "original": the disc's own language (English on the USA disc; on the European disc, English).
+  - "original": the disc's own language (English; Japanese on the Japanese disc).
   - "official": the European disc's other languages (French, German, Spanish, Italian). They are on the disc already:
     the launcher only sets the environment the entry gives (PS3_LANG), nothing is installed.
-  - "translation": a custom translation in translations/<folder>/ (its translation.json says which disc it is for and
-    which script installs it). Installing builds its files from the player's own game files and keeps the originals;
-    removing puts them back. Only one translation is installed at a time.
+  - "translation": a custom translation in translations/<folder>/ (its translation.json says which discs it is for and
+    which script installs it). It takes the place of the disc's original text (gamefiles.py says which files).
+    Installing builds its files from the player's own game files and keeps the originals; removing puts them back.
+    Only one translation is installed at a time.
 
 `apply` prints one line per step and ends with "OK <id>" (exit 0), or prints the reason on stderr (exit 1).
 `list` prints {"disc": "US" | "EU" | "ASIA" | "JAPAN" | null, "installed": <id> | null, "choices": [...]}, each choice
@@ -18,8 +19,11 @@ sets "env" when it starts the game, and calls `apply <id>` before starting when 
 installed yet, or when a translation is installed and the choice is now something else.
 
 New translation: a folder translations/<name>/ with translation.json:
-  {"id": "ar", "name": "Arabic", "native": "العربية", "disc": "US", "installer": "install_arabic.py",
-   "backup": "arabic_backup", "needs": "ffmpeg for the title movie (optional)"}
+  {"id": "ar", "name": "Arabic", "native": "العربية", "discs": ["US", "EU", "ASIA", "JAPAN"],
+   "installer": "install_arabic.py", "backup": "arabic_backup", "needs": "a note for the launcher (optional)",
+   "text": "ar_text.json", "to_game": "apply_ar.to_game", "adds_glyphs": "make_ar_font.ALL_ADDED"}
+"discs": the releases it can be installed on. The last three are for check_translation.py, which checks a translation's
+text (see its own help); a text file without "to_game" / "adds_glyphs" is taken as it is, with the disc's own letters.
 The installer takes --game <folder> and --uninstall, and keeps the originals in <folder>/<backup>.
 """
 import argparse
@@ -31,6 +35,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, 'setup'))
+sys.path.insert(0, HERE)
+import gamefiles  # noqa: E402
 
 OFFICIAL_EU = [('fr', 'Français (French)'), ('de', 'Deutsch (German)'), ('es', 'Español (Spanish)'),
                ('it', 'Italiano (Italian)')]
@@ -58,6 +64,11 @@ def translations():
     return out
 
 
+def discs_of(t):
+    """The releases a translation.json names: "discs", or the single "disc" of the older format."""
+    return list(t['discs']) if t.get('discs') else [t['disc']] if t.get('disc') else []
+
+
 def installed(game):
     for t in translations():
         if os.path.isdir(os.path.join(game, t.get('backup', t['id'] + '_backup'))):
@@ -67,8 +78,11 @@ def installed(game):
 
 def choices(game):
     disc = disc_of(game)
+    # Without PS3_LANG the game gets the language of the PC, and the European and Asian discs then show their own
+    # French, Korean, ...: English is asked for by name. A translation is in English's place, so it needs the same.
+    env = gamefiles.RELEASES[disc]['env'] if disc in gamefiles.RELEASES else {}
     # the original text: English, except on the Japan disc (Japanese only, whatever the system language)
-    ch = [{'id': 'en', 'label': '日本語 (Japanese)' if disc == 'JAPAN' else 'English', 'kind': 'original', 'env': {},
+    ch = [{'id': 'en', 'label': '日本語 (Japanese)' if disc == 'JAPAN' else 'English', 'kind': 'original', 'env': dict(env),
            'available': True, 'note': ''}]
     for d, langs, where in (('EU', OFFICIAL_EU, 'European'), ('ASIA', OFFICIAL_ASIA, 'Asian')):
         if disc == d:
@@ -76,22 +90,34 @@ def choices(game):
                 ch.append({'id': code, 'label': label, 'kind': 'official', 'env': {'PS3_LANG': code},
                            'available': True, 'note': f'On the {where} disc'})
     for t in translations():
-        ok = disc is not None and t.get('disc') == disc
+        ok = disc is not None and disc in discs_of(t)
         label = f"{t['native']} ({t['name']})" if t.get('native') else t['name']
         note = t.get('needs', '')
         if not ok:
-            note = f"Needs the {'USA' if t.get('disc') == 'US' else 'European'} disc"
-        ch.append({'id': t['id'], 'label': label, 'kind': 'translation', 'env': {}, 'available': ok, 'note': note})
+            made = [gamefiles.RELEASES[d]['name'] for d in discs_of(t) if d in gamefiles.RELEASES]
+            note = ('The game files are not set up yet' if disc is None else
+                    f"Not made for the {gamefiles.RELEASES[disc]['name']} disc (only: {', '.join(made) or 'none'})")
+        ch.append({'id': t['id'], 'label': label, 'kind': 'translation', 'env': dict(env), 'available': ok, 'note': note})
     return disc, ch
+
+
+def remove(game):
+    """Take the installed translation out (the original files go back). Its name, or None when there was none."""
+    t = installed(game)
+    if t is None:
+        return None
+    if run_installer(t, game, True):
+        sys.exit(f"Could not remove {t['name']}.")
+    return t['name']
 
 
 def run_installer(t, game, uninstall):
     cmd = [sys.executable, os.path.join(t['folder'], t['installer']), '--game', game] + (['--uninstall'] if uninstall else [])
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8',
-                         errors='replace', bufsize=1)
-    for line in p.stdout:
-        print(line.rstrip(), flush=True)
-    return p.wait()
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8',
+                          errors='replace', bufsize=1) as p:
+        for line in p.stdout:
+            print(line.rstrip(), flush=True)
+    return p.returncode
 
 
 def apply(choice, game):
@@ -108,8 +134,7 @@ def apply(choice, game):
         return
     if cur:
         print(f"Removing {cur['name']} (the original files go back)...", flush=True)
-        if run_installer(cur, game, True):
-            sys.exit(f"Could not remove {cur['name']}.")
+        remove(game)
     if c['kind'] == 'translation':
         t = next(x for x in translations() if x['id'] == choice)
         print(f"Installing {t['name']}: building it from your game files (about two minutes)...", flush=True)

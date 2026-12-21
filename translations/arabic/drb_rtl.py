@@ -22,7 +22,9 @@ WINDOW = 12     # Text shapes this far apart in the file count as neighbours
 KEEP_FMG = 76
 # HUD names next to their item / magic slot (the box starts at the slot and runs far to the right): left-aligned,
 # the text stays beside its slot (right-aligned it ended 200 px away from it)
-KEEP_SHAPES = {1983, 1984}
+# told by their box and by reading text set by code (type 2), not by their number in the file: every release has
+# its own menu.drb
+KEEP_BOXES = {(226, 483, 506, 505), (227, 649, 507, 671)}
 # the value-overlap check (off: in game it also kept titles and help lines left that were fine right-aligned)
 CHECK_VALUES = False
 
@@ -35,19 +37,25 @@ def vover(a, b):
     return min(a[3], b[3]) - max(a[1], b[1]) > 0.5 * min(a[3] - a[1], b[3] - b[1])
 
 
-# literal (non-FMG) Text shapes the reviewers asked to translate: shape index -> (FMG id in menu.msgbnd, string id).
+# literal (non-FMG) Text shapes the reviewers asked to translate: the literal -> (FMG id in menu.msgbnd, string id).
 # The shape is switched to read that FMG string (apply_ar.py EXTRA adds it). Growing the STR section instead to hold
-# the Arabic made the game stall at boot, so the file size stays the same.
-RETARGET = {2200: (70, 6104)}    # options menu "HUD" (the literal is "HUD表示"; the font has no 表示)
+# the Arabic made the game stall at boot, so the file size stays the same. The European disc's menu.drb already reads
+# that string (its text has it), so nothing is changed there.
+RETARGET = {'HUD表示': (70, 6104)}    # options menu "HUD" (the font has no 表示)
 
 
 def retarget(d, table):
-    _, shapes, _ = drbparse.parse(bytes(d))
-    for idx, (cat, sid) in table.items():
-        sh = next(x for x in shapes if x['i'] == idx)
-        assert sh['type'] == 'Text' and d[sh['off'] + 0x17] == 0, idx
-        d[sh['off'] + 0x17] = 1
-        struct.pack_into('>II', d, sh['off'] + 0x1C, cat, sid)
+    _, shapes, string = drbparse.parse(bytes(d))
+    texts = [x for x in shapes if x['type'] == 'Text']
+    for literal, (cat, sid) in table.items():
+        found = [x for x in texts if d[x['off'] + 0x17] == 0
+                 and string(struct.unpack_from('>I', d, x['off'] + 0x1C)[0]) == literal]
+        for sh in found:
+            d[sh['off'] + 0x17] = 1
+            struct.pack_into('>II', d, sh['off'] + 0x1C, cat, sid)
+        if not found and not any(d[x['off'] + 0x17] == 1 and struct.unpack_from('>II', d, x['off'] + 0x1C) == (cat, sid)
+                                 for x in texts):
+            print(f'  note: menu.drb has no text box "{literal}": it stays as it is')
 
 
 def main(src, dst):
@@ -60,7 +68,7 @@ def main(src, dst):
         if d[t['off'] + 0x16] & 3:
             continue
         cat = struct.unpack_from('>I', d, t['off'] + 0x1C)[0] if d[t['off'] + 0x17] == 1 else None
-        if cat == KEEP_FMG or t['i'] in KEEP_SHAPES:
+        if cat == KEEP_FMG or (d[t['off'] + 0x17] == 2 and tuple(rect(d, t['off'])) in KEEP_BOXES):
             kept += 1
             continue
         r = rect(d, t['off'])

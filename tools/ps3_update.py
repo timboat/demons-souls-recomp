@@ -234,9 +234,24 @@ def open_update(pkg_path, title, keyfile=None):
     return pkg, keys
 
 
+def take_out_translation(game):
+    """An installed translation (translations/) replaced files the update replaces too: the update over it would mix
+    the two, and removing the translation later would bring the files from before the update back. So it comes out
+    first; the launcher builds it again, from the updated files, at the next Play."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'translations'))
+    import translations
+    try:
+        name = translations.remove(game)
+    except SystemExit as e:
+        raise UpdateError('%s The update was not installed.' % e)
+    if name:
+        log('  %s translation taken out before the update (choose it again to build it from the updated files)' % name)
+
+
 def install(pkg_path, game, keyfile=None):
     title = title_of(game)
     pkg, keys = open_update(pkg_path, title, keyfile)
+    take_out_translation(game)
     h = sha256(pkg_path)
     written = {}   # what the update put in game/ (setup/repair.py checks against it)
     def note(p, data):

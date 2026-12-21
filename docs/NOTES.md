@@ -6443,6 +6443,33 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Tests: tools/tests/test_kbm_icons.py <usa game dir> <empty work dir> (KEYs, made-up mods); Royal HUD "Big Status Icons" merged by make_mods' own merge_tpf, both settings, looked at as pictures;
       the edited ppu_recomp_018.cpp, also after lift_opt.py, passes clang-cl -fsyntax-only.
     - To confirm in the game: all of it. The other Royal HUD versions were not looked at.
+341. **Translations on every disc, and a check script (branch translations-all, 2026-12-21; not run in the game).**
+    - Arabic was tied to the USA disc by translation.json ("disc": "US") and by MSG/NA_ENGLISH and FONT/NA_ENGLISH written into the
+      scripts. The string ids are the same on all discs. What differs is the folder the executable reads for English: Europe
+      MSG/UK_ENGLISH + FONT/EU (its NA_ENGLISH folders are never opened), Asia ASIA_ENGLISH, Japan MSG/ and FONT/ themselves.
+      Read from the US and EU EBOOTs and the Asia / Japan 1.04 ones; translations/gamefiles.py has the table.
+    - translation.json now has "discs"; the old "disc" still works. A disc that is not listed gets a note that names the ones that are.
+    - Fonts: FONT/EU has no room left for 129 glyphs (accented letters), so on that disc they go into its FONT/NA_ENGLISH font (the USA
+      one) and the result is installed as FONT/EU. The Japanese fonts have 19-20 full pages; the emptiest other page is used
+      when the main one is full, and the baseline follows that font's own.
+    - menu.drb: text boxes are found by content, not by index (each release has its own file).
+    - A file's .dcx is read before the plain file: update 1.04 replaces only the .dcx, and the plain one next to it is old.
+    - Strings kept as on the disc: the copyright line off the USA disc (another publisher); 2 button hints on Europe and 1 on Japan
+      (other buttons than on the USA disc).
+    - "English" on the European and Asian discs set no PS3_LANG, so the game took the PC's language: a French Windows played in French
+      with English chosen. The choice (and any translation) now sets PS3_LANG=en there.
+    - tools/ps3_update.py takes an installed translation out before installing 1.04: over it, the two would mix, and removing the
+      translation later would bring 1.00 texts back. If it cannot be taken out, the update is not installed.
+    - translations/check_translation.py: placeholders, control codes, ids, glyphs of a translation folder. It refuses a
+      game folder with a translation installed (it would compare the translation with itself).
+    - Side effects while Arabic is installed: FONT/EU without accented letters (names typed with them); on Japan a few kana that the
+      disc's own text never uses are overwritten.
+    - Tested: tools/tests/test_translations.py (made-up data); the built USA files are byte-identical to those before; built, installed
+      and removed again on file copies of the European disc and of Asia / Japan 1.04 (all files back to the original bytes). The
+      1.04 trees used the European and USA discs' copies of the fonts (same file sizes in the Asian / Japanese file lists).
+      Not tested: anything in the game, the title movie off the USA disc, the Asia 1.00 and Japan 1.00 text and layout.
+    - Seen, not changed: make_boss_rush.py eng_dir() and kbm_icons.py eng_dir() use NA_ENGLISH on the European disc, which the game does
+      not read there.
 342. **Setup downloads: big files come over up to 8 connections (player report: LLVM at 803 KB/s on a much faster line; branch fast-download, 2026-12-21; local test server only).**
     - setup/dl.py fetched every file over one connection. It has no speed limit of its own; the slow part is the route or the host's limit per connection.
     - Now: the first request is the same plain GET. When the answer says `Accept-Ranges: bytes`, has a length and at least 8 MB are left, further connections (one for each

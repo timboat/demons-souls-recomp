@@ -1590,7 +1590,7 @@ static void on_update() {
 
 // ---- the Language setting (NOTES fix 162) -----------------------------------------------------------------
 // translations\translations.py is the one place that knows the choices: "list --game <folder>" prints them as one
-// line of JSON (English; the European disc's own French, German, Spanish and Italian, which only need PS3_LANG; the
+// line of JSON (English; the European and Asian discs' other languages, which only need PS3_LANG; the
 // custom translations, which are installed into the game folder), "apply <id> --game <folder>" installs or removes
 // translation files and ends with "OK <id>". The Linux launcher runs the same script, so both show the same list.
 
@@ -1802,7 +1802,7 @@ static LangList lang_list(const wstring& game) {
 }
 
 // Before a start: makes the game folder match the chosen language and gives its environment. A choice this folder
-// does not have (Arabic on the European disc, ...) plays in English. A translation that is not installed, or an
+// does not have (French on the USA disc, ...) plays in English. A translation that is not installed, or an
 // installed one when the choice is something else, runs translations.py apply first (about two minutes to install
 // Arabic, its progress through line). No list (no Python, ...) plays as the folder is: English is never blocked.
 // False = apply failed (err: its reason); the game must not start then.
