@@ -508,13 +508,21 @@ def refresh_item_catalog():
 
 def step_game(args, cfg):
     step(1, 'game files')
-    if os.path.isfile(os.path.join(USRDIR, 'EBOOT.BIN')) and os.path.isfile(os.path.join(GAME, '.extracted')):
+    import repair
+    extracted = os.path.isfile(os.path.join(GAME, '.extracted'))
+    if extracted and not os.path.isfile(os.path.join(USRDIR, 'EBOOT.BIN')) and repair.has_record(ROOT):
+        # a damaged install: only the bad files are replaced. A full extraction would also undo update 1.04
+        say('  EBOOT.BIN is missing: repairing the game files')
+        repair.repair_from_setup(args, cfg)
+    if extracted and os.path.isfile(os.path.join(USRDIR, 'EBOOT.BIN')):
         say('  already extracted')
         step_update(args, cfg)
+        repair.warn_if_damaged(ROOT)
         step_item_catalog()
         return
     image = get_image(args, cfg)
     cfg['image'] = image; save_config(cfg)
+    repair.drop_record(ROOT)   # it describes the files that are about to be written over
     kind, expected, key_path, stream, zinfo = 'folder', None, None, None, None
     if os.path.isdir(image):
         sfo = os.path.join(image, 'PS3_GAME', 'PARAM.SFO')
@@ -557,6 +565,7 @@ def step_game(args, cfg):
                                    expected_sizes=expected, key_path=key_path, stream=stream, zip_info=zinfo)
     except OSError as e:
         say(f'  (could not write the install record: {e})')
+    repair.record_install(ROOT, image, R['title_id'], stream)
     open(os.path.join(GAME, '.extracted'), 'w').write(image + '\n')
     step_update(args, cfg)
     step_item_catalog()

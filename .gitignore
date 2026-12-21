@@ -5,6 +5,7 @@
 /game_bossrush/
 /game_coop/
 /updates/
+/repair_backup/
 /game_mods/
 /mods/*
 !/mods/README.txt

@@ -32,6 +32,7 @@ os.chdir(ROOT)
 import setup  # noqa: E402  (setup/setup.py; its main() is not run)
 import patch_sync  # noqa: E402
 import iso_extract  # noqa: E402
+import repair  # noqa: E402
 
 
 KEY_PATH = [None]   # the key file disc_key() matched (game/.install_manifest.json records it)
@@ -104,6 +105,7 @@ def step_game(src, key):
     if not os.path.exists(src):
         fail(f'{src}: not there')
     os.makedirs(setup.GAME, exist_ok=True)
+    repair.drop_record(ROOT)
     kind, expected, stream, zinfo = 'folder', None, None, None
     if os.path.isdir(src):
         sfo = os.path.join(src, 'PS3_GAME', 'PARAM.SFO')
@@ -140,6 +142,7 @@ def step_game(src, key):
                                          key_path=KEY_PATH[0], stream=stream, zip_info=zinfo)
     except OSError as e:
         print(f'  (could not write the install record: {e})', flush=True)
+    repair.record_install(ROOT, src, setup.R['title_id'], stream)
     with open(mark, 'w') as f:
         f.write(src + '\n')
     print(f'  game files in {setup.GAME}', flush=True)

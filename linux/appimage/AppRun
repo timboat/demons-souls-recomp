@@ -11,6 +11,7 @@
 #   ... setup [image.iso | image.zip | folder] [--key HEX] [--rpcs3 path] [--jobs N]
 #   ... play [--ms-d3dcompiler]                          (linux/play.sh; DES_FPS etc. as in PLAY.bat)
 #   ... build [--jobs N]                                 rebuild after changing code
+#   ... repair [check] [--full] [--image PATH]           check the game files, replace damaged ones (setup/repair.py)
 #   ... selftest [--cross-runtime]                       check the bundled tools (docs/LINUX.md)
 #   ... shell                                            a shell with the kit's tools on PATH
 #   ... folder [path]                                    show or change the data folder (GitHub issue #61)
@@ -56,9 +57,9 @@ case "$cmd" in
     export PATH="$PYHOME/bin:$DS_LLVM_DIR:$(dirname "$XWIN"):$PATH"
     echo "Kit tools on PATH (python, clang-cl, lld-link, xwin). Type exit to leave."
     exec "${SHELL:-/bin/sh}" ;;
-  ''|setup|play|build|folder) ;;
-  -h|--help|help) sed -n '2,16p' "$HERE/AppRun"; exit 0 ;;
-  *) echo "Unknown command $cmd (setup, play, build, selftest, shell)"; exit 1 ;;
+  ''|setup|play|build|folder|repair) ;;
+  -h|--help|help) sed -n '2,17p' "$HERE/AppRun"; exit 0 ;;
+  *) echo "Unknown command $cmd (setup, play, build, repair, folder, selftest, shell)"; exit 1 ;;
 esac
 
 # The data folder (GitHub issue #61): DS_HOME for this start, else the one chosen before (remembered in
@@ -125,6 +126,7 @@ echo "Please report how it goes on GitHub (docs/LINUX.md, \"For testers\")."
 
 case "$cmd" in
   build) "$DS_PYTHON" setup/build.py "$@"; rc=$?; pause; exit $rc ;;
+  repair) "$DS_PYTHON" setup/repair.py "$@"; rc=$?; pause; exit $rc ;;
   play) exec sh linux/play.sh "$@" ;;
 esac
 "$DS_PYTHON" setup/setup.py "$@"

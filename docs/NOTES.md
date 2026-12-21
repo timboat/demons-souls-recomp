@@ -6280,6 +6280,20 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
      - To measure (Steam Deck, then the Thor and the Pixel): A/B with DES_TIMER_SLACK=0 against the default, same save and route (Boletaria or the Valley, 3 minutes each, 5 pairs, alternating the order); take fps and frames over 25 ms per 1000 from the perf recorder (REPORT / perf_report.py; Android: Record performance log). The other project reported +2.29 fps and frames over 25 ms 38.3 -> 17.6 per 1000 on a Deck. Also read the "[timer-slack] check" line on the Thor and the Pixel and note which threads are not 1.
      - Test: cc -Iinclude runtime/diag/tests/test_timer_slack.c runtime/diag/timer_slack.c -lpthread, run once plain (expects main, child and hook slack all 1, a check with waiting threads ok, and a thread that blocks all signals counted as not verified) and once with the argument "off" (expects them unchanged).
 
+330. **A damaged install can be repaired (branch game-repair, 2026-12-21).**
+    - Cause: setup.step_game says "already extracted" whenever game/.extracted and EBOOT.BIN exist, so a damaged or missing file was never read again,
+      although the README said keeping the image repairs the folder. With EBOOT.BIN gone the whole disc was extracted again over game/, which also put
+      1.00 files over update 1.04 while game/.update still said it was installed.
+    - setup/repair.py (REPAIR.bat, a button in both Windows launchers): check / repair. The game step now writes game/.disc_record.json (size + sha256
+      of every disc file, real names; iso_extract.extract returns per-file hashes, udf_rename.disc_paths gives the names). Older installs make it from the
+      image after matching it to the install. Bad files are staged in game/.repair_tmp, all verified, then moved; old ones go to repair_backup/.
+    - Update 1.04: tools/ps3_update.py records what it wrote ("written" in game/.update); without that list the package is needed. Translations: files with
+      an original in game/*_backup are only checked for being there. Hard-linked copies (game_*) that shared a replaced file are linked to the new one.
+    - Without a record the image is proven by the manifest's stream_sha256. Unproven images must match every installed file
+      in content, unless --trust-image. check writes no record.
+    - AppImage: `repair` command. Only the key file the repair itself fetched is deleted (not setup/cleanup.py's plan).
+    - Checks: setup/tests/test_repair.py (small fake discs). Not checked: a real disc or install, a real update package, the launcher buttons.
+
 331. **Rumble stops while the game window does not have the focus (branch pads-ps-rumble, 2026-12-21; unit tests only, no pad test).**
      - cellPad.c keeps what the title last asked for in `s_rumble` and sends zero to every motor while unfocused; requests made then are remembered and not sent. The focus coming back sends the last request again.
      - Windows: focused means the foreground window belongs to the game's process (the on-screen keyboard counts). Checked on every poll and on every cellPadSetActDirect.
