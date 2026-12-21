@@ -22,6 +22,11 @@ target_include_directories(test_guest_setjmp PRIVATE "${PS3RECOMP_DIR}/runtime/p
 target_compile_options(test_guest_setjmp PRIVATE -UNDEBUG -fno-omit-frame-pointer)
 target_link_libraries(test_guest_setjmp PRIVATE Threads::Threads)
 add_test(NAME guest_setjmp COMMAND test_guest_setjmp)
+# user-interactive QoS for the frame-critical threads (include/ps3emu/thread_qos.h, NOTES fix 346)
+add_executable(test_thread_qos test_thread_qos.c)
+target_include_directories(test_thread_qos PRIVATE "${PS3RECOMP_DIR}/include")
+target_link_libraries(test_thread_qos PRIVATE Threads::Threads)
+add_test(NAME thread_qos COMMAND test_thread_qos)
 
 set(VIDEO "${PS3RECOMP_DIR}/libs/video")
 set(VERTEX "${VIDEO}/rsx_vertex_compact.c" "${VIDEO}/rsx_dispatch.c")

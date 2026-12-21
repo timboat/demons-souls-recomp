@@ -60,6 +60,7 @@ python3 decrypt_self.py game/PS3_GAME/USRDIR/EBOOT.BIN -o game/PS3_GAME/USRDIR/E
 
 # 6. the native build (DS_AVX2=OFF: on arm64 the SPU and VMX helpers take their exact scalar paths)
 cmake -S project -B port/build_mac -G Ninja -DCMAKE_BUILD_TYPE=Fast -DDS_BOOT_HARNESS=ON -DDS_AVX2=OFF \
+      -DDS_LIFT_OPT=ON -DDS_LIFT_OPT_PASSES=drain,mem,so,cs,cr,vscr,vbyte,nan,tail \
       -DPS3RECOMP_FFMPEG_RUNTIME=ON \
       -DPS3RECOMP_DIR="$PWD/deps/ps3recomp" -DRECOMP_DIR="$PWD/port/recompiled" \
       -DSPU_DIR="$PWD/port/spu" -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
@@ -81,6 +82,10 @@ moves it). The desktop launcher in `mac/launcher/` (its README) runs these scrip
 from the disc image, settings, saves, controls, the log, rebuilds.
 
 The first build takes a while: there are 129 lifted files, about 440 MB of C++.
+
+`DES_LIFT_OPT=0 mac/rebuild.sh build` turns off the rewrite of the lifted code (`tools/lift_opt.py`; NOTES fix 346),
+which is on by default and writes a second copy of the C++ to `port/build_mac/lift_opt`. `DES_LIFT_OPT_PASSES=<a,b,...>` picks its passes. Changing either rebuilds
+all lifted files. Give the setting on every build; without it the next build goes back to the default.
 
 ## Playing
 
@@ -129,6 +134,7 @@ Settings for `mac/play.sh` on its own, as environment variables:
 | `DES_EASY=1`, `DES_EASY_DAMAGE=<1-99>` | Easy mode: attacks that hit you take half as much HP (or that percent; NOTES fix 164) |
 | `DES_OMNIROLL=1` | locked-on rolls follow the stick (the OmniRoll mod, built in; NOTES fix 165) |
 | `DES_MANA_REGEN=1`, `DES_MANA_REGEN_RATE=<1-600>` | MP comes back over time (default 180 MP a minute = 3 a second of game time) |
+| `DES_MAC_QOS=0` | the threads a frame waits on keep macOS's default priority class instead of user-interactive (before NOTES fix 346) |
 | `LD_VBLANK_LOCK=0`, `HOST_WINDOW_PACE=0` | frame pacing off: the game's clock free-running, frames shown as they come (before NOTES fix 303) |
 | `SPU_DISPQ_WAIT=0` | the SPU command dispatcher spins while idle instead of sleeping (the old behaviour; about half a core more) |
 | `RSX_ENGINE_FLOAT_DEFER=0` | the exposure read-back waits for the GPU every frame again (before NOTES fix 301), to rule it out |

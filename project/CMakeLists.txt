@@ -54,8 +54,13 @@ endif()
 # DS_LIFT_OPT: build from tools/lift_opt.py's rewrite of the lifted PPU code (a copy under the build
 # folder, so port/recompiled stays what the lifter plus patches/lifted-code*.patch made, for
 # patch_sync). The passes are listed in that script; DS_LIFT_OPT_PASSES picks a subset.
-# On for a Windows host (NOTES fix 324); setup/build.py passes the same value, DES_LIFT_OPT=0 turns it off.
-if(CMAKE_HOST_WIN32 AND WIN32 AND NOT ANDROID)
+# On for a Windows host (NOTES fix 324) and for macOS on arm64 (fix 346); setup/build.py and mac/rebuild.sh pass the same
+# values, DES_LIFT_OPT=0 turns it off.
+set(DS_MAC_ARM64 OFF)
+if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
+    set(DS_MAC_ARM64 ON)
+endif()
+if((CMAKE_HOST_WIN32 AND WIN32 AND NOT ANDROID) OR DS_MAC_ARM64)
     set(DS_LIFT_OPT_DEFAULT ON)
 else()
     set(DS_LIFT_OPT_DEFAULT OFF)
@@ -67,6 +72,8 @@ if(ANDROID)
     set(DS_LIFT_OPT_PASSES_DEFAULT "drain,mem,so,cs,cr,noalias,vscr,vbyte,nan,tail")
 elseif(CMAKE_HOST_WIN32 AND WIN32)   # without noalias: with `__restrict ctx` the clang-cl build hangs at the first guest calls (fix 324)
     set(DS_LIFT_OPT_PASSES_DEFAULT "drain,mem,so,cs,cr")
+elseif(DS_MAC_ARM64)   # Android's arm64 passes without noalias (fix 346)
+    set(DS_LIFT_OPT_PASSES_DEFAULT "drain,mem,so,cs,cr,vscr,vbyte,nan,tail")
 else()
     set(DS_LIFT_OPT_PASSES_DEFAULT "drain,mem,so,cs,cr,noalias")
 endif()
