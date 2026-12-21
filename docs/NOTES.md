@@ -6194,3 +6194,33 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
        away with 112, so probably not), the candelabra objects (1007-1019) and the shadow objects, EU / Asia / Japan.
      - Test aid: DES_MODMENU_TEST_SPAWNPAGE="<sec>:chrs,<tag>" logs every placed enemy's slot, entity id, think / npc, team, HP, flags, position and distance to the player ([nl2] lines).
      - Repro: python tools/make_nl2_enemies.py game; put the zip in mods/; DES_MODMENU=1 DES_WARP_AT=60:7,1,999 DES_TELEPORT_AT=80:140,96.5,-1 DES_MODMENU_TEST_SPAWNPAGE="90:chrs,a" (US disc, mod menu build; DES_GOD=1).
+
+325. **Android controller and audio (GitHub #74): keyboards and mice are not pads, port 0 follows the pad in use, the audio device is reopened (branch android-input-audio, 2026-12-21; compile-checked only, no device test yet).**
+     - Cause of the dead pad (from the player's two logs, ISSUE74_ANALYSIS.md, checked against the source): SDL's Android joystick filter admits any device with a d-pad or joystick source, so a gaming
+       keyboard and a 2.4 GHz mouse receiver are listed as joysticks with a default game controller mapping. `pad_sdl_scan` opened every such device and gave it the lowest free port: keyboard = port 0,
+       mouse = port 1, the Xbox pad = port 2. The game reads port 0 only. With the pad alone it was port 0. An 8BitDo dongle re-enumerates as several devices (new instance ids and names) and each took the lowest free
+       port. Nothing on Android moved port 0 to the pad in use (Windows has that since fix 204).
+     - `pad_sdl_scan` (deps/ps3recomp/libs/input/cellPad.c, all non-Windows hosts: Android, Linux, macOS): after the open it asks the mapping. A pad has the A button and a left stick or a d-pad
+       (`SDL_GameControllerHasButton` A and `HasAxis` LEFTX or `HasButton` DPAD_UP; before SDL 2.0.14 two axes and four buttons of the joystick). Anything else is closed, logged once as
+       `[cellPad] SDL ignoring non-pad <idx>: <name> (instance, A button, stick, d-pad, type)` and its instance id remembered (32 ids), so the 1 s rescan does not open it again. PS3_PAD_ACCEPT_ALL=1 turns the
+       filter off. The joystick type is only logged: a keyboard with a default mapping reports as a game controller, and rejecting guitar, drum or dance pad types would break titles that use them.
+     - Port 0 follows the pad in use (`pad_sdl_follow_port0`, after every poll, under the poll and SDL locks that also hold hot-plug and cellPadSetActDirect). Same rule as fix 204 (pad_xi_route.h's
+       `pad_xi_pick_port0`): the pad on port 0 keeps it while it is in use; else the lowest pad in use takes it; nobody in use: it stays, and when port 0 has no pad the lowest port with one moves in. The swap covers controller,
+       instance id, GUID history, Nintendo layout flag and this poll's state, so every pad has exactly one port and a reconnecting pad still finds its own. Rumble belongs to the port: both ports are sent their level again,
+       which stops the rumble on the pad that gave up port 0. Log: `[cellPad] port 0 <- SDL controller <name> (was port N, instance I; follows the pad in use)`. PAD_PORT0_FOLLOW=0 keeps what a pad got.
+     - Audio (deps/ps3recomp/libs/audio/cellAudio.c, SDL backend; the Android parts are `#ifdef __ANDROID__`). Not proven from the logs that a dead stream was ever the cause: both logs show a healthy queue to the end. What the logs do
+       show is fixed: (1) the blocks dropped on purpose while the app is in the background counted as the device running dry, and each of those raised the held queue by a block, to 57 ms for the rest of the session
+       (the player's log: three trips to the background). The ratchet is now skipped while the app is in the background, while the device is closed, and for 1 s after a stall of the mixing thread of more than 1 s (a frozen
+       process); when the app is back the queue is filled to the target with silence at once. (2) A watchdog (audio_stall.h): the queue is looked at every 250 ms; 4 looks in a row with the queue more than 6 blocks
+       over the target and not drained by a block, or the device not reporting PLAYING, are a stall; the device is closed and opened again (OpenSL ES allows one at a time), then the queue is refilled. Log:
+       `[cellAudio] device stalled (queue N ms), reopening the device`. (3) SDL_AUDIODEVICEADDED / REMOVED for an output device (a Bluetooth or USB pad or headset coming or going) logs the queue level and,
+       when it is not within 1.5 s of an open, reopens the device 300 ms later (not in the background). At most one reopen per 2 s; a failed reopen is retried every second, after 5 failures every 30 s. (4) If the foreground event
+       is missed (the background flag would drop every block for good), the flag is cleared 3 s after it was set once the window has the keyboard focus. AUDIO_REOPEN=0 turns (2) to (4) off. Windows (WASAPI) is not touched.
+       The AAudio driver idea is not done.
+     - Tests, no game needed. libs/input/tests/test_pad_sdl_route.c and libs/audio/tests/test_audio_stall.c are plain C and ran here on Windows (clang): the report's device list (keyboard, mouse, Xbox pad, 8BitDo nodes that
+       re-enumerate) ends with the pad on port 0, the others ignored and opened once, each pad on one port; the stall rule on a healthy, a dead, a draining, a backgrounded, a paused and a hitching queue. libs/input/tests/test_pad_sdl_ports.c
+       runs cellPad.c itself over a fake SDL (as test_pad_hotplug.c) and needs Linux or macOS: compiled with the NDK clang (syntax only), not run.
+       The Android build of cellPad.c and cellAudio.c compiles with the NDK (aarch64, API 29, -Wall: no new warnings); the Windows (XInput) cellPad.c compiles. patch: regenerated with regen_patch.py; setup/selftest_patches.py passes (fresh apply
+       and the update from the previous three versions).
+     - Needs a device (nothing was installed on the Thor or the Pixel): keyboard and mouse beside a pad on Bluetooth and on the 2.4 GHz dongle; pad plugged and unplugged while playing; the app sent to the
+       background and back (queue back at 20 ms in `[audio-rate]`); a Bluetooth pad connecting while sound plays; the Thor's built-in pad plus a Bluetooth pad.
