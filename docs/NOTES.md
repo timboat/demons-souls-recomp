@@ -6310,3 +6310,16 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
      - SDL2 2.32.10 (zlib licence) comes from SDL's GitHub release, pinned in setup/deps.json (zip and DLL hashes). setup/build.py puts it beside the exe after a build. A failed download prints one line and the build goes on.
      - Tests, no game or pad needed: libs/input/tests/test_pad_win_sdl.c (routing, DS4Windows twin, rumble and focus, no SDL2.dll, and the real SDL2.dll with a virtual DualSense when it lies beside the test), setup/tests/test_deps.py (Sdl2Dll).
      - Not tested: a real DualSense / DualShock 4 (USB and Bluetooth, buttons, sticks, rumble, unplugging), DS4Windows and Steam Input running, the macOS and Linux builds of this branch, the game itself with a pad.
+
+335. **Randomiser (enemies): swapped enemies had no AI (player report; branch randomizer-ai; tools only, not run in the game).**
+    - Cause: an enemy's AI is Lua. NpcParam.aiThinkId -> NpcThinkParam (battleGoalID, logicId) -> `<id>_battle.lua` / `<id>_logic.lua`,
+      and each world's SCRIPT/mXX.luabnd.dcx holds only its own enemies' scripts. make_random.py moved enemies between worlds and
+      never touched the bundles. On the US disc, 730 to 817 of 978 swapped enemies (5 seeds) had no script of theirs in their world.
+    - Fix: ai_bundles() adds the missing scripts (and those whose functions they use) to each world's bundle, written as
+      game_random/.../SCRIPT/mXX.luabnd.dcx.sdat (a plain DCX, as boss rush does; ps3recomp's edat_resolve only uses a .dec cache for NPD files).
+      The same 5 seeds: 0 of 978 without a script, 65 to 105 scripts added. goal_list / logic_list are the same in all six bundles,
+      and no script differs between worlds.
+    - The tool hash is in RANDOM_BUILT.txt, so an existing game_random rebuilds at the next start; same run, seed and enemies.
+    - Test: tools/tests/test_make_random_ai.py (made-up data).
+    - To confirm in the game: moved-in enemies notice and attack; every world still loads (a bundle grows by up to about 26% of
+      script text, and the room in the game's Lua memory is not known); Asia / Japan / Europe discs (only the US files were read).

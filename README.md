@@ -284,7 +284,8 @@ in the normal game.
 **Randomiser (enemies)** (`DES_RANDOM=enemies`; *items + enemies* is `both`): every ordinary enemy in the worlds and
 the tutorial becomes a random enemy type from anywhere in the game -- a Plague Rat where a Dregling stood, a Skeleton
 on the Boletarian walls. Bosses, Phalanx's blobs, the dragons, crystal lizards and human characters (NPCs, phantoms)
-stay. Each area gets at most four types it did not have, to keep its memory use near the original.
+stay. Each area gets at most four types it did not have, to keep its memory use near the original. The AI scripts of
+the enemies moved in are copied into each world, so they can act there.
 
 - **Enemy HP** (*Matched* by default): a new enemy has the HP of the one it replaced, so an area stays about as hard
   as before. *Their own* (`DES_RANDOM_HP=own`) keeps each enemy's own HP. Souls and drops are the new enemy's own.

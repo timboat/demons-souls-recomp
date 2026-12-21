@@ -14,7 +14,8 @@ landed in its lot, and its demon's soul lies somewhere in the world. Stays where
 (goods type 1: the Prison of Hope keys, the Copper Key ...), lots that enemies also drop (NpcParam), empty lots and
 the unused test map (m99). Enemy drops, shops, other NPC gifts and the starting classes are not changed.
 
-game_random/ = hard links to game/ (no extra space) + the shuffled gameparam bundle (loose and .dcx); game/ is never
+game_random/ = hard links to game/ (no extra space) + the shuffled gameparam bundle (loose and .dcx); with enemies
+also the maps and the world script bundles, which get the AI scripts of the enemies moved in. game/ is never
 written. game_random/RANDOM_SPOILER.txt lists every place and what it now holds.
 
 Runs (one world per playthrough), never your normal saves -- start a new character in each:
@@ -339,8 +340,9 @@ def param_add_rows(b, rows, size):
 
 
 def enemy_plan(usr, bnd, defs, seed, hp_match):
-    """-> ({msb file: new bytes}, NpcParam rows to add, spoiler lines). Every ordinary enemy of the worlds becomes a
-    random enemy type from anywhere in the game; a block gains at most NEW_TYPES models it did not load before."""
+    """-> ({msb file: new bytes}, NpcParam rows to add, spoiler lines, NpcParam, its row size, {world: think ids of
+    the enemies now there}). Every ordinary enemy of the worlds becomes a random enemy type from anywhere in the game; a
+    block gains at most NEW_TYPES models it did not load before."""
     npc = Param(bundle_entry(bnd, 'npcparam'), defs['NpcParam'])
     size = defs['NpcParam']['__size__'][0]
     d = find(usr, 'MAP', 'MAPSTUDIO')
@@ -379,7 +381,7 @@ def enemy_plan(usr, bnd, defs, seed, hp_match):
             hp_rows[(nid, hp)] = rid
         return hp_rows[(nid, hp)]
 
-    out, spoil = {}, []
+    out, spoil, think_ids = {}, [], {}
     for m, b in maps.items():
         L = msb_read(b)
         targets = enemy_parts(L, npc)
@@ -410,6 +412,9 @@ def enemy_plan(usr, bnd, defs, seed, hp_match):
             to = struct.unpack_from('>I', e, 0x5C)[0]
             struct.pack_into('>i', e, to + 0xC, hp_clone(nn, npc.get(nid, 'hp')))
             parts[i] = bytes(e)
+            # the think row: NpcParam's aiThinkId (what the game's own placements have scripts for); the row with the
+            # NpcParam's own id too, where there is one, to be safe (a few scripts more)
+            think_ids.setdefault(m[:3], set()).update((npc.get(nn, 'aiThinkId'), nn))
             spoil.append((m, ent_name(parts[i]), model, nid, nm_, nn, npc.get(nid, 'hp')))
         counts = {}                          # every model's instance count (+0x10) as the parts now use them
         for e in parts:
@@ -420,7 +425,79 @@ def enemy_plan(usr, bnd, defs, seed, hp_match):
             struct.pack_into('>i', e, 0x10, counts.get(k, 0))
             mods[k] = bytes(e)
         out[m] = msb_write(L)
-    return out, new_rows, spoil, npc, size
+    return out, new_rows, spoil, npc, size, think_ids
+
+
+# -------------------------------------------------------------------------------------------------- enemy AI
+
+# An enemy's AI is Lua: its NpcThinkParam row names a battle goal and a logic, scripted in <id>_battle.lua and
+# <id>_logic.lua. Each world's script bundle (SCRIPT/mXX.luabnd.dcx) holds only those of its own enemies, so an enemy
+# from another world would stand still: the scripts it needs are copied into the bundle of the world it is in.
+AI_SCRIPT = re.compile(r'\d{6}_(battle|logic)\.lua')
+
+
+def script_name(e):
+    return e['name'].replace('\\', '/').rsplit('/', 1)[-1].lower()
+
+
+def ai_needs(think, ids):
+    """The script files the think rows <ids> run (ids without a row are left out)."""
+    out = set()
+    for t in ids:
+        if t in think.rows:
+            out.add('%06d_battle.lua' % think.get(t, 'battleGoalID'))
+            out.add('%06d_logic.lua' % think.get(t, 'logicId'))
+    return out
+
+
+def ai_closure(want, sources):
+    """<want> (those the game has) plus the AI scripts whose functions or goals they use."""
+    code = {n: '\n'.join(ln.split('--', 1)[0] for ln in e['data'].decode('shift_jis', 'replace').splitlines())
+            for n, e in sources.items()}
+    owner = {}
+    for n, t in code.items():
+        for x in re.findall(r'(?:\bfunction\s+|REGISTER_GOAL\s*\(\s*)(\w+)', t):
+            owner[x] = n
+    todo, got = [n for n in want if n in sources], set()
+    while todo:
+        n = todo.pop()
+        if n not in got:
+            got.add(n)
+            todo += [owner[x] for x in re.findall(r'\b(GOAL_\w+|\w+(?=\s*\())', code[n]) if x in owner]
+    return got
+
+
+def ai_bundles(usr, think, need):
+    """need = {world 'mXX': set of think ids} -> ({world: new bundle bytes (.dcx)}, number of scripts added)."""
+    worlds, sources = {}, {}
+    for w in ENEMY_MAPS:
+        p = find(usr, 'SCRIPT', w + '.luabnd.dcx')
+        if not p:
+            continue
+        raw, info = sf.dcx_decompress(rd(p))
+        worlds[w] = (sf.Bnd3(raw), info)
+        for e in worlds[w][0].entries:
+            if AI_SCRIPT.fullmatch(script_name(e)):
+                sources.setdefault(script_name(e), e)
+    out, added = {}, 0
+    for w, ids in sorted(need.items()):
+        if w not in worlds:
+            continue
+        bnd, info = worlds[w]
+        have = {script_name(e) for e in bnd.entries}
+        new = sorted(ai_closure(ai_needs(think, ids), sources) - have)
+        if not new:
+            continue
+        eid = max(e['id'] for e in bnd.entries)
+        for n in new:
+            eid += 1
+            bnd.entries.append(dict(sources[n], id=eid))
+        raw = bnd.write()
+        assert sf.Bnd3(raw).write() == raw
+        out[w] = sf.dcx_compress(raw, info)
+        assert sf.dcx_decompress(out[w])[0] == raw
+        added += len(new)
+    return out, added
 
 
 # ---------------------------------------------------------------------------------------------------- build
@@ -493,14 +570,17 @@ def build(game_dir, out, mode, seed, hp_match=True, check=False):
         if check:
             for lot, why in sorted(kept.items()):
                 log('kept %d (%s): %s' % (lot, why, describe(nm, lot_items(lots, lot))))
-    msbs = {}
+    msbs, scripts = {}, {}
     if mode in ('enemies', 'both'):
-        msbs, rows, spoil, npc, size = enemy_plan(usr, bnd, defs, seed, hp_match)
+        msbs, rows, spoil, npc, size, think_ids = enemy_plan(usr, bnd, defs, seed, hp_match)
+        think = Param(bundle_entry(bnd, 'npcthinkparam'), defs['NpcThinkParam'])
+        scripts, added = ai_bundles(usr, think, think_ids)
         if rows:
             npc.entry['data'] = param_add_rows(npc.entry['data'], rows, size)
         nn = npc_names(usr, npc)
         log('enemies: %d swapped in %d map blocks, %d new NpcParam rows for the HP (%s)' % (
             len(spoil), len(msbs), len(rows), 'matched' if hp_match else 'their own'))
+        log('enemy AI: %d scripts added to %d world script bundles' % (added, len(scripts)))
         lines.append('\nENEMIES. Map, part: the enemy that was there (HP) -> the one there now.\n')
         for m, part, om, on, nmod, nnid, hp in spoil:
             lines.append('%s  %-12s %s %s (%d HP)  ->  %s %s' % (m, part, om, nn.get(on, on), hp, nmod, nn.get(nnid, nnid)))
@@ -537,6 +617,11 @@ def build(game_dir, out, mode, seed, hp_match=True, check=False):
     for m, data in sorted(msbs.items()):
         put(out, game_dir, os.path.join(msd, m + '.msb'), data)
         written.append(os.path.join(msd, m + '.msb'))
+    sd = os.path.relpath(find(usr, 'SCRIPT'), game_dir) if scripts else ''
+    for w, data in sorted(scripts.items()):
+        # the game opens the .sdat name; a plain DCX there is fine (as boss rush does)
+        put(out, game_dir, os.path.join(sd, w + '.luabnd.dcx.sdat'), data)
+        written.append(os.path.join(sd, w + '.luabnd.dcx.sdat'))
     with open(old, 'w', encoding='utf-8', newline='\n') as f:
         f.write('\n'.join(written) + '\n')
     with open(os.path.join(out, SPOILER), 'w', encoding='utf-8', newline='\n') as f:
