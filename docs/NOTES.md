@@ -6244,6 +6244,31 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
      - Needs a device (nothing was installed on the Thor or the Pixel): keyboard and mouse beside a pad on Bluetooth and on the 2.4 GHz dongle; pad plugged and unplugged while playing; the app sent to the
        background and back (queue back at 20 ms in `[audio-rate]`); a Bluetooth pad connecting while sound plays; the Thor's built-in pad plus a Bluetooth pad.
 
+326. **D3D12: the pipelines the renderer creates are listed and rebuilt at the next start (2026-12-21; branch d3d12-pso-list; not yet built or measured).**
+    - The shader disk cache saves fxc only. A pipeline the driver has not cached (cold driver cache) still costs its CreateGraphicsPipelineState when the game first draws with it.
+    - File: `pipelines.lst` in the shader cache folder (`scratch\rsx_shader_cache_v*`, or RSX_SHADER_CACHE_DIR). Format and checks: libs/video/rsx_pso_list.h (168-byte records with a checksum).
+      A record is the two shader texts (hash + length; the text and bytecode are in the shader cache), the render state apply_render_state reads and the input layout. No resolution scale, no setting and no
+      renderer cache key. get_pso() takes a rebuilt pipeline only when what it just produced equals a record, so a stale list cannot give a draw the wrong pipeline.
+      A setting or an update that changes a shader text makes a new record; records whose shader files are gone are dropped at start; the newest 4096 are kept.
+      Damaged records, duplicates and a cut-off tail are dropped and the file is rewritten. A wrong header or shader cache version starts an empty list.
+    - Boot: rsx_live_draw_init starts LD_PSO_THREADS (default 4, at most cores - 1) threads at normal priority and waits for them at most LD_PSO_LIST_WAIT_MS (default 2000, 0 to 10000).
+      Then they drop to below normal and finish in the background. `LD_PSO_LIST=0` turns the whole thing off.
+    - Priority during loading screens: not changed. The renderer has no loading state. `g_loading` in ds_boss_rush.cpp follows debug prints of the boss rush mod only, and the mod menu's G_LOADING gate
+      is a mod menu build's reading of guest memory. Neither is a reliable signal for the normal game. Only the boot wait raises priority.
+    - Checked: tests/test_pso_list.c passes; rsx_live_draw.c passes a clang-cl syntax check; patches/ps3recomp-local.patch applies to a clean base and reproduces the files.
+    - Not checked: a build, a run, any timing, whether the driver keeps enough of a rebuilt pipeline to matter, a Linux cross build (Proton) and a 2 s wait on the thread that calls init.
+    - Measure later (a test copy, never DemonsSouls-play, with nothing else running):
+      1. Build: `git checkout --detach d3d12-pso-list` in the test copy, then BUILD.bat (patch_sync puts the new runtime patch on). Check the log for "updating the runtime".
+      2. Test program: cd port\build_opt\tests or any empty folder, `clang-cl /W3 <deps>\ps3recomp\libs\video\tests\test_pso_list.c`, run it.
+      3. Record a list: start once with `LD_PSO_TIME=1`, play a fixed route (title, load a save, Nexus, one 1-1 walk), quit. Check `pipelines.lst` exists beside the shader cache and keep a copy.
+      4. Cold, list off: clear the driver caches (%LOCALAPPDATA%\NVIDIA\DXCache and %LOCALAPPDATA%\D3DSCache; this also makes other games rebuild theirs, so ask first). Keep the shader cache folder.
+         Run the route with `LD_PSO_LIST=0 LD_PSO_TIME=1 LD_PRESENT_LOG=cold_off.log LD_PRESENT_LOG_FROM=0 LD_PRESENT_LOG_SECS=0`, stderr to a file.
+      5. Cold, list on: restore the copy of pipelines.lst, clear the driver caches again, same run without LD_PSO_LIST, log cold_on.log.
+      6. Warm, both: repeat 4 and 5 without clearing.
+      7. Compare: the "[pso-list] N of M saved pipelines rebuilt in X ms" line (and whether the wait ran out), "saved pipeline used" lines, "[pso-time] ... create" times, the "draws skipped" count in
+         the "[pso-async]" line at exit, psoa / psow / pso notes and frame time spikes in the present logs, and time from start to the first picture. Repeat each at least 3 times.
+      8. Failure checks: cut the last bytes off pipelines.lst, overwrite it with random bytes, delete a V_ file from the shader cache, change DES_RES_SCALE between runs. All must start and look right.
+
 327. **Timer slack of 1 ns on every host thread (Linux, Steam Deck, Android; branch timer-slack, 2026-12-21; DOD3_TRICKS.md item 4).**
      - The kernel rounds each sleep and timed wait of a thread up to its timer slack (default 50 us; Android's foreground cgroup profile may use more). The frame is a chain of short hand-offs (guest thread, render, present, SPU jobs, audio clock), each one a timed wait, so the rounding adds up. prctl(PR_SET_TIMERSLACK, 1) removes it for the calling thread; a thread started later inherits it from its creator.
      - Where: deps/ps3recomp/include/ps3emu/timer_slack.h (new) and runtime/diag/timer_slack.c (new), through patches/ps3recomp-local.patch. ps3_timer_slack_init() is the first call in the runner's main (runtime/ppu/tests/boot_main.cpp) and, on Android, in SDL_main after des.ini is read (android/android_main.cpp), before any of our threads start, so every thread made through CreateThread, pthread_create, the SDL threads and the toolkit's PPU/SPU/RSX/audio threads inherits it. As a second line, ps3_thread_name() (called at the start of the audio mix, SPURS, SPU, render, PPU, timer and warm threads) sets it again for the thread it runs on; that part is header-only, so no extra link dependency. Threads made by Java or the system (not by us) keep what the system gave them.
