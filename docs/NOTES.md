@@ -6354,6 +6354,28 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       against these rules.
     - To confirm in the game: the creation screen and a new character show the new equipment, attacks and spells work, the roll is as
       before; Asia / Japan / Europe discs (only the US files were read).
+337. **Thin rectangle lines round HUD and menu pieces above 1x: DES_UI_EDGE (branch ui-lines, 2026-12-21; off by default, the cure itself not yet run in the game).**
+    - Cause: the 2D layer is quads cut from texture atlases (menu.tpf), bilinear, one texel per pixel at 1280x720. At 1x every sample is a texel centre. At 2x
+      the outermost host pixel is a quarter texel from the sprite's edge, so 25% of it is the atlas texel beside the sprite (more at a corner, up to half at 1.5x).
+    - Evidence (Windows dumps of the same menu and HUD at 1x, 2x, and 2x with point filtering): at 2x a light line along the top and bottom of the tab panel
+      and dark / light vertical seams inside it and in the HP and stamina bars; none at 1x, none at 2x with point filtering. So it is the filter at the quad's edge, not the
+      viewport, the scissor, the present scaling or the blending. Mips and anisotropy: decode_sampler leaves unmipped textures at level 0 and 1x.
+      Wrap instead of clamp only matters for a sprite that fills its texture; the cure covers that too.
+    - `DES_UI_EDGE` (`LD_UI_EDGE` wins): `off` (0, default), `clamp` (1), `texel` (2), `inset` (3), `point` (4). `clamp` stops the coordinate where the 720p picture's
+      outermost sample was; `texel` always half a texel inside (differs for sprites the game enlarges); `inset` pulls the UV corners in instead (no extra vertices,
+      stretches the picture by up to a texel); `point` is nearest filtering. libs/video/rsx_ui_edge.h says how.
+    - Only quads (primitive 8) of the two ds_menu vertex programs, matched on their exact ucode as in fix 250, and only on a target above 1x. 1x and below: unchanged.
+      `clamp` and `texel` cut each quad into 3 x 3 (up to 9 times the vertices), so no shader changes and the saved pipelines and shader cache still fit. Such draws
+      bypass the vertex cache. The test for a draw that must not be skipped while its shader compiles (6 vertices or fewer, no depth test) still
+      sees the game's own vertex count, not the cut one.
+    - Direct3D 12: rsx_live_draw.c, ld_ui_edge_kind / ld_ui_edge_apply, right after the fetch and before the topology indices. Vulkan and Metal: the same in the shared
+      rsx_draw_engine.c (eng_ui_edge_kind / eng_ui_edge_apply), nothing in either backend. `point` is the sampler: smp_slots there, samplers[0] here. With DES_SCREEN's
+      HUD fit the quads are fitted first, then cut.
+    - The log says `[ui-edge] DES_UI_EDGE=...` once, then the first quad draw treated and the first one left alone (a fill without a texture is one, harmless). A UI
+      draw that is not quads is not treated and not logged.
+    - Tests: mac/tests/test_ui_edge.c (software rasteriser: neighbour share at 1.25x to 4x goes to 0, no pixel lost or drawn twice, the inside unmoved).
+    - Not known: whether the start-up logos and the loading pictures use these two programs (if not, they are not treated).
+    - To do after the game test: make the mode that looks best the default (rsx_ui_edge_mode).
 342. **Setup downloads: big files come over up to 8 connections (player report: LLVM at 803 KB/s on a much faster line; branch fast-download, 2026-12-21; local test server only).**
     - setup/dl.py fetched every file over one connection. It has no speed limit of its own; the slow part is the route or the host's limit per connection.
     - Now: the first request is the same plain GET. When the answer says `Accept-Ranges: bytes`, has a length and at least 8 MB are left, further connections (one for each

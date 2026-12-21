@@ -244,6 +244,7 @@ always did: 1280x720, a 1280x720 window, the picture stretched over the whole wi
 | `DES_SCREEN_FOV` | `vert` (default), `horplus` | with `DES_SCREEN`: **vert** keeps the vertical field of view (a narrower picture loses the sides of the 16:9 view); **horplus** keeps the 16:9 horizontal field and shows more above and below |
 | `DES_ASPECT_LOG` | `1` | (debug) once a second per caller: the fov / aspect / near / far that the game's three camera builders see |
 | `DES_UPSCALE` | `smooth` (default), `nearest` | how the picture is enlarged to the window: bilinear, or hard square pixels (best with 360p / 480p at a whole multiple of the window). Reducing a bigger picture always stays smooth; it holds on the split present (the Deck default) too. `LD_UPSCALE` does the same and wins |
+| `DES_UI_EDGE` | `off` (default), `clamp`, `texel`, `inset`, `point` | above 1x only: how the edges of HUD and menu pieces are sampled, against thin lines round them (NOTES fix 337, experimental) |
 
 The mouse in the game's menus, and the boss rush timer and text overlay, follow the picture where it really is (the
 bars of a letterbox are dead for the pointer; the timer keeps its own shape inside the picture). `play.sh` checks
