@@ -13,6 +13,8 @@ The log (LD_PRESENT_LOG + DES_PERF) has two kinds of lines, all on one microseco
                               | texc <textures created> <ms>  (texture creation in a frame; fix 62)
                               | pos <area>,<block> <x> <y> <z>  (the player, once a second + with each mark;
                                 fix 57. Two logs from 2026-11-01 01:00 have "<mcp AA,BB> x y z <block id>")
+                              | snd rate=.. queue=.. min=.. max=.. hold=.. delay=.. ...  (the sound path, 1/s; fix 345)
+                              | sndinfo bus=.. hz=.. ...  (the output device, when it is opened; fix 345)
                               | thr <process %> <thread>=<%> ...  (busiest threads, % of a core, 1/s; fix 58)
 What it prints: the display cadence (how many monitor refreshes each frame stayed up), every
 hitch (a frame shown longer than the usual cadence, or a late present / step) with what happened
@@ -50,6 +52,75 @@ def load(path):
                 except ValueError:
                     pass
     return pres, steps, notes
+
+
+def sound_report(notes, steps, marks, sec):
+    """The sound path (fix 345): how late sound reaches the speaker, and what made it later or cut it."""
+    keys = lambda a: dict(kv.split('=', 1) for kv in a if '=' in kv)
+    rows = []
+    for t, k, a in notes:
+        if k == 'snd':
+            try:
+                rows.append((t, {x: float(v) for x, v in keys(a).items()}))
+            except ValueError:   # a line cut off by a crash
+                pass
+    need = ('rate', 'queue', 'hold', 'delay', 'dry', 'late', 'dropped', 'missed', 'gaps', 'voice', 'voicelost', 'reopen')
+    rows = [r for r in rows if all(x in r[1] for x in need)]
+    if not rows:
+        return
+    print()
+    print('sound:')
+    dev = [(t, keys(a)) for t, k, a in notes if k == 'sndinfo']
+    for t, d in dev:
+        print('  output device at %.0f s: %s, %s Hz, %s channels%s' % (sec(t), d.get('bus', '?'), d.get('hz', '?'), d.get('ch', '?'),
+              ' -- Bluetooth: adds a delay of its own (often 100-250 ms) that is not in the numbers below'
+              if d.get('bus', '').upper().startswith('BTH') else ''))
+    # mixer to speaker: Windows' own count when it gives one, else our queue
+    out = lambda d: d['delay'] if d['delay'] >= 0 else d['queue']
+    voice = lambda d: max(d['voice'] - 1, 0) * 16 / 3.0   # one command per 5.33 ms block; 1 waiting is on time
+    known = [r for r in rows if out(r[1]) >= 0]
+
+    def mid(sel):
+        v = sorted(out(d) for _, d in sel)
+        return v[len(v) // 2]
+    if known:
+        n = max(1, min(60, len(known) // 3))
+        print('  mixer to speaker: median %.0f ms, worst second %.0f ms; first %d s %.0f ms, last %d s %.0f ms' % (
+            mid(known), max(out(d) for _, d in known), n, mid(known[:n]), n, mid(known[-n:])))
+        print('  queue held at %.1f ms at the end (highest %.1f)' % (known[-1][1]['hold'], max(d['hold'] for _, d in known)))
+    behind = [r for r in rows if voice(r[1]) >= 10]
+    print('  voice synthesis behind by 10 ms or more: %d of %d s%s' % (len(behind), len(rows), '' if not behind else
+          ', at most %.0f ms (at %.0f s)' % max((voice(d), sec(t)) for t, d in behind)))
+    tot = lambda k: sum(d[k] for _, d in rows)
+    print('  events: output queue nearly empty %d, mixing thread stalled over 50 ms %d, blocks the game missed %d, voice commands lost %d, '
+          'silent 5 ms cuts %d, frames dropped %d, device reopened %d' % tuple(
+              tot(k) for k in ('dry', 'late', 'missed', 'voicelost', 'gaps', 'dropped', 'reopen')))
+    off = [t for t, d in rows if out(d) < 0]
+    if off:
+        print('  no output device for %d s (first at %.0f s)' % (len(off), sec(off[0])))
+    slow = [r for r in rows if not 184 <= r[1]['rate'] <= 191]
+    if slow:
+        print('  blocks a second away from 187.5 in %d of %d s (lowest %.0f)' % (len(slow), len(rows), min(d['rate'] for _, d in rows)))
+    # Long sounds (a cutscene's voices, music) run in real time; the picture runs in game time, which a frozen
+    # step (over 100 ms, fix 72) does not pay back and which slows down under 30 steps a second.
+    frozen = low = 0.0
+    nf = 0
+    for a, b in zip(steps, steps[1:]):
+        iv = (b[0] - a[0]) / 1e6
+        if iv > 0.1:
+            frozen += max(0.0, iv - b[1]); nf += 1
+        elif b[1] <= 0.04:   # not the skipped intro's fast steps
+            low += iv - b[1]
+    if steps:
+        print('  the picture lost %.1f s to real time in %d freezes over 100 ms and %.1f s by running slow; '
+              'a sound or cutscene track playing at that moment is ahead by as much until it ends' % (frozen, nf, max(low, 0.0)))
+    for m in marks:
+        w = [d for t, d in rows if m[0] - 10000000 <= t <= m[0]]
+        if w:
+            o = [out(d) for d in w if out(d) >= 0]
+            print('  mark %s at %.1f s, 10 s before: mixer to speaker %s, voice synthesis up to %.0f ms behind, dry %d, missed %d, cuts %d' % (
+                m[2][0] if m[2] else '?', sec(m[0]), '%.0f-%.0f ms' % (min(o), max(o)) if o else 'no device',
+                max(voice(d) for d in w), sum(d['dry'] for d in w), sum(d['missed'] for d in w), sum(d['gaps'] for d in w)))
 
 
 def main():
@@ -363,6 +434,8 @@ def main():
         for h in near:
             print('     %.2f s before: frame %.1f ms, on screen %s refreshes -- %s' % (
                 (m[0] - h[0]) / 1e6, h[1] / 1000, h[2] if h[2] is not None else '?', h[3]))
+
+    sound_report(notes, steps, marks, sec)
 
     print()
     print('worst %d hitches:' % min(top, len(hitches)))

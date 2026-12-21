@@ -249,6 +249,100 @@ index 0000000..6b18214
 +#endif
 +
 +#endif /* PS3EMU_TIMER_SLACK_H */
+diff --git a/libs/audio/audio_hold.h b/libs/audio/audio_hold.h
+new file mode 100644
+index 0000000..970cb8e
+--- /dev/null
++++ b/libs/audio/audio_hold.h
+@@ -0,0 +1,88 @@
++/* How much sound the mixing thread keeps queued in front of the device (cellAudio.c; Demon's Souls NOTES
++ * fix 345). Plain functions, so tests/test_audio_hold.c checks them without a device.
++ *
++ * Every queued frame is that much later at the speaker, so the queue is held at a small target. A device
++ * that runs dry gets a block more. The loops used to raise the target on every block mixed while the queue
++ * was low: after one hitch the queue came back only by the 1/16 stretch of the period, about 8 blocks
++ * under the mark, so a single hitch raised the target to its limit, and nothing lowered it again. Now:
++ *   - a queue that runs low raises the target once in half a second, the time it needs to come back;
++ *   - a hitch longer than the backlog limit raises only if the queue also ran low in the minute before: one long
++ *     freeze is no reason to play everything later, repeated ones are;
++ *   - a minute in which the queue never came near empty lowers a raised target by a block. When that turns
++ *     out too low, the next wait is twice as long (16 minutes at most), so a host with a hitch every few
++ *     minutes keeps the queue it needs. */
++#ifndef AUDIO_HOLD_H
++#define AUDIO_HOLD_H
++
++#include <stdint.h>
++
++#define AUDIO_HOLD_BACK_MS      500
++#define AUDIO_HOLD_CALM_MS      60000
++#define AUDIO_HOLD_CALM_MAX_MS  960000
++
++typedef struct {
++    uint32_t base, target, max, block;   /* frames */
++    uint32_t low;                        /* lowest queue seen since since_ms */
++    uint64_t since_ms;
++    uint64_t dry_ms;                     /* the last time it ran low */
++    uint32_t calm_ms;                    /* the wait before the target is lowered */
++    uint64_t start_ms;                   /* the first low of the last raise (or of the last single freeze) */
++    int      lowered;                    /* the last change of the target was down */
++    unsigned dry;                        /* times the queue was about to run out */
++} AudioHold;
++
++static inline void audio_hold_init(AudioHold* h, uint32_t base, uint32_t max, uint32_t block, uint64_t now_ms)
++{
++    h->base = h->target = base;
++    h->max = max;
++    h->block = block;
++    h->low = UINT32_MAX;
++    h->since_ms = now_ms;
++    h->dry_ms = 0;
++    h->calm_ms = AUDIO_HOLD_CALM_MS;
++    h->start_ms = 0;
++    h->lowered = 0;
++    h->dry = 0;
++}
++
++/* One call per block, before it is mixed. queued: frames in the device queue. dropped: the thread was more
++ * than the backlog limit behind its own schedule and gave the blocks up. The queue is not filled up with
++ * silence: that would only make the cut longer. */
++static inline void audio_hold_update(AudioHold* h, uint64_t now_ms, uint32_t queued, int dropped)
++{
++    if (queued < h->block / 2) {
++        const int again = h->dry && now_ms - h->dry_ms < AUDIO_HOLD_CALM_MS;
++        if (!h->dry || now_ms - h->start_ms >= AUDIO_HOLD_BACK_MS) {
++            h->start_ms = now_ms;
++            if ((!dropped || again) && h->target + h->block <= h->max) {
++                h->target += h->block;
++                if (h->lowered && h->calm_ms < AUDIO_HOLD_CALM_MAX_MS) h->calm_ms *= 2;
++                h->lowered = 0;
++            }
++        }
++        h->dry++;
++        h->dry_ms = h->since_ms = now_ms;
++        h->low = UINT32_MAX;
++        return;
++    }
++    if (queued < h->low) h->low = queued;
++    if (now_ms - h->since_ms >= h->calm_ms) {
++        /* A block less would still have left a block in the queue at its lowest. */
++        if (h->target > h->base && h->low >= 2 * h->block) {
++            h->target = h->target - h->base > h->block ? h->target - h->block : h->base;
++            h->lowered = 1;
++        }
++        h->low = UINT32_MAX;
++        h->since_ms = now_ms;
++    }
++}
++
++/* The next block's period is stretched (1) or shortened (-1) by a sixteenth to steer the queue back. */
++static inline int audio_hold_steer(const AudioHold* h, uint32_t queued)
++{
++    if (queued > h->target + h->block) return 1;
++    if (queued + h->block < h->target) return -1;
++    return 0;
++}
++
++#endif
 diff --git a/libs/audio/audio_rt_thread.c b/libs/audio/audio_rt_thread.c
 new file mode 100644
 index 00000000..0f80fdd7
@@ -394,19 +488,47 @@ index 0000000..7a9213a
 +
 +#endif
 diff --git a/libs/audio/cellAudio.c b/libs/audio/cellAudio.c
-index 02b751b..fc9aa45 100644
+index 02b751b..2339888 100644
 --- a/libs/audio/cellAudio.c
 +++ b/libs/audio/cellAudio.c
-@@ -86,6 +86,8 @@ extern uint32_t sys_event_queue_create_direct(uint64_t key, int32_t size);
+@@ -31,6 +31,9 @@ extern int      sys_event_queue_push_by_id(uint32_t queue_id,
+                                             uint64_t data2,  uint64_t data3);
+ extern uint32_t sys_event_find_queue_by_key(uint64_t key);
+ extern uint32_t sys_event_queue_create_direct(uint64_t key, int32_t size);
++/* The deepest backlog of the queues SPU threads receive from (the voice synthesiser) and the events lost to
++ * a full one, since the last call. */
++extern void     sys_event_spu_backlog(uint32_t* deepest, uint32_t* lost);
+ 
+ /* ---------------------------------------------------------------------------
+  * Backend selection
+@@ -54,6 +57,7 @@ extern uint32_t sys_event_queue_create_direct(uint64_t key, int32_t size);
+   #include <windows.h>
+   #include <mmdeviceapi.h>
+   #include <audioclient.h>
++  #include <propsys.h>
+   #include <process.h>
+ 
+   /* Define WASAPI COM GUIDs (avoids needing uuid.lib linkage for these) */
+@@ -76,6 +80,8 @@ extern uint32_t sys_event_queue_create_direct(uint64_t key, int32_t size);
+   DEFINE_AUDIO_GUID(ps3r_IID_IAudioClient,         0x1CB9AD4C,0xDBFA,0x4c32,0xB1,0x78,0xC2,0xF5,0x68,0xA7,0x03,0xB2);
+   DEFINE_AUDIO_GUID(ps3r_IID_IAudioRenderClient,   0xF294ACFC,0x3146,0x4483,0xA7,0xBF,0xAD,0xDC,0xA7,0xC2,0x60,0xE2);
+ 
++  DEFINE_AUDIO_GUID(ps3r_IID_IAudioClock,          0xCD63314F,0x3FBA,0x4A1B,0x81,0x2C,0xEF,0x96,0x35,0x87,0x28,0xE7);
++
+   /* Map to the names used in the code */
+   #define IID_IMMDeviceEnumerator  ps3r_IID_IMMDeviceEnumerator
+   #define CLSID_MMDeviceEnumerator ps3r_CLSID_MMDeviceEnumerator
+@@ -86,6 +92,9 @@ extern uint32_t sys_event_queue_create_direct(uint64_t key, int32_t size);
  #if AUDIO_BACKEND_SDL2
    #include <SDL2/SDL.h>
  #endif
 +#include "../input/ps3_sdl_lock.h"   /* SDL init vs the window thread's event pump */
++#include "audio_hold.h"              /* the queue level the mixing thread holds */
 +#include "audio_stall.h"             /* has the device stopped draining its queue (Android) */
  
  /* Portable threading */
  #ifdef _WIN32
-@@ -164,17 +166,55 @@ static float s_mix_buffer[CELL_AUDIO_BLOCK_SAMPLES * 2];
+@@ -164,17 +173,55 @@ static float s_mix_buffer[CELL_AUDIO_BLOCK_SAMPLES * 2];
  
  #if AUDIO_BACKEND_SDL2
  
@@ -469,7 +591,7 @@ index 02b751b..fc9aa45 100644
      SDL_AudioSpec want, have;
      memset(&want, 0, sizeof(want));
      want.freq     = CELL_AUDIO_SAMPLE_RATE;
-@@ -183,37 +223,74 @@ static int audio_backend_init(void)
+@@ -183,37 +230,74 @@ static int audio_backend_init(void)
      want.samples  = CELL_AUDIO_BLOCK_SAMPLES;
      want.callback = NULL; /* We'll use SDL_QueueAudio */
  
@@ -555,7 +677,7 @@ index 02b751b..fc9aa45 100644
             CELL_AUDIO_BLOCK_SAMPLES * 4 ? CELL_AUDIO_BLOCK_SAMPLES : 0;
  }
  
-@@ -221,10 +298,83 @@ static void audio_backend_wait(void) { SDL_Delay(1); }
+@@ -221,10 +305,83 @@ static void audio_backend_wait(void) { SDL_Delay(1); }
  
  static u32 audio_backend_queued_samples(void)
  {
@@ -641,7 +763,153 @@ index 02b751b..fc9aa45 100644
  }
  
  #endif /* AUDIO_BACKEND_SDL2 */
-@@ -477,8 +627,9 @@ static void audio_mix_one_block(void)
+@@ -235,6 +392,45 @@ static IAudioClient*        s_wasapi_client = NULL;
+ static IAudioRenderClient*  s_wasapi_render = NULL;
+ static HANDLE               s_wasapi_event  = NULL;
+ static UINT32               s_wasapi_buf_frames = 0;
++static IAudioClock*         s_wasapi_clock  = NULL;   /* what the device has played (audio_backend_delay) */
++static UINT64               s_wasapi_clock_hz = 0;
++static unsigned long long   s_wasapi_written = 0;     /* frames handed to this client */
++static char                 s_wasapi_info[160];       /* the device, for the performance log */
++static volatile LONG        s_wasapi_info_new = 0;
++
++/* What the sound goes through, for a report about late sound: the bus (BTHENUM = Bluetooth, which adds
++ * 100-250 ms that no count here can see), the device's own format and the latency Windows states. The
++ * device's name stays out: it can hold the player's. */
++static void wasapi_describe(IMMDevice* device)
++{
++    static const PROPERTYKEY bus_key =   /* PKEY_Device_EnumeratorName */
++        { { 0xA45C254E, 0xDF1C, 0x4EFD, { 0x80, 0x20, 0x67, 0xD1, 0x46, 0xA8, 0x50, 0xE0 } }, 24 };
++    char bus[24] = "?";
++    IPropertyStore* props = NULL;
++    if (SUCCEEDED(device->lpVtbl->OpenPropertyStore(device, STGM_READ, &props)) && props) {
++        PROPVARIANT v;
++        memset(&v, 0, sizeof v);
++        if (SUCCEEDED(props->lpVtbl->GetValue(props, &bus_key, &v)) && v.vt == VT_LPWSTR && v.pwszVal) {
++            int i = 0;
++            for (; v.pwszVal[i] && i < (int)sizeof bus - 1; i++)
++                bus[i] = v.pwszVal[i] > 32 && v.pwszVal[i] < 127 ? (char)v.pwszVal[i] : '_';
++            bus[i] = 0;
++        }
++        if (v.vt == VT_LPWSTR) CoTaskMemFree(v.pwszVal);
++        props->lpVtbl->Release(props);
++    }
++    WAVEFORMATEX* mix = NULL;
++    REFERENCE_TIME latency = 0, dev_period = 0;
++    s_wasapi_client->lpVtbl->GetMixFormat(s_wasapi_client, &mix);
++    s_wasapi_client->lpVtbl->GetStreamLatency(s_wasapi_client, &latency);
++    s_wasapi_client->lpVtbl->GetDevicePeriod(s_wasapi_client, &dev_period, NULL);
++    snprintf(s_wasapi_info, sizeof s_wasapi_info, "bus=%s hz=%lu ch=%u period=%.1f latency=%.1f buffer=%.1f",
++             bus, mix ? (unsigned long)mix->nSamplesPerSec : 0ul, mix ? (unsigned)mix->nChannels : 0u,
++             dev_period / 10000.0, latency / 10000.0, s_wasapi_buf_frames / 48.0);
++    if (mix) CoTaskMemFree(mix);
++    fprintf(stderr, "[cellAudio] output device: %s\n", s_wasapi_info);
++    InterlockedExchange(&s_wasapi_info_new, 1);
++}
+ 
+ static int audio_backend_init(void)
+ {
+@@ -265,8 +461,8 @@ static int audio_backend_init(void)
+ 
+     hr = device->lpVtbl->Activate(device, &IID_IAudioClient, CLSCTX_ALL,
+                                    NULL, (void**)&s_wasapi_client);
+-    device->lpVtbl->Release(device);
+     if (FAILED(hr)) {
++        device->lpVtbl->Release(device);
+         printf("[cellAudio] Failed to activate audio client: 0x%08lX\n", hr);
+         return -1;
+     }
+@@ -316,6 +512,7 @@ static int audio_backend_init(void)
+             printf("[cellAudio] WASAPI Initialize failed: 0x%08lX\n", hr);
+             s_wasapi_client->lpVtbl->Release(s_wasapi_client);
+             s_wasapi_client = NULL;
++            device->lpVtbl->Release(device);
+             CloseHandle(s_wasapi_event);
+             s_wasapi_event = NULL;
+             return -1;
+@@ -334,9 +531,17 @@ static int audio_backend_init(void)
+         printf("[cellAudio] Failed to get render client: 0x%08lX\n", hr);
+         s_wasapi_client->lpVtbl->Release(s_wasapi_client);
+         s_wasapi_client = NULL;
++        device->lpVtbl->Release(device);
+         return -1;
+     }
+ 
++    s_wasapi_written = 0;
++    if (FAILED(s_wasapi_client->lpVtbl->GetService(s_wasapi_client, &ps3r_IID_IAudioClock, (void**)&s_wasapi_clock)) ||
++        FAILED(s_wasapi_clock->lpVtbl->GetFrequency(s_wasapi_clock, &s_wasapi_clock_hz)))
++        s_wasapi_clock_hz = 0;
++    wasapi_describe(device);
++    device->lpVtbl->Release(device);
++
+     s_wasapi_client->lpVtbl->Start(s_wasapi_client);
+     return 0;
+ }
+@@ -346,6 +551,10 @@ static void audio_backend_shutdown(void)
+     if (s_wasapi_client) {
+         s_wasapi_client->lpVtbl->Stop(s_wasapi_client);
+     }
++    if (s_wasapi_clock) {
++        s_wasapi_clock->lpVtbl->Release(s_wasapi_clock);
++        s_wasapi_clock = NULL;
++    }
+     if (s_wasapi_render) {
+         s_wasapi_render->lpVtbl->Release(s_wasapi_render);
+         s_wasapi_render = NULL;
+@@ -386,9 +595,24 @@ static void audio_backend_submit(const float* stereo_samples, u32 num_samples)
+         memcpy(buf, stereo_samples, num_samples * 2 * sizeof(float));
+         s_wasapi_render->lpVtbl->ReleaseBuffer(s_wasapi_render, num_samples,
+                                                mute ? AUDCLNT_BUFFERFLAGS_SILENT : 0);
++        s_wasapi_written += num_samples;
+     }
+ }
+ 
++/* Milliseconds from a block handed over now to the moment the device plays it: the queue and what Windows
++ * and the driver hold after it, from the stream's own clock. -1 = not known. */
++static double audio_backend_delay_ms(void)
++{
++    UINT64 pos = 0, at = 0;
++    if (!s_wasapi_clock || !s_wasapi_clock_hz) return -1.0;
++    if (FAILED(s_wasapi_clock->lpVtbl->GetPosition(s_wasapi_clock, &pos, &at)) || !pos) return -1.0;
++    LARGE_INTEGER f, c;
++    QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c);
++    const double now_ms = (double)c.QuadPart * 1000.0 / (double)f.QuadPart;   /* `at` is this clock in 100 ns units */
++    return s_wasapi_written * 1000.0 / CELL_AUDIO_SAMPLE_RATE - (double)pos * 1000.0 / (double)s_wasapi_clock_hz
++           - (now_ms - (double)at / 10000.0);
++}
++
+ /* Frames the device can take right now; -1 with no device open. */
+ static int audio_backend_room(void)
+ {
+@@ -405,6 +629,27 @@ static int audio_backend_room(void)
+     return (int)(s_wasapi_buf_frames - padding);
+ }
+ 
++/* The device went away (unplugged, disabled, its format changed, the Windows audio service restarted) or was
++ * never there: open the present default device. Before, the game stayed silent until it was started again.
++ * At most once a second, and every 10 s after six tries in a row that gave no device or one that lasted under 10 s. Mixing thread only. AUDIO_REOPEN=0 = off. */
++static int audio_backend_reopen_due(void)
++{
++    static int off = -1, tries, lost;
++    static ULONGLONG next, opened;
++    if (off < 0) { const char* e = getenv("AUDIO_REOPEN"); off = e && *e == '0'; }
++    const ULONGLONG now = GetTickCount64();
++    if (off) return 0;
++    if (!lost) { lost = 1; if (now - opened >= 10000) tries = 0; }
++    if (now < next) return 0;
++    audio_backend_shutdown();
++    const int ok = audio_backend_init() == 0;
++    lost = !ok;
++    opened = GetTickCount64();
++    next = opened + (++tries > 5 ? 10000 : 1000);
++    if (ok) fprintf(stderr, "[cellAudio] output device opened again\n");
++    return ok;
++}
++
+ /* Block until the device has consumed some of its buffer. */
+ static void audio_backend_wait(void)
+ {
+@@ -477,8 +722,9 @@ static void audio_mix_one_block(void)
           * vs which block the read cursor is on -- distinguishes "writer never
           * writes" from "writer and reader cycle out of phase". */
          { static int s_pk = -1; if (s_pk < 0) s_pk = getenv("AUDIO_PEAK") ? 1 : 0;
@@ -653,7 +921,7 @@ index 02b751b..fc9aa45 100644
                  char map[36]; u32 b;
                  for (b = 0; b < nblock && b < 32; b++) {
                      const float* bp = port->buffer + b * CELL_AUDIO_BLOCK_SAMPLES * nch;
-@@ -488,8 +639,11 @@ static void audio_mix_one_block(void)
+@@ -488,8 +734,11 @@ static void audio_mix_one_block(void)
                      map[b] = nz ? '#' : '.';
                  }
                  map[b] = 0;
@@ -667,16 +935,75 @@ index 02b751b..fc9aa45 100644
              } } }
  
          for (u32 s = 0; s < CELL_AUDIO_BLOCK_SAMPLES; s++) {
-@@ -561,6 +715,8 @@ static void audio_notify_event_queues(void)
+@@ -544,6 +793,9 @@ static void audio_mix_one_block(void)
+  * Mixing thread
+  * -----------------------------------------------------------------------*/
+ 
++/* Blocks whose event the game had no room for: its mixer has not taken the last ones, and the block is lost. */
++static unsigned long long s_notify_missed;
++
+ static void audio_notify_event_queues(void)
+ {
+     /* Push the audio-period event (data1 = CELL_AUDIO_EVENT_MIX = 0) to each
+@@ -553,14 +805,54 @@ static void audio_notify_event_queues(void)
+     for (int i = 0; i < CELL_AUDIO_MAX_NOTIFY_EVENT_QUEUES; i++) {
+         if (!s_notify_queues[i].in_use) continue;
+         uint32_t qid = sys_event_find_queue_by_key(s_notify_queues[i].key);
+-        if (qid)
+-            sys_event_queue_push_by_id(qid, s_notify_queues[i].key,
+-                                       0 /*CELL_AUDIO_EVENT_MIX*/, 0, 0);
++        if (qid && sys_event_queue_push_by_id(qid, s_notify_queues[i].key,
++                                              0 /*CELL_AUDIO_EVENT_MIX*/, 0, 0) != 0)
++            s_notify_missed++;
++    }
++}
++
++/* Queue `frames` of silence. */
++static void audio_submit_silence(u32 frames)
++{
++    static float silence[CELL_AUDIO_BLOCK_SAMPLES * 2];
++    while (frames) {
++        const u32 n = frames < CELL_AUDIO_BLOCK_SAMPLES ? frames : CELL_AUDIO_BLOCK_SAMPLES;
++        audio_backend_submit(silence, n);
++        frames -= n;
+     }
+ }
  
  #ifdef _WIN32
++/* The sound path once a second, for the performance log (Demon's Souls NOTES fix 345). The mixing thread fills a
++ * slot and moves on, it never waits for the log's file; the log's own thread fetches the lines
++ * (ps3_audio_perf_line). queue = in our device buffer, delay = until the speaker as far as Windows knows. */
++typedef struct {
++    float    rate, q_mean, q_min, q_max, hold, delay;   /* blocks/s, then ms */
++    unsigned dry, late, dropped, missed, gaps, voice, voice_lost, reopened;
++} AudioPerfSecond;
++static AudioPerfSecond s_perf_sec[8];
++static volatile LONG   s_perf_sec_n;
++
++int ps3_audio_perf_line(char* out, int size)
++{
++    static LONG seen;
++#if AUDIO_BACKEND_WASAPI
++    if (InterlockedExchange(&s_wasapi_info_new, 0)) { snprintf(out, size, "sndinfo %s", s_wasapi_info); return 1; }
++#endif
++    const LONG n = InterlockedCompareExchange(&s_perf_sec_n, 0, 0);
++    if (n - seen > 6) seen = n - 6;
++    if (seen >= n) return 0;
++    const AudioPerfSecond p = s_perf_sec[seen++ & 7];
++    snprintf(out, size, "snd rate=%.1f queue=%.1f min=%.1f max=%.1f hold=%.1f delay=%.1f dry=%u late=%u dropped=%u"
++                        " missed=%u gaps=%u voice=%u voicelost=%u reopen=%u",
++             p.rate, p.q_mean, p.q_min, p.q_max, p.hold, p.delay, p.dry, p.late, p.dropped, p.missed, p.gaps,
++             p.voice, p.voice_lost, p.reopened);
++    return 1;
++}
++
  static unsigned long long g_audio_underruns;
 +static unsigned long long g_audio_q_sum, g_audio_q_n;   /* AUDIO_RATE: device queue level */
 +static UINT32 g_audio_q_min = 0xFFFFFFFFu;
  static unsigned __stdcall audio_mix_thread_func(void* arg)
  {
      (void)arg;
-@@ -585,27 +741,81 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
+@@ -585,31 +877,101 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
       * dropped the surplus: 20% of the audio thrown away, and a guest mixer
       * (GH3's FMOD) that could not keep ahead of the read index played gaps.
       * With no device, pace on the performance counter instead. */
@@ -698,44 +1025,45 @@ index 02b751b..fc9aa45 100644
 +     * the old half-full 60 ms buffer (~30 ms, drifting to its 3/4 edge = 45 ms within minutes -- the
 +     * device clock runs slower than QPC here) made sound land behind the picture (Demon's Souls NOTES
 +     * fix 58). Now the queue is held at 15 ms +/- 1 block (5.3 ms); sandbox Latria with walking +
-+     * pans: no underruns even at a 12 ms target. Each underrun raises the target one block (to at
-+     * most half the buffer), so a machine that cannot keep up settles where it can.
++     * pans: no underruns even at a 12 ms target. A device that runs dry raises it a block (to at most
++     * half the buffer), a calm minute lowers it again (audio_hold.h).
 +     * PS3_AUDIO_TARGET_MS=<ms> sets the target; 0 = the old half-full band (1/4..3/4). */
-+    UINT32 q_target = s_wasapi_buf_frames / 2, q_lo = s_wasapi_buf_frames / 4, q_hi = s_wasapi_buf_frames * 3 / 4;
-+    int q_held = 0;
-+    { const char* e = getenv("PS3_AUDIO_TARGET_MS"); const int ms = e ? atoi(e) : 15;
-+      const UINT32 t = (UINT32)ms * (CELL_AUDIO_SAMPLE_RATE / 1000);
-+      if (ms >= 5 && t + 2 * CELL_AUDIO_BLOCK_SAMPLES <= s_wasapi_buf_frames) {
-+          q_held = 1; q_target = t; q_hi = t + CELL_AUDIO_BLOCK_SAMPLES; q_lo = t - CELL_AUDIO_BLOCK_SAMPLES;
-+          fprintf(stderr, "[cellAudio] device queue held at %d ms (%u frames +/- %u of %u)\n",
-+                  ms, t, (unsigned)CELL_AUDIO_BLOCK_SAMPLES, (unsigned)s_wasapi_buf_frames); } }
-+    unsigned long long q_underruns = 0;
-+    if (!device_paced && s_wasapi_buf_frames >= 2 * CELL_AUDIO_BLOCK_SAMPLES) {
-+        /* start at the target, so the first jitter does not run the device dry */
-+        static float silence[CELL_AUDIO_BLOCK_SAMPLES * 2];
-+        for (UINT32 f = 0; f + CELL_AUDIO_BLOCK_SAMPLES <= q_target; f += CELL_AUDIO_BLOCK_SAMPLES)
-+            audio_backend_submit(silence, CELL_AUDIO_BLOCK_SAMPLES);
-+    }
++    AudioHold hold; memset(&hold, 0, sizeof hold);
++    int q_held = 0, fresh = 1;   /* fresh: the device was just opened */
 +#endif
++    AudioPerfSecond sec; memset(&sec, 0, sizeof sec);
++    unsigned sec_n = 0, sec_q_n = 0; double sec_q = 0, sec_t = (double)q0.QuadPart;
++    unsigned long long sec_drop = 0, sec_miss = 0, sec_dry = 0;
++    int sounding[2] = { 0, 0 };   /* the last two blocks held sound */
      unsigned long long blocks = 0;
      while (s_mix_thread_running) {
-         const int room = audio_backend_room();
+-        const int room = audio_backend_room();
 -        if (room >= 0 && room < CELL_AUDIO_BLOCK_SAMPLES) { audio_backend_wait(); continue; }
-+        if (device_paced && room >= 0 && room < CELL_AUDIO_BLOCK_SAMPLES) { audio_backend_wait(); continue; }
++        int room = audio_backend_room();
  #if AUDIO_BACKEND_WASAPI
-         /* Device queue under half a block: it is about to play silence (an
-          * audible click/stutter). AUDIO_RATE reports how often. */
-         if (room >= 0 && blocks > 64 &&
-             (UINT32)room + CELL_AUDIO_BLOCK_SAMPLES / 2 >= s_wasapi_buf_frames) g_audio_underruns++;
-+        if (q_held && g_audio_underruns != q_underruns) {   /* ran dry: hold one block more */
-+            q_underruns = g_audio_underruns;
-+            if (q_target + CELL_AUDIO_BLOCK_SAMPLES <= s_wasapi_buf_frames / 2) {
-+                q_target += CELL_AUDIO_BLOCK_SAMPLES; q_hi += CELL_AUDIO_BLOCK_SAMPLES; q_lo += CELL_AUDIO_BLOCK_SAMPLES;
-+                fprintf(stderr, "[cellAudio] device ran dry: queue now held at %.1f ms\n", q_target / 48.0);
-+            }
+-        /* Device queue under half a block: it is about to play silence (an
+-         * audible click/stutter). AUDIO_RATE reports how often. */
+-        if (room >= 0 && blocks > 64 &&
+-            (UINT32)room + CELL_AUDIO_BLOCK_SAMPLES / 2 >= s_wasapi_buf_frames) g_audio_underruns++;
++        if (room < 0 && audio_backend_reopen_due()) { fresh = 1; sec.reopened++; }
++        if (fresh && s_wasapi_client) {
++            fresh = 0;
++            const char* e = getenv("PS3_AUDIO_TARGET_MS"); const int ms = e ? atoi(e) : 15;
++            const UINT32 t = ms >= 5 ? (UINT32)ms * (CELL_AUDIO_SAMPLE_RATE / 1000) : 0;
++            q_held = t && t + 2 * CELL_AUDIO_BLOCK_SAMPLES <= s_wasapi_buf_frames;
++            const UINT32 half = s_wasapi_buf_frames / 2;
++            audio_hold_init(&hold, q_held ? t : half, q_held && t > half ? t : half, CELL_AUDIO_BLOCK_SAMPLES, GetTickCount64());
++            if (!q_held) hold.block = s_wasapi_buf_frames / 4;   /* steer at 1/4 and 3/4 */
++            else fprintf(stderr, "[cellAudio] device queue held at %d ms (%u frames +/- %u of %u)\n",
++                         ms, t, (unsigned)CELL_AUDIO_BLOCK_SAMPLES, (unsigned)s_wasapi_buf_frames);
++            /* start at the target, so the first jitter does not run the device dry */
++            if (!device_paced && s_wasapi_buf_frames >= 2 * CELL_AUDIO_BLOCK_SAMPLES) audio_submit_silence(hold.target);
++            blocks = 0;
++            room = audio_backend_room();
 +        }
  #endif
 -        if (room < 0) {
++        if (device_paced && room >= 0 && room < CELL_AUDIO_BLOCK_SAMPLES) { audio_backend_wait(); continue; }
 +        if (!device_paced || room < 0) {
              LARGE_INTEGER now; QueryPerformanceCounter(&now);
 -            const long long due = q0.QuadPart +
@@ -754,13 +1082,29 @@ index 02b751b..fc9aa45 100644
 +            }
 +            /* More than 50 ms behind (a hitch, a debugger stop, the device
 +             * just went away): drop the backlog instead of mixing it in a burst. */
-+            if (-left > (double)qf.QuadPart / 20) due = (double)now.QuadPart;
++            const int dropped = -left > (double)qf.QuadPart / 20;
++            if (dropped) { due = (double)now.QuadPart; sec.late++; }
 +            double step = period;
 +#if AUDIO_BACKEND_WASAPI
 +            if (room >= 0) {
 +                const UINT32 queued = s_wasapi_buf_frames - (UINT32)room;
-+                if (queued > q_hi) step += period / 16;       /* device slower than QPC */
-+                else if (queued < q_lo) step -= period / 16;  /* device faster */
++                /* Device queue under half a block: it is about to play silence (an audible click/stutter).
++                 * AUDIO_RATE reports how often. */
++                if (blocks > 64) {
++                    if (queued < CELL_AUDIO_BLOCK_SAMPLES / 2) g_audio_underruns++;
++                    if (q_held) {
++                        const u32 before = hold.target;
++                        audio_hold_update(&hold, GetTickCount64(), queued, dropped);
++                        if (hold.target > before)
++                            fprintf(stderr, "[cellAudio] device ran dry: queue now held at %.1f ms\n", hold.target / 48.0);
++                        else if (hold.target < before)
++                            fprintf(stderr, "[cellAudio] a calm minute: queue now held at %.1f ms\n", hold.target / 48.0);
++                    }
++                }
++                step += period / 16 * audio_hold_steer(&hold, queued);   /* device slower / faster than QPC */
++                const float q_ms = queued / 48.0f;
++                sec_q += q_ms; sec.q_max = q_ms > sec.q_max ? q_ms : sec.q_max;
++                sec.q_min = !sec_q_n++ || q_ms < sec.q_min ? q_ms : sec.q_min;
 +                g_audio_q_sum += queued; g_audio_q_n++; if (queued < g_audio_q_min) g_audio_q_min = queued;
 +            }
 +#endif
@@ -768,7 +1112,15 @@ index 02b751b..fc9aa45 100644
          }
          blocks++;
          /* Mix and submit one block */
-@@ -621,8 +831,17 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
+         audio_mix_one_block();
++        { int now_on = 0;   /* a silent block between two that sound: heard as a cut */
++          for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * 2 && !now_on; i++) now_on = s_mix_buffer[i] != 0.0f;
++          if (now_on && !sounding[0] && sounding[1]) sec.gaps++;
++          sounding[1] = sounding[0]; sounding[0] = now_on; }
+         /* AUDIO_PEAK=1: report the mixed block's peak amplitude periodically so
+          * "is any port producing sound" is answerable (LBP Bink movie audio). */
+         { static int _ap = -1; if (_ap < 0) _ap = getenv("AUDIO_PEAK") ? 1 : 0;
+@@ -621,8 +983,17 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
          /* AUDIO_WAV=<file>: append the final mix as raw f32le stereo 48 kHz
           * (ffmpeg -f f32le -ar 48000 -ac 2 -i <file>). */
          { static FILE* _wf = (FILE*)-1;
@@ -787,7 +1139,7 @@ index 02b751b..fc9aa45 100644
          audio_backend_submit(s_mix_buffer, CELL_AUDIO_BLOCK_SAMPLES);
          /* AUDIO_RATE=1: blocks mixed vs real time, and frames dropped. */
          { static int on = -1; if (on < 0) on = getenv("AUDIO_RATE") ? 1 : 0;
-@@ -631,15 +850,18 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
+@@ -631,39 +1002,220 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
              { int nz = 0; for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * 2; i++) if (s_mix_buffer[i] != 0.0f) { nz = 1; break; }
                if (!nz) z++; }
              if (now - t0 >= 5000) {
@@ -808,7 +1160,31 @@ index 02b751b..fc9aa45 100644
  
          /* Notify event queues */
          audio_notify_event_queues();
-@@ -649,21 +871,176 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
++
++        sec_n++;
++        { LARGE_INTEGER t; QueryPerformanceCounter(&t);
++          const double span = ((double)t.QuadPart - sec_t) / (double)qf.QuadPart;
++          if (span >= 1.0) {
++              uint32_t deepest = 0, lost = 0;
++              sys_event_spu_backlog(&deepest, &lost);
++              sec.rate = (float)(sec_n / span);
++              sec.q_mean = sec_q_n ? (float)(sec_q / sec_q_n) : -1.0f;
++              sec.hold = sec.delay = -1.0f;
++#if AUDIO_BACKEND_WASAPI
++              if (s_wasapi_client) { sec.hold = hold.target / 48.0f; sec.delay = (float)audio_backend_delay_ms(); }
++#endif
++              sec.dry = (unsigned)(g_audio_underruns - sec_dry); sec_dry = g_audio_underruns;
++              sec.dropped = (unsigned)(g_audio_dropped - sec_drop); sec_drop = g_audio_dropped;
++              sec.missed = (unsigned)(s_notify_missed - sec_miss); sec_miss = s_notify_missed;
++              sec.voice = deepest; sec.voice_lost = lost;
++              s_perf_sec[s_perf_sec_n & 7] = sec;
++              InterlockedIncrement(&s_perf_sec_n);
++              memset(&sec, 0, sizeof sec);
++              sec_n = sec_q_n = 0; sec_q = 0; sec_t = (double)t.QuadPart;
++          } }
+     }
+ 
+     printf("[cellAudio] Mixing thread stopped\n");
      return 0;
  }
  #else
@@ -833,14 +1209,6 @@ index 02b751b..fc9aa45 100644
 +        fprintf(stderr, "[cellAudio] real-time mixing thread unavailable\n");
 +}
 +
-+/* Queue silence: whole blocks, frames at most. */
-+static void audio_prefill_silence(u32 frames)
-+{
-+    static float silence[CELL_AUDIO_BLOCK_SAMPLES * 2];
-+    for (u32 f = 0; f + CELL_AUDIO_BLOCK_SAMPLES <= frames; f += CELL_AUDIO_BLOCK_SAMPLES)
-+        audio_backend_submit(silence, CELL_AUDIO_BLOCK_SAMPLES);
-+}
-+
 +/* macOS / Linux mixing thread, on the Windows loop's design (see above): one
 + * block every 5.33 ms on the monotonic clock, never in bursts. The old loop
 + * mixed a block, slept 2 ms (5 ms once SDL held four blocks) and mixed again:
@@ -849,8 +1217,9 @@ index 02b751b..fc9aa45 100644
 + * current read index) play every other block as silence, heard as choppy,
 + * sped-up sound. SDL's queue only absorbs jitter: it is held at
 + * PS3_AUDIO_TARGET_MS (default 20) +/- one block by stretching or shrinking
-+ * the period by 1/16 when the device clock drifts, each underrun raises the
-+ * target one block (to at most 60 ms), and more than 50 ms behind drops the
++ * the period by 1/16 when the device clock drifts, a device that runs dry
++ * raises the target one block (to at most 60 ms) and a calm minute lowers it
++ * again (audio_hold.h), and more than 50 ms behind drops the
 + * backlog instead of mixing it in a burst. AUDIO_DEVICE_PACED=1 brings the old
 + * loop back; AUDIO_RATE=1 reports the rate, the queue and the underruns. */
  static void* audio_mix_thread_func(void* arg)
@@ -877,15 +1246,18 @@ index 02b751b..fc9aa45 100644
 +      if (ms >= 5 && ms <= 200) target = (u32)ms * (CELL_AUDIO_SAMPLE_RATE / 1000); }
 +    const u32 target_max = 60u * (CELL_AUDIO_SAMPLE_RATE / 1000);
 +    if (have_dev) {   /* start at the target, so the first jitter does not run the device dry */
-+        audio_prefill_silence(target);
++        audio_submit_silence(target);
 +        fprintf(stderr, "[cellAudio] mixing on a 5.33 ms clock, device queue held at %.1f ms\n",
 +                target / 48.0);
 +    }
++    AudioHold hold;
++    audio_hold_init(&hold, target, target > target_max ? target : target_max, CELL_AUDIO_BLOCK_SAMPLES,
++                    (uint64_t)(audio_now_ns() / 1e6));
 +    const int rate_log = getenv("AUDIO_RATE") ? 1 : 0;
 +    double quiet_until = 0;   /* a stall of the thread itself (the process was frozen): not the device's fault */
 +    int was_quiet = 0;
 +    double due = audio_now_ns(), last_mix = 0, worst_gap = 0, t_log = due;
-+    unsigned long long blocks = 0, n_log = 0, under_log = 0, late_drops = 0;
++    unsigned long long blocks = 0, n_log = 0, under_log = 0, late_drops = 0, miss_log = 0;
 +    double q_sum = 0; u32 q_min = 0xFFFFFFFFu; unsigned q_n = 0;
 +
      while (s_mix_thread_running) {
@@ -896,7 +1268,8 @@ index 02b751b..fc9aa45 100644
 +            else if (left > 2e5) sched_yield();
 +            continue;
 +        }
-+        if (-left > 50e6) { due = now; late_drops++; }   /* a hitch: no burst to catch up */
++        const int dropped = -left > 50e6;
++        if (dropped) { due = now; late_drops++; }   /* a hitch: no burst to catch up */
 +        if (-left > 1e9) quiet_until = now + 1e9;         /* the process was frozen (Android cached it): the queue ran empty with it */
 +        double step = period;
 +        if (have_dev) {
@@ -909,22 +1282,22 @@ index 02b751b..fc9aa45 100644
 +            if (quiet) was_quiet = 1;
 +            else if (was_quiet) {
 +                was_quiet = 0;
-+                audio_prefill_silence(target > queued ? target - queued : 0);
++                audio_submit_silence(hold.target > queued ? hold.target - queued : 0);
 +                queued = audio_backend_queued_samples();
 +            }
-+            if (audio_backend_watchdog(queued, target)) {   /* reopened: an empty queue */
-+                audio_prefill_silence(target);
++            if (audio_backend_watchdog(queued, hold.target)) {   /* reopened: an empty queue */
++                audio_submit_silence(hold.target);
 +                queued = audio_backend_queued_samples();
 +            }
-+            if (!quiet && blocks > 64 && queued < CELL_AUDIO_BLOCK_SAMPLES / 2) {
-+                s_posix_underruns++;
-+                if (target + CELL_AUDIO_BLOCK_SAMPLES <= target_max) {
-+                    target += CELL_AUDIO_BLOCK_SAMPLES;
-+                    fprintf(stderr, "[cellAudio] device ran dry: queue now held at %.1f ms\n", target / 48.0);
-+                }
++            if (!quiet && blocks > 64) {
++                const u32 before = hold.target;
++                audio_hold_update(&hold, (uint64_t)(now / 1e6), queued, dropped);
++                s_posix_underruns = hold.dry;
++                if (hold.target != before)
++                    fprintf(stderr, "[cellAudio] %s: queue now held at %.1f ms\n",
++                            hold.target > before ? "device ran dry" : "a calm minute", hold.target / 48.0);
 +            }
-+            if (queued > target + CELL_AUDIO_BLOCK_SAMPLES) step += period / 16;       /* device slower */
-+            else if (queued + CELL_AUDIO_BLOCK_SAMPLES < target) step -= period / 16;  /* device faster */
++            step += period / 16 * audio_hold_steer(&hold, queued);   /* device slower / faster */
 +            q_sum += queued; q_n++; if (queued < q_min) q_min = queued;
 +        }
 +        due += step;
@@ -980,17 +1353,21 @@ index 02b751b..fc9aa45 100644
 +                  run0 = run; t0v = now;
 +              } }
 +#endif
++            uint32_t deepest = 0, lost = 0;
++            sys_event_spu_backlog(&deepest, &lost);
 +            fprintf(stderr, "[audio-rate] %.1f blocks/s (real time 187.5), underruns %llu, late drops %llu,"
-+                            " queue mean %.1f min %.1f ms (target %.1f), worst gap %.1f ms, voice thread %.0f%%\n",
++                            " queue mean %.1f min %.1f ms (target %.1f), worst gap %.1f ms, voice thread %.0f%%,"
++                            " voice backlog %u (%u lost), missed %llu\n",
 +                    n_log * 1e9 / (now - t_log), s_posix_underruns - under_log, late_drops,
-+                    q_n ? q_sum / q_n / 48.0 : -1.0, q_n ? q_min / 48.0 : -1.0, target / 48.0,
-+                    worst_gap / 1e6, voice_cpu);
++                    q_n ? q_sum / q_n / 48.0 : -1.0, q_n ? q_min / 48.0 : -1.0, hold.target / 48.0,
++                    worst_gap / 1e6, voice_cpu, deepest, lost, s_notify_missed - miss_log);
++            miss_log = s_notify_missed;
 +            t_log = now; n_log = 0; under_log = s_posix_underruns; late_drops = 0;
 +            q_sum = 0; q_n = 0; q_min = 0xFFFFFFFFu; worst_gap = 0;
          }
      }
  
-@@ -739,7 +1116,10 @@ s32 cellAudioInit(void)
+@@ -739,7 +1291,10 @@ s32 cellAudioInit(void)
      memset(s_notify_queues, 0, sizeof(s_notify_queues));
      mutex_init(&s_audio_mutex);
  
@@ -1002,7 +1379,7 @@ index 02b751b..fc9aa45 100644
          printf("[cellAudio] WARNING: Audio backend init failed, continuing silently\n");
          /* Don't fail -- games should still run without audio */
      }
-@@ -934,6 +1314,33 @@ s32 cellAudioPortStop(u32 portNum)
+@@ -934,6 +1489,33 @@ s32 cellAudioPortStop(u32 portNum)
      return CELL_OK;
  }
  
@@ -1036,6 +1413,130 @@ index 02b751b..fc9aa45 100644
  s32 cellAudioGetPortBlockTag(u32 portNum, u64 blockNo, u64* tag)
  {
      uint32_t tag_ea = (uint32_t)(uintptr_t)tag;
+diff --git a/libs/audio/tests/test_audio_hold.c b/libs/audio/tests/test_audio_hold.c
+new file mode 100644
+index 0000000..eb83cc2
+--- /dev/null
++++ b/libs/audio/tests/test_audio_hold.c
+@@ -0,0 +1,118 @@
++/* The level the mixing thread holds in front of the device (audio_hold.h; Demon's Souls NOTES fix 345), on a
++ * model of the loop in cellAudio.c: one block every 5.33 ms, a device that takes `bite` frames at a time, a
++ * hitch of the mixing thread. The old rule (raise on every block mixed while the queue is low,
++ * never lower) runs beside it as the control.
++ *
++ *   clang -std=gnu17 libs/audio/tests/test_audio_hold.c -o test_audio_hold && ./test_audio_hold
++ */
++#include <assert.h>
++#include <stdio.h>
++#include "../audio_hold.h"
++
++#define BLOCK 256u
++#define PERIOD (1000.0 * BLOCK / 48000.0)   /* ms */
++
++typedef struct { double end_ms; double silent_ms; double mean_q_ms; unsigned dry; } Result;
++
++/* Runs `secs` seconds; at each of n hitch times the thread sleeps hitch_ms. The device consumes `rate`
++ * frames a ms in bites. mean_q_ms = the queue over the last 5 s, silent_ms = what the device played dry. */
++static Result run(int fixed, uint32_t base, uint32_t max, uint32_t bite, double rate, double secs,
++                  const double* at, int n, double hitch_ms)
++{
++    AudioHold h;
++    audio_hold_init(&h, base, max, BLOCK, 0);
++    double now = 0, due = 0, q = base, dev_next = bite / rate, silent = 0, sum = 0;
++    long blocks = 0, cnt = 0;
++    int k = 0;
++    while (now < secs * 1000.0) {
++        if (k < n && now >= at[k] * 1000.0) { now += hitch_ms; k++; }
++        if (now < due) now = due;
++        while (dev_next <= now) {
++            if (q < bite) { silent += (bite - q) / rate; q = 0; } else q -= bite;
++            dev_next += bite / rate;
++        }
++        double late = now - due, step = PERIOD;
++        const int dropped = late > 50.0;
++        if (dropped) due = now;
++        if (blocks > 64) {
++            if (fixed) audio_hold_update(&h, (uint64_t)now, (uint32_t)q, dropped);
++            else if (q < BLOCK / 2 && h.target + BLOCK <= h.max) h.target += BLOCK;   /* the old rule */
++        }
++        step += PERIOD / 16 * audio_hold_steer(&h, (uint32_t)q);
++        due += step;
++        q += BLOCK;
++        blocks++;
++        if (now > secs * 1000.0 - 5000.0) { sum += q - BLOCK; cnt++; }
++    }
++    return (Result){ h.target / 48.0, silent, cnt ? sum / cnt / 48.0 : 0, h.dry };
++}
++
++static void both(const char* what, uint32_t base, uint32_t max, uint32_t bite, double rate, double secs,
++                 const double* at, int n, double hitch, Result* o, Result* f)
++{
++    *o = run(0, base, max, bite, rate, secs, at, n, hitch);
++    *f = run(1, base, max, bite, rate, secs, at, n, hitch);
++    printf("%-46s old: held %4.1f queue %4.1f dry %6.1f ms | new: held %4.1f queue %4.1f dry %6.1f ms\n", what,
++           o->end_ms, o->mean_q_ms, o->silent_ms, f->end_ms, f->mean_q_ms, f->silent_ms);
++}
++
++int main(void)
++{
++    setvbuf(stdout, NULL, _IONBF, 0);
++    const double one[] = { 10 };
++    double many[60]; for (int i = 0; i < 60; i++) many[i] = 5 + i * 10;
++    Result o, f;
++
++    /* Windows: 15 ms held, 30 ms at most, the engine takes 10 ms at a time. */
++    both("windows, no hitch, 60 s", 720, 1440, 480, 48, 60, one, 0, 0, &o, &f);
++    assert(f.end_ms == 15.0 && f.silent_ms == 0);
++    both("windows, one 60 ms hitch, 60 s", 720, 1440, 480, 48, 60, one, 1, 60, &o, &f);
++    assert(o.end_ms > 25.0 && f.end_ms == 15.0 && f.silent_ms <= o.silent_ms);
++    both("windows, one 30 ms hitch, 60 s", 720, 1440, 480, 48, 60, one, 1, 30, &o, &f);
++    assert(f.end_ms <= 20.4);
++    both("windows, one 30 ms hitch, 4 min", 720, 1440, 480, 48, 240, one, 1, 30, &o, &f);
++    assert(f.end_ms == 15.0);
++
++    /* A short hitch that leaves some sound queued: nothing may be cut. */
++    { double worst = 0;
++      for (double hitch = 4; hitch < 16; hitch += 0.25)
++          for (double t = 10; t < 10.02; t += 0.0013) {
++              Result a = run(0, 720, 1440, 480, 48, 20, &t, 1, hitch), b = run(1, 720, 1440, 480, 48, 20, &t, 1, hitch);
++              if (a.silent_ms == 0 && b.silent_ms > worst) worst = b.silent_ms;
++          }
++      printf("windows, one 4-16 ms hitch the old rule played through: at most %.1f ms cut\n", worst);
++      assert(worst == 0); }
++    /* A 20 ms hitch every 100 s for 3 hours: the queue it needs is found and kept, not lowered into every hitch. */
++    { double at[108]; for (int i = 0; i < 108; i++) at[i] = 10.003 + i * 100;
++      both("windows, a 20 ms hitch every 100 s, 3 hours", 720, 1440, 480, 48, 10800, at, 108, 20, &o, &f);
++      printf("  low %u times\n", f.dry);
++      assert(f.dry < 40); }
++
++    /* Linux, macOS, Android (SDL): 20 ms held, 60 ms at most, bites of 256 frames. */
++    both("sdl, one 60 ms hitch, 60 s", 960, 2880, 256, 48, 60, one, 1, 60, &o, &f);
++    assert(o.end_ms > 40.0 && f.end_ms == 20.0 && f.silent_ms <= o.silent_ms);
++    both("sdl, one 60 ms hitch, 30 min", 960, 2880, 256, 48, 1800, one, 1, 60, &o, &f);
++    assert(o.mean_q_ms > 35.0 && f.mean_q_ms < 22.0);
++    both("sdl, a 60 ms hitch every 10 s, 10 min", 960, 2880, 256, 48, 600, many, 60, 60, &o, &f);
++    assert(f.silent_ms < 1.5 * o.silent_ms);
++    both("windows, a 60 ms hitch every 10 s, 10 min", 720, 1440, 480, 48, 600, many, 60, 60, &o, &f);
++    assert(f.silent_ms < 1.5 * o.silent_ms);
++
++    /* A device that takes 40 ms at a time really needs more: the target rises within a second and a calm
++     * minute does not lower it again into the dry. */
++    { Result a = run(1, 960, 2880, 1920, 48, 5, one, 0, 0), b = run(1, 960, 2880, 1920, 48, 1800, one, 0, 0);
++      printf("sdl, 40 ms bites: held %.1f after 5 s, %.1f after 30 min; dry %.1f / %.1f ms\n", a.end_ms, b.end_ms,
++             a.silent_ms, b.silent_ms);
++      assert(b.silent_ms - a.silent_ms < 1.0); }
++
++    /* Device clocks off by 0.02% and by 2% are followed: no growth, no dry. */
++    { const double r[] = { 48 * 0.9998, 48 * 1.0002, 48 * 0.98, 48 * 1.02 };
++      for (int i = 0; i < 4; i++) {
++          Result x = run(1, 720, 1440, 480, r[i], 3600, one, 0, 0);
++          printf("windows, device clock x%.4f, 1 hour: held %.1f queue %.1f dry %.1f ms\n", r[i] / 48, x.end_ms,
++                 x.mean_q_ms, x.silent_ms);
++          assert(x.mean_q_ms < 26.0 && x.silent_ms < 25.0);
++      } }
++    printf("test_audio_hold: ok\n");
++    return 0;
++}
 diff --git a/libs/audio/tests/test_audio_stall.c b/libs/audio/tests/test_audio_stall.c
 new file mode 100644
 index 0000000..e66b075
@@ -1148,6 +1649,173 @@ index 0000000..e66b075
 +    assert(audio_missed_foreground(1, 0xFFFFF000u, 0x1000u, AUDIO_WIN_INPUT_FOCUS));
 +
 +    printf("test_audio_stall: ok\n");
++    return 0;
++}
+diff --git a/libs/audio/tests/test_audio_wasapi_loop.c b/libs/audio/tests/test_audio_wasapi_loop.c
+new file mode 100644
+index 0000000..a606046
+--- /dev/null
++++ b/libs/audio/tests/test_audio_wasapi_loop.c
+@@ -0,0 +1,161 @@
++/* The Windows mixing thread of cellAudio.c against a made-up output device (Demon's Souls NOTES fix 345): no
++ * sound hardware is touched. The device takes 480 frames every 10 ms of real time. Checked: a hitch of the
++ * thread leaves the target where it was, a device that goes away is opened again, the performance lines say so.
++ *
++ *   clang -std=gnu17 -D_CRT_SECURE_NO_WARNINGS -Iinclude -Ilibs/audio libs/audio/tests/test_audio_wasapi_loop.c
++ *         -lole32 -lwinmm -o test_audio_wasapi_loop.exe && ./test_audio_wasapi_loop.exe
++ * -DOLD_LOOP leaves out what a cellAudio.c from before the fix does not have (it then only prints).
++ */
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++#include <mmdeviceapi.h>
++#include <audioclient.h>
++#include <propsys.h>
++#include <mmsystem.h>
++#include <stdio.h>
++
++static HRESULT fake_create(const CLSID*, IUnknown*, DWORD, const IID*, void**);
++#undef CoCreateInstance
++#define CoCreateInstance(a, b, c, d, e) fake_create(a, b, c, d, e)
++#include "../cellAudio.c"
++
++/* ---- the device ---- */
++static CRITICAL_SECTION f_lock;
++static int      f_gone, f_refuse, f_opens, f_hitch_ms;
++static double   f_t0, f_ticks, f_queue, f_played;
++static BYTE     f_buf[4096 * 8];
++static double ms_now(void) { LARGE_INTEGER f, c; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c);
++                             return (double)c.QuadPart * 1000.0 / (double)f.QuadPart; }
++static void drain(void)
++{
++    const double n = (double)(long long)((ms_now() - f_t0) / 10.0);
++    for (; f_ticks < n; f_ticks += 1.0) {
++        const double take = f_queue < 480 ? f_queue : 480;
++        f_queue -= take; f_played += take;
++    }
++}
++static HRESULT STDMETHODCALLTYPE ok_qi(void* t, const IID* i, void** o) { (void)t; (void)i; *o = NULL; return E_NOINTERFACE; }
++static ULONG   STDMETHODCALLTYPE ref1(void* t) { (void)t; return 1; }
++static HRESULT STDMETHODCALLTYPE c_init(IAudioClient* t, AUDCLNT_SHAREMODE m, DWORD f, REFERENCE_TIME d, REFERENCE_TIME p, const WAVEFORMATEX* w, LPCGUID g)
++{ (void)t; (void)m; (void)f; (void)d; (void)p; (void)w; (void)g; return S_OK; }
++static HRESULT STDMETHODCALLTYPE c_size(IAudioClient* t, UINT32* n) { (void)t; *n = 2880; return S_OK; }
++static HRESULT STDMETHODCALLTYPE c_lat(IAudioClient* t, REFERENCE_TIME* n) { (void)t; *n = 0; return S_OK; }
++static HRESULT STDMETHODCALLTYPE c_pad(IAudioClient* t, UINT32* n)
++{
++    (void)t;
++    const int h = f_hitch_ms; f_hitch_ms = 0; if (h) Sleep(h);   /* on the mixing thread */
++    if (f_gone) return AUDCLNT_E_DEVICE_INVALIDATED;
++    EnterCriticalSection(&f_lock); drain(); *n = (UINT32)f_queue; LeaveCriticalSection(&f_lock); return S_OK;
++}
++static HRESULT STDMETHODCALLTYPE c_mix(IAudioClient* t, WAVEFORMATEX** w)
++{ (void)t; *w = CoTaskMemAlloc(sizeof **w); memset(*w, 0, sizeof **w); (*w)->nSamplesPerSec = 48000; (*w)->nChannels = 2; return S_OK; }
++static HRESULT STDMETHODCALLTYPE c_per(IAudioClient* t, REFERENCE_TIME* a, REFERENCE_TIME* b) { (void)t; if (a) *a = 100000; if (b) *b = 0; return S_OK; }
++static HRESULT STDMETHODCALLTYPE c_start(IAudioClient* t) { (void)t; f_t0 = ms_now(); f_ticks = 0; return S_OK; }
++static HRESULT STDMETHODCALLTYPE c_stop(IAudioClient* t) { (void)t; return S_OK; }
++static HRESULT STDMETHODCALLTYPE c_ev(IAudioClient* t, HANDLE h) { (void)t; (void)h; return S_OK; }
++static HRESULT STDMETHODCALLTYPE c_svc(IAudioClient*, const IID*, void**);
++static IAudioClientVtbl cv; static IAudioClient fc = { &cv };
++static HRESULT STDMETHODCALLTYPE r_get(IAudioRenderClient* t, UINT32 n, BYTE** b) { (void)t; (void)n; *b = f_buf; return S_OK; }
++static HRESULT STDMETHODCALLTYPE r_rel(IAudioRenderClient* t, UINT32 n, DWORD f) { (void)t; (void)f; EnterCriticalSection(&f_lock); f_queue += n; LeaveCriticalSection(&f_lock); return S_OK; }
++static IAudioRenderClientVtbl rv; static IAudioRenderClient fr = { &rv };
++static HRESULT STDMETHODCALLTYPE k_freq(IAudioClock* t, UINT64* f) { (void)t; *f = 48000; return S_OK; }
++static HRESULT STDMETHODCALLTYPE k_pos(IAudioClock* t, UINT64* p, UINT64* at)   /* 20 ms more between buffer and speaker */
++{ (void)t; EnterCriticalSection(&f_lock); drain(); *p = f_played > 960 ? (UINT64)f_played - 960 : 0;
++  *at = (UINT64)((f_t0 + f_ticks * 10.0) * 10000.0); LeaveCriticalSection(&f_lock); return S_OK; }
++static IAudioClockVtbl kv; static IAudioClock fk = { &kv };
++static HRESULT STDMETHODCALLTYPE c_svc(IAudioClient* t, const IID* i, void** o)
++{ (void)t; *o = !memcmp(i, &ps3r_IID_IAudioRenderClient, sizeof *i) ? (void*)&fr : (void*)&fk; return S_OK; }
++static HRESULT STDMETHODCALLTYPE d_act(IMMDevice* t, const IID* i, DWORD c, PROPVARIANT* p, void** o)
++{ (void)t; (void)i; (void)c; (void)p; f_gone = 0; f_queue = f_played = 0; f_opens++; *o = &fc; return S_OK; }
++static HRESULT STDMETHODCALLTYPE d_prop(IMMDevice* t, DWORD m, IPropertyStore** o) { (void)t; (void)m; *o = NULL; return E_FAIL; }
++static IMMDeviceVtbl dv; static IMMDevice fd = { &dv };
++static HRESULT STDMETHODCALLTYPE e_def(IMMDeviceEnumerator* t, EDataFlow f, ERole r, IMMDevice** o)
++{ (void)t; (void)f; (void)r; if (f_refuse) return E_FAIL; *o = &fd; return S_OK; }
++static IMMDeviceEnumeratorVtbl ev; static IMMDeviceEnumerator fe = { &ev };
++static HRESULT fake_create(const CLSID* a, IUnknown* b, DWORD c, const IID* d, void** o) { (void)a; (void)b; (void)c; (void)d; *o = &fe; return S_OK; }
++
++/* ---- the rest of the runtime ---- */
++uint8_t* vm_base;
++uint32_t ppu_vm_size, g_ww_lo, g_ww_hi;
++int g_resv_store_active;
++void ppu_resv_break_store(uint64_t ea) { (void)ea; }
++void ps3_ww_report_inline(uint32_t a, uint64_t v, int w) { (void)a; (void)v; (void)w; }
++void spu_coh_notify_write_ppu(uint32_t a) { (void)a; }
++void spu_lockline_lock(void) {}
++void spu_lockline_unlock(void) {}
++void ps3_hle_register_ctx(uint32_t n, const char* s, void (*f)(ppu_context*)) { (void)n; (void)s; (void)f; }
++static int f_events;
++int sys_event_queue_push_by_id(uint32_t q, uint64_t a, uint64_t b, uint64_t c, uint64_t d) { (void)q; (void)a; (void)b; (void)c; (void)d; f_events++; return 0; }
++uint32_t sys_event_find_queue_by_key(uint64_t k) { (void)k; return 1; }
++uint32_t sys_event_queue_create_direct(uint64_t k, int32_t n) { (void)k; (void)n; return 1; }
++void sys_event_spu_backlog(uint32_t* a, uint32_t* b) { *a = 1; *b = 0; }
++
++static int lines(const char* what)
++{
++#ifndef OLD_LOOP
++    char l[256]; while (ps3_audio_perf_line(l, sizeof l)) printf("  %s: %s\n", what, l);
++#else
++    printf("  %s: queue %.1f ms\n", what, f_queue / 48.0);
++#endif
++    return 0;
++}
++#define CHECK(x) do { if (!(x)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #x); fflush(stdout); ExitProcess(1); } } while (0)
++
++int main(void)
++{
++    timeBeginPeriod(1);
++    InitializeCriticalSection(&f_lock);
++#define F(v, m, f) v.m = (void*)f
++    F(cv, QueryInterface, ok_qi); F(cv, AddRef, ref1); F(cv, Release, ref1); cv.Initialize = c_init; cv.GetBufferSize = c_size;
++    cv.GetStreamLatency = c_lat; cv.GetCurrentPadding = c_pad; cv.GetMixFormat = c_mix; cv.GetDevicePeriod = c_per;
++    cv.Start = c_start; cv.Stop = c_stop; cv.SetEventHandle = c_ev; cv.GetService = c_svc;
++    F(rv, Release, ref1); rv.GetBuffer = r_get; rv.ReleaseBuffer = r_rel;
++    F(kv, Release, ref1); kv.GetFrequency = k_freq; kv.GetPosition = k_pos;
++    F(dv, Release, ref1); dv.Activate = d_act; dv.OpenPropertyStore = d_prop;
++    F(ev, Release, ref1); ev.GetDefaultAudioEndpoint = e_def;
++
++    setvbuf(stdout, NULL, _IONBF, 0);
++    mutex_init(&s_audio_mutex);
++    s_notify_queues[0].in_use = 1; s_notify_queues[0].key = 1;
++    CHECK(audio_backend_init() == 0);
++    CHECK(audio_start_mix_thread() == 0);
++    Sleep(3000);
++    lines("steady");
++
++    f_hitch_ms = 80;
++    Sleep(3000);
++    lines("after an 80 ms hitch");
++#ifndef OLD_LOOP
++    CHECK(s_perf_sec[(s_perf_sec_n - 1) & 7].hold == 15.0f);
++#endif
++
++    const int opens = f_opens;
++    f_refuse = 1; f_gone = 1;
++    Sleep(2500);
++    const int events = f_events;
++    Sleep(1000);
++    printf("  no device: %d mixer events in 1 s\n", f_events - events);
++    CHECK(f_events - events > 170 && f_events - events < 200);   /* the game's mixer keeps its pace */
++    f_refuse = 0;
++    Sleep(2500);
++    lines("device back");
++    printf("  opened %d more time(s)\n", f_opens - opens);
++#ifndef OLD_LOOP
++    CHECK(f_opens == opens + 1);
++    CHECK(f_queue > 0);
++    { const AudioPerfSecond p = s_perf_sec[(s_perf_sec_n - 1) & 7];
++      CHECK(p.rate > 180 && p.rate < 195 && p.q_mean > 9 && p.q_mean < 21 && p.dry == 0);
++      CHECK(p.delay > p.q_mean + 10 && p.delay < p.q_mean + 35); }
++#endif
++#ifndef OLD_LOOP
++    /* a device that opens and dies at once, over and over: not opened every second for ever */
++    { const int o = f_opens;
++      for (int i = 0; i < 1300; i++) { f_gone = 1; Sleep(10); }
++      printf("  a device that dies at once: opened %d times in 13 s\n", f_opens - o);
++      CHECK(f_opens - o >= 1 && f_opens - o <= 7); }
++#endif
++    audio_stop_mix_thread();
++    audio_backend_shutdown();
++    printf("test_audio_wasapi_loop: ok\n");
 +    return 0;
 +}
 diff --git a/libs/codec/cellAtrac.c b/libs/codec/cellAtrac.c
@@ -19723,7 +20391,7 @@ index de063626..34b459d6 100644
  
  _Static_assert(sizeof(rsx_host_control) <= RSX_HOST_CONTROL_BYTES, "control page");
 diff --git a/libs/video/rsx_live_draw.c b/libs/video/rsx_live_draw.c
-index 2579117..edbdf48 100644
+index 2579117..5a59a1d 100644
 --- a/libs/video/rsx_live_draw.c
 +++ b/libs/video/rsx_live_draw.c
 @@ -55,7 +55,15 @@ void rsx_live_draw_present_rgba(const uint8_t* r, u32 w, u32 h) { (void)r; (void
@@ -23442,7 +24110,7 @@ index 2579117..edbdf48 100644
  #if defined(YZ_PERF_PROFILE)
      if (stage == 'V') {
          if (result == SHADER_BLOB_INSERTED) {
-@@ -4403,6 +7112,444 @@ static u32 vp_txl_unit_mask(const u8* ucode, u32 instrs)
+@@ -4403,6 +7112,447 @@ static u32 vp_txl_unit_mask(const u8* ucode, u32 instrs)
      return mask;
  }
  
@@ -23854,6 +24522,9 @@ index 2579117..edbdf48 100644
 +          unsigned long long n, req, over, late;   /* "slp <sleeps> <us asked> <us late> <1 ms+ late>" (fix 79) */
 +          sys_timer_usleep_stats(&n, &req, &over, &late);
 +          if (n) ps3_perf_note("slp %llu %llu %llu %llu", n, req, over, late); }
++        { extern int ps3_audio_perf_line(char*, int);   /* "snd ..." once a second (cellAudio.c, fix 345) */
++          char snd[256];
++          while (ps3_audio_perf_line(snd, sizeof snd)) ps3_perf_note("%s", snd); }
 +        ld_plog_sync();
 +    }
 +    return 0;
@@ -23887,7 +24558,7 @@ index 2579117..edbdf48 100644
  static ID3D12PipelineState* build_pso(
      const char* vs_hlsl, const char* ps_hlsl, const render_state_t* rs,
      const rsx_vertex_layout_plan* masked_layout, int packed_offsets)
-@@ -4446,7 +7593,9 @@ static ID3D12PipelineState* build_pso(
+@@ -4446,7 +7596,9 @@ static ID3D12PipelineState* build_pso(
  #if defined(YZ_PERF_PROFILE)
          g_ld_profile.total.vs_blob_misses++;
  #endif
@@ -23897,7 +24568,7 @@ index 2579117..edbdf48 100644
          if (vs) {
              shader_blob_cache_insert_accounted(
                  &g.vs_blobs, vs_hlsl, vs_length, vs_hash, vs,
-@@ -4456,20 +7605,30 @@ static ID3D12PipelineState* build_pso(
+@@ -4456,20 +7608,30 @@ static ID3D12PipelineState* build_pso(
              g_ld_profile.total.vs_compile_calls++;
              const LONGLONG compile_begin = ld_profile_qpc();
  #endif
@@ -23929,7 +24600,7 @@ index 2579117..edbdf48 100644
          }
      }
      if (FAILED(vs_hr)) {
-@@ -4508,7 +7667,9 @@ static ID3D12PipelineState* build_pso(
+@@ -4508,7 +7670,9 @@ static ID3D12PipelineState* build_pso(
  #if defined(YZ_PERF_PROFILE)
          g_ld_profile.total.ps_blob_misses++;
  #endif
@@ -23939,7 +24610,7 @@ index 2579117..edbdf48 100644
          if (ps) {
              shader_blob_cache_insert_accounted(
                  &g.ps_blobs, ps_hlsl, ps_length, ps_hash, ps,
-@@ -4518,20 +7679,30 @@ static ID3D12PipelineState* build_pso(
+@@ -4518,20 +7682,30 @@ static ID3D12PipelineState* build_pso(
              g_ld_profile.total.ps_compile_calls++;
              const LONGLONG compile_begin = ld_profile_qpc();
  #endif
@@ -23971,7 +24642,7 @@ index 2579117..edbdf48 100644
          }
      }
      if (FAILED(ps_hr)) {
-@@ -4573,16 +7744,17 @@ static ID3D12PipelineState* build_pso(
+@@ -4573,16 +7747,17 @@ static ID3D12PipelineState* build_pso(
      pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
      pd.NumRenderTargets = rs->rt_count ? rs->rt_count : 1;
      for (u32 r = 0; r < pd.NumRenderTargets; r++)
@@ -23991,7 +24662,7 @@ index 2579117..edbdf48 100644
  #if defined(YZ_PERF_PROFILE)
      g_ld_profile.total.create_pso_qpc +=
          (u64)(ld_profile_qpc() - create_begin);
-@@ -4598,10 +7770,589 @@ static ID3D12PipelineState* build_pso(
+@@ -4598,10 +7773,589 @@ static ID3D12PipelineState* build_pso(
                      rs->depth_test, rs->depth_write, rs->depth_func,
                      rs->blend_enable, rs->cull_enable, rs->cull_face);
          if (removed != S_OK)
@@ -24584,7 +25255,7 @@ index 2579117..edbdf48 100644
  }
  
  static int ld_current_vertex_layout(rsx_vertex_layout_plan* layout)
-@@ -4611,17 +8362,9 @@ static int ld_current_vertex_layout(rsx_vertex_layout_plan* layout)
+@@ -4611,17 +8365,9 @@ static int ld_current_vertex_layout(rsx_vertex_layout_plan* layout)
          ld_layout_plan_get(0xFFFFu, layout);
          return 0;
      }
@@ -24605,7 +25276,7 @@ index 2579117..edbdf48 100644
  }
  
  /* LD_PSO_DBG=1: name the first bail-out of each kind in get_pso(). Every exit
-@@ -4641,21 +8384,161 @@ static void ld_pso_bail(int* said, const char* reason)
+@@ -4641,21 +8387,161 @@ static void ld_pso_bail(int* said, const char* reason)
  #define LD_PSO_BAIL(reason) \
      do { static int _said_ = 0; ld_pso_bail(&_said_, (reason)); } while (0)
  
@@ -24770,7 +25441,7 @@ index 2579117..edbdf48 100644
      if (!fp_size) {
          /* No END-bit instruction in 64 KB: the bytes at (location, offset) are
           * not a fragment program. Almost always the LOCATION is wrong, not the
-@@ -4663,6 +8546,20 @@ static ID3D12PipelineState* get_pso(
+@@ -4663,6 +8549,20 @@ static ID3D12PipelineState* get_pso(
           * so report the register the guest actually wrote and the head of what
           * we read, which is what says local-vs-main. */
          static int said = 0;
@@ -24791,7 +25462,7 @@ index 2579117..edbdf48 100644
          if (!said && getenv("LD_PSO_DBG")) {
              said = 1;
              fprintf(stderr,
-@@ -4690,6 +8587,14 @@ static ID3D12PipelineState* get_pso(
+@@ -4690,6 +8590,14 @@ static ID3D12PipelineState* get_pso(
                      fprintf(stderr, "[pso-bail]   first non-zero byte at "
                                      "+0x%X -- the region is populated, the "
                                      "offset is wrong\n", i);
@@ -24806,7 +25477,7 @@ index 2579117..edbdf48 100644
              }
              fflush(stderr);
          }
-@@ -4700,7 +8605,7 @@ static ID3D12PipelineState* get_pso(
+@@ -4700,7 +8608,7 @@ static ID3D12PipelineState* get_pso(
      if (!fp_uc) { LD_PSO_BAIL("fragment program is not fully mapped in guest memory"); return NULL; }
  
      /* Fragment output register mode (fp16 h0 vs fp32 r0) is driven by the
@@ -24815,7 +25486,7 @@ index 2579117..edbdf48 100644
       * AUTO heuristic returned stale fp32 scratch for h0-writing materials);
       * fold the deciding bit into the cache key so a program reused under a
       * different export mode gets its own PSO. Kill-switch RSX_FP_CTRL_AUTO=1
-@@ -4709,14 +8614,16 @@ static ID3D12PipelineState* get_pso(
+@@ -4709,14 +8617,16 @@ static ID3D12PipelineState* get_pso(
      if (ctrl_auto < 0) ctrl_auto = getenv("RSX_FP_CTRL_AUTO") ? 1 : 0;
      const u32 fp_ctrl = ctrl_auto ? RSX_FP_CTRL_AUTO : rsx_dsp_shader_control(&g.rsx);
      u32 cube_mask = 0;
@@ -24836,7 +25507,7 @@ index 2579117..edbdf48 100644
      if (txl_mask && !(txl_mask & vtex_mask)) {
          g_ld_vtex_missing_for_txl++;
          static u32 warned = 0;
-@@ -4749,13 +8656,144 @@ static ID3D12PipelineState* get_pso(
+@@ -4749,13 +8659,144 @@ static ID3D12PipelineState* get_pso(
          LD_PSO_BAIL("fragment program constant collection failed");
          return NULL;
      }
@@ -24984,7 +25655,7 @@ index 2579117..edbdf48 100644
      else
          key = fnv1a(fp_uc, fp_size, key);
      if (!key) {
-@@ -4766,8 +8804,92 @@ static ID3D12PipelineState* get_pso(
+@@ -4766,8 +8807,92 @@ static ID3D12PipelineState* get_pso(
      key = fnv1a(&fp_ctrl_key, sizeof(fp_ctrl_key), key);
      key = fnv1a(&cube_mask, sizeof(cube_mask), key);
      key = fnv1a(&vtex_mask, sizeof(vtex_mask), key);
@@ -25078,7 +25749,7 @@ index 2579117..edbdf48 100644
      const u32 vp_branch_bits = vp_branch_bits_used ? rsx_dsp_reg(&g.rsx, 0x1FF8u) : 0;
      if (vp_branch_bits_used)
          key = fnv1a(&vp_branch_bits, sizeof(vp_branch_bits), key);
-@@ -4778,7 +8900,7 @@ static ID3D12PipelineState* get_pso(
+@@ -4778,7 +8903,7 @@ static ID3D12PipelineState* get_pso(
      u32 unnorm_mask = 0;
      u32 unnorm_dim[16][3] = {{0}};
      for (u32 uu = 0; uu < 16; uu++) {
@@ -25087,7 +25758,7 @@ index 2579117..edbdf48 100644
          if (!ut.enabled || !(ut.format & TEX_FMT_UNNORM)) continue;
          if (!ut.width || !ut.height) continue;
          unnorm_mask |= 1u << uu;
-@@ -4811,6 +8933,16 @@ static ID3D12PipelineState* get_pso(
+@@ -4811,6 +8936,16 @@ static ID3D12PipelineState* get_pso(
      }
      key = fnv1a(&unnorm_mask, sizeof(unnorm_mask), key);
      if (unnorm_mask) key = fnv1a(unnorm_dim, sizeof(unnorm_dim), key);
@@ -25104,7 +25775,7 @@ index 2579117..edbdf48 100644
      if (masked_layout) {
          static const u32 masked_layout_tag = 0x314B534Du; /* "MSK1" */
          const u32 payload_stride =
-@@ -4834,8 +8966,7 @@ static ID3D12PipelineState* get_pso(
+@@ -4834,8 +8969,7 @@ static ID3D12PipelineState* get_pso(
  #endif
      g_ld_current_pso.valid = 1;
      g_ld_current_pso.key = key;
@@ -25114,7 +25785,7 @@ index 2579117..edbdf48 100644
      g_ld_current_pso.vp_start = start;
      g_ld_current_pso.vp_instrs = vp_instrs;
      g_ld_current_pso.fp_location = fp_loc;
-@@ -4856,17 +8987,17 @@ static ID3D12PipelineState* get_pso(
+@@ -4856,17 +8990,17 @@ static ID3D12PipelineState* get_pso(
  #if defined(YZ_PERF_PROFILE)
      g_ld_profile.total.pso_lookups++;
  #endif
@@ -25141,7 +25812,7 @@ index 2579117..edbdf48 100644
  #if defined(YZ_PERF_PROFILE)
      g_ld_profile.total.pso_misses++;
  #endif
-@@ -4895,9 +9026,21 @@ static ID3D12PipelineState* get_pso(
+@@ -4895,9 +9029,21 @@ static ID3D12PipelineState* get_pso(
      u32 decompiled_constant_count = 0;
      int fi;
      if (ld_fp_constants_buffered()) {
@@ -25166,7 +25837,7 @@ index 2579117..edbdf48 100644
          if (fi > 0 &&
              decompiled_constant_count != g.fp_constants.count)
              fi = -1;
-@@ -4930,6 +9073,29 @@ static ID3D12PipelineState* get_pso(
+@@ -4930,6 +9076,29 @@ static ID3D12PipelineState* get_pso(
                  unnorm_dim, cube_mask, 0u) < 0)
              fi = -1;
      }
@@ -25196,7 +25867,7 @@ index 2579117..edbdf48 100644
  #if defined(YZ_PERF_PROFILE)
      g_ld_profile.total.decompile_qpc +=
          (u64)(ld_profile_qpc() - decompile_begin);
-@@ -4953,7 +9119,8 @@ static ID3D12PipelineState* get_pso(
+@@ -4953,7 +9122,8 @@ static ID3D12PipelineState* get_pso(
             * only the return still showed nothing for a failing alpha. */
            for (char* d = strstr(ps_hlsl, "discard;"); d; d = strstr(d, "discard;"))
                memcpy(d, "        ", 8);
@@ -25206,7 +25877,7 @@ index 2579117..edbdf48 100644
            if (r) {
                char* semi = strchr(r, ';');
                if (semi) {
-@@ -4977,6 +9144,27 @@ static ID3D12PipelineState* get_pso(
+@@ -4977,6 +9147,27 @@ static ID3D12PipelineState* get_pso(
        char* c0 = fc && vi > 0 && (!fk || fk == live_legacy_pso_key())
                   ? strstr(vs_hlsl, "Out.col0 = o[1];") : NULL;
        if (c0) memcpy(c0, "Out.col0=1+0*_p;", 16); }   /* same length, in place */
@@ -25234,7 +25905,7 @@ index 2579117..edbdf48 100644
      /* LD_HLSL_DUMP=<dir>: files named by the PSO key the draw CSV prints. */
      { static const char* hd = (const char*)-1;
        if (hd == (const char*)-1) hd = getenv("LD_HLSL_DUMP");
-@@ -4986,14 +9174,50 @@ static ID3D12PipelineState* get_pso(
+@@ -4986,14 +9177,50 @@ static ID3D12PipelineState* get_pso(
          f = fopen(fn, "wb"); if (f) { fputs(vi > 0 ? vs_hlsl : "<vp fail>", f); fclose(f); }
          snprintf(fn, sizeof fn, "%s/hlsl_%016llx.ps.txt", hd, (unsigned long long)live_legacy_pso_key());
          f = fopen(fn, "wb"); if (f) { fputs(fi > 0 ? ps_hlsl : "<fp fail>", f); fclose(f); }
@@ -25290,7 +25961,7 @@ index 2579117..edbdf48 100644
      return pso;
  }
  
-@@ -5067,6 +9291,11 @@ static int ld_upload_pixel_constants(u32* out_offset)
+@@ -5067,6 +9294,11 @@ static int ld_upload_pixel_constants(u32* out_offset)
   * -----------------------------------------------------------------------*/
  typedef struct { float a[16][4]; } vtx_t;
  typedef struct { u32 first, count; } batch_t;
@@ -25302,7 +25973,7 @@ index 2579117..edbdf48 100644
  
  typedef struct {
      /* INLINE_ARRAY source for this primitive, or NULL. The stream is the
-@@ -5077,8 +9306,8 @@ typedef struct {
+@@ -5077,8 +9309,8 @@ typedef struct {
       * index order, which is what makes the offsets derivable at all (an
       * inline stream carries no per-array offset registers). */
      const u8* inl; u32 inl_bytes, inl_stride; u32 inl_off[16];
@@ -25313,7 +25984,7 @@ index 2579117..edbdf48 100644
      u32     n_packets;
      vtx_t*  verts; u32 n_verts, cap_verts;
      rsx_vertex_ref* refs; u32 n_refs, cap_refs;
-@@ -5251,7 +9480,7 @@ static int fetch_attr(u32 i, u32 base, u32 vertex_id, u32 base_index,
+@@ -5251,7 +9483,7 @@ static int fetch_attr(u32 i, u32 base, u32 vertex_id, u32 base_index,
              break;
          case RSX_VTX_TYPE_SNORM16: {
              const s16 v = (s16)((p[c * 2] << 8) | p[c * 2 + 1]);
@@ -25322,7 +25993,7 @@ index 2579117..edbdf48 100644
              break;
          }
          case RSX_VTX_TYPE_SINT16: {
-@@ -5423,14 +9652,12 @@ static void fetch_batches_hoisted(
+@@ -5423,14 +9655,12 @@ static void fetch_batches_hoisted(
              dc.fetch_ok = 0;
              return;
          }
@@ -25343,7 +26014,7 @@ index 2579117..edbdf48 100644
          }
      } else {
          /*
-@@ -6187,7 +10414,8 @@ static void ld_movie_capture_overlay(void)
+@@ -6187,7 +10417,8 @@ static void ld_movie_capture_overlay(void)
  {
      if (!ld_movie_overlay_ensure()) return;
      const u32 target = current_surface();
@@ -25353,7 +26024,7 @@ index 2579117..edbdf48 100644
          g.movie_overlay_valid = 0;
          return;
      }
-@@ -6314,7 +10542,7 @@ static void sink_draw_arrays(void* u, const rsx_dispatch* r, u32 first, u32 coun
+@@ -6314,7 +10545,7 @@ static void sink_draw_arrays(void* u, const rsx_dispatch* r, u32 first, u32 coun
          return;
      }
      dc.n_packets++;
@@ -25362,7 +26033,7 @@ index 2579117..edbdf48 100644
      dc.arr[dc.n_arr].first = first; dc.arr[dc.n_arr].count = count; dc.n_arr++;
      g_ld_stats.packets_queued++;
  }
-@@ -6338,7 +10566,7 @@ static void sink_inline_array(void* u, const rsx_dispatch* r,
+@@ -6338,7 +10569,7 @@ static void sink_inline_array(void* u, const rsx_dispatch* r,
  
      dc.inl = data; dc.inl_bytes = bytes; dc.inl_stride = stride;
      dc.n_packets++;
@@ -25371,7 +26042,7 @@ index 2579117..edbdf48 100644
      dc.arr[dc.n_arr].first = 0; dc.arr[dc.n_arr].count = bytes / stride;
      dc.n_arr++;
      g_ld_stats.packets_queued++;
-@@ -6352,7 +10580,7 @@ static void sink_draw_index(void* u, const rsx_dispatch* r, u32 first, u32 count
+@@ -6352,7 +10583,7 @@ static void sink_draw_index(void* u, const rsx_dispatch* r, u32 first, u32 count
          return;
      }
      dc.n_packets++;
@@ -25380,7 +26051,7 @@ index 2579117..edbdf48 100644
      dc.idx[dc.n_idx].first = first; dc.idx[dc.n_idx].count = count; dc.n_idx++;
      g_ld_stats.packets_queued++;
  }
-@@ -6438,8 +10666,123 @@ static u64 live_decoded_vertex_hash(u64 attr_hash[16])
+@@ -6438,8 +10669,123 @@ static u64 live_decoded_vertex_hash(u64 attr_hash[16])
  static FILE* s_csv_file;
  static int   s_csv_gate_open = 1;
  
@@ -25504,7 +26175,7 @@ index 2579117..edbdf48 100644
  #if defined(YZ_PERF_CLEAN) && !defined(YZ_PERF_PROFILE)
      (void)prim;
      (void)n_tri;
-@@ -6450,6 +10793,17 @@ static void live_draw_csv_emit(u32 prim, u32 n_tri, const char* outcome)
+@@ -6450,6 +10796,17 @@ static void live_draw_csv_emit(u32 prim, u32 n_tri, const char* outcome)
      static u64 draw = 0;
      /* RSX_DRAW_CSV_FROM=<frame>: skip rows before that frame. Logging every
       * draw from boot slows a 10-minute run to an hour. */
@@ -25522,7 +26193,7 @@ index 2579117..edbdf48 100644
      { static long from = -1;
        if (from < 0) { const char* e = getenv("RSX_DRAW_CSV_FROM"); from = e ? atol(e) : 0; }
        if ((long)g_ld_frames < from) return; }
-@@ -6472,7 +10826,7 @@ static void live_draw_csv_emit(u32 prim, u32 n_tri, const char* outcome)
+@@ -6472,7 +10829,7 @@ static void live_draw_csv_emit(u32 prim, u32 n_tri, const char* outcome)
      }
      if (!inited) {
          inited = 1;
@@ -25531,7 +26202,7 @@ index 2579117..edbdf48 100644
          if (path && path[0]) {
              file = fopen(path, "w");
              s_csv_file = file;
-@@ -6509,11 +10863,16 @@ static void live_draw_csv_emit(u32 prim, u32 n_tri, const char* outcome)
+@@ -6509,11 +10866,16 @@ static void live_draw_csv_emit(u32 prim, u32 n_tri, const char* outcome)
        if (dir == (const char*)-1) { dir = getenv("LD_DRAW_DUMP");
            const char* e = getenv("LD_DRAW_DUMP_EVERY"); every = e ? (u32)atoi(e) : 10; if (!every) every = 10; }
        if (frame != g_ld_frames) { frame = g_ld_frames; idx = 0; }
@@ -25551,7 +26222,7 @@ index 2579117..edbdf48 100644
            ld_dump_surface_ppm(path, &g.surfaces[target]);
        }
        idx++; }
-@@ -6580,6 +10939,9 @@ static void live_draw_csv_emit(u32 prim, u32 n_tri, const char* outcome)
+@@ -6580,6 +10942,9 @@ static void live_draw_csv_emit(u32 prim, u32 n_tri, const char* outcome)
          fprintf(file, "bf=%X/%X/%X/%X eq=%X/%X ", rs.sf_rgb, rs.df_rgb, rs.sf_a, rs.df_a,
                  rs.eq_rgb, rs.eq_a);
      fprintf(file, "at=%u/0x%X/0x%X ", rs.alpha_test_enable, rs.alpha_func, rs.alpha_ref_raw);
@@ -25561,7 +26232,7 @@ index 2579117..edbdf48 100644
      fprintf(file, "sc=%08X/%08X ", rsx_dsp_reg(&g.rsx, M_SCISSOR_HORIZONTAL), rsx_dsp_reg(&g.rsx, M_SCISSOR_VERTICAL));
      if (rs.stencil_enable)
          fprintf(file, "st=%X/%X/%X/%X/%X/%X ref=%X ", rs.s_func, rs.s_func_mask, rs.s_write_mask, rs.s_fail, rs.s_zfail, rs.s_zpass, rsx_dsp_reg(&g.rsx, M_STENCIL_FUNC + 4));
-@@ -7000,67 +11362,498 @@ static u32 topology_index_count(u32 prim)
+@@ -7000,67 +11365,498 @@ static u32 topology_index_count(u32 prim)
      }
  }
  
@@ -26112,7 +26783,7 @@ index 2579117..edbdf48 100644
  }
  
  static void sink_end_impl(void* user, const rsx_dispatch* r)
-@@ -7124,7 +11917,48 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7124,7 +11920,48 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
          g_ld_profile.total_used_attribute_max = used_layout.count;
      const LONGLONG fetch_pack_begin = ld_profile_qpc();
  #endif
@@ -26162,7 +26833,7 @@ index 2579117..edbdf48 100644
          fetch_batches_hoisted(&used_layout, 1);
      } else if (ld_vertex_hoist_fetch()) {
          rsx_vertex_layout_plan legacy_layout;
-@@ -7144,11 +11978,13 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7144,11 +11981,13 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
      /* Preserve validated occurrence order while allowing repeated compact
       * vertex references to share one fetched and uploaded payload. */
      int indexed = 0;
@@ -26178,7 +26849,7 @@ index 2579117..edbdf48 100644
          ? topology_index_count(prim)
          : dc.n_source_refs - dc.n_source_refs % 3;
  
-@@ -7162,16 +11998,83 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7162,16 +12001,83 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
      const u32 vertex_stride =
          ld_vertex_compact_payload() ? used_layout.stride : VERT_STRIDE;
      const u32 uploaded_vertices = indexed ? dc.n_verts : n_tri;
@@ -26264,7 +26935,7 @@ index 2579117..edbdf48 100644
      if ((u64)g.vb_used + draw_vb_bytes > vb_capacity ||
          (u64)g.ib_used + draw_ib_bytes > INDEX_BUFFER_SIZE) {
          /*
-@@ -7189,17 +12092,30 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7189,17 +12095,30 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
          g.srv_ring_used = 0;
          g.smp_ring_used = 0;
      }
@@ -26297,7 +26968,7 @@ index 2579117..edbdf48 100644
      if (!pso) {
  #if defined(YZ_PERF_PROFILE)
          ld_profile_note_rejected_pso();
-@@ -7242,7 +12158,9 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7242,7 +12161,9 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
          return;
      }
  
@@ -26308,7 +26979,7 @@ index 2579117..edbdf48 100644
      if (target == LD_INVALID_SURFACE) {
          live_draw_csv_emit(prim, n_tri, "drop_surface");
          g_ld_stats.group_drop_surface++;
-@@ -7346,15 +12264,11 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7346,15 +12267,11 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
      u32 mrt[4] = { target, 0, 0, 0 };
      u32 n_mrt = 1;
      {
@@ -26328,7 +26999,7 @@ index 2579117..edbdf48 100644
              if (s == LD_INVALID_SURFACE || s == target) break;
              mrt[n_mrt++] = s;
          }
-@@ -7364,13 +12278,18 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7364,13 +12281,18 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
          g_ld_a010_probe_touched |= 1ull << target;
      { static u32 last_target = LD_INVALID_SURFACE;
        if (target != last_target) { ld_trace_target("draw", target, 0); last_target = target; } }
@@ -26349,7 +27020,7 @@ index 2579117..edbdf48 100644
      u32 slots[SRV_TABLE_SIZE], smp_slots[SMP_TABLE_SIZE];
      u32 surf_used[SRV_TABLE_SIZE], n_surf_used = 0;
      u32 zdepth_used[SRV_TABLE_SIZE], n_zdepth_used = 0;
-@@ -7424,6 +12343,10 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7424,6 +12346,10 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
            }
        } }
      for (u32 u = 0; u < SRV_TABLE_SIZE; u++) {
@@ -26360,7 +27031,7 @@ index 2579117..edbdf48 100644
          rsx_dsp_texture t; rsx_dsp_get_texture(&g.rsx, u, &t);
          /* LD_PS1_BUF0=1 -- DIAGNOSTIC, not a fix. Force a 24-bit PS1 VRAM
           * bind at buffer 1 (offset 0x4003C0) to sample buffer 0 (0x400000).
-@@ -7471,13 +12394,36 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7471,13 +12397,36 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
                      zeta_pref = 1;
                      break;
                  }
@@ -26399,7 +27070,7 @@ index 2579117..edbdf48 100644
                if (sampled < 0 || sf_i->last_draw_generation > best_gen) {
                    sampled = (int)i;
                    best_gen = sf_i->last_draw_generation;
-@@ -7559,6 +12505,26 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7559,6 +12508,26 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
                    }
                }
            } }
@@ -26426,7 +27097,7 @@ index 2579117..edbdf48 100644
          if (sampled < 0 && LD_DIAG_ENABLED("LD_ALIAS_DBG")) {
              static u32 n_dbg = 0;
              if (PS3_LOG_FIRST(n_dbg, 24)) {
-@@ -7576,6 +12542,7 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7576,6 +12545,7 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
              slots[u] = surface_feedback_srv(target);
              g_ld_bind_surf++;
          } else if (sampled >= 0) {
@@ -26434,7 +27105,7 @@ index 2579117..edbdf48 100644
              /* LD_ALIAS_DBG also reports the HIT. A texture that aliases a render
               * surface when it should not is exactly as interesting as one that
               * fails to alias when it should, and only the miss was visible --
-@@ -7641,7 +12608,20 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7641,7 +12611,20 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
                          }
                          break;
                      }
@@ -26456,7 +27127,7 @@ index 2579117..edbdf48 100644
                  slots[u] = SRV_ZDEPTH_BASE + sampled_depth;
                  g_ld_zdepth_srv_binds++;
                  int seen = 0;
-@@ -7652,6 +12632,13 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7652,6 +12635,13 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
              } else {
                  slots[u] = texture_srv_slot(&t);
                  if (slots[u] == SRV_WHITE) g_ld_bind_white++; else g_ld_bind_real++;
@@ -26470,7 +27141,7 @@ index 2579117..edbdf48 100644
              }
          }
      }
-@@ -7719,35 +12706,54 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7719,35 +12709,54 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
              g_ld_stats.implicit_depth_clears++;
          }
      }
@@ -26543,7 +27214,7 @@ index 2579117..edbdf48 100644
      float xf[8] = {1, 1, 1, 0, 0, 0, 0, 0};
      if (vp.scale[0] != 0.0f || vp.translate[0] != 0.0f) {
          xf[0] = vp.scale[0] / (Wv * 0.5f);
-@@ -7761,8 +12767,12 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7761,8 +12770,12 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
      memcpy(cbdst, g.rsx.constants, RSX_DSP_NUM_CONSTANTS * 16);
      memcpy(cbdst + 512 * 16, xf, sizeof(xf));
  
@@ -26558,7 +27229,7 @@ index 2579117..edbdf48 100644
      g.list->lpVtbl->SetGraphicsRootConstantBufferView(
          g.list, 0, g.cb->lpVtbl->GetGPUVirtualAddress(g.cb) + g.cb_used);
      if (ld_fp_constants_buffered())
-@@ -7771,7 +12781,10 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7771,7 +12784,10 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
              g.ps_cb->lpVtbl->GetGPUVirtualAddress(g.ps_cb) +
                  ps_cb_offset);
      g.list->lpVtbl->SetGraphicsRootDescriptorTable(g.list, 1, table);
@@ -26570,7 +27241,7 @@ index 2579117..edbdf48 100644
      if (vtex_mask)
          g.list->lpVtbl->SetGraphicsRootDescriptorTable(
              g.list, 3, vtex_table);
-@@ -7780,8 +12793,8 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7780,8 +12796,8 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
      D3D12_VIEWPORT dvp = {0, 0, W, H, 0.0f, 1.0f};
      D3D12_RECT sc = {
          0, 0,
@@ -26581,7 +27252,7 @@ index 2579117..edbdf48 100644
      };
      /* Guest scissor, intersected with the surface rect. The nv40 reset value
       * is a full-window 4096x4096; never-written regs read 0 here, so an
-@@ -7794,9 +12807,15 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7794,9 +12810,15 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
          const u32 sh = rsx_dsp_reg(&g.rsx, M_SCISSOR_HORIZONTAL);
          const u32 sv = rsx_dsp_reg(&g.rsx, M_SCISSOR_VERTICAL);
          /* The scissor is in pixels too: scale it to the sample grid. */
@@ -26600,7 +27271,7 @@ index 2579117..edbdf48 100644
          const int written = g.rsx.seen[M_SCISSOR_HORIZONTAL >> 2] != 0 ||
                              g.rsx.seen[M_SCISSOR_VERTICAL >> 2] != 0;
          if (written) {
-@@ -7808,19 +12827,24 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7808,19 +12830,24 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
              if (sc.bottom < sc.top)      sc.bottom = sc.top;
          }
      }
@@ -26631,7 +27302,7 @@ index 2579117..edbdf48 100644
      {
          const u64 serial = ++g_ld_recent_draw_total;
          ld_recent_draw* draw =
-@@ -7829,7 +12853,10 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7829,7 +12856,10 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
          draw->serial = serial;
          draw->frame = g_ld_frames;
          draw->pso_key = g_ld_current_pso.key;
@@ -26643,7 +27314,7 @@ index 2579117..edbdf48 100644
          draw->vp_start = g_ld_current_pso.vp_start;
          draw->vp_instrs = g_ld_current_pso.vp_instrs;
          draw->fp_location = g_ld_current_pso.fp_location;
-@@ -7855,32 +12882,37 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7855,32 +12885,37 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
      }
      if (indexed) {
          D3D12_INDEX_BUFFER_VIEW ibv;
@@ -26689,7 +27360,7 @@ index 2579117..edbdf48 100644
              z->had_write = 1;
      }
      g_ld_stats.groups_executed++;
-@@ -7899,6 +12931,9 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7899,6 +12934,9 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
          bar.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
          g.list->lpVtbl->ResourceBarrier(g.list, 1, &bar);
      }
@@ -26699,7 +27370,7 @@ index 2579117..edbdf48 100644
      /* A guest-side failure can occur before the next flip even though useful
       * orphanage draws have already reached internal world targets.  Preserve
       * a few progressively later surface snapshots directly from the draw
-@@ -7937,8 +12972,10 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
+@@ -7937,8 +12975,10 @@ static void sink_end_impl(void* user, const rsx_dispatch* r)
              fflush(stderr);
          }
      }
@@ -26712,7 +27383,7 @@ index 2579117..edbdf48 100644
      ld_profile_note_ring_highwater();
  }
  
-@@ -8134,10 +13171,10 @@ static int make_depth_snapshot_pipeline(void)
+@@ -8134,10 +13174,10 @@ static int make_depth_snapshot_pipeline(void)
      static const char source[] =
          "Texture2D<float> depth_source : register(t0);\n"
          "RWTexture2D<float> depth_destination : register(u0);\n"
@@ -26725,7 +27396,7 @@ index 2579117..edbdf48 100644
          "    if (id.x < width && id.y < height)\n"
          "        depth_destination[id.xy] = "
          "depth_source.Load(int3(id.xy, 0));\n"
-@@ -8167,7 +13204,7 @@ static int make_depth_snapshot_pipeline(void)
+@@ -8167,7 +13207,7 @@ static int make_depth_snapshot_pipeline(void)
      ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
      ranges[1].NumDescriptors = 1;
      ranges[1].BaseShaderRegister = 0;
@@ -26734,7 +27405,7 @@ index 2579117..edbdf48 100644
      for (u32 i = 0; i < 2; ++i) {
          parameters[i].ParameterType =
              D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-@@ -8175,8 +13212,14 @@ static int make_depth_snapshot_pipeline(void)
+@@ -8175,8 +13215,14 @@ static int make_depth_snapshot_pipeline(void)
          parameters[i].DescriptorTable.pDescriptorRanges = &ranges[i];
          parameters[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
      }
@@ -26750,7 +27421,7 @@ index 2579117..edbdf48 100644
      description.pParameters = parameters;
      ID3DBlob* serialized = NULL;
      ID3DBlob* signature_errors = NULL;
-@@ -8217,7 +13260,248 @@ static int make_depth_snapshot_pipeline(void)
+@@ -8217,7 +13263,248 @@ static int make_depth_snapshot_pipeline(void)
          g.dev, &pipeline, &IID_ID3D12PipelineState,
          (void**)&g.depth_snapshot_pso);
      shader->lpVtbl->Release(shader);
@@ -27000,7 +27671,7 @@ index 2579117..edbdf48 100644
  }
  
  int rsx_live_draw_init(void* hwnd, u32 width, u32 height,
-@@ -8339,8 +13623,39 @@ int rsx_live_draw_init(void* hwnd, u32 width, u32 height,
+@@ -8339,8 +13626,39 @@ int rsx_live_draw_init(void* hwnd, u32 width, u32 height,
      ld_enable_dred();
      IDXGIFactory4* factory = NULL;
      if (FAILED(CreateDXGIFactory1(&IID_IDXGIFactory4, (void**)&factory))) return -1;
@@ -27042,7 +27713,7 @@ index 2579117..edbdf48 100644
      }
  #if defined(YZ_PERF_PROFILE)
      {
-@@ -8351,6 +13666,10 @@ int rsx_live_draw_init(void* hwnd, u32 width, u32 height,
+@@ -8351,6 +13669,10 @@ int rsx_live_draw_init(void* hwnd, u32 width, u32 height,
              (void**)&g_ld_profile.adapter);
      }
  #endif
@@ -27053,7 +27724,7 @@ index 2579117..edbdf48 100644
      ld_open_info_queue();
      D3D12_COMMAND_QUEUE_DESC qd = {0};
      g.dev->lpVtbl->CreateCommandQueue(g.dev, &qd, &IID_ID3D12CommandQueue, (void**)&g.queue);
-@@ -8362,12 +13681,38 @@ int rsx_live_draw_init(void* hwnd, u32 width, u32 height,
+@@ -8362,12 +13684,38 @@ int rsx_live_draw_init(void* hwnd, u32 width, u32 height,
      if (g.list) g.list->lpVtbl->SetName(g.list, L"rsx-live-list");
      g.dev->lpVtbl->CreateFence(g.dev, 0, D3D12_FENCE_FLAG_NONE, &IID_ID3D12Fence, (void**)&g.fence);
      g.fence_event = CreateEventA(NULL, FALSE, FALSE, NULL);
@@ -27093,7 +27764,7 @@ index 2579117..edbdf48 100644
      IDXGISwapChain1* sc1 = NULL;
      if (FAILED(factory->lpVtbl->CreateSwapChainForHwnd(factory, (IUnknown*)g.queue,
              (HWND)hwnd, &scd, NULL, NULL, &sc1))) {
-@@ -8375,15 +13720,47 @@ int rsx_live_draw_init(void* hwnd, u32 width, u32 height,
+@@ -8375,15 +13723,47 @@ int rsx_live_draw_init(void* hwnd, u32 width, u32 height,
      }
      sc1->lpVtbl->QueryInterface(sc1, &IID_IDXGISwapChain3, (void**)&g.swap);
      sc1->lpVtbl->Release(sc1);
@@ -27144,7 +27815,7 @@ index 2579117..edbdf48 100644
          g.swap->lpVtbl->GetBuffer(g.swap, i, &IID_ID3D12Resource, (void**)&g.backbuf[i]);
          g.dev->lpVtbl->CreateRenderTargetView(g.dev, g.backbuf[i], NULL, rtv_handle(i));
      }
-@@ -8428,7 +13805,11 @@ int rsx_live_draw_init(void* hwnd, u32 width, u32 height,
+@@ -8428,7 +13808,11 @@ int rsx_live_draw_init(void* hwnd, u32 width, u32 height,
      hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
      hd.NumDescriptors = SRV_CPU_HEAP_SLOTS; hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
      g.dev->lpVtbl->CreateDescriptorHeap(g.dev, &hd, &IID_ID3D12DescriptorHeap, (void**)&g.srv_cpu_heap);
@@ -27157,7 +27828,7 @@ index 2579117..edbdf48 100644
      hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
      g.dev->lpVtbl->CreateDescriptorHeap(g.dev, &hd, &IID_ID3D12DescriptorHeap, (void**)&g.srv_heap);
      g.srv_step = g.dev->lpVtbl->GetDescriptorHandleIncrementSize(g.dev, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-@@ -8452,6 +13833,14 @@ int rsx_live_draw_init(void* hwnd, u32 width, u32 height,
+@@ -8452,6 +13836,14 @@ int rsx_live_draw_init(void* hwnd, u32 width, u32 height,
                  (void*)g.smp_cpu_heap, (void*)g.smp_heap);
          return -1;
      }
@@ -27172,7 +27843,7 @@ index 2579117..edbdf48 100644
      {
          D3D12_SAMPLER_DESC def = {0};
          def.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
-@@ -8471,7 +13860,10 @@ int rsx_live_draw_init(void* hwnd, u32 width, u32 height,
+@@ -8471,7 +13863,10 @@ int rsx_live_draw_init(void* hwnd, u32 width, u32 height,
          D3D12_HEAP_PROPERTIES dhp = {0}; dhp.Type = D3D12_HEAP_TYPE_DEFAULT;
          D3D12_RESOURCE_DESC drd = {0};
          drd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -27184,7 +27855,7 @@ index 2579117..edbdf48 100644
          drd.MipLevels = 1; drd.Format = DXGI_FORMAT_D32_FLOAT_S8X24_UINT; drd.SampleDesc.Count = 1;
          drd.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
          D3D12_CLEAR_VALUE dcv = {0}; dcv.Format = drd.Format; dcv.DepthStencil.Depth = 1.0f;
-@@ -8504,7 +13896,19 @@ int rsx_live_draw_init(void* hwnd, u32 width, u32 height,
+@@ -8504,7 +13899,19 @@ int rsx_live_draw_init(void* hwnd, u32 width, u32 height,
      sink.draw_index_array = sink_draw_index;
      sink.flip = sink_flip;
      rsx_dispatch_init(&g.rsx, &sink);
@@ -27204,7 +27875,7 @@ index 2579117..edbdf48 100644
      g.ready = 1;
      g.enabled = 1;
      return 0;
-@@ -8540,6 +13944,7 @@ void rsx_live_draw_set_display_buffer(
+@@ -8540,6 +13947,7 @@ void rsx_live_draw_set_display_buffer(
              buffer_id, location, offset, pitch, width, height);
  }
  
@@ -27212,7 +27883,7 @@ index 2579117..edbdf48 100644
  void rsx_live_draw_method(u32 method, u32 arg)
  {
      /* Bounded ingress trace for the a010 live-vs-capture comparison.  Keep the
-@@ -8547,10 +13952,10 @@ void rsx_live_draw_method(u32 method, u32 arg)
+@@ -8547,10 +13955,10 @@ void rsx_live_draw_method(u32 method, u32 arg)
       * command list binds NV4097 on a different subchannel, feeding the raw
       * 0x2xxx-shifted method into the canonical dispatcher silently stores the
       * state in the wrong register bank. */
@@ -27226,7 +27897,7 @@ index 2579117..edbdf48 100644
      if (state_trace && state_trace_lines < 512) {
          const u32 canonical = method & 0x1FFCu;
          const int vertex_texture =
-@@ -8590,7 +13995,7 @@ void rsx_live_draw_method(u32 method, u32 arg)
+@@ -8590,7 +13998,7 @@ void rsx_live_draw_method(u32 method, u32 arg)
                          return;
                      }
                  }
@@ -27235,7 +27906,7 @@ index 2579117..edbdf48 100644
                  ReleaseSRWLockExclusive(&g_ld_access_lock);
                  return;
              }
-@@ -8598,7 +14003,7 @@ void rsx_live_draw_method(u32 method, u32 arg)
+@@ -8598,7 +14006,7 @@ void rsx_live_draw_method(u32 method, u32 arg)
              MemoryBarrier();
              if (!g_ld_movie_mode && !g_ld_host_waiting) {
                  if (g.ready)
@@ -27244,7 +27915,7 @@ index 2579117..edbdf48 100644
                  InterlockedDecrement(&g_ld_guest_active);
                  return;
              }
-@@ -8612,7 +14017,32 @@ void rsx_live_draw_method(u32 method, u32 arg)
+@@ -8612,7 +14020,32 @@ void rsx_live_draw_method(u32 method, u32 arg)
              g_ld_movie_track_rsx = getenv("RSX_MOVIE_TRACK") ? 1 : 0;
          if (!g_ld_movie_track_rsx) return;
      }
@@ -27278,7 +27949,7 @@ index 2579117..edbdf48 100644
  }
  
  void rsx_live_draw_set_movie_mode(int on)
-@@ -8738,6 +14168,11 @@ static u32 g_ld_last_frame_draws = 0;
+@@ -8738,6 +14171,11 @@ static u32 g_ld_last_frame_draws = 0;
   * "presenting fresh content" from "flipping a static image" -- the dead
   * journal-consumer limp state renders ~0 draws/frame while flips tick). */
  u32 rsx_live_draw_get_last_draws(void) { return g_ld_last_frame_draws; }
@@ -27290,7 +27961,7 @@ index 2579117..edbdf48 100644
  
  double rsx_live_draw_get_present_fps(void)
  {
-@@ -8880,6 +14315,7 @@ void rsx_live_draw_present_rgba(const uint8_t* rgba, u32 w, u32 h)
+@@ -8880,6 +14318,7 @@ void rsx_live_draw_present_rgba(const uint8_t* rgba, u32 w, u32 h)
      b.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
      g.list->lpVtbl->ResourceBarrier(g.list, 1, &b);
  
@@ -27298,7 +27969,7 @@ index 2579117..edbdf48 100644
      ld_flush(LD_FLUSH_MOVIE_PRESENT);
      {
          const HRESULT present_hr = g.swap->lpVtbl->Present(g.swap, 1, 0);
-@@ -8929,12 +14365,137 @@ static void ld_dump_texel_rgb(const u8* p, int fp16, u8* out)
+@@ -8929,12 +14368,137 @@ static void ld_dump_texel_rgb(const u8* p, int fp16, u8* out)
   * through here while recording). */
  static FILE* g_ld_record_to;
  
@@ -27438,7 +28109,7 @@ index 2579117..edbdf48 100644
      if (!width || !height) return UINT64_MAX;
      const int fp16 = surface->fmt == DXGI_FORMAT_R16G16B16A16_FLOAT;
      const u32 texel = fp16 ? 8u : 4u;
-@@ -9017,12 +14578,196 @@ static u64 ld_dump_surface_ppm(const char* path, const surface_t* surface)
+@@ -9017,12 +14581,196 @@ static u64 ld_dump_surface_ppm(const char* path, const surface_t* surface)
                  }
              }
          }
@@ -27640,7 +28311,7 @@ index 2579117..edbdf48 100644
  }
  
  #if !defined(YZ_PERF_CLEAN)
-@@ -9199,6 +14944,669 @@ static void ld_vertex_diag_emit(const char* reason, int dump_surface)
+@@ -9199,6 +14947,669 @@ static void ld_vertex_diag_emit(const char* reason, int dump_surface)
      fflush(stderr);
  }
  
@@ -28310,7 +28981,7 @@ index 2579117..edbdf48 100644
  void rsx_live_draw_present(u32 buffer_id)
  {
      if (!g.ready) return;
-@@ -9300,9 +15708,9 @@ void rsx_live_draw_present(u32 buffer_id)
+@@ -9300,9 +15711,9 @@ void rsx_live_draw_present(u32 buffer_id)
          char path[MAX_PATH * 2];
          snprintf(path, sizeof(path), "%s\\frame_%06u.ppm", dump_dir, dump_n - 1u);
          const u64 nb = ld_dump_surface_ppm(path, &g.surfaces[target]);
@@ -28322,7 +28993,7 @@ index 2579117..edbdf48 100644
          fflush(stderr);
      }
      /* LD_RECORD=<out.mp4> (boot_main's --record): every presented frame, as
-@@ -9332,6 +15740,7 @@ void rsx_live_draw_present(u32 buffer_id)
+@@ -9332,6 +15743,7 @@ void rsx_live_draw_present(u32 buffer_id)
            g_ld_record_to = NULL;
            fflush(rec);
        } }
@@ -28330,7 +29001,7 @@ index 2579117..edbdf48 100644
      const u32 current = current_surface();
      surface_t* presented_surface = &g.surfaces[target];
      /* LD_PRESENT_DBG=1: is this surface actually finished? A surface whose last
-@@ -9399,15 +15808,107 @@ void rsx_live_draw_present(u32 buffer_id)
+@@ -9399,15 +15811,107 @@ void rsx_live_draw_present(u32 buffer_id)
            ld_trace_target("present", target, buffer_id);
            last_present_target = target;
        } }
@@ -28440,7 +29111,7 @@ index 2579117..edbdf48 100644
      bar[0].Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
      bar[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
      bar[1].Transition.pResource = bb;
-@@ -9419,14 +15920,165 @@ void rsx_live_draw_present(u32 buffer_id)
+@@ -9419,14 +15923,165 @@ void rsx_live_draw_present(u32 buffer_id)
      g.list->lpVtbl->CopyResource(g.list, bb, srcimg);
  
      bar[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
@@ -28609,7 +29280,7 @@ index 2579117..edbdf48 100644
          if (SUCCEEDED(present_hr))
              ld_present_measure_record(g_ld_frames + 1u);
          else {
-@@ -9475,6 +16127,18 @@ void rsx_live_draw_present(u32 buffer_id)
+@@ -9475,6 +16130,18 @@ void rsx_live_draw_present(u32 buffer_id)
        g_ld_last_frame_draws = (u32)(g_ld_stats.packets_seen - packets_at_last_frame);
        packets_at_last_frame = g_ld_stats.packets_seen; }
      g_ld_frames++;
@@ -28628,7 +29299,7 @@ index 2579117..edbdf48 100644
  #if defined(YZ_PERF_PROFILE)
      ld_profile_present(g_ld_frames);
  #endif
-@@ -10498,10 +17162,18 @@ void rsx_live_draw_shutdown(void)
+@@ -10498,10 +17165,18 @@ void rsx_live_draw_shutdown(void)
                  (unsigned long long)g_ld_shader_disk_writes[1],
                  (unsigned long long)g_ld_shader_disk_rejects);
      }
@@ -28647,7 +29318,7 @@ index 2579117..edbdf48 100644
      for (u32 i = 0; i < g.n_vtex; i++) if (g.vtex[i].tex) g.vtex[i].tex->lpVtbl->Release(g.vtex[i].tex);
      for (u32 i = 0; i < g.n_surfaces; i++) if (g.surfaces[i].tex) g.surfaces[i].tex->lpVtbl->Release(g.surfaces[i].tex);
      for (u32 i = 0; i < g.n_zdepths; i++) {
-@@ -10510,6 +17182,8 @@ void rsx_live_draw_shutdown(void)
+@@ -10510,6 +17185,8 @@ void rsx_live_draw_shutdown(void)
          if (g.zdepths[i].snapshot)
              g.zdepths[i].snapshot->lpVtbl->Release(
                  g.zdepths[i].snapshot);
@@ -28656,7 +29327,7 @@ index 2579117..edbdf48 100644
      }
      if (g.movie_upload) g.movie_upload->lpVtbl->Release(g.movie_upload);
      if (g.movie_overlay_readback) g.movie_overlay_readback->lpVtbl->Release(g.movie_overlay_readback);
-@@ -10520,6 +17194,8 @@ void rsx_live_draw_shutdown(void)
+@@ -10520,6 +17197,8 @@ void rsx_live_draw_shutdown(void)
      if (g.ps_cb) g.ps_cb->lpVtbl->Release(g.ps_cb);
      if (g.depth_snapshot_pso)
          g.depth_snapshot_pso->lpVtbl->Release(g.depth_snapshot_pso);
@@ -28665,7 +29336,7 @@ index 2579117..edbdf48 100644
      for (u32 i = 0; i < 4; i++)
          if (g.downsample_pso[i]) g.downsample_pso[i]->lpVtbl->Release(g.downsample_pso[i]);
      if (g.downsample_rootsig)
-@@ -10541,6 +17217,7 @@ void rsx_live_draw_shutdown(void)
+@@ -10541,6 +17220,7 @@ void rsx_live_draw_shutdown(void)
  #endif
      if (g.dev) g.dev->lpVtbl->Release(g.dev);
      memset(&g, 0, sizeof(g));
@@ -50830,7 +51501,7 @@ index 96266731..bb4c6d3d 100644
  }
  
 diff --git a/runtime/syscalls/sys_event.c b/runtime/syscalls/sys_event.c
-index adabcc56..16ef1f54 100644
+index adabcc5..99eade3 100644
 --- a/runtime/syscalls/sys_event.c
 +++ b/runtime/syscalls/sys_event.c
 @@ -5,12 +5,13 @@
@@ -50857,10 +51528,21 @@ index adabcc56..16ef1f54 100644
          fprintf(stderr, "[WAIT] event_queue_receive(q=%u timeout=%llu) tid=%llu cia=0x%08X lr=0x%08X\n",
                  queue_id, (unsigned long long)timeout_us,
                  (unsigned long long)ctx->thread_id, (uint32_t)ctx->cia, (uint32_t)ctx->lr);
-@@ -693,6 +694,70 @@ int64_t sys_event_queue_tryreceive(ppu_context* ctx)
+@@ -693,6 +694,84 @@ int64_t sys_event_queue_tryreceive(ppu_context* ctx)
      return CELL_OK;
  }
  
++/* Queues an SPU thread receives from: the deepest backlog and the events lost to a full queue, for the sound lines
++ * of the performance log (cellAudio.c). Demon's Souls' synth2 gets one command per 5.33 ms block, so N waiting
++ * is N blocks of delay for every sound. */
++static uint32_t s_spu_deepest, s_spu_lost;
++
++void sys_event_spu_backlog(uint32_t* deepest, uint32_t* lost)
++{
++    *deepest = __atomic_exchange_n(&s_spu_deepest, 0u, __ATOMIC_RELAXED);
++    *lost = __atomic_exchange_n(&s_spu_lost, 0u, __ATOMIC_RELAXED);
++}
++
 +/* One event for an SPU thread's sys_spu_thread_receive_event (stop 0x110) or tryreceive (0x111).
 + * With `wait`, blocks in short slices while keep_waiting(arg) holds (an SPU being stopped must be
 + * able to leave). CELL_OK and *out filled; CELL_EBUSY when nothing is queued and it may not wait
@@ -50889,6 +51571,9 @@ index adabcc56..16ef1f54 100644
 +    if (q->count == 0)
 +        rc = q->cancelled ? (int32_t)CELL_ECANCELED : !q->active ? (int32_t)CELL_ESRCH : (int32_t)CELL_EBUSY;
 +    else {
++        q->spu_fed = 1;
++        if ((uint32_t)q->count > __atomic_load_n(&s_spu_deepest, __ATOMIC_RELAXED))   /* two queues at once: may miss one */
++            __atomic_store_n(&s_spu_deepest, (uint32_t)q->count, __ATOMIC_RELAXED);
 +        /* EVT_BACKLOG=1: the deepest backlog an SPU thread's queue had in each 5 s, for a queue that
 +         * reached 3 or more. An audio SPU (Demon's Souls' synth2: one command per 5.33 ms block) that
 +         * falls behind plays every sound that many blocks late. */
@@ -50928,7 +51613,7 @@ index adabcc56..16ef1f54 100644
  int64_t sys_event_queue_drain(ppu_context* ctx)
  {
      uint32_t queue_id = LV2_ARG_U32(ctx, 0);
-@@ -733,10 +798,12 @@ static int event_queue_push(sys_event_queue_info* q, const sys_event_t* evt)
+@@ -733,10 +812,12 @@ static int event_queue_push(sys_event_queue_info* q, const sys_event_t* evt)
      /* EVT_PUSHLOG=<qid>: log every push to that queue with the host caller, to
       * find which producer feeds a queue when nothing logs a port_send. */
      { static int s_q = -1; if (s_q < 0) { const char* e = getenv("EVT_PUSHLOG"); s_q = e ? atoi(e) : 0; }
@@ -50944,7 +51629,15 @@ index adabcc56..16ef1f54 100644
      /* PS3_EVQSTAT=<n>: every n pushes, report each live queue's push count and
       * how many events are sitting in it unread.
       *
-@@ -968,7 +1035,7 @@ int64_t sys_event_port_send(ppu_context* ctx)
+@@ -768,6 +849,7 @@ static int event_queue_push(sys_event_queue_info* q, const sys_event_t* evt)
+ #endif
+ 
+     if (q->count >= q->capacity) {
++        if (q->spu_fed) __atomic_fetch_add(&s_spu_lost, 1u, __ATOMIC_RELAXED);
+ #ifdef _WIN32
+         LeaveCriticalSection(&q->lock);
+ #else
+@@ -968,7 +1050,7 @@ int64_t sys_event_port_send(ppu_context* ctx)
      if (s_send_stack) { static unsigned char seen[8]={0}; unsigned pk=port_id&7;
          if(!seen[pk]){ seen[pk]=1; extern void ppu_dump_guest_stack(ppu_context*,const char*);
              char tag[40]; snprintf(tag,sizeof tag,"port_send producer port=%u",port_id); ppu_dump_guest_stack(ctx,tag); } }
@@ -50953,7 +51646,7 @@ index adabcc56..16ef1f54 100644
              port_id, (unsigned long long)data1, (unsigned long long)data2, (unsigned long long)data3);
  
      if (port_id == 0 || port_id > SYS_EVENT_PORT_MAX)
-@@ -1001,7 +1068,7 @@ int64_t sys_event_port_send(ppu_context* ctx)
+@@ -1001,7 +1083,7 @@ int64_t sys_event_port_send(ppu_context* ctx)
          fprintf(stderr, "[evt] port_send(port=%u): NOT CONNECTED to any queue\n", port_id);
          return (int64_t)(int32_t)CELL_ENOTCONN;
      }
@@ -50963,10 +51656,20 @@ index adabcc56..16ef1f54 100644
  
      int32_t qidx = p->connected_queue;
 diff --git a/runtime/syscalls/sys_event.h b/runtime/syscalls/sys_event.h
-index 14c64255..e557b7d9 100644
+index 14c6425..5527cc9 100644
 --- a/runtime/syscalls/sys_event.h
 +++ b/runtime/syscalls/sys_event.h
-@@ -155,6 +155,8 @@ void sys_event_init(lv2_syscall_table* tbl);
+@@ -65,6 +65,9 @@ typedef struct sys_event_queue_info {
+      * arrive; later receives fail the same way rather than re-blocking. */
+     int          cancelled;
+ 
++    /* An SPU thread has received from this queue (the sound counts in sys_event_spu_backlog). */
++    int          spu_fed;
++
+ #ifdef _WIN32
+     CRITICAL_SECTION lock;
+     CONDITION_VARIABLE not_empty;
+@@ -155,10 +158,15 @@ void sys_event_init(lv2_syscall_table* tbl);
   * that need to notify PPU code of completion). Pushes an event into
   * the queue identified by queue_id. Returns 0 on success, -1 if the
   * queue is unknown/inactive or full. */
@@ -50975,6 +51678,13 @@ index 14c64255..e557b7d9 100644
  int sys_event_queue_push_by_id(uint32_t queue_id,
                                 uint64_t source, uint64_t data1,
                                 uint64_t data2,  uint64_t data3);
+ 
++/* Deepest backlog of, and events lost by, the queues SPU threads receive from, since the last call. */
++void sys_event_spu_backlog(uint32_t* deepest, uint32_t* lost);
++
+ /* Resolve an event queue by its ipc_key; returns queue_id (1-based) or 0. */
+ uint32_t sys_event_find_queue_by_key(uint64_t key);
+ 
 diff --git a/runtime/syscalls/sys_fs.c b/runtime/syscalls/sys_fs.c
 index f076ef89..4b2f47c7 100644
 --- a/runtime/syscalls/sys_fs.c

@@ -6425,3 +6425,39 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Tests: tools/tests/test_make_nl2_enemies.py (made-up data); on the US disc's files the archive builds and make_mods.py takes all 5 files.
     - To confirm in the game: the enemies stand, notice, chase and attack; none falls (322 saw falls with parts 104-107 and 122-124, which
       include floors now used: h0000, h0018, h0019); Northern Limit 1 still loads with the mod. Asia / Japan / Europe: not looked at.
+345. **Sound out of sync (player report, Europe disc on Windows, custom 120 fps; branch sound-sync, 2026-12-21): what can make sound late,
+     two faults of the output fixed, the delay now in the recording. The player's own cause is NOT known; nothing here was run in the game.**
+     - Checked and ruled out:
+       - Clock drift between the sound device and our 5.33 ms clock: the queue is steered by 1/16 (6.25%). A model with the device clock off by
+         0.02% and by 2% keeps 11-19 ms queued for an hour. Windows never had more than 25.7 ms held + a block, so this queue cannot be 100 ms late.
+       - Frame rate and PS3_CLOCK_SCALE: the mixer runs on real time only. 9 recordings of this PC (50-240 fps, 10 to 470 s): game time minus real
+         time is within 0.05% outside freezes. The game step is capped at 1/30 s, so under 30 steps a second the picture runs slow, not the sound.
+       - Europe's 50 Hz: nothing in the sound path reads the video mode. The synth2 speed-ups (fixes 59, 143, 152) are the same code in the Europe and USA
+         patches on x86-64. Asia and Japan 1.00 have no native resampler (patches/asia/README.md), and only USA has the arm64 versions (fix 221).
+     - What can still make sound late, now measured: (a) synth2 behind: up to 32 commands wait in its queue = 170 ms; it catches up only with CPU to
+       spare, and 120 fps leaves less; (b) blocks the game's mixer misses (its queue holds 2 events): music and cutscene voices lose 5.33 ms each time;
+       (c) a frozen game step over 100 ms is not paid back (fix 72), so a cutscene's sound is ahead by that much until it ends, as on a PS3;
+       (d) the device: Bluetooth adds its own 100-250 ms that no program can count.
+     - Fault 1, one hitch raised the queue for good (cellAudio.c, all hosts): the target went up on every block mixed while the queue was low, and
+       after a hitch the queue came back only by the 1/16 stretch. One 60-80 ms hitch of the mixing thread: 15 -> 25.7 ms on Windows; 20 -> 41 ms
+       on Linux / macOS / Android, 57 after repeated ones; never lowered. Now (audio_hold.h) the target goes up at most once in half a second (the time the queue needs to
+       come back), for a hitch over 50 ms only when the queue also ran low in the minute before, and a minute with a block to spare lowers it
+       again; each time that turns out too low the wait doubles (to 16 minutes). Repeated hitches still raise the target to its limit. This
+       is 10 ms on Windows: real, but too small to be the whole report. (A first version also refilled a low queue with silence at once:
+       dropped in review, in the model it made one 60 ms hitch 15-20 ms longer to hear and could cut sound the device still had.)
+     - Fault 2, a lost device stayed lost (Windows): after an unplug, a format change or a restart of the Windows audio service, cellAudio paced on
+       the clock and stayed silent until the game was started again. Now it opens the default device again (once a second, every 10 s after six
+       tries in a row without a device that lasted 10 s; also when there was no device at the start). AUDIO_REOPEN=0 = off. Not changed: when the default changes while the old
+       device still works, sound stays on the old one.
+     - The recording: one `# <us> snd rate= queue= min= max= hold= delay= dry= late= dropped= missed= gaps= voice= voicelost= reopen=` line a second (dry =
+       blocks mixed with under 2.7 ms left in the queue, not always heard) and
+       a `sndinfo` line per opened device (bus, format; not its name). delay = our queue + what Windows holds, from IAudioClock. voice = most commands
+       waiting for an SPU thread (sys_event_spu_backlog), 1 is on time. The mixing thread only fills a slot, the recording's own thread writes.
+       perf_report.py prints a "sound:" block (first / last minute, synth2 behind, events, time lost in freezes, each F8 mark); log_notable.txt
+       keeps the [cellAudio] lines. Windows build only (also under Proton); native hosts have AUDIO_RATE=1, with the voice backlog and missed blocks added.
+     - Tests, no game: libs/audio/tests/test_audio_hold.c (model, with the old rule as control) and test_audio_wasapi_loop.c (the real mixing thread
+       on a made-up device: 80 ms hitch, device gone for 3.5 s, a device that dies at once; the old file never reopens). The same thread on this PC's
+       HDAUDIO output, silent, 9 s: queue 15 ms, delay 35-36 ms, back at 35 ms after a 300 ms stop. tools/tests/test_perf_report_sound.py.
+       cellAudio.c and sys_event.c pass a syntax check for Android; not compiled for Linux or macOS. setup/selftest_patches.py ok.
+     - Next report: "voice synthesis behind" at the marks = CPU; "missed" = the game's mixer starved; delay growing from the first to the last
+       minute = the output; all flat = Bluetooth / the TV, or a freeze during a cutscene.
