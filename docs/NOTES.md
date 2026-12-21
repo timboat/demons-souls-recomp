@@ -6349,6 +6349,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Category tabs (item vendor, and lists with the same tab bar): the tabs are a dialog of their own (DsMenuDlgEquipListTab), which never
       has the input, so a click there was "no item". Hit state 4 = a tab: the click answers the list's own left / right repeat key
       from the input gate, one tab every 2 steps, until that tab is reached. Empty and dimmed tabs are ignored. Hovering does not switch.
+      It gives up when the list does not react, when it goes past the clicked tab, or when the list was without the input for over 10 steps.
       Not covered: the spell list's and the storage's own tab bars, if they differ.
     - Flicker: rows are 3 units apart and a 3 pixel move was enough, so a hand at rest flipped the highlight. The selected item now keeps
       the arrow up to 6 menu units (at most 1/5 of its size) past its edges; other items reach as far, nearest first.

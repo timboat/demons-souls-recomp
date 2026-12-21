@@ -92,7 +92,8 @@ static void step_shop(int n, int listens)
         CHECK(!press && !(left && right));
         if (listens && (left || right)) {   /* the game's step: skips empty tabs, no wrap */
             int t = (int)tabp();
-            for (int k = t + (right ? 1 : -1); k >= 0 && k < 7; k += right ? 1 : -1) if (!vm_read32(DIM + 4 * k)) { t = k; break; }
+            const int by = listens == 2 ? 3 : 1;   /* 2: a list that moves by three, past the clicked tab */
+            for (int k = t + (right ? by : -by); k >= 0 && k < 7; k += right ? 1 : -1) if (!vm_read32(DIM + 4 * k)) { t = k; break; }
             vm_write32(MGR + 0x14 + 0xC9 * 4, (uint32_t)t); tab_moves++;
         }
         char nm[24];
@@ -174,6 +175,15 @@ int main(void)
     TAB(0); step_shop(2, 1); tabs++; tab_moves = 0; step_shop(12, 1); CHECK(tabp() == 0 && tab_moves == 0);
     /* a list that does not listen: given up, and nothing is left to fire later */
     TAB(5); step_shop(2, 1); tabs++; step_shop(30, 0); tab_moves = 0; step_shop(20, 1); CHECK(tabp() == 0 && tab_moves == 0);
+    /* a list that goes past the clicked tab: no going back and forth */
+    vm_write32(DIM + 4 * 2, 0); vm_write32(DIM + 4 * 3, 0);
+    TAB(4); step_shop(2, 1); tabs++; tab_moves = 0; step_shop(60, 2); CHECK(tab_moves == 2 && tabp() == 6);
+    /* a popup over the list before the tab is reached: the click is over, nothing moves when the list has the input again */
+    TAB(0); step_shop(2, 1); tabs++; tab_moves = 0; step_shop(3, 1); CHECK(tab_moves == 2 && tabp() == 4);
+    vm_write32(LIST + 0xA0, 0); step_shop(20, 0); vm_write32(LIST + 0xA0, 0x80000000u);
+    step_shop(20, 1); CHECK(tab_moves == 2 && tabp() == 4);
+    /* and the next click counts again */
+    tabs++; step_shop(20, 1); CHECK(tabp() == 0);
     /* another dialog's tabs, or dimmed ones, are not this list's */
     vm_write32(BAR + 0x108, 0x6C); step_shop(3, 1); CHECK(hit == 0);
     vm_write32(BAR + 0x108, 0xC9); vm_write8(BAR + 0x100, 1); step_shop(3, 1); CHECK(hit == 0);
