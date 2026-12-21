@@ -216,10 +216,10 @@ index 00000000..0f80fdd7
 +#endif
 diff --git a/libs/audio/audio_stall.h b/libs/audio/audio_stall.h
 new file mode 100644
-index 0000000..a20f1ca
+index 0000000..7a9213a
 --- /dev/null
 +++ b/libs/audio/audio_stall.h
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,98 @@
 +/* Has the audio device stopped draining its queue? (cellAudio.c, SDL backend on Android; Demon's Souls
 + * NOTES fix 325, GitHub #74.) Plain functions, so tests/test_audio_stall.c checks them without a device.
 + *
@@ -273,13 +273,53 @@ index 0000000..a20f1ca
 +    return 0;
 +}
 +
++/* When the watchdog may next try to reopen the device. Times are SDL_GetTicks milliseconds, which wrap, so
++ * the test is a signed difference against the next allowed time. */
++#define AUDIO_REOPEN_OK_MS      2000  /* after an open that worked */
++#define AUDIO_REOPEN_FAIL_MS    1000  /* after one that failed ... */
++#define AUDIO_REOPEN_FAILS      5     /* ... and after more than this many failures in a row */
++#define AUDIO_REOPEN_RARE_MS    30000
++
++typedef struct {
++    uint32_t next_ms;   /* no attempt before this, when armed */
++    int      armed;     /* an attempt has been made */
++    int      fails;     /* failures in a row */
++} AudioReopen;
++
++static int audio_reopen_allowed(const AudioReopen* r, uint32_t now_ms)
++{
++    return !r->armed || (int32_t)(now_ms - r->next_ms) >= 0;
++}
++
++/* One call after each attempt. now_ms: when it was made. */
++static void audio_reopen_done(AudioReopen* r, uint32_t now_ms, int ok)
++{
++    uint32_t wait = AUDIO_REOPEN_OK_MS;
++    if (ok) r->fails = 0;
++    else if (r->fails < AUDIO_REOPEN_FAILS) { r->fails++; wait = AUDIO_REOPEN_FAIL_MS; }
++    else wait = AUDIO_REOPEN_RARE_MS;   /* a device that will not open: rarely */
++    r->next_ms = now_ms + wait;
++    r->armed = 1;
++}
++
++/* Was the foreground event missed? The background flag is still set 3 s after it went up, and the window
++ * has the input focus. SDL's window flags, not SDL_GetKeyboardFocus: on Android the keyboard focus window
++ * stays set in the background, only this flag follows the activity's focus. */
++#define AUDIO_WIN_INPUT_FOCUS   0x00000200u   /* SDL_WINDOW_INPUT_FOCUS */
++#define AUDIO_MISSED_FG_MS      3000
++
++static int audio_missed_foreground(int bg, uint32_t bg_since_ms, uint32_t now_ms, uint32_t window_flags)
++{
++    return bg && (int32_t)(now_ms - bg_since_ms) > AUDIO_MISSED_FG_MS && (window_flags & AUDIO_WIN_INPUT_FOCUS) != 0;
++}
++
 +#if defined(__clang__) || defined(__GNUC__)
 +  #pragma GCC diagnostic pop
 +#endif
 +
 +#endif
 diff --git a/libs/audio/cellAudio.c b/libs/audio/cellAudio.c
-index 02b751b..63f8ca9 100644
+index 02b751b..fc9aa45 100644
 --- a/libs/audio/cellAudio.c
 +++ b/libs/audio/cellAudio.c
 @@ -86,6 +86,8 @@ extern uint32_t sys_event_queue_create_direct(uint64_t key, int32_t size);
@@ -291,15 +331,21 @@ index 02b751b..63f8ca9 100644
  
  /* Portable threading */
  #ifdef _WIN32
-@@ -164,17 +166,49 @@ static float s_mix_buffer[CELL_AUDIO_BLOCK_SAMPLES * 2];
+@@ -164,17 +166,55 @@ static float s_mix_buffer[CELL_AUDIO_BLOCK_SAMPLES * 2];
  
  #if AUDIO_BACKEND_SDL2
  
 -static SDL_AudioDeviceID s_sdl_audio_dev = 0;
 +/* The device id changes when the device is reopened (Android, below): every reader takes one copy and uses
-+ * that. SDL checks an id it is given, so a call on one that was closed meanwhile fails and does nothing. */
++ * that. SDL rejects an id that is not open, but the copy is no lock: only the mixing thread closes and
++ * reopens, and the event watch's queue calls on another thread can still overlap a close. */
 +static volatile SDL_AudioDeviceID s_sdl_audio_dev = 0;
 +static Uint32 s_sdl_open_ms;   /* SDL_GetTicks at the last open */
++#if defined(__ANDROID__)
++static AudioStall  s_sdl_audio_stall;
++static AudioReopen s_sdl_audio_reopen;
++_Static_assert(AUDIO_WIN_INPUT_FOCUS == SDL_WINDOW_INPUT_FOCUS, "audio_stall.h: SDL's input focus flag");
++#endif
  
 -static int audio_backend_init(void)
 +#if defined(__ANDROID__)
@@ -348,7 +394,7 @@ index 02b751b..63f8ca9 100644
      SDL_AudioSpec want, have;
      memset(&want, 0, sizeof(want));
      want.freq     = CELL_AUDIO_SAMPLE_RATE;
-@@ -183,37 +217,69 @@ static int audio_backend_init(void)
+@@ -183,37 +223,74 @@ static int audio_backend_init(void)
      want.samples  = CELL_AUDIO_BLOCK_SAMPLES;
      want.callback = NULL; /* We'll use SDL_QueueAudio */
  
@@ -384,6 +430,8 @@ index 02b751b..63f8ca9 100644
 +    }
 +    if (audio_sdl_open() != 0) return -1;
 +#if defined(__ANDROID__)
++    memset(&s_sdl_audio_reopen, 0, sizeof s_sdl_audio_reopen);
++    SDL_DelEventWatch(audio_android_event_watch, NULL);   /* never two */
 +    SDL_AddEventWatch(audio_android_event_watch, NULL);
 +#endif
      return 0;
@@ -394,11 +442,14 @@ index 02b751b..63f8ca9 100644
 -    if (s_sdl_audio_dev) {
 -        SDL_CloseAudioDevice(s_sdl_audio_dev);
 -        s_sdl_audio_dev = 0;
++#if defined(__ANDROID__)
++    /* Also without a device (a reopen that failed). */
++    SDL_DelEventWatch(audio_android_event_watch, NULL);
++    __atomic_store_n(&s_sdl_audio_bg, 0, __ATOMIC_RELEASE);
++    __atomic_store_n(&s_sdl_audio_route_ms, 0, __ATOMIC_RELEASE);
++#endif
 +    const SDL_AudioDeviceID dev = s_sdl_audio_dev;
 +    if (dev) {
-+#if defined(__ANDROID__)
-+        SDL_DelEventWatch(audio_android_event_watch, NULL);
-+#endif
 +        __atomic_store_n(&s_sdl_audio_dev, 0, __ATOMIC_RELEASE);
 +        SDL_CloseAudioDevice(dev);
      }
@@ -429,7 +480,7 @@ index 02b751b..63f8ca9 100644
             CELL_AUDIO_BLOCK_SAMPLES * 4 ? CELL_AUDIO_BLOCK_SAMPLES : 0;
  }
  
-@@ -221,10 +287,85 @@ static void audio_backend_wait(void) { SDL_Delay(1); }
+@@ -221,10 +298,83 @@ static void audio_backend_wait(void) { SDL_Delay(1); }
  
  static u32 audio_backend_queued_samples(void)
  {
@@ -472,20 +523,20 @@ index 02b751b..63f8ca9 100644
 + *   - the device stopped draining its queue (audio_stall.h), or reports itself stopped: reopen
 + *   - no device (a reopen failed): try again once a second
 + *   - the app is in front again but the background flag is still set (the foreground event was missed: every
-+ *     block would be dropped for the rest of the session): clear it. The window has the keyboard focus again
-+ *     3 s after the flag was set.
++ *     block would be dropped for the rest of the session): clear it. The window has the input focus 3 s or
++ *     more after the flag was set.
 + * At most one reopen every 2 s. AUDIO_REOPEN=0 turns all of it off. */
 +static int audio_backend_watchdog(u32 queued, u32 target)
 +{
 +#if defined(__ANDROID__)
-+    static AudioStall st;
-+    static Uint32 last_reopen_ms;
-+    static int off = -1, fails;
++    static int off = -1;
 +    if (off < 0) { const char* e = getenv("AUDIO_REOPEN"); off = e && *e == '0'; }
 +    if (off) return 0;
 +    const Uint32 now = SDL_GetTicks();
 +    int bg = __atomic_load_n(&s_sdl_audio_bg, __ATOMIC_ACQUIRE);
-+    if (bg && now - s_sdl_audio_bg_ms > 3000 && SDL_GetKeyboardFocus()) {
++    SDL_Window* const win = bg ? SDL_GetKeyboardFocus() : NULL;
++    if (audio_missed_foreground(bg, __atomic_load_n(&s_sdl_audio_bg_ms, __ATOMIC_ACQUIRE), now,
++                                win ? SDL_GetWindowFlags(win) : 0)) {
 +        const SDL_AudioDeviceID dev = s_sdl_audio_dev;
 +        if (dev) SDL_ClearQueuedAudio(dev);
 +        __atomic_store_n(&s_sdl_audio_bg, 0, __ATOMIC_RELEASE);
@@ -493,22 +544,20 @@ index 02b751b..63f8ca9 100644
 +        bg = 0;
      }
 +    const SDL_AudioDeviceID dev = s_sdl_audio_dev;
-+    const int stalled = dev ? audio_stall_update(&st, now, queued, target, CELL_AUDIO_BLOCK_SAMPLES,
++    const int stalled = dev ? audio_stall_update(&s_sdl_audio_stall, now, queued, target, CELL_AUDIO_BLOCK_SAMPLES,
 +                                                 bg || now - s_sdl_open_ms < 2000,
 +                                                 SDL_GetAudioDeviceStatus(dev) != SDL_AUDIO_PLAYING)
 +                            : 0;
 +    const char* why = NULL;
 +    if (!dev) { if (!bg) why = "no audio device"; }
 +    else if (stalled) why = "device stalled";
-+    else if (s_sdl_audio_route_ms && !bg && now - s_sdl_audio_route_ms >= 300) why = "output devices changed";
++    else if (s_sdl_audio_route_ms && !bg && (int32_t)(now - s_sdl_audio_route_ms) >= 300) why = "output devices changed";
 +    if (!why) return 0;
-+    if (last_reopen_ms && now - last_reopen_ms < (dev ? 2000u : 1000u)) return 0;
-+    last_reopen_ms = now ? now : 1;
++    if (!audio_reopen_allowed(&s_sdl_audio_reopen, now)) return 0;
 +    __atomic_store_n(&s_sdl_audio_route_ms, 0, __ATOMIC_RELEASE);
 +    const int rc = audio_backend_reopen(why, queued);
-+    if (rc != 0 && ++fails > 5) last_reopen_ms = now + 30000u;   /* a device that will not open: rarely */
-+    if (rc == 0) fails = 0;
-+    audio_stall_reset(&st, SDL_GetTicks(), 0);
++    audio_reopen_done(&s_sdl_audio_reopen, now, rc == 0);
++    audio_stall_reset(&s_sdl_audio_stall, SDL_GetTicks(), 0);
 +    return rc == 0;
 +#else
 +    (void)queued; (void)target;
@@ -517,7 +566,7 @@ index 02b751b..63f8ca9 100644
  }
  
  #endif /* AUDIO_BACKEND_SDL2 */
-@@ -477,8 +618,9 @@ static void audio_mix_one_block(void)
+@@ -477,8 +627,9 @@ static void audio_mix_one_block(void)
           * vs which block the read cursor is on -- distinguishes "writer never
           * writes" from "writer and reader cycle out of phase". */
          { static int s_pk = -1; if (s_pk < 0) s_pk = getenv("AUDIO_PEAK") ? 1 : 0;
@@ -529,7 +578,7 @@ index 02b751b..63f8ca9 100644
                  char map[36]; u32 b;
                  for (b = 0; b < nblock && b < 32; b++) {
                      const float* bp = port->buffer + b * CELL_AUDIO_BLOCK_SAMPLES * nch;
-@@ -488,8 +630,11 @@ static void audio_mix_one_block(void)
+@@ -488,8 +639,11 @@ static void audio_mix_one_block(void)
                      map[b] = nz ? '#' : '.';
                  }
                  map[b] = 0;
@@ -543,7 +592,7 @@ index 02b751b..63f8ca9 100644
              } } }
  
          for (u32 s = 0; s < CELL_AUDIO_BLOCK_SAMPLES; s++) {
-@@ -561,6 +706,8 @@ static void audio_notify_event_queues(void)
+@@ -561,6 +715,8 @@ static void audio_notify_event_queues(void)
  
  #ifdef _WIN32
  static unsigned long long g_audio_underruns;
@@ -552,7 +601,7 @@ index 02b751b..63f8ca9 100644
  static unsigned __stdcall audio_mix_thread_func(void* arg)
  {
      (void)arg;
-@@ -585,27 +732,81 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
+@@ -585,27 +741,81 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
       * dropped the surplus: 20% of the audio thrown away, and a guest mixer
       * (GH3's FMOD) that could not keep ahead of the read index played gaps.
       * With no device, pace on the performance counter instead. */
@@ -644,7 +693,7 @@ index 02b751b..63f8ca9 100644
          }
          blocks++;
          /* Mix and submit one block */
-@@ -621,8 +822,17 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
+@@ -621,8 +831,17 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
          /* AUDIO_WAV=<file>: append the final mix as raw f32le stereo 48 kHz
           * (ffmpeg -f f32le -ar 48000 -ac 2 -i <file>). */
          { static FILE* _wf = (FILE*)-1;
@@ -663,7 +712,7 @@ index 02b751b..63f8ca9 100644
          audio_backend_submit(s_mix_buffer, CELL_AUDIO_BLOCK_SAMPLES);
          /* AUDIO_RATE=1: blocks mixed vs real time, and frames dropped. */
          { static int on = -1; if (on < 0) on = getenv("AUDIO_RATE") ? 1 : 0;
-@@ -631,15 +841,18 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
+@@ -631,15 +850,18 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
              { int nz = 0; for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * 2; i++) if (s_mix_buffer[i] != 0.0f) { nz = 1; break; }
                if (!nz) z++; }
              if (now - t0 >= 5000) {
@@ -684,7 +733,7 @@ index 02b751b..63f8ca9 100644
  
          /* Notify event queues */
          audio_notify_event_queues();
-@@ -649,21 +862,176 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
+@@ -649,21 +871,176 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
      return 0;
  }
  #else
@@ -866,7 +915,7 @@ index 02b751b..63f8ca9 100644
          }
      }
  
-@@ -739,7 +1107,10 @@ s32 cellAudioInit(void)
+@@ -739,7 +1116,10 @@ s32 cellAudioInit(void)
      memset(s_notify_queues, 0, sizeof(s_notify_queues));
      mutex_init(&s_audio_mutex);
  
@@ -878,7 +927,7 @@ index 02b751b..63f8ca9 100644
          printf("[cellAudio] WARNING: Audio backend init failed, continuing silently\n");
          /* Don't fail -- games should still run without audio */
      }
-@@ -934,6 +1305,33 @@ s32 cellAudioPortStop(u32 portNum)
+@@ -934,6 +1314,33 @@ s32 cellAudioPortStop(u32 portNum)
      return CELL_OK;
  }
  
@@ -914,10 +963,10 @@ index 02b751b..63f8ca9 100644
      uint32_t tag_ea = (uint32_t)(uintptr_t)tag;
 diff --git a/libs/audio/tests/test_audio_stall.c b/libs/audio/tests/test_audio_stall.c
 new file mode 100644
-index 0000000..3968b4a
+index 0000000..e66b075
 --- /dev/null
 +++ b/libs/audio/tests/test_audio_stall.c
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,108 @@
 +/* When the audio device counts as stalled (audio_stall.h; cellAudio.c's Android watchdog, Demon's Souls
 + * NOTES fix 325, GitHub #74). A model of the device queue in 5.33 ms blocks, looked at every 250 ms as the
 + * mixing thread does.
@@ -990,6 +1039,38 @@ index 0000000..3968b4a
 +    assert(!audio_stall_update(&s, 250, TARGET + BLOCK * 10, TARGET, BLOCK, 0, 0));
 +    assert(!audio_stall_update(&s, 500, TARGET, TARGET, BLOCK, 0, 0));
 +    assert(s.strikes == 0);
++
++    /* A device that will not open: once a second for the first five failures, then every 30 s, and the same
++     * across the wrap of the millisecond counter. The mixing thread asks every 5 ms. */
++    { const uint32_t starts[] = { 1u, 0x7FFFF000u, 0xFFFFF000u };
++      for (int k = 0; k < 3; k++) {
++          AudioReopen r = { 0, 0, 0 };
++          int tries = 0;
++          uint32_t last = 0;
++          for (uint32_t el = 0; el < 100000; el += 5) {
++              const uint32_t now = starts[k] + el;
++              if (!audio_reopen_allowed(&r, now)) continue;
++              if (tries) assert(el - last == (tries <= 5 ? 1000u : 30000u));
++              last = el; tries++;
++              audio_reopen_done(&r, now, 0);
++          }
++          assert(tries == 9);   /* 0..5 s, then 35, 65, 95 s */
++          /* An open that works: 2 s until the next, and the failures are forgotten. */
++          audio_reopen_done(&r, starts[k], 1);
++          assert(!audio_reopen_allowed(&r, starts[k] + 1999) && audio_reopen_allowed(&r, starts[k] + 2000));
++          audio_reopen_done(&r, starts[k], 0);
++          assert(audio_reopen_allowed(&r, starts[k] + 1000));
++      } }
++
++    /* The foreground event was missed only when the window has the input focus, 3 s after the flag went up.
++     * A window in the background (shown, but without that flag) never counts. */
++    assert(!audio_missed_foreground(1, 1000, 60000, 0));
++    assert(!audio_missed_foreground(1, 1000, 60000, 0x4u /* SDL_WINDOW_SHOWN */));
++    assert(audio_missed_foreground(1, 1000, 4001, AUDIO_WIN_INPUT_FOCUS));
++    assert(!audio_missed_foreground(1, 1000, 4000, AUDIO_WIN_INPUT_FOCUS));
++    assert(!audio_missed_foreground(0, 1000, 60000, AUDIO_WIN_INPUT_FOCUS));
++    assert(!audio_missed_foreground(1, 1001, 1000, AUDIO_WIN_INPUT_FOCUS));   /* set after now was read */
++    assert(audio_missed_foreground(1, 0xFFFFF000u, 0x1000u, AUDIO_WIN_INPUT_FOCUS));
 +
 +    printf("test_audio_stall: ok\n");
 +    return 0;
@@ -10139,6 +10220,37 @@ index 00000000..10aed4ce
 +static inline void ps3_sdl_unlock(void) {}
 +#endif
 +#endif
+diff --git a/libs/input/tests/test_pad_hotplug.c b/libs/input/tests/test_pad_hotplug.c
+index 6903c4c..e69a417 100644
+--- a/libs/input/tests/test_pad_hotplug.c
++++ b/libs/input/tests/test_pad_hotplug.c
+@@ -13,6 +13,7 @@
+  * a list refreshed only by SDL_NumJoysticks, so code that never calls it
+  * keeps seeing the switched-off controller.
+  */
++#define SDL_MAIN_HANDLED   /* Android's SDL renames main */
+ #include "../cellPad.c"
+ #include <assert.h>
+ #include <unistd.h>
+@@ -101,6 +102,9 @@ Uint8 SDL_GameControllerGetButton(SDL_GameController* gc, SDL_GameControllerButt
+ }
+ Sint16 SDL_GameControllerGetAxis(SDL_GameController* gc, SDL_GameControllerAxis a) { (void)gc; (void)a; return 0; }
+ void SDL_GameControllerUpdate(void) {}
++/* Every fake here is a real pad (test_pad_sdl_ports.c covers the filter). */
++SDL_bool SDL_GameControllerHasButton(SDL_GameController* gc, SDL_GameControllerButton b) { (void)gc; (void)b; return SDL_TRUE; }
++SDL_bool SDL_GameControllerHasAxis(SDL_GameController* gc, SDL_GameControllerAxis a) { (void)gc; (void)a; return SDL_TRUE; }
+ int SDL_PeepEvents(SDL_Event* ev, int n, SDL_eventaction action, Uint32 lo, Uint32 hi)
+ {
+     assert(action == SDL_GETEVENT);
+@@ -151,6 +155,8 @@ int main(void)
+ {
+     vm_base = mmap(NULL, 0x10000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+     assert(vm_base != MAP_FAILED);
++    /* This test is about which port a pad gets and keeps: no moving to port 0 (test_pad_sdl_ports.c). */
++    setenv("PAD_PORT0_FOLLOW", "0", 1);
+ 
+     /* A DualSense is on at start: port 0. */
+     FakePad* a = fake_new(1, 0xA5);
 diff --git a/libs/input/tests/test_pad_sdl_ports.c b/libs/input/tests/test_pad_sdl_ports.c
 new file mode 100644
 index 0000000..7d00785
