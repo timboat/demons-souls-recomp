@@ -251,10 +251,10 @@ index 0000000..6b18214
 +#endif /* PS3EMU_TIMER_SLACK_H */
 diff --git a/libs/audio/audio_hold.h b/libs/audio/audio_hold.h
 new file mode 100644
-index 0000000..95dc897
+index 0000000..970cb8e
 --- /dev/null
 +++ b/libs/audio/audio_hold.h
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,88 @@
 +/* How much sound the mixing thread keeps queued in front of the device (cellAudio.c; Demon's Souls NOTES
 + * fix 345). Plain functions, so tests/test_audio_hold.c checks them without a device.
 + *
@@ -262,21 +262,29 @@ index 0000000..95dc897
 + * that runs dry gets a block more. The loops used to raise the target on every block mixed while the queue
 + * was low: after one hitch the queue came back only by the 1/16 stretch of the period, about 8 blocks
 + * under the mark, so a single hitch raised the target to its limit, and nothing lowered it again. Now:
-+ *   - a dry queue raises the target once and is refilled with silence at once (the device is playing
-+ *     silence by then anyway), so the next block does not count again;
-+ *   - a hitch longer than the backlog limit refills but does not raise: no target could have covered it;
-+ *   - a minute in which the queue never came near empty lowers a raised target by a block. */
++ *   - a queue that runs low raises the target once in half a second, the time it needs to come back;
++ *   - a hitch longer than the backlog limit raises only if the queue also ran low in the minute before: one long
++ *     freeze is no reason to play everything later, repeated ones are;
++ *   - a minute in which the queue never came near empty lowers a raised target by a block. When that turns
++ *     out too low, the next wait is twice as long (16 minutes at most), so a host with a hitch every few
++ *     minutes keeps the queue it needs. */
 +#ifndef AUDIO_HOLD_H
 +#define AUDIO_HOLD_H
 +
 +#include <stdint.h>
 +
-+#define AUDIO_HOLD_CALM_MS  60000
++#define AUDIO_HOLD_BACK_MS      500
++#define AUDIO_HOLD_CALM_MS      60000
++#define AUDIO_HOLD_CALM_MAX_MS  960000
 +
 +typedef struct {
 +    uint32_t base, target, max, block;   /* frames */
 +    uint32_t low;                        /* lowest queue seen since since_ms */
 +    uint64_t since_ms;
++    uint64_t dry_ms;                     /* the last time it ran low */
++    uint32_t calm_ms;                    /* the wait before the target is lowered */
++    uint64_t start_ms;                   /* the first low of the last raise (or of the last single freeze) */
++    int      lowered;                    /* the last change of the target was down */
 +    unsigned dry;                        /* times the queue was about to run out */
 +} AudioHold;
 +
@@ -287,31 +295,43 @@ index 0000000..95dc897
 +    h->block = block;
 +    h->low = UINT32_MAX;
 +    h->since_ms = now_ms;
++    h->dry_ms = 0;
++    h->calm_ms = AUDIO_HOLD_CALM_MS;
++    h->start_ms = 0;
++    h->lowered = 0;
 +    h->dry = 0;
 +}
 +
-+/* One call per block, before it is mixed. queued: frames in the device queue. late: frames the thread is
-+ * behind its own schedule; it mixes those blocks right away, so they refill the queue by themselves.
-+ * dropped: it was too far behind and gave that backlog up. Returns the frames of silence to queue now. */
-+static inline uint32_t audio_hold_update(AudioHold* h, uint64_t now_ms, uint32_t queued, uint32_t late, int dropped)
++/* One call per block, before it is mixed. queued: frames in the device queue. dropped: the thread was more
++ * than the backlog limit behind its own schedule and gave the blocks up. The queue is not filled up with
++ * silence: that would only make the cut longer. */
++static inline void audio_hold_update(AudioHold* h, uint64_t now_ms, uint32_t queued, int dropped)
 +{
 +    if (queued < h->block / 2) {
++        const int again = h->dry && now_ms - h->dry_ms < AUDIO_HOLD_CALM_MS;
++        if (!h->dry || now_ms - h->start_ms >= AUDIO_HOLD_BACK_MS) {
++            h->start_ms = now_ms;
++            if ((!dropped || again) && h->target + h->block <= h->max) {
++                h->target += h->block;
++                if (h->lowered && h->calm_ms < AUDIO_HOLD_CALM_MAX_MS) h->calm_ms *= 2;
++                h->lowered = 0;
++            }
++        }
 +        h->dry++;
++        h->dry_ms = h->since_ms = now_ms;
 +        h->low = UINT32_MAX;
-+        h->since_ms = now_ms;
-+        if (!dropped && h->target + h->block <= h->max) h->target += h->block;
-+        return dropped || late < h->block ? h->target - queued : 0;
++        return;
 +    }
-+    if (dropped) return queued < h->target ? h->target - queued : 0;
 +    if (queued < h->low) h->low = queued;
-+    if (now_ms - h->since_ms >= AUDIO_HOLD_CALM_MS) {
++    if (now_ms - h->since_ms >= h->calm_ms) {
 +        /* A block less would still have left a block in the queue at its lowest. */
-+        if (h->target > h->base && h->low >= 2 * h->block)
++        if (h->target > h->base && h->low >= 2 * h->block) {
 +            h->target = h->target - h->base > h->block ? h->target - h->block : h->base;
++            h->lowered = 1;
++        }
 +        h->low = UINT32_MAX;
 +        h->since_ms = now_ms;
 +    }
-+    return 0;
 +}
 +
 +/* The next block's period is stretched (1) or shortened (-1) by a sixteenth to steer the queue back. */
@@ -468,7 +488,7 @@ index 0000000..7a9213a
 +
 +#endif
 diff --git a/libs/audio/cellAudio.c b/libs/audio/cellAudio.c
-index 02b751b..c499d29 100644
+index 02b751b..2339888 100644
 --- a/libs/audio/cellAudio.c
 +++ b/libs/audio/cellAudio.c
 @@ -31,6 +31,9 @@ extern int      sys_event_queue_push_by_id(uint32_t queue_id,
@@ -861,24 +881,27 @@ index 02b751b..c499d29 100644
  /* Frames the device can take right now; -1 with no device open. */
  static int audio_backend_room(void)
  {
-@@ -405,6 +629,24 @@ static int audio_backend_room(void)
+@@ -405,6 +629,27 @@ static int audio_backend_room(void)
      return (int)(s_wasapi_buf_frames - padding);
  }
  
 +/* The device went away (unplugged, disabled, its format changed, the Windows audio service restarted) or was
 + * never there: open the present default device. Before, the game stayed silent until it was started again.
-+ * At most once a second, and every 10 s after five failures. Mixing thread only. AUDIO_REOPEN=0 = off. */
++ * At most once a second, and every 10 s after six tries in a row that gave no device or one that lasted under 10 s. Mixing thread only. AUDIO_REOPEN=0 = off. */
 +static int audio_backend_reopen_due(void)
 +{
-+    static int off = -1, fails;
-+    static ULONGLONG next;
++    static int off = -1, tries, lost;
++    static ULONGLONG next, opened;
 +    if (off < 0) { const char* e = getenv("AUDIO_REOPEN"); off = e && *e == '0'; }
 +    const ULONGLONG now = GetTickCount64();
-+    if (off || now < next) return 0;
++    if (off) return 0;
++    if (!lost) { lost = 1; if (now - opened >= 10000) tries = 0; }
++    if (now < next) return 0;
 +    audio_backend_shutdown();
 +    const int ok = audio_backend_init() == 0;
-+    fails = ok ? 0 : fails + 1;
-+    next = GetTickCount64() + (fails > 5 ? 10000 : 1000);
++    lost = !ok;
++    opened = GetTickCount64();
++    next = opened + (++tries > 5 ? 10000 : 1000);
 +    if (ok) fprintf(stderr, "[cellAudio] output device opened again\n");
 +    return ok;
 +}
@@ -886,7 +909,7 @@ index 02b751b..c499d29 100644
  /* Block until the device has consumed some of its buffer. */
  static void audio_backend_wait(void)
  {
-@@ -477,8 +719,9 @@ static void audio_mix_one_block(void)
+@@ -477,8 +722,9 @@ static void audio_mix_one_block(void)
           * vs which block the read cursor is on -- distinguishes "writer never
           * writes" from "writer and reader cycle out of phase". */
          { static int s_pk = -1; if (s_pk < 0) s_pk = getenv("AUDIO_PEAK") ? 1 : 0;
@@ -898,7 +921,7 @@ index 02b751b..c499d29 100644
                  char map[36]; u32 b;
                  for (b = 0; b < nblock && b < 32; b++) {
                      const float* bp = port->buffer + b * CELL_AUDIO_BLOCK_SAMPLES * nch;
-@@ -488,8 +731,11 @@ static void audio_mix_one_block(void)
+@@ -488,8 +734,11 @@ static void audio_mix_one_block(void)
                      map[b] = nz ? '#' : '.';
                  }
                  map[b] = 0;
@@ -912,7 +935,7 @@ index 02b751b..c499d29 100644
              } } }
  
          for (u32 s = 0; s < CELL_AUDIO_BLOCK_SAMPLES; s++) {
-@@ -544,6 +790,9 @@ static void audio_mix_one_block(void)
+@@ -544,6 +793,9 @@ static void audio_mix_one_block(void)
   * Mixing thread
   * -----------------------------------------------------------------------*/
  
@@ -922,7 +945,7 @@ index 02b751b..c499d29 100644
  static void audio_notify_event_queues(void)
  {
      /* Push the audio-period event (data1 = CELL_AUDIO_EVENT_MIX = 0) to each
-@@ -553,14 +802,54 @@ static void audio_notify_event_queues(void)
+@@ -553,14 +805,54 @@ static void audio_notify_event_queues(void)
      for (int i = 0; i < CELL_AUDIO_MAX_NOTIFY_EVENT_QUEUES; i++) {
          if (!s_notify_queues[i].in_use) continue;
          uint32_t qid = sys_event_find_queue_by_key(s_notify_queues[i].key);
@@ -980,7 +1003,7 @@ index 02b751b..c499d29 100644
  static unsigned __stdcall audio_mix_thread_func(void* arg)
  {
      (void)arg;
-@@ -585,31 +874,104 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
+@@ -585,31 +877,101 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
       * dropped the surplus: 20% of the audio thrown away, and a guest mixer
       * (GH3's FMOD) that could not keep ahead of the read index played gaps.
       * With no device, pace on the performance counter instead. */
@@ -1064,21 +1087,18 @@ index 02b751b..c499d29 100644
 +            double step = period;
 +#if AUDIO_BACKEND_WASAPI
 +            if (room >= 0) {
-+                UINT32 queued = s_wasapi_buf_frames - (UINT32)room;
++                const UINT32 queued = s_wasapi_buf_frames - (UINT32)room;
 +                /* Device queue under half a block: it is about to play silence (an audible click/stutter).
 +                 * AUDIO_RATE reports how often. */
 +                if (blocks > 64) {
 +                    if (queued < CELL_AUDIO_BLOCK_SAMPLES / 2) g_audio_underruns++;
 +                    if (q_held) {
 +                        const u32 before = hold.target;
-+                        const u32 refill = audio_hold_update(&hold, GetTickCount64(), queued,
-+                                                             dropped ? 0 : (u32)(-left / period * CELL_AUDIO_BLOCK_SAMPLES), dropped);
-+                        audio_submit_silence(refill);
++                        audio_hold_update(&hold, GetTickCount64(), queued, dropped);
 +                        if (hold.target > before)
 +                            fprintf(stderr, "[cellAudio] device ran dry: queue now held at %.1f ms\n", hold.target / 48.0);
 +                        else if (hold.target < before)
 +                            fprintf(stderr, "[cellAudio] a calm minute: queue now held at %.1f ms\n", hold.target / 48.0);
-+                        if (refill) queued += refill;
 +                    }
 +                }
 +                step += period / 16 * audio_hold_steer(&hold, queued);   /* device slower / faster than QPC */
@@ -1119,7 +1139,7 @@ index 02b751b..c499d29 100644
          audio_backend_submit(s_mix_buffer, CELL_AUDIO_BLOCK_SAMPLES);
          /* AUDIO_RATE=1: blocks mixed vs real time, and frames dropped. */
          { static int on = -1; if (on < 0) on = getenv("AUDIO_RATE") ? 1 : 0;
-@@ -631,39 +1002,221 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
+@@ -631,39 +1002,220 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
              { int nz = 0; for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * 2; i++) if (s_mix_buffer[i] != 0.0f) { nz = 1; break; }
                if (!nz) z++; }
              if (now - t0 >= 5000) {
@@ -1270,13 +1290,12 @@ index 02b751b..c499d29 100644
 +                queued = audio_backend_queued_samples();
 +            }
 +            if (!quiet && blocks > 64) {
-+                const u32 before = hold.target, refill = audio_hold_update(&hold, (uint64_t)(now / 1e6), queued,
-+                    dropped ? 0 : (u32)(-left / period * CELL_AUDIO_BLOCK_SAMPLES), dropped);
++                const u32 before = hold.target;
++                audio_hold_update(&hold, (uint64_t)(now / 1e6), queued, dropped);
 +                s_posix_underruns = hold.dry;
 +                if (hold.target != before)
 +                    fprintf(stderr, "[cellAudio] %s: queue now held at %.1f ms\n",
 +                            hold.target > before ? "device ran dry" : "a calm minute", hold.target / 48.0);
-+                if (refill) { audio_submit_silence(refill); queued = audio_backend_queued_samples(); }
 +            }
 +            step += period / 16 * audio_hold_steer(&hold, queued);   /* device slower / faster */
 +            q_sum += queued; q_n++; if (queued < q_min) q_min = queued;
@@ -1348,7 +1367,7 @@ index 02b751b..c499d29 100644
          }
      }
  
-@@ -739,7 +1292,10 @@ s32 cellAudioInit(void)
+@@ -739,7 +1291,10 @@ s32 cellAudioInit(void)
      memset(s_notify_queues, 0, sizeof(s_notify_queues));
      mutex_init(&s_audio_mutex);
  
@@ -1360,7 +1379,7 @@ index 02b751b..c499d29 100644
          printf("[cellAudio] WARNING: Audio backend init failed, continuing silently\n");
          /* Don't fail -- games should still run without audio */
      }
-@@ -934,6 +1490,33 @@ s32 cellAudioPortStop(u32 portNum)
+@@ -934,6 +1489,33 @@ s32 cellAudioPortStop(u32 portNum)
      return CELL_OK;
  }
  
@@ -1396,13 +1415,13 @@ index 02b751b..c499d29 100644
      uint32_t tag_ea = (uint32_t)(uintptr_t)tag;
 diff --git a/libs/audio/tests/test_audio_hold.c b/libs/audio/tests/test_audio_hold.c
 new file mode 100644
-index 0000000..505d9f0
+index 0000000..eb83cc2
 --- /dev/null
 +++ b/libs/audio/tests/test_audio_hold.c
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,118 @@
 +/* The level the mixing thread holds in front of the device (audio_hold.h; Demon's Souls NOTES fix 345), on a
 + * model of the loop in cellAudio.c: one block every 5.33 ms, a device that takes `bite` frames at a time, a
-+ * hitch of the mixing thread. The old rule (raise on every block mixed while the queue is low, no refill,
++ * hitch of the mixing thread. The old rule (raise on every block mixed while the queue is low,
 + * never lower) runs beside it as the control.
 + *
 + *   clang -std=gnu17 libs/audio/tests/test_audio_hold.c -o test_audio_hold && ./test_audio_hold
@@ -1414,7 +1433,7 @@ index 0000000..505d9f0
 +#define BLOCK 256u
 +#define PERIOD (1000.0 * BLOCK / 48000.0)   /* ms */
 +
-+typedef struct { double end_ms; double silent_ms; double mean_q_ms; } Result;
++typedef struct { double end_ms; double silent_ms; double mean_q_ms; unsigned dry; } Result;
 +
 +/* Runs `secs` seconds; at each of n hitch times the thread sleeps hitch_ms. The device consumes `rate`
 + * frames a ms in bites. mean_q_ms = the queue over the last 5 s, silent_ms = what the device played dry. */
@@ -1437,8 +1456,7 @@ index 0000000..505d9f0
 +        const int dropped = late > 50.0;
 +        if (dropped) due = now;
 +        if (blocks > 64) {
-+            if (fixed)
-+                q += audio_hold_update(&h, (uint64_t)now, (uint32_t)q, dropped ? 0 : (uint32_t)(late / PERIOD * BLOCK), dropped);
++            if (fixed) audio_hold_update(&h, (uint64_t)now, (uint32_t)q, dropped);
 +            else if (q < BLOCK / 2 && h.target + BLOCK <= h.max) h.target += BLOCK;   /* the old rule */
 +        }
 +        step += PERIOD / 16 * audio_hold_steer(&h, (uint32_t)q);
@@ -1447,7 +1465,7 @@ index 0000000..505d9f0
 +        blocks++;
 +        if (now > secs * 1000.0 - 5000.0) { sum += q - BLOCK; cnt++; }
 +    }
-+    return (Result){ h.target / 48.0, silent, cnt ? sum / cnt / 48.0 : 0 };
++    return (Result){ h.target / 48.0, silent, cnt ? sum / cnt / 48.0 : 0, h.dry };
 +}
 +
 +static void both(const char* what, uint32_t base, uint32_t max, uint32_t bite, double rate, double secs,
@@ -1455,12 +1473,13 @@ index 0000000..505d9f0
 +{
 +    *o = run(0, base, max, bite, rate, secs, at, n, hitch);
 +    *f = run(1, base, max, bite, rate, secs, at, n, hitch);
-+    printf("%-46s old: held %4.1f queue %4.1f dry %5.1f ms | new: held %4.1f queue %4.1f dry %5.1f ms\n", what,
++    printf("%-46s old: held %4.1f queue %4.1f dry %6.1f ms | new: held %4.1f queue %4.1f dry %6.1f ms\n", what,
 +           o->end_ms, o->mean_q_ms, o->silent_ms, f->end_ms, f->mean_q_ms, f->silent_ms);
 +}
 +
 +int main(void)
 +{
++    setvbuf(stdout, NULL, _IONBF, 0);
 +    const double one[] = { 10 };
 +    double many[60]; for (int i = 0; i < 60; i++) many[i] = 5 + i * 10;
 +    Result o, f;
@@ -1475,13 +1494,30 @@ index 0000000..505d9f0
 +    both("windows, one 30 ms hitch, 4 min", 720, 1440, 480, 48, 240, one, 1, 30, &o, &f);
 +    assert(f.end_ms == 15.0);
 +
++    /* A short hitch that leaves some sound queued: nothing may be cut. */
++    { double worst = 0;
++      for (double hitch = 4; hitch < 16; hitch += 0.25)
++          for (double t = 10; t < 10.02; t += 0.0013) {
++              Result a = run(0, 720, 1440, 480, 48, 20, &t, 1, hitch), b = run(1, 720, 1440, 480, 48, 20, &t, 1, hitch);
++              if (a.silent_ms == 0 && b.silent_ms > worst) worst = b.silent_ms;
++          }
++      printf("windows, one 4-16 ms hitch the old rule played through: at most %.1f ms cut\n", worst);
++      assert(worst == 0); }
++    /* A 20 ms hitch every 100 s for 3 hours: the queue it needs is found and kept, not lowered into every hitch. */
++    { double at[108]; for (int i = 0; i < 108; i++) at[i] = 10.003 + i * 100;
++      both("windows, a 20 ms hitch every 100 s, 3 hours", 720, 1440, 480, 48, 10800, at, 108, 20, &o, &f);
++      printf("  low %u times\n", f.dry);
++      assert(f.dry < 40); }
++
 +    /* Linux, macOS, Android (SDL): 20 ms held, 60 ms at most, bites of 256 frames. */
 +    both("sdl, one 60 ms hitch, 60 s", 960, 2880, 256, 48, 60, one, 1, 60, &o, &f);
 +    assert(o.end_ms > 40.0 && f.end_ms == 20.0 && f.silent_ms <= o.silent_ms);
 +    both("sdl, one 60 ms hitch, 30 min", 960, 2880, 256, 48, 1800, one, 1, 60, &o, &f);
 +    assert(o.mean_q_ms > 35.0 && f.mean_q_ms < 22.0);
 +    both("sdl, a 60 ms hitch every 10 s, 10 min", 960, 2880, 256, 48, 600, many, 60, 60, &o, &f);
-+    assert(f.end_ms <= 20.0);
++    assert(f.silent_ms < 1.5 * o.silent_ms);
++    both("windows, a 60 ms hitch every 10 s, 10 min", 720, 1440, 480, 48, 600, many, 60, 60, &o, &f);
++    assert(f.silent_ms < 1.5 * o.silent_ms);
 +
 +    /* A device that takes 40 ms at a time really needs more: the target rises within a second and a calm
 +     * minute does not lower it again into the dry. */
@@ -1617,13 +1653,13 @@ index 0000000..e66b075
 +}
 diff --git a/libs/audio/tests/test_audio_wasapi_loop.c b/libs/audio/tests/test_audio_wasapi_loop.c
 new file mode 100644
-index 0000000..d9b7bd6
+index 0000000..a606046
 --- /dev/null
 +++ b/libs/audio/tests/test_audio_wasapi_loop.c
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,161 @@
 +/* The Windows mixing thread of cellAudio.c against a made-up output device (Demon's Souls NOTES fix 345): no
 + * sound hardware is touched. The device takes 480 frames every 10 ms of real time. Checked: a hitch of the
-+ * thread leaves the queue at its target, a device that goes away is opened again, the performance lines say so.
++ * thread leaves the target where it was, a device that goes away is opened again, the performance lines say so.
 + *
 + *   clang -std=gnu17 -D_CRT_SECURE_NO_WARNINGS -Iinclude -Ilibs/audio libs/audio/tests/test_audio_wasapi_loop.c
 + *         -lole32 -lwinmm -o test_audio_wasapi_loop.exe && ./test_audio_wasapi_loop.exe
@@ -1769,6 +1805,13 @@ index 0000000..d9b7bd6
 +    { const AudioPerfSecond p = s_perf_sec[(s_perf_sec_n - 1) & 7];
 +      CHECK(p.rate > 180 && p.rate < 195 && p.q_mean > 9 && p.q_mean < 21 && p.dry == 0);
 +      CHECK(p.delay > p.q_mean + 10 && p.delay < p.q_mean + 35); }
++#endif
++#ifndef OLD_LOOP
++    /* a device that opens and dies at once, over and over: not opened every second for ever */
++    { const int o = f_opens;
++      for (int i = 0; i < 1300; i++) { f_gone = 1; Sleep(10); }
++      printf("  a device that dies at once: opened %d times in 13 s\n", f_opens - o);
++      CHECK(f_opens - o >= 1 && f_opens - o <= 7); }
 +#endif
 +    audio_stop_mix_thread();
 +    audio_backend_shutdown();

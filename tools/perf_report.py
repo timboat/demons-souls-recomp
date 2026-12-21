@@ -92,7 +92,7 @@ def sound_report(notes, steps, marks, sec):
     print('  voice synthesis behind by 10 ms or more: %d of %d s%s' % (len(behind), len(rows), '' if not behind else
           ', at most %.0f ms (at %.0f s)' % max((voice(d), sec(t)) for t, d in behind)))
     tot = lambda k: sum(d[k] for _, d in rows)
-    print('  events: device ran dry %d, mixing thread stalled over 50 ms %d, blocks the game missed %d, voice commands lost %d, '
+    print('  events: output queue nearly empty %d, mixing thread stalled over 50 ms %d, blocks the game missed %d, voice commands lost %d, '
           'silent 5 ms cuts %d, frames dropped %d, device reopened %d' % tuple(
               tot(k) for k in ('dry', 'late', 'missed', 'voicelost', 'gaps', 'dropped', 'reopen')))
     off = [t for t, d in rows if out(d) < 0]
