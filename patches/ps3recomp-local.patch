@@ -6176,7 +6176,7 @@ index 00000000..d9edd4de
 +
 +#endif /* PS3RECOMP_VDEC_MF_H */
 diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
-index afdd93d..abf42e7 100644
+index afdd93d..e12d1c1 100644
 --- a/libs/input/cellPad.c
 +++ b/libs/input/cellPad.c
 @@ -9,6 +9,23 @@
@@ -6384,10 +6384,14 @@ index afdd93d..abf42e7 100644
 +/* No vibration while the game's window does not have the focus (Demon's Souls NOTES fix 331). s_rumble
 + * keeps what the title last asked for: the motors get zero until the focus is back, then that again. */
 +static int s_rumble_muted;
-+
+ 
+-/* The two host motor levels (0-65535) for a PS3 actuator request. */
+-static void pad_rumble_levels(u8 small_on, u8 large, u16* lo, u16* hi)
 +/* Strength in percent from PS3_RUMBLE / PS3_RUMBLE_STRENGTH: 0 = off. */
 +static int pad_rumble_strength_from(const char* on, const char* strength)
-+{
+ {
+-    *lo = (u16)(large * 257u);
+-    *hi = small_on ? 0xFFFFu : 0u;
 +    if (on && on[0] == '0' && on[1] == 0) return 0;
 +    if (!strength || !*strength) return 100;
 +    char* end = NULL;
@@ -6397,14 +6401,10 @@ index afdd93d..abf42e7 100644
 +    if (v > 200) v = 200;
 +    return (int)v;
 +}
- 
--/* The two host motor levels (0-65535) for a PS3 actuator request. */
--static void pad_rumble_levels(u8 small_on, u8 large, u16* lo, u16* hi)
++
 +static int s_rumble_pct = -1;
 +static int pad_rumble_strength(void)
- {
--    *lo = (u16)(large * 257u);
--    *hi = small_on ? 0xFFFFu : 0u;
++{
 +    int s = s_rumble_pct;
 +    if (s < 0) {
 +        s = pad_rumble_strength_from(getenv("PS3_RUMBLE"), getenv("PS3_RUMBLE_STRENGTH"));
@@ -6579,7 +6579,7 @@ index afdd93d..abf42e7 100644
      HWND fg = GetForegroundWindow();
      if (!fg) return 0;
      DWORD pid = 0;
-@@ -277,23 +537,714 @@ static int pad_host_window_focused(void)
+@@ -277,23 +537,735 @@ static int pad_host_window_focused(void)
      return pid == GetCurrentProcessId();
  }
  
@@ -6682,7 +6682,7 @@ index afdd93d..abf42e7 100644
 +                vk_of[i] = v ? (int)v : 'A' + i;
 +            }
 +        }
-+    }
+     }
 +    return vk_of[us_letter - 'A'];
 +}
 +/* Keys for the game layouts (fix 73 review): a key or mouse button that is already down when the
@@ -6701,7 +6701,7 @@ index afdd93d..abf42e7 100644
 +    if (s_key_gate) s_key_stale[vk] = 1;
 +    return !s_key_stale[vk];
 +}
-+
+ 
 +/* Key bindings of the souls layout (Demon's Souls NOTES fix 103). The defaults are the layout below;
 + * PAD_KEYS="<action>=<key>[+<key>];..." (the launcher's Controls window writes it) replaces an action's keys,
 + * "<action>=" unbinds it. Keys: a letter or digit (by position like the defaults, fix 69, unless
@@ -6928,8 +6928,11 @@ index afdd93d..abf42e7 100644
 +static volatile LONG s_ptr_inside;                   /* the arrow is over the game picture (position valid) */
 +/* What the arrow is over in the focused menu, from the game thread once per step (ppu_recomp_086.cpp des_pt_step):
 + * -1 = no pointing-aware dialog has focus (clicks behave as before: confirm anywhere), 0 = no item (a click is
-+ * dropped), 1 = the selected item (a click confirms), 2 = another item (a click selects it, then confirms). */
++ * dropped), 1 = the selected item (a click confirms), 2 = another item (a click selects it, then confirms), 3 = the
++ * title waits for START (a click anywhere is START), 4 = a category tab (the game switches to it; NOTES fix 338). */
 +static volatile LONG s_hit_state = -1;
++static volatile LONG s_tab_clicks;
++unsigned ps3_host_tab_clicks(void) { return (unsigned)s_tab_clicks; }
 +void ps3_host_point_hit(int state) { InterlockedExchange(&s_hit_state, state); }
 +int ps3_host_pointer_pos(float* x, float* y)
 +{
@@ -7052,7 +7055,7 @@ index afdd93d..abf42e7 100644
 +    const unsigned mask_now = (unsigned)s_menu_mask;
 +    /* pointing (local): the title / profile select run with menu mask 0; a pointing-aware dialog with focus (the game
 +     * publishes a hit state >= 0 for it every step) counts as a menu too */
-+    const int menu = menu_on && ((mask_now & DES_MENU_GATE) != 0 || (pad_point_on() && s_hit_state >= 0));
++    const int menu = menu_on && ((mask_now & DES_MENU_GATE) != 0 || (pad_point_on() && s_hit_state >= 0) || s_hit_state == 3);
 +    const int scr = pad_key_script_active();
 +    if (menu && !menu_was) {
 +        carry = 0;
@@ -7104,7 +7107,16 @@ index afdd93d..abf42e7 100644
 +        const int lmb = pad_game_down(VK_LBUTTON), rmb = pad_game_down(VK_RBUTTON);   /* whatever they are bound to */
 +        btns &= (u16)~(pad_kb_bits_of(VK_LBUTTON) | pad_kb_bits_of(VK_RBUTTON));
 +        int cross = lmb;
-+        if (pad_point_on() && !s_mouse_cap && s_ptr_inside) {
++        /* The title's PRESS START: the click is START for 3 fresh reports, and nothing more until it is let go
++         * (NEW GAME / LOAD GAME come up under it). */
++        static int start = 0, start_was = 0; static LONG start_mark;
++        if (lmb && !start_was && s_hit_state == 3) { start = 1; start_mark = s_pad_reports; }
++        start_was = lmb;
++        if (start) {
++            cross = 0;
++            if ((unsigned)(s_pad_reports - start_mark) < 3u) btns |= CELL_PAD_CTRL_START;
++            else if (!lmb) start = 0;
++        } else if (pad_point_on() && !s_mouse_cap && s_ptr_inside) {
 +            /* Pointing (local): in a pointing-aware menu a left click confirms only on an item. On the selected item it
 +             * confirms; on another item it selects it (the click counts as pointing) and confirms once the game has
 +             * moved there (within 30 polls); on no item it does nothing. Elsewhere it confirms as before. */
@@ -7119,14 +7131,16 @@ index afdd93d..abf42e7 100644
 +                if (lg < 0) { const char* e = getenv("DES_POINT_LOG"); lg = (e && *e && *e != '0') ? 1 : 0; }
 +                if (lg) fprintf(stderr, "[pt-click] t=%.2f hit=%d (%s)\n", s_key_t0 ? pad_clock(s_key_t0) : 0.0, st,
 +                                st == 2 ? "other item: select, then confirm" : st == 0 ? "no item (yet): deciding" :
-+                                st == 1 ? "selected item: confirm" : "not a pointing menu: confirm");
-+                if (st == 2) { InterlockedIncrement(&s_ptr_seq); InterlockedExchange(&s_ptr_auth, 1); mode = 3; wait = 30; }
++                                st == 1 ? "selected item: confirm" : st == 4 ? "tab" : "not a pointing menu: confirm");
++                if (st == 4) { InterlockedIncrement(&s_tab_clicks); mode = 2; }
++                else if (st == 2) { InterlockedIncrement(&s_ptr_seq); InterlockedExchange(&s_ptr_auth, 1); mode = 3; wait = 30; }
 +                else if (st == 0) { mode = 4; decide_mark = s_pad_reports; }
 +                else mode = 1;
 +            }
 +            lmb_prev = lmb;
 +            if (mode == 4) {   /* no item under the click yet: look again for up to 3 fresh reports */
 +                if (st == 2) { InterlockedIncrement(&s_ptr_seq); InterlockedExchange(&s_ptr_auth, 1); mode = 3; wait = 30; }
++                else if (st == 4) { InterlockedIncrement(&s_tab_clicks); mode = lmb ? 2 : 0; }
 +                else if (st == 1 || st < 0) { mode = lmb ? 1 : 0; if (!lmb) { pulse = 1; pulse_mark = s_pad_reports; } }
 +                else if ((unsigned)(s_pad_reports - decide_mark) >= 3u) mode = lmb ? 2 : 0;
 +            }
@@ -7181,7 +7195,7 @@ index afdd93d..abf42e7 100644
 +            }
 +            if (phase == 1) btns |= dir > 0 ? CELL_PAD_CTRL_UP : CELL_PAD_CTRL_DOWN;   /* wheel forward = up */
 +        }
-     }
++    }
 +    hs->buttons = btns;
 +    hs->connected = 1;
 +
@@ -7204,15 +7218,19 @@ index afdd93d..abf42e7 100644
 +        const int inside = have && ps3_host_client_to_guest(q.x, q.y, cr.right, cr.bottom, &gx, &gy);
 +        /* A move = the arrow moved 3+ client pixels in the same client area (a resize, Alt+Enter or a letterbox
 +         * change moves the picture under a resting arrow: that is not the player pointing). The published position
-+         * always follows the current mapping. */
++         * always follows the current mapping. After keys, the wheel or the pad took over it takes 12 menu units from
++         * where the arrow was then (fix 338): the hand on the wheel shakes the arrow. */
++        static int taken = 0;
 +        static LONG last_cx = -100000, last_cy = -100000, last_cw, last_ch, epoch = -1;
 +        if (epoch != s_menu_epoch) { epoch = s_menu_epoch; last_cx = last_cy = -100000; }   /* a menu opened / refocus */
 +        if (cr.right != last_cw || cr.bottom != last_ch) { last_cw = cr.right; last_ch = cr.bottom; last_cx = last_cy = -100000; }
 +        const LONG x10 = (LONG)(gx * 10.0f), y10 = (LONG)(gy * 10.0f);
 +        if (inside) InterlockedExchange64(&s_ptr_pos, ((LONG64)x10 << 32) | (LONG64)(ULONG)y10);
 +        InterlockedExchange(&s_ptr_inside, inside);
-+        if (inside && (labs(q.x - last_cx) >= 3 || labs(q.y - last_cy) >= 3)) {
++        const LONG need = taken && cr.bottom / 60 > 3 ? cr.bottom / 60 : 3;
++        if (inside && (labs(q.x - last_cx) >= need || labs(q.y - last_cy) >= need)) {
 +            const int first = last_cx == -100000;
++            taken = 0;
 +            last_cx = q.x; last_cy = q.y;
 +            if (!first || ntc) { InterlockedIncrement(&s_ptr_seq); InterlockedExchange(&s_ptr_auth, 1); }
 +            static int log = -1;
@@ -7227,8 +7245,11 @@ index afdd93d..abf42e7 100644
 +        if ((btns & dirs) || pad_kb_down(KB_MOVE_F) || pad_kb_down(KB_MOVE_L) || pad_kb_down(KB_MOVE_B) ||
 +            pad_kb_down(KB_MOVE_R) ||
 +            (ps->connected && ((ps->buttons & dirs) || pad_stick_moved(ps->analog_lx) || pad_stick_moved(ps->analog_ly) ||
-+                               pad_stick_moved(ps->analog_rx) || pad_stick_moved(ps->analog_ry))))
++                               pad_stick_moved(ps->analog_rx) || pad_stick_moved(ps->analog_ry)))) {
 +            InterlockedExchange(&s_ptr_auth, 0);   /* keys, WASD, the pad (or the wheel's d-pad pulses) take over */
++            taken = 1;
++            if (inside) { last_cx = q.x; last_cy = q.y; }
++        }
 +    }
 +
 +    /* Left stick from the move keys (WASD); a diagonal is scaled so it is not faster than a straight line. */
@@ -7301,13 +7322,13 @@ index afdd93d..abf42e7 100644
 +    hs->trigger_l2 = (u8)((btns & CELL_PAD_CTRL_L2) ? 255 : 0);
 +    hs->trigger_r2 = (u8)((btns & CELL_PAD_CTRL_R2) ? 255 : 0);
 +}
- 
++
 +static void pad_poll_keyboard_basic(PadHostState* hs)
 +{
      static const struct { int vk; u16 btn; } map[] = {
          { VK_UP,     CELL_PAD_CTRL_UP },      { VK_DOWN,  CELL_PAD_CTRL_DOWN },
          { VK_LEFT,   CELL_PAD_CTRL_LEFT },    { VK_RIGHT, CELL_PAD_CTRL_RIGHT },
-@@ -306,7 +1257,7 @@ static void pad_poll_keyboard(void)
+@@ -306,7 +1278,7 @@ static void pad_poll_keyboard(void)
  
      u16 btns = 0;
      for (unsigned i = 0; i < sizeof map / sizeof map[0]; i++)
@@ -7316,7 +7337,7 @@ index afdd93d..abf42e7 100644
  
      hs->buttons   = btns;
      hs->connected = 1;
-@@ -317,10 +1268,100 @@ static void pad_poll_keyboard(void)
+@@ -317,10 +1289,100 @@ static void pad_poll_keyboard(void)
      hs->analog_rx = hs->analog_ry = 128;
      hs->trigger_l2 = (u8)((btns & CELL_PAD_CTRL_L2) ? 255 : 0);
      hs->trigger_r2 = (u8)((btns & CELL_PAD_CTRL_R2) ? 255 : 0);
@@ -7419,7 +7440,7 @@ index afdd93d..abf42e7 100644
            fflush(stdout); } }
  }
  #endif
-@@ -334,28 +1375,120 @@ static void pad_poll_keyboard(void)
+@@ -334,28 +1396,120 @@ static void pad_poll_keyboard(void)
  #define PAD_EMPTY_RECHECK_MS 1000
  static unsigned long long s_pad_empty_until[PAD_MAX_HOST_PORTS];
  
@@ -7546,7 +7567,7 @@ index afdd93d..abf42e7 100644
          XINPUT_GAMEPAD* gp = &state.Gamepad;
  
          /* Map XInput buttons to PS3 CELL_PAD_CTRL_* */
-@@ -377,44 +1510,68 @@ static void pad_poll_xinput(void)
+@@ -377,44 +1531,68 @@ static void pad_poll_xinput(void)
          if (gp->wButtons & XINPUT_GAMEPAD_A)              btns |= CELL_PAD_CTRL_CROSS;
          if (gp->wButtons & XINPUT_GAMEPAD_X)              btns |= CELL_PAD_CTRL_SQUARE;
  
@@ -7638,7 +7659,7 @@ index afdd93d..abf42e7 100644
  }
  
  #endif /* PAD_BACKEND_XINPUT */
-@@ -443,14 +1600,37 @@ static u8 pad_sdl_trigger_to_u8(int raw)
+@@ -443,14 +1621,37 @@ static u8 pad_sdl_trigger_to_u8(int raw)
      return (u8)val;
  }
  
@@ -7679,7 +7700,7 @@ index afdd93d..abf42e7 100644
      r->sent_ms = on ? pad_now_ms() : 0;
  }
  
-@@ -500,6 +1680,32 @@ static void pad_sdl_close(int p, int gone)
+@@ -500,6 +1701,32 @@ static void pad_sdl_close(int p, int gone)
      pad_host_release(&s_host_state[p]);
  }
  
@@ -7712,7 +7733,7 @@ index afdd93d..abf42e7 100644
  /* Open every game controller SDL lists that no port has yet. */
  static void pad_sdl_scan(void)
  {
-@@ -507,29 +1713,39 @@ static void pad_sdl_scan(void)
+@@ -507,29 +1734,39 @@ static void pad_sdl_scan(void)
      for (int idx = 0; idx < n; idx++) {
          if (!SDL_IsGameController(idx)) continue;
          const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(idx);
@@ -7760,7 +7781,7 @@ index afdd93d..abf42e7 100644
      }
  }
  
-@@ -541,6 +1757,14 @@ static void pad_sdl_hotplug(int force)
+@@ -541,6 +1778,14 @@ static void pad_sdl_hotplug(int force)
      int got;
      /* SDL_JOYAXISMOTION (0x600) up to the touch events (0x700): every
       * joystick and game controller event, which only this file uses. */
@@ -7775,7 +7796,7 @@ index afdd93d..abf42e7 100644
      while ((got = SDL_PeepEvents(ev, 32, SDL_GETEVENT, SDL_JOYAXISMOTION, SDL_JOYAXISMOTION + 0xFF)) > 0)
          for (int i = 0; i < got; i++)
              if (ev[i].type == SDL_JOYDEVICEADDED || ev[i].type == SDL_JOYDEVICEREMOVED ||
-@@ -560,11 +1784,54 @@ static void pad_sdl_hotplug(int force)
+@@ -560,11 +1805,54 @@ static void pad_sdl_hotplug(int force)
      pad_sdl_scan();
  }
  
@@ -7830,7 +7851,7 @@ index afdd93d..abf42e7 100644
      for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) {
          SDL_GameController* gc = s_sdl_controllers[i];
          if (!gc) {
-@@ -575,43 +1842,65 @@ static void pad_poll_sdl2(void)
+@@ -575,43 +1863,65 @@ static void pad_poll_sdl2(void)
  
          s_host_state[i].connected = 1;
  
@@ -7925,7 +7946,7 @@ index afdd93d..abf42e7 100644
  
          /* Pressure: SDL has digital buttons, so 0 or 255 */
          s_host_state[i].press_up       = (btns & CELL_PAD_CTRL_UP)       ? 255 : 0;
-@@ -625,10 +1914,12 @@ static void pad_poll_sdl2(void)
+@@ -625,10 +1935,12 @@ static void pad_poll_sdl2(void)
          s_host_state[i].press_l1       = (btns & CELL_PAD_CTRL_L1)       ? 255 : 0;
          s_host_state[i].press_r1       = (btns & CELL_PAD_CTRL_R1)       ? 255 : 0;
      }
@@ -7938,7 +7959,7 @@ index afdd93d..abf42e7 100644
      if (!s_sdl_inited) {
          if (SDL_WasInit(SDL_INIT_GAMECONTROLLER) == 0) {
              /* The game is not always the focused app: on macOS its window
-@@ -643,13 +1934,30 @@ static void pad_init_backend(void)
+@@ -643,13 +1955,30 @@ static void pad_init_backend(void)
               * cared. SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=0 in the
               * environment still wins over this. */
              SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -7969,7 +7990,7 @@ index afdd93d..abf42e7 100644
      /* Open any controllers already connected */
      pad_sdl_hotplug(1);
  }
-@@ -684,7 +1992,13 @@ static void pad_shutdown_backend(void)
+@@ -684,7 +2013,13 @@ static void pad_shutdown_backend(void)
  static unsigned long long pad_now_ms(void)
  {
  #ifdef _WIN32
@@ -7984,7 +8005,7 @@ index afdd93d..abf42e7 100644
  #else
      struct timespec ts;
      clock_gettime(CLOCK_MONOTONIC, &ts);
-@@ -693,6 +2007,516 @@ static unsigned long long pad_now_ms(void)
+@@ -693,6 +2028,536 @@ static unsigned long long pad_now_ms(void)
  #endif
  }
  
@@ -8128,7 +8149,9 @@ index afdd93d..abf42e7 100644
 +#define PAD_MK_PAGEUP   116u
 +#define PAD_MK_PAGEDOWN 121u
 +static _Atomic unsigned  s_menu_mask;
-+static _Atomic int       s_hit_state = -1;   /* -1 no pointing dialog, 0 no item, 1 selected, 2 another item */
++static _Atomic int       s_hit_state = -1;   /* -1 no pointing dialog, 0 no item, 1 selected, 2 another item,
++                                              * 3 the title waits for START, 4 a category tab */
++static _Atomic unsigned  s_tab_clicks;
 +static _Atomic int       s_ptr_auth, s_ptr_inside;
 +static _Atomic unsigned  s_ptr_seq, s_menu_epoch;
 +static _Atomic long long s_ptr_pos;          /* layout units * 10: x in the high half, y in the low */
@@ -8151,6 +8174,7 @@ index afdd93d..abf42e7 100644
 +                (mask & PAD_MENU_GATE) ? "  (menu open: mouse = menu controls)" : "");
 +}
 +void ps3_host_point_hit(int state) { atomic_store(&s_hit_state, state); }
++unsigned ps3_host_tab_clicks(void) { return atomic_load(&s_tab_clicks); }
 +int ps3_host_pointer_pos(float* x, float* y)
 +{
 +    if (!atomic_load(&s_ptr_inside)) return 0;
@@ -8178,7 +8202,7 @@ index afdd93d..abf42e7 100644
 +    if (!on) return 0;
 +    /* the title and profile select run with mask 0: a pointing-aware dialog with focus is a menu too */
 +    return (atomic_load(&s_menu_mask) & PAD_MENU_GATE) != 0 ||
-+           (pad_point_on() && atomic_load(&s_hit_state) >= 0);
++           (pad_point_on() && atomic_load(&s_hit_state) >= 0) || atomic_load(&s_hit_state) == 3;
 +}
 +
 +/* The scripted mouse; 1 = a script is set, and it replaces the real mouse. */
@@ -8253,7 +8277,15 @@ index afdd93d..abf42e7 100644
 +    const uint32_t live = b & ~s_mouse_stale;
 +    const int lmb = (live & 1u) != 0, rmb = (live & 2u) != 0;
 +    int cross = lmb;
-+    if (pad_point_on() && !cap && atomic_load(&s_ptr_inside)) {
++    /* The title's PRESS START: the click is START for 3 fresh reports, and nothing more until it is let go. */
++    static int start, start_was; static unsigned start_mark;
++    if (lmb && !start_was && atomic_load(&s_hit_state) == 3) { start = 1; start_mark = atomic_load(&s_pad_reports); }
++    start_was = lmb;
++    if (start) {
++        cross = 0;
++        if (atomic_load(&s_pad_reports) - start_mark < 3u) *ctl |= CELL_PAD_CTRL_START;
++        else if (!lmb) start = 0;
++    } else if (pad_point_on() && !cap && atomic_load(&s_ptr_inside)) {
 +        /* A left click confirms only on an item: on the selected one it confirms; on another
 +         * it selects it, then confirms once the game has moved there; on none it does nothing.
 +         * Modes: 0 idle, 1 confirm while held, 2 dropped, 3 waiting for the selection,
@@ -8266,13 +8298,15 @@ index afdd93d..abf42e7 100644
 +            static int lg = -1;
 +            if (lg < 0) { const char* e = getenv("DES_POINT_LOG"); lg = (e && *e && *e != '0') ? 1 : 0; }
 +            if (lg) fprintf(stderr, "[pt-click] hit=%d\n", st);
-+            if (st == 2) { atomic_fetch_add(&s_ptr_seq, 1u); atomic_store(&s_ptr_auth, 1); mode = 3; wait = 30; }
++            if (st == 4) { atomic_fetch_add(&s_tab_clicks, 1u); mode = 2; }
++            else if (st == 2) { atomic_fetch_add(&s_ptr_seq, 1u); atomic_store(&s_ptr_auth, 1); mode = 3; wait = 30; }
 +            else if (st == 0) { mode = 4; decide_mark = reports; }
 +            else mode = 1;
 +        }
 +        lmb_prev = lmb;
 +        if (mode == 4) {
 +            if (st == 2) { atomic_fetch_add(&s_ptr_seq, 1u); atomic_store(&s_ptr_auth, 1); mode = 3; wait = 30; }
++            else if (st == 4) { atomic_fetch_add(&s_tab_clicks, 1u); mode = lmb ? 2 : 0; }
 +            else if (st == 1 || st < 0) { mode = lmb ? 1 : 0; if (!lmb) { pulse = 1; pulse_mark = reports; } }
 +            else if (reports - decide_mark >= 3u) mode = lmb ? 2 : 0;
 +        }
@@ -8314,15 +8348,19 @@ index afdd93d..abf42e7 100644
 +    }
 +
 +    if (pad_point_on() && !cap) {
-+        /* A move = 2+ menu units; the first sample after a menu opens grants no authority. */
++        /* A move = 2+ menu units, 12 after keys, the wheel or the pad took over (fix 338); the first sample after a
++         * menu opens grants no authority. */
++        static int taken;
 +        static int last_x = -100000, last_y = -100000;
 +        static unsigned epoch = ~0u;
 +        const unsigned now_epoch = atomic_load(&s_menu_epoch);
 +        if (epoch != now_epoch) { epoch = now_epoch; last_x = last_y = -100000; }
 +        if (valid) atomic_store(&s_ptr_pos, ((long long)px << 32) | (long long)(unsigned)py);
 +        atomic_store(&s_ptr_inside, valid);
-+        if (valid && (abs(px - last_x) >= 20 || abs(py - last_y) >= 20)) {
++        const int need = taken ? 120 : 20;
++        if (valid && (abs(px - last_x) >= need || abs(py - last_y) >= need)) {
 +            const int first = last_x == -100000;
++            taken = 0;
 +            last_x = px; last_y = py;
 +            if (!first || getenv("PAD_TEST_GUEST")) { atomic_fetch_add(&s_ptr_seq, 1u); atomic_store(&s_ptr_auth, 1); }
 +            static int log = -1;
@@ -8335,8 +8373,11 @@ index afdd93d..abf42e7 100644
 +        const PadHostState* ps = &s_host_state[0];
 +        if ((*ctl & (dirs | wasd)) ||
 +            (ps->connected && ((ps->buttons & dirs) || pad_mac_stick_moved(ps->analog_lx) || pad_mac_stick_moved(ps->analog_ly) ||
-+                               pad_mac_stick_moved(ps->analog_rx) || pad_mac_stick_moved(ps->analog_ry))))
++                               pad_mac_stick_moved(ps->analog_rx) || pad_mac_stick_moved(ps->analog_ry)))) {
 +            atomic_store(&s_ptr_auth, 0);
++            taken = 1;
++            if (valid) { last_x = px; last_y = py; }
++        }
 +    }
 +    return 1;
 +}
@@ -8501,7 +8542,7 @@ index afdd93d..abf42e7 100644
  static void pad_poll_backend(void)
  {
      static unsigned long long s_last_ms = 0;
-@@ -706,17 +2530,68 @@ static void pad_poll_backend(void)
+@@ -706,17 +2571,68 @@ static void pad_poll_backend(void)
      for (int _i = 0; _i < PAD_MAX_HOST_PORTS; _i++) s_data_fresh[_i] = 1;
  
  #if PAD_BACKEND_XINPUT
@@ -8551,8 +8592,8 @@ index afdd93d..abf42e7 100644
 +    pad_poll_keys(s_host_state[0].connected);
 +#if defined(__ANDROID__)
 +    pad_merge_touch();
- #endif
 +#endif
+ #endif
 +    s_dbg_polls++;
      pad_track_assign();
      pad_unlock();
@@ -8572,7 +8613,7 @@ index afdd93d..abf42e7 100644
  /* ---------------------------------------------------------------------------
   * API implementations
   * -----------------------------------------------------------------------*/
-@@ -735,6 +2610,7 @@ s32 cellPadInit(u32 max_connect)
+@@ -735,6 +2651,7 @@ s32 cellPadInit(u32 max_connect)
      if (max_connect == 0 || max_connect > 127)
          return CELL_PAD_ERROR_INVALID_PARAMETER;
  
@@ -8580,7 +8621,7 @@ index afdd93d..abf42e7 100644
      s_pad_initialized = 1;
      s_max_connect = max_connect > CELL_PAD_MAX_PORT_NUM ? CELL_PAD_MAX_PORT_NUM : max_connect;
      memset(s_port_setting, 0, sizeof(s_port_setting));
-@@ -742,7 +2618,9 @@ s32 cellPadInit(u32 max_connect)
+@@ -742,7 +2659,9 @@ s32 cellPadInit(u32 max_connect)
          pad_host_release(&s_host_state[i]);
  
      pad_lock();
@@ -8590,7 +8631,7 @@ index afdd93d..abf42e7 100644
      pad_unlock();
  
      /* Do an initial poll to detect connected controllers */
-@@ -765,7 +2643,9 @@ s32 cellPadEnd(void)
+@@ -765,7 +2684,9 @@ s32 cellPadEnd(void)
          return CELL_PAD_ERROR_NOT_OPENED;
  
      pad_lock();
@@ -8600,7 +8641,7 @@ index afdd93d..abf42e7 100644
      pad_unlock();
  
      s_pad_initialized = 0;
-@@ -786,6 +2666,86 @@ void cellPad_poll(void)
+@@ -786,6 +2707,86 @@ void cellPad_poll(void)
   * were fixed.) These used to be redeclared here with a 64-bit address
   * parameter, which conflicts with the header now that it is included. */
  
@@ -8687,7 +8728,7 @@ index afdd93d..abf42e7 100644
  s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
  {
      { static int _once = 0;
-@@ -865,6 +2825,7 @@ skip_inject: ;
+@@ -865,6 +2866,7 @@ skip_inject: ;
          len = CELL_PAD_LEN_CHANGE_PRESS_ON;
  
      data->len = len;
@@ -8695,7 +8736,7 @@ index afdd93d..abf42e7 100644
      /* Finalize this call's packet freshness before any injected hold budget
       * advances. len=0 drain reads still build the ordinary payload, but do
       * not consume a PAD_FILE report. See the emission contract below. */
-@@ -875,6 +2836,20 @@ skip_inject: ;
+@@ -875,6 +2877,20 @@ skip_inject: ;
              if (!s_data_fresh[port_no]) data->len = 0;   /* nothing new: end the drain */
              else                        s_data_fresh[port_no] = 0;
          }
@@ -8716,7 +8757,7 @@ index afdd93d..abf42e7 100644
      }
      /* button[0] is reserved and 0 on hardware; button[1] carries the pad mode
       * in its high nibble (0x7) and len/2 in its low one. GH3 drops any packet
-@@ -947,13 +2922,33 @@ skip_inject: ;
+@@ -947,13 +2963,33 @@ skip_inject: ;
                    held[i]--;
                    data->button[CELL_PAD_BTN_OFFSET_DIGITAL1] |= (u16)(ev[i].mask & 0xFF);
                    data->button[CELL_PAD_BTN_OFFSET_DIGITAL2] |= (u16)((ev[i].mask >> 8) & 0xFF);
@@ -8752,7 +8793,7 @@ index afdd93d..abf42e7 100644
      /* PAD_FILE=<path> -- closed-loop input. Each poll, if the file holds a
       * button mask (same encoding as PAD_SCRIPT), press it for a fixed number
       * of positive guest reports and empty the file on admission. A driver
-@@ -967,6 +2962,7 @@ skip_inject: ;
+@@ -967,6 +3003,7 @@ skip_inject: ;
       *   echo 0x0040 4 > pad.txt  # DOWN for 4 reports (menus auto-repeat a
       *                            # long hold; the default is 40)
       */
@@ -8760,7 +8801,7 @@ index afdd93d..abf42e7 100644
      { static int s_pf = -1; static char pf_path[512];
        static unsigned held_mask = 0; static int held_n = 0;
        if (s_pf < 0) { const char* e = getenv("PAD_FILE");
-@@ -978,11 +2974,25 @@ skip_inject: ;
+@@ -978,11 +3015,25 @@ skip_inject: ;
                if (f) {
                    char buf[64]; buf[0] = 0;
                    if (fgets(buf, sizeof buf, f)) {
@@ -8791,7 +8832,7 @@ index afdd93d..abf42e7 100644
                    }
                    fclose(f);
                    if (held_n > 0) { FILE* w = fopen(pf_path, "wb"); if (w) fclose(w); }
-@@ -1015,6 +3025,30 @@ skip_inject: ;
+@@ -1015,6 +3066,30 @@ skip_inject: ;
        if (s_st && pad_clock(s_t0) >= s_from && pad_clock(s_t0) < s_until) { hs->analog_lx = s_v[0]; hs->analog_ly = s_v[1];
                    hs->analog_rx = s_v[2]; hs->analog_ry = s_v[3];
                    hs->connected = 1; }
@@ -8822,7 +8863,7 @@ index afdd93d..abf42e7 100644
        /* PAD_SWEEP=<seconds per step>: walk the sticks through a fixed set of
         * deflections instead of holding one. Guessing a single stick position and
         * re-running costs ~5 minutes a try; a sweep answers "can input move the
-@@ -1042,8 +3076,16 @@ skip_inject: ;
+@@ -1042,8 +3117,16 @@ skip_inject: ;
                  fprintf(stderr, "[PADSWEEP] step %d: l=(%u,%u) r=(%u,%u)%c", k,
                          steps[k][0], steps[k][1], steps[k][2], steps[k][3], 10); } }
          } } }
@@ -8841,7 +8882,7 @@ index afdd93d..abf42e7 100644
      data->button[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_X]  = hs->analog_lx;
      data->button[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_Y]  = hs->analog_ly;
  
-@@ -1092,6 +3134,8 @@ skip_inject: ;
+@@ -1092,6 +3175,8 @@ skip_inject: ;
          data->button[CELL_PAD_BTN_OFFSET_SENSOR_Z] = 512;
          data->button[CELL_PAD_BTN_OFFSET_SENSOR_G] = 512;
      }
@@ -8850,7 +8891,7 @@ index afdd93d..abf42e7 100644
      }  /* end connected block */
  
  emit:
-@@ -1122,6 +3166,21 @@ emit:
+@@ -1122,6 +3207,21 @@ emit:
       * PAD_ALWAYS_CHANGE=1 restores the old always-a-packet behaviour. */
      {
          unsigned int ea = (unsigned int)(uintptr_t)data_guest;
@@ -8872,7 +8913,7 @@ index afdd93d..abf42e7 100644
          vm_write32((unsigned long long)ea + 0, (unsigned int)data->len);   /* len (s32) */
          for (int _i = 0; _i < CELL_PAD_MAX_CODES; _i++)                    /* button[] u16 */
              vm_write16((unsigned long long)ea + 4 + (unsigned int)_i * 2, data->button[_i]);
-@@ -1395,31 +3454,40 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
+@@ -1395,31 +3495,40 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
  
      param = GUEST_PTR(param, CellPadActParam*);
  
@@ -10708,6 +10749,147 @@ index 00000000..10aed4ce
 +static inline void ps3_sdl_unlock(void) {}
 +#endif
 +#endif
+diff --git a/libs/input/tests/test_menu_mouse.c b/libs/input/tests/test_menu_mouse.c
+new file mode 100644
+index 0000000..2bdf620
+--- /dev/null
++++ b/libs/input/tests/test_menu_mouse.c
+@@ -0,0 +1,135 @@
++/* The mouse in the game's menus (Demon's Souls NOTES fixes 89, 93, 338): what a left click becomes for each hit
++ * state the game publishes, and when the arrow may move the selection again after keys or the wheel.
++ *
++ * Windows only. From the ps3recomp root:
++ *   clang -std=gnu17 -I include -D_CRT_SECURE_NO_WARNINGS libs/input/tests/test_menu_mouse.c \
++ *         -o test_menu_mouse.exe -luser32 && test_menu_mouse.exe
++ *
++ * No window is opened and no input is read or sent: keys, arrow and window are fakes.
++ */
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++static int s_down[256];
++static POINT s_arrow;
++static SHORT fake_key(int vk) { return (vk > 0 && vk < 256 && s_down[vk]) ? (SHORT)0x8000 : 0; }
++static HWND fake_window(void) { return (HWND)(ULONG_PTR)0x1234; }
++static BOOL fake_client(HWND w, RECT* r) { (void)w; r->left = r->top = 0; r->right = 1920; r->bottom = 1080; return TRUE; }
++static BOOL fake_arrow(POINT* p) { *p = s_arrow; return TRUE; }
++static BOOL fake_to_client(HWND w, POINT* p) { (void)w; (void)p; return TRUE; }
++static BOOL fake_to_screen(HWND w, POINT* p) { (void)w; (void)p; return TRUE; }
++static BOOL fake_is_window(HWND w) { return w != NULL; }
++static BOOL fake_enum(WNDENUMPROC f, LPARAM p) { (void)f; *(HWND*)p = fake_window(); return TRUE; }
++static BOOL fake_clip(const RECT* r) { (void)r; return TRUE; }
++static BOOL fake_set_arrow(int x, int y) { (void)x; (void)y; return TRUE; }
++#define GetAsyncKeyState    fake_key
++#define GetForegroundWindow fake_window
++#define GetClientRect       fake_client
++#define GetCursorPos        fake_arrow
++#define ScreenToClient      fake_to_client
++#define ClientToScreen      fake_to_screen
++#define IsWindow            fake_is_window
++#define EnumWindows         fake_enum
++#define ClipCursor          fake_clip
++#define SetCursorPos        fake_set_arrow
++#include "../cellPad.c"
++#undef NDEBUG
++#include <assert.h>
++uint8_t* vm_base;
++uint32_t ppu_vm_size;
++int g_resv_store_active;
++uint32_t g_ww_lo, g_ww_hi;
++void ppu_resv_break_store(uint64_t ea) { (void)ea; }
++void ps3_ww_report_inline(uint32_t a, uint64_t v, int w) { (void)a; (void)v; (void)w; }
++int spu_coh_is_reserved(uint32_t a) { (void)a; return 0; }
++u32 cellGcm_flip_request_count(void) { return 0; }
++void spu_coh_notify_write(uint32_t a) { (void)a; }
++void spu_lockline_lock(void) {}
++void spu_lockline_unlock(void) {}
++volatile long g_osk_host_window_open;
++int ps3_host_client_to_guest(int cx, int cy, int cw, int ch, float* gx, float* gy)   /* 1920x1080 -> 1280x720; x < 50 = a black bar */
++{ *gx = cx * 1280.0f / cw; *gy = cy * 720.0f / ch; return cx >= 50 && cy >= 0 && cx < cw && cy < ch; }
++
++static PadHostState s_hs;
++static unsigned poll(void)   /* one poll, one fresh report */
++{ s_hs.buttons = 0; pad_poll_keyboard_souls(&s_hs, 1); s_pad_reports++; return s_hs.buttons; }
++static unsigned polls(int n) { unsigned b = 0; while (n--) b |= poll(); return b; }
++static void at(int x, int y) { s_arrow.x = x; s_arrow.y = y; }
++static int points(void) { float x, y; unsigned s; return ps3_host_pointer(&x, &y, &s); }
++static void leave(void) { ps3_host_point_hit(-1); ps3_host_menu_state(0); memset(s_down, 0, sizeof s_down); polls(20); }
++
++static void test_title(void)
++{
++    /* PRESS START: a click anywhere is START (never CROSS), once, also while it is still held on the next screen */
++    leave(); ps3_host_menu_state(8); ps3_host_point_hit(3); at(100, 100);
++    assert(polls(3) == 0);
++    s_down[VK_LBUTTON] = 1;
++    assert(poll() == CELL_PAD_CTRL_START);
++    ps3_host_point_hit(1);   /* NEW GAME / LOAD GAME, the arrow on the selected one */
++    polls(2);
++    assert(polls(30) == 0);
++    s_down[VK_LBUTTON] = 0; assert(polls(3) == 0);
++    s_down[VK_LBUTTON] = 1; assert(polls(2) == CELL_PAD_CTRL_CROSS);
++    s_down[VK_LBUTTON] = 0; polls(5);
++    /* a click shorter than a report still reaches the game; the arrow in a black bar and menu mask 0 do not matter */
++    leave(); ps3_host_point_hit(3); at(20, 100); polls(2);
++    s_down[VK_LBUTTON] = 1; unsigned b = poll(); s_down[VK_LBUTTON] = 0;
++    assert(b == CELL_PAD_CTRL_START && poll() == CELL_PAD_CTRL_START);
++    polls(3); assert(polls(5) == 0);
++    /* the keyboard's Enter is START as before */
++    s_down[VK_RETURN] = 1; assert(poll() == CELL_PAD_CTRL_START); s_down[VK_RETURN] = 0;
++}
++static void test_items(void)
++{
++    leave(); ps3_host_menu_state(0x40); at(300, 300); ps3_host_point_hit(0); polls(3);
++    /* no item: nothing */
++    s_down[VK_LBUTTON] = 1; assert(polls(10) == 0); s_down[VK_LBUTTON] = 0; polls(3);
++    /* the selected item: confirm */
++    ps3_host_point_hit(1);
++    s_down[VK_LBUTTON] = 1; assert(polls(2) == CELL_PAD_CTRL_CROSS); s_down[VK_LBUTTON] = 0; polls(3);
++    /* another item: a new pointer move for the game, confirmed once the game has moved there */
++    ps3_host_point_hit(2);
++    float x, y; unsigned s0 = (unsigned)s_ptr_seq, s1;
++    s_down[VK_LBUTTON] = 1; assert(poll() == 0); s_down[VK_LBUTTON] = 0;
++    assert(ps3_host_pointer(&x, &y, &s1) && s1 == s0 + 1);
++    assert(poll() == 0);
++    ps3_host_point_hit(1);
++    assert(polls(3) == CELL_PAD_CTRL_CROSS); assert(polls(5) == 0);
++    /* a tab: one tab click for the game, no confirm; also when the hit state comes a step late */
++    const unsigned t0 = ps3_host_tab_clicks();
++    ps3_host_point_hit(4);
++    s_down[VK_LBUTTON] = 1; assert(polls(10) == 0); s_down[VK_LBUTTON] = 0; assert(polls(5) == 0);
++    assert(ps3_host_tab_clicks() == t0 + 1);
++    ps3_host_point_hit(0);
++    s_down[VK_LBUTTON] = 1; assert(poll() == 0); s_down[VK_LBUTTON] = 0;
++    ps3_host_point_hit(4); assert(polls(5) == 0);
++    assert(ps3_host_tab_clicks() == t0 + 2);
++    /* a menu without pointing: confirm anywhere */
++    ps3_host_point_hit(-1);
++    s_down[VK_LBUTTON] = 1; assert(polls(2) == CELL_PAD_CTRL_CROSS); s_down[VK_LBUTTON] = 0; polls(3);
++}
++static void test_authority(void)
++{
++    leave(); ps3_host_menu_state(0x40); ps3_host_point_hit(0); at(500, 500); polls(2);
++    assert(!points());                     /* a menu opens under a resting arrow */
++    at(502, 500); poll(); assert(!points());
++    at(504, 500); poll(); assert(points());
++    /* the wheel takes over; the hand shaking the arrow does not take the selection back, a real move does */
++    ps3_host_mouse_wheel(-120); polls(12); assert(!points());
++    at(510, 505); polls(3); assert(!points());
++    at(500, 512); polls(3); assert(!points());
++    at(500, 530); poll(); assert(points());
++    at(503, 530); poll(); assert(points());
++    /* the arrow moving while a direction is held counts from where it is let go */
++    s_down[VK_DOWN] = 1; poll(); at(700, 530); poll(); s_down[VK_DOWN] = 0; poll(); assert(!points());
++    at(710, 530); poll(); assert(!points());
++    at(718, 530); poll(); assert(points());
++}
++int main(void)
++{
++    _putenv("PAD_KEY_SCRIPT="); _putenv("DES_POINT="); _putenv("PAD_MENU_MOUSE=");
++    test_title();
++    test_items();
++    test_authority();
++    printf("test_menu_mouse: ok\n");
++    return 0;
++}
 diff --git a/libs/input/tests/test_pad_hotplug.c b/libs/input/tests/test_pad_hotplug.c
 index 6903c4c..e69a417 100644
 --- a/libs/input/tests/test_pad_hotplug.c

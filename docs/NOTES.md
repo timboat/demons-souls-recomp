@@ -6336,3 +6336,27 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Test: tools/tests/test_make_random_ai.py (made-up data).
     - To confirm in the game: moved-in enemies notice and attack; every world still loads (a bundle grows by up to about 26% of
       script text, and the room in the game's Lua memory is not known); Asia / Japan / Europe discs (only the US files were read).
+
+338. **Menus with the mouse: title click, System menu, vendor tabs, flicker between rows (branch menu-mouse; unit tests only, not run in the game).**
+    Continues 89 and 93. Code: the pointing block in ppu_recomp_086 (lifted-code patches), cellPad.c (Windows and the other platforms).
+    - Title: PRESS START (menu parameter 0x14 = 2) asks only for START, and a click was CROSS, or dropped as "no item". Hit state 3 now
+      makes a click anywhere START for 3 reports; nothing more until the button is let go, so NEW GAME / LOAD GAME is not taken by the
+      same click. Works with DES_POINT=0 too.
+    - System menu: func_008AC558(this, r4) was taken for "step, r4 = direction". It is only the step up, r4 = wrap; down is
+      func_008AC398. So the arrow could never move the selection down reliably: it stuck on Options, and a click on Load Profile or
+      Quit Game waited for a move that did not come and was dropped. Now the row below the wanted one is written and one wrapping step up
+      lands on it. Load Profile without a save (+0xF7) and everything but Options with other players in the world (+0xF5) are no items.
+    - Category tabs (item vendor, and lists with the same tab bar): the tabs are a dialog of their own (DsMenuDlgEquipListTab), which never
+      has the input, so a click there was "no item". Hit state 4 = a tab: the click answers the list's own left / right repeat key
+      from the input gate, one tab every 2 steps, until that tab is reached. Empty and dimmed tabs are ignored. Hovering does not switch.
+      Not covered: the spell list's and the storage's own tab bars, if they differ.
+    - Flicker: rows are 3 units apart and a 3 pixel move was enough, so a hand at rest flipped the highlight. The selected item now keeps
+      the arrow up to 6 menu units (at most 1/5 of its size) past its edges; other items reach as far, nearest first.
+    - Keys, wheel, pad: after one of them moved the selection, the arrow has to move 12 menu units before it selects again (it was 3
+      pixels, which turning the wheel does). A move over the selected item is used up, so it cannot act later when the list scrolls.
+    - Regions: US, Europe and Asia / Japan 1.04 (same edits, addresses mapped as before). Asia / Japan 1.00: pointing is off there
+      (dialogs not mapped), and the title click is not fixed there either.
+    - Tests: tools/tests/test_menu_pointing.py (compiles the block from each of the four patches with a fake game),
+      libs/input/tests/test_menu_mouse.c in the runtime patch. The real step functions were run in a small interpreter on the US EBOOT:
+      every System row from every row, with and without a save; every tab from every tab.
+    - To confirm in the game: all of the above (DES_POINT_LOG=1 prints hits and moves).

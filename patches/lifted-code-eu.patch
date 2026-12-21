@@ -3568,7 +3568,7 @@ diff -ruN a/recompiled/ppu_recomp_085.cpp b/recompiled/ppu_recomp_085.cpp
 diff -ruN a/recompiled/ppu_recomp_086.cpp b/recompiled/ppu_recomp_086.cpp
 --- a/recompiled/ppu_recomp_086.cpp
 +++ b/recompiled/ppu_recomp_086.cpp
-@@ -220,6 +220,493 @@
+@@ -220,6 +220,562 @@
  
  #include "ppu_vmx.h"   /* exact VMX semantics (runtime/ppu/ppu_vmx.h) */
  
@@ -3657,9 +3657,12 @@ diff -ruN a/recompiled/ppu_recomp_086.cpp b/recompiled/ppu_recomp_086.cpp
 +            vm_read32(child + 8), vm_read32(child + 0x18), dvt, l, t, r, b, s0, s1, s2, s3,
 +            m[0], m[1], m[4], m[5], m[12], m[13], sx[0], sy[0], sx[1], sy[1]);
 +}
-+static void des_pt_input(uint32_t dlg, uint32_t id, uint32_t res)
++static int des_pt_forced(uint32_t dlg, uint32_t id);
++/* The input gate's answer on its way out: logged, and 1 for the key a clicked tab stands for (des_pt_tabs). */
++static uint32_t des_pt_input(uint32_t dlg, uint32_t id, uint32_t res)
 +{
-+    if (!des_pt_on()) return;
++    if (des_pt_forced(dlg, id)) res = 1;
++    if (!des_pt_on()) return res;
 +    static uint32_t seen_f = 0xFFFFFFFFu, seen[96]; static int nseen;
 +    const unsigned f = ps3_ld_frame_index();
 +    int log = res != 0;
@@ -3670,11 +3673,12 @@ diff -ruN a/recompiled/ppu_recomp_086.cpp b/recompiled/ppu_recomp_086.cpp
 +        for (int k = 0; k < nseen && !dup; k++) dup = seen[k] == key;
 +        if (!dup && nseen < 96) { seen[nseen++] = key; log = 1; }
 +    }
-+    if (!log) return;
++    if (!log) return res;
 +    char dn[40];
 +    des_pt_dlg_name(dlg, dn, sizeof dn);
 +    fprintf(stderr, "[pt-in] f=%u tid=%lu dlg=%08X vt=%08X dn=%s id=0x%X in=%d act=%u res=%u\n", f, GetCurrentThreadId(), dlg,
 +            vm_read32(dlg), dn, id, (int32_t)vm_read32(dlg + 0xA0) < 0, vm_read8(dlg + 0x94), res);
++    return res;
 +}
 +extern "C" void des_pt_snap(uint32_t scene, uint32_t dname, uint32_t curname, uint32_t target)
 +{
@@ -3703,16 +3707,20 @@ diff -ruN a/recompiled/ppu_recomp_086.cpp b/recompiled/ppu_recomp_086.cpp
 + * under the mouse arrow (cellPad.c ps3_host_pointer: only while the mouse has "authority" -- it moved since the last
 + * key / pad direction) and moves its selection there with the game's own step functions, so the cursor sound, the
 + * help text and the highlight are the game's. Each move is applied once per pointer move (seq), and not in the first
-+ * 8 steps after the menu mask changed (open / slide animations). */
++ * 8 steps after the menu mask changed (open / slide animations). The selected item keeps the arrow a little past its
++ * edges (des_pt_find_at), so an arrow between two rows does not flip the highlight (NOTES fix 338). */
 +extern "C" int ps3_host_pointer(float* x, float* y, unsigned* seq);   /* cellPad.c */
 +extern "C" int ps3_host_pointer_pos(float* x, float* y);            /* cellPad.c: position, authority or not */
 +extern "C" void ps3_host_point_hit(int state);                      /* cellPad.c: what a click would hit */
++extern "C" unsigned ps3_host_tab_clicks(void);                      /* cellPad.c: left clicks on hit state 4 (a tab) */
 +void func_007E5930(ppu_context* ctx);   /* DsMenuDlgSoulStatusUp: snap "cursor" onto cursor_button{+0xF4} */
 +void func_00F51F70(ppu_context* ctx);   /* EzMenuDialog: its name (UTF-16) */
 +void func_00F8A458(ppu_context* ctx);   /* scene, dialog name, shape, target: put the shape onto the target's rect */
 +void func_007DC4D8(ppu_context* ctx);   /* DsMenuDlgTitle: refresh after the selection (+0xF8) changed */
-+void func_008ADE30(ppu_context* ctx);   /* DsMenuDlgSystem: step the selection (+0xFC) one row, with its sound */
-+static int des_pt_hit_pending = -1;     /* this step's hit state for the click rule (-1 = no pointing-aware dialog) */
++void func_008ADE30(ppu_context* ctx);   /* DsMenuDlgSystem: selection (+0xFC) one row UP, with its sound (r4 = wrap) */
++static int des_pt_hit_pending = -1;     /* this step's hit state for the click rule (-1 = no pointing-aware dialog,
++                                         * 0 no item, 1 the selected item, 2 another item, 3 the title waits for START,
++                                         * 4 a category tab) */
 +static unsigned des_pt_step_no;
 +extern "C" void ps3_indirect_call(ppu_context* ctx);
 +extern "C" PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
@@ -3734,14 +3742,14 @@ diff -ruN a/recompiled/ppu_recomp_086.cpp b/recompiled/ppu_recomp_086.cpp
 +extern "C" void des_pt_step(unsigned mask)
 +{
 +    static unsigned last_mask;
++    ps3_host_point_hit(des_pt_hit_pending);   /* last step's focused dialog: what a click lands on */
++    des_pt_hit_pending = -1;
++    des_pt_step_no++;
 +    if (!des_pt_point()) return;
 +    if (mask != last_mask) { last_mask = mask; des_pt_steps_since_mask = 0; }
 +    else if (des_pt_steps_since_mask < 1000) des_pt_steps_since_mask++;
 +    des_pt_fill ^= 1;
 +    des_pt_n[des_pt_fill] = 0;
-+    des_pt_step_no++;
-+    ps3_host_point_hit(des_pt_hit_pending);   /* last step's focused dialog: what a click lands on */
-+    des_pt_hit_pending = -1;
 +}
 +static int des_pt_parse(const char* cn, uint8_t* kind, uint8_t* row, uint8_t* col)
 +{
@@ -3779,45 +3787,54 @@ diff -ruN a/recompiled/ppu_recomp_086.cpp b/recompiled/ppu_recomp_086.cpp
 +    e->r = lt[2] * m[0] + lt[3] * m[4] + m[12]; e->b = lt[2] * m[1] + lt[3] * m[5] + m[13];
 +    des_pt_n[des_pt_fill] = n + 1;
 +}
-+/* The item of `kind` in dialog dlg under the arrow, from the last complete table (last drawn wins). 1 = hit; *seq
-+ * = the pointer's move counter (apply once per move). */
-+static int des_pt_find_at(uint32_t dlg, unsigned kinds, float x, float y, int* row, int* col)
++/* The item of `kinds` under the arrow in dialog dlg (0: in any dialog of vtable vt), from the last complete table.
++ * (cr, cc) is the selected item (-1 = any row / column; both -1 = none). Dead zone (NOTES fix 338): every item reaches
++ * 1/5 of its size, at most 6 menu units, past its edges, and the selected item wins inside its own reach -- the arrow
++ * has to be clearly on the next row before the highlight moves there, and as clearly back again. Otherwise the
++ * nearest item wins (the last drawn of equals). */
++static int des_pt_find_at(uint32_t dlg, uint32_t vt, unsigned kinds, int cr, int cc, float x, float y, int* row, int* col)
 +{
 +    const int t = des_pt_fill ^ 1;
 +    int hit = 0;
++    float best = 0.0f;
 +    for (int i = 0; i < des_pt_n[t]; i++) {
 +        const des_pt_ent* e = &des_pt_tab[t][i];
-+        if (e->dlg != dlg || !((1u << e->kind) & kinds)) continue;
-+        if (x >= e->l && x < e->r && y >= e->t && y < e->b) { *row = e->row; *col = e->col; hit = 1; }
++        if ((dlg ? e->dlg != dlg : e->vt != vt) || !((1u << e->kind) & kinds)) continue;
++        float zx = (e->r - e->l) * 0.2f, zy = (e->b - e->t) * 0.2f;
++        if (zx > 6.0f) zx = 6.0f;
++        if (zy > 6.0f) zy = 6.0f;
++        const float dx = x < e->l ? e->l - x : x >= e->r ? x - e->r : 0.0f;
++        const float dy = y < e->t ? e->t - y : y >= e->b ? y - e->b : 0.0f;
++        if (dx > zx || dy > zy) continue;
++        if ((cr >= 0 || cc >= 0) && (cr < 0 || e->row == cr) && (cc < 0 || e->col == cc)) {
++            *row = e->row; *col = e->col; return 1;
++        }
++        if (!hit || dx + dy <= best) { best = dx + dy; *row = e->row; *col = e->col; hit = 1; }
 +    }
 +    return hit;
 +}
-+static int des_pt_find_vt(uint32_t vt, unsigned kinds, int* row, int* col)
++static int des_pt_find_vt(uint32_t vt, unsigned kinds, int cr, int cc, int* row, int* col)
 +{
 +    float x, y;
 +    if (!des_pt_point() || des_pt_steps_since_mask < 8 || !ps3_host_pointer_pos(&x, &y)) return 0;
-+    const int t = des_pt_fill ^ 1;
-+    int hit = 0;
-+    for (int i = 0; i < des_pt_n[t]; i++) {
-+        const des_pt_ent* e = &des_pt_tab[t][i];
-+        if (e->vt != vt || !((1u << e->kind) & kinds)) continue;
-+        if (x >= e->l && x < e->r && y >= e->t && y < e->b) { *row = e->row; *col = e->col; hit = 1; }
-+    }
-+    return hit;
++    return des_pt_find_at(0, vt, kinds, cr, cc, x, y, row, col);
 +}
 +/* the item under the arrow, authority or not (for the click rule's hit state) */
-+static int des_pt_find(uint32_t dlg, unsigned kinds, int* row, int* col)
++static int des_pt_find(uint32_t dlg, unsigned kinds, int cr, int cc, int* row, int* col)
 +{
 +    float x, y;
 +    if (!des_pt_point() || des_pt_steps_since_mask < 8 || !ps3_host_pointer_pos(&x, &y)) return 0;
-+    return des_pt_find_at(dlg, kinds, x, y, row, col);
++    return des_pt_find_at(dlg, 0, kinds, cr, cc, x, y, row, col);
 +}
-+static int des_pt_hit(uint32_t dlg, int kind, int* row, int* col, unsigned* seq)
++/* Pointer moves, each used once: take the counter (des_pt_seq) BEFORE looking up the item, so a move that arrives in
++ * between is seen again next step, then des_pt_take when the arrow is on an item -- the selected one too, or a list that
++ * scrolls later under a resting arrow would still move the selection for that old move. */
++static int des_pt_seq(unsigned* seq) { float x, y; return ps3_host_pointer(&x, &y, seq); }
++static int des_pt_take(int auth, unsigned seq, unsigned* done)
 +{
-+    if (!des_pt_point() || des_pt_steps_since_mask < 8) return 0;
-+    float x, y;
-+    if (!ps3_host_pointer(&x, &y, seq)) return 0;
-+    return des_pt_find_at(dlg, 1u << kind, x, y, row, col);
++    if (!auth || seq == *done) return 0;
++    *done = seq;
++    return 1;
 +}
 +#define DES_PK(k) (1u << (k))
 +static void des_pt_call(ppu_context* ctx, void (*fn)(ppu_context*), uint64_t r3, uint64_t r4, uint64_t r5)
@@ -3849,15 +3866,15 @@ diff -ruN a/recompiled/ppu_recomp_086.cpp b/recompiled/ppu_recomp_086.cpp
 +extern "C" void des_pt_apply_starttab(ppu_context* ctx)
 +{
 +    const uint32_t self = (uint32_t)ctx->gpr[3];
-+    int row, col; unsigned seq;
++    int row, col; unsigned seq = 0;
 +    static unsigned done_seq = 0xFFFFFFFFu;
 +    const uint32_t mm = vm_read32(0x01B4B394);
 +    if (!des_pt_point() || !mm) return;
 +    const int cur = (int)vm_read32(mm + 0x14 + 0x4B * 4);
-+    { int r0, c0; const int over = des_pt_find(self, DES_PK(DES_PK_CURSOR), &r0, &c0) && r0 == 0 && c0 <= 4;
-+      des_pt_hit_pending = over ? (c0 == cur ? 1 : 2) : 0; }
-+    if (!des_pt_hit(self, DES_PK_CURSOR, &row, &col, &seq) || row != 0 || col > 4 || seq == done_seq) return;
-+    done_seq = seq;
++    const int auth = des_pt_seq(&seq);
++    const int over = des_pt_find(self, DES_PK(DES_PK_CURSOR), -1, cur, &row, &col) && row == 0 && col <= 4;
++    des_pt_hit_pending = over ? (col == cur ? 1 : 2) : 0;
++    if (!over || !des_pt_take(auth, seq, &done_seq)) return;
 +    if (cur == col || cur < 0 || cur > 4) return;
 +    des_pt_log_apply("starttab", self, cur, col);
 +    des_pt_call(ctx, func_0072F1B8, 0, 0, 0);
@@ -3880,16 +3897,61 @@ diff -ruN a/recompiled/ppu_recomp_086.cpp b/recompiled/ppu_recomp_086.cpp
 + * pointer move over another item return 1 with *want (the caller then writes the field the game's own way). */
 +static int des_pt_index(uint32_t self, unsigned kinds, int use_col, int cur, int count, int* want, unsigned* done_seq)
 +{
-+    int r, c; unsigned seq;
-+    const int over = des_pt_find(self, kinds, &r, &c);
++    int r, c; unsigned seq = 0;
++    const int auth = des_pt_seq(&seq);
++    const int over = des_pt_find(self, kinds, use_col ? -1 : cur, use_col ? cur : -1, &r, &c);
 +    const int k = use_col ? c : r;
 +    const int valid = over && k >= 0 && k < count;
 +    des_pt_hit_pending = valid ? (k == cur ? 1 : 2) : 0;
-+    if (!valid || k == cur) return 0;
-+    float x, y;
-+    if (!ps3_host_pointer(&x, &y, &seq) || seq == *done_seq) return 0;
-+    *done_seq = seq; *want = k;
++    if (!valid || !des_pt_take(auth, seq, done_seq) || k == cur) return 0;
++    *want = k;
 +    return 1;
++}
++/* Category tabs over an item list (item vendor, blacksmith, inventory, equipment and storage lists; NOTES fix 338). The
++ * tab bar is a dialog of its own (Ins_tab_select, DsMenuDlgEquipListTab: tab_cursor0_%d; first tab +0xF4, count +0xF8,
++ * all dimmed +0x100, one word per tab at *+0x104 = nothing in it, the menu parameter with the tab +0x108); the list with
++ * the input has the same parameter id at +0x144 and its own switch on left / right (+0x149 = it has tabs). A click on
++ * a tab (hit state 4) answers the list's own left / right repeat key (0x7B / 0x7A) from the input gate, one tab every
++ * 2 steps, until that tab is reached: the game saves the list position, reloads and plays its sound as for the d-pad.
++ * Hovering a tab does nothing (every tab on the way would reload the list). */
++static uint32_t des_pt_force_dlg, des_pt_force_id;
++static unsigned des_pt_force_step;
++static int des_pt_forced(uint32_t dlg, uint32_t id)
++{
++    return des_pt_force_id && dlg == des_pt_force_dlg && id == des_pt_force_id && des_pt_step_no == des_pt_force_step;
++}
++static void des_pt_tabs(uint32_t self, uint32_t mm)
++{
++    static unsigned seen, stall;
++    static uint32_t t_self;
++    static int target = -1, last_cur;
++    const unsigned clicks = ps3_host_tab_clicks();
++    const uint32_t par = vm_read32(self + 0x144);
++    int over = -1;
++    float x, y;
++    if (!mm || !par || par >= 0x200 || !vm_read8(self + 0x149)) { seen = clicks; target = -1; return; }
++    if (des_pt_steps_since_mask >= 8 && ps3_host_pointer_pos(&x, &y)) {
++        const int t = des_pt_fill ^ 1;
++        for (int i = 0; i < des_pt_n[t]; i++) {
++            const des_pt_ent* e = &des_pt_tab[t][i];
++            if (e->kind != DES_PK_TAB || e->dlg == self || !(x >= e->l && x < e->r && y >= e->t && y < e->b)) continue;
++            if (vm_read32(e->dlg + 0x108) != par || vm_read8(e->dlg + 0x100)) continue;
++            const int first = (int)vm_read32(e->dlg + 0xF4), n = (int)vm_read32(e->dlg + 0xF8);
++            const uint32_t dim = vm_read32(e->dlg + 0x104);
++            if (e->col >= first && e->col < first + n && dim && !vm_read32(dim + 4 * e->col)) over = e->col;
++        }
++    }
++    if (over >= 0 && des_pt_hit_pending <= 0) des_pt_hit_pending = 4;
++    const int cur = (int)vm_read32(mm + 0x14 + par * 4);
++    if (clicks != seen) { seen = clicks; target = over; t_self = self; stall = 0; last_cur = -1; }
++    if (target < 0) return;
++    if (self != t_self || cur == target) { target = -1; return; }
++    if (des_pt_step_no - des_pt_force_step < 2) return;
++    stall = cur == last_cur ? stall + 1 : 0;
++    if (stall > 4) { target = -1; return; }   /* the list does not switch now */
++    last_cur = cur;
++    des_pt_log_apply("tab", self, cur, target);
++    des_pt_force_dlg = self; des_pt_force_id = target > cur ? 0x7A : 0x7B; des_pt_force_step = des_pt_step_no;
 +}
 +/* The input gate func_00F57490(dlg, id) is called by a dialog's input handler only while it has focus: the place for
 + * a per-class pointing step (once per dialog per game step). Start tab / R03 have their own hooks (048 / 049). */
@@ -3897,12 +3959,17 @@ diff -ruN a/recompiled/ppu_recomp_086.cpp b/recompiled/ppu_recomp_086.cpp
 +{
 +    static int busy;
 +    static uint32_t last_self; static unsigned last_step = 0xFFFFFFFFu;
-+    if (busy || !des_pt_point()) return;
++    if (busy) return;
 +    const uint32_t self = (uint32_t)ctx->gpr[3];
 +    if (!self || (int32_t)vm_read32(self + 0xA0) >= 0) return;   /* only the dialog with input (a list under a popup also asks) */
 +    if (self == last_self && des_pt_step_no == last_step) return;
 +    last_self = self; last_step = des_pt_step_no;
 +    const uint32_t vt = vm_read32(self);
++    const uint32_t mm = vm_read32(0x01B4B394);
++    /* The title on PRESS START (menu parameter 0x14: 2 = waiting for START, 4 = NEW GAME / LOAD GAME) knows no other
++     * key: a left click anywhere is START there, with DES_POINT=0 too (NOTES fix 338). */
++    if (vt == 0x0186A9B0u && mm && vm_read32(mm + 0x14 + 0x14 * 4) == 2) { des_pt_hit_pending = 3; return; }
++    if (!des_pt_point()) return;
 +    if (vt == 0x01869308u || vt == 0x0186A000u || vt == 0x0186A110u) return;
 +    busy = 1;
 +    const uint32_t vf34 = vm_read32(vm_read32(vt + 0x88));
@@ -3924,6 +3991,7 @@ diff -ruN a/recompiled/ppu_recomp_086.cpp b/recompiled/ppu_recomp_086.cpp
 +                des_pt_call_vslot45(ctx, self, 0x8C, 0, 0);
 +            }
 +        }
++        des_pt_tabs(self, mm);
 +    } else if (vf34 == 0x00778520u || vm_read32(vm_read32(vt + 0x8C)) == 0x00779518u) {
 +        /* DsMenuDlgButtonGroup family (I02-00 equipment grid, I01-01 item command popup, gestures): row +0xF4, column
 +         * +0xF8 of rows +0xFC x columns +0x100, cells button%d_%d / cursor%d_%d. The game's own post-move = vf33 (+0x84,
@@ -3934,12 +4002,11 @@ diff -ruN a/recompiled/ppu_recomp_086.cpp b/recompiled/ppu_recomp_086.cpp
 +        const int r0 = (int)vm_read32(self + 0xF4), c0 = (int)vm_read32(self + 0xF8);
 +        const int rows = (int)vm_read32(self + 0xFC), cols = (int)vm_read32(self + 0x100);
 +        if (rows > 0 && rows <= 32 && cols > 0 && cols <= 32 && r0 >= 0 && r0 < rows && c0 >= 0 && c0 < cols) {
-+            int r, c; unsigned seq;
-+            const int over = des_pt_find(self, DES_PK(DES_PK_CURSOR) | DES_PK(DES_PK_BUTTON), &r, &c) && r < rows && c < cols;
++            int r, c; unsigned seq = 0;
++            const int auth = des_pt_seq(&seq);
++            const int over = des_pt_find(self, DES_PK(DES_PK_CURSOR) | DES_PK(DES_PK_BUTTON), r0, c0, &r, &c) && r < rows && c < cols;
 +            des_pt_hit_pending = over ? ((r == r0 && c == c0) ? 1 : 2) : 0;
-+            float x, y;
-+            if (over && (r != r0 || c != c0) && ps3_host_pointer(&x, &y, &seq) && seq != done) {
-+                done = seq;
++            if (over && des_pt_take(auth, seq, &done) && (r != r0 || c != c0)) {
 +                des_pt_log_apply("buttongroup", self, r0 * 100 + c0, r * 100 + c);
 +                vm_write32(self + 0xF4, (uint32_t)r); vm_write32(self + 0xF8, (uint32_t)c);
 +                des_pt_call_vslot45(ctx, self, 0x84, 1, 0);
@@ -3971,12 +4038,12 @@ diff -ruN a/recompiled/ppu_recomp_086.cpp b/recompiled/ppu_recomp_086.cpp
 +         * func_007DC4D8(this). */
 +        static unsigned done = 0xFFFFFFFFu;
 +        const int cur = (int)vm_read32(self + 0xF8), n = vm_read8(self + 0xFE) ? 2 : 1;
-+        int r, c; unsigned seq; float x, y;
++        int r, c; unsigned seq = 0;
 +        if (cur >= 0 && cur < 2) {
-+            const int over = des_pt_find_vt(0x01883250u, DES_PK(DES_PK_CURSOR), &r, &c) && c == 0 && r < n;
++            const int auth = des_pt_seq(&seq);
++            const int over = des_pt_find_vt(0x01883250u, DES_PK(DES_PK_CURSOR), cur, -1, &r, &c) && c == 0 && r < n;
 +            des_pt_hit_pending = over ? (r == cur ? 1 : 2) : 0;
-+            if (over && r != cur && ps3_host_pointer(&x, &y, &seq) && seq != done) {
-+                done = seq;
++            if (over && des_pt_take(auth, seq, &done) && r != cur) {
 +                des_pt_log_apply("title", self, cur, r);
 +                vm_write32(self + 0xF8, (uint32_t)r);
 +                des_pt_call(ctx, func_0072F1B8, 0, 0, 0);
@@ -3984,22 +4051,24 @@ diff -ruN a/recompiled/ppu_recomp_086.cpp b/recompiled/ppu_recomp_086.cpp
 +            }
 +        }
 +    } else if (vt == 0x0186EFA8u) {
-+        /* System menu (Options / Load Profile / Quit Game): +0xFC (0..2), rows cursor%d_0; the game's own step is
-+         * func_008ADE30(this, dir) (its sound inside); the direction value is learnt from the first step. */
++        /* System menu (Options / Load Profile / Quit Game): +0xFC (0..2), rows cursor%d_0, the cursor shape follows it
++         * every frame. func_008ADE30(this, wrap) is the game's step UP only (its sound and blink inside; down is another
++         * function): the row below the wanted one is written and one wrapping step up lands on it. It skips Load Profile
++         * while there is no save (+0xF7: 2 <-> 0), and stays on Options with other players in the world (+0xF5). */
 +        static unsigned done = 0xFFFFFFFFu;
-+        static int down_arg = -1;
 +        const int cur = (int)vm_read32(self + 0xFC);
-+        int want;
-+        if (cur >= 0 && cur < 3 && des_pt_index(self, DES_PK(DES_PK_CURSOR), 0, cur, 3, &want, &done)) {
-+            des_pt_log_apply("system", self, cur, want);
-+            for (int guard = 0; guard < 6; guard++) {
-+                const int now = (int)vm_read32(self + 0xFC);
-+                if (now == want || now < 0 || now > 2) break;
-+                const int arg = down_arg < 0 ? 1 : (want > now ? down_arg : !down_arg);
-+                des_pt_call(ctx, func_008ADE30, self, (uint64_t)arg, 0);
-+                const int nxt = (int)vm_read32(self + 0xFC);
-+                if (down_arg < 0 && nxt != now) down_arg = (nxt == now + 1 || (now == 2 && nxt == 0)) ? arg : !arg;
-+                if (nxt == now && down_arg >= 0) break;   /* no step possible (a hidden row) */
++        const int only0 = vm_read8(self + 0xF5) != 0, nosave = vm_read8(self + 0xF7) != 0;
++        if (cur >= 0 && cur < 3) {
++            int r, c; unsigned seq = 0;
++            const int auth = des_pt_seq(&seq);
++            const int over = des_pt_find(self, DES_PK(DES_PK_CURSOR), cur, -1, &r, &c) && r < 3 &&
++                             (r == cur || !(only0 || (nosave && r == 1)));
++            des_pt_hit_pending = over ? (r == cur ? 1 : 2) : 0;
++            if (over && des_pt_take(auth, seq, &done) && r != cur) {
++                des_pt_log_apply("system", self, cur, r);
++                vm_write32(self + 0xFC, nosave ? (r ? 0u : 2u) : (uint32_t)((r + 1) % 3));
++                des_pt_call(ctx, func_008ADE30, self, 1, 0);
++                if ((int)vm_read32(self + 0xFC) != r) vm_write32(self + 0xFC, (uint32_t)cur);   /* refused: as it was */
 +            }
 +        }
 +    } else if (vt == 0x0186BEA0u) {   /* T01 profile select: +0xF8 (0..3), rows cursor%d_0, snapped every frame */
@@ -4013,7 +4082,6 @@ diff -ruN a/recompiled/ppu_recomp_086.cpp b/recompiled/ppu_recomp_086.cpp
 +        }
 +    } else if (vt == 0x0186EA90u) {   /* F09 warp list: +0xFC (< menu param 0xD8), rows cursor0_%d */
 +        static unsigned done = 0xFFFFFFFFu;
-+        const uint32_t mm = vm_read32(0x01B4B394);
 +        const int cur = (int)vm_read32(self + 0xFC), n = mm ? (int)vm_read32(mm + 0x14 + 0xD8 * 4) : 0;
 +        int want;
 +        if (n > 0 && n <= 16 && cur >= 0 && cur < n && des_pt_index(self, DES_PK(DES_PK_CURSOR), 1, cur, n, &want, &done)) {
@@ -4041,14 +4109,15 @@ diff -ruN a/recompiled/ppu_recomp_086.cpp b/recompiled/ppu_recomp_086.cpp
 +extern "C" void des_pt_apply_r03(ppu_context* ctx)
 +{
 +    const uint32_t self = (uint32_t)ctx->gpr[3];
-+    int row, col; unsigned seq;
++    int row, col; unsigned seq = 0;
 +    static unsigned done_seq = 0xFFFFFFFFu;
 +    if (!des_pt_point() || vm_read32(self + 0xF8) != 0) return;
-+    { int r0, c0; const int over = des_pt_find(self, DES_PK(DES_PK_BUTTON0), &r0, &c0);
-+      des_pt_hit_pending = over ? (c0 + 1 == (int)vm_read32(self + 0x110) ? 1 : 2) : 0; }
-+    if (!des_pt_hit(self, DES_PK_BUTTON0, &row, &col, &seq) || seq == done_seq) return;
-+    done_seq = seq;
-+    const int cur = (int)vm_read32(self + 0x110), want = col + 1;
++    const int cur = (int)vm_read32(self + 0x110);
++    const int auth = des_pt_seq(&seq);
++    const int over = des_pt_find(self, DES_PK(DES_PK_BUTTON0), -1, cur - 1, &row, &col);
++    des_pt_hit_pending = over ? (col + 1 == cur ? 1 : 2) : 0;
++    if (!over || !des_pt_take(auth, seq, &done_seq)) return;
++    const int want = col + 1;
 +    if (cur == want || cur < 1 || want > 4) return;
 +    des_pt_log_apply("r03", self, cur, want);
 +    for (int k = cur, guard = 0; k != want && guard < 4; guard++) {
@@ -4062,7 +4131,7 @@ diff -ruN a/recompiled/ppu_recomp_086.cpp b/recompiled/ppu_recomp_086.cpp
  /* VM base pointer (defined by game project) */
  extern "C" uint8_t* vm_base;
  
-@@ -242,12 +729,14 @@
+@@ -242,12 +798,14 @@
  
  /* Drain pending trampolines after any call that might set g_trampoline_fn.
   * Converts cross-fragment fallthrough chains into iterative loops. */
@@ -4077,7 +4146,7 @@ diff -ruN a/recompiled/ppu_recomp_086.cpp b/recompiled/ppu_recomp_086.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
-@@ -36544,6 +37033,8 @@
+@@ -36544,6 +37102,8 @@
  
  void func_00F57490(ppu_context* ctx) {
      PPU_MM_SNAP
@@ -4086,23 +4155,23 @@ diff -ruN a/recompiled/ppu_recomp_086.cpp b/recompiled/ppu_recomp_086.cpp
          uint64_t _cs_30 = ctx->gpr[30];
          uint64_t _cs_31 = ctx->gpr[31];
          vm_write64(ctx->gpr[1] + -0xA0, ctx->gpr[1]); ctx->gpr[1] += -0xA0;
-@@ -36560,6 +37051,7 @@
+@@ -36560,6 +37120,7 @@
          ctx->gpr[0] = (int64_t)(int32_t)(0);
  loc_00F574BC:
          ctx->gpr[3] = (int64_t)(int32_t)ctx->gpr[0];
-+        des_pt_input(_pt_dlg, _pt_id, (uint32_t)ctx->gpr[3]);   /* PORT DEBUG pointing stage 0 */
++        ctx->gpr[3] = des_pt_input(_pt_dlg, _pt_id, (uint32_t)ctx->gpr[3]);   /* PORT PATCH: menu pointing (a clicked tab), log */
          ctx->gpr[0] = vm_read64(ctx->gpr[1] + 0xB0);
          ctx->gpr[30] = _cs_30;
          ctx->gpr[31] = _cs_31;
-@@ -36615,6 +37107,7 @@
+@@ -36615,6 +37176,7 @@
          ctx->gpr[0] = ctx->gpr[9] - ctx->gpr[0];
          ctx->gpr[0] = ppc_rlw64(ctx->gpr[0], 1, 31, 31, 0, 0);
          ctx->gpr[3] = (int64_t)(int32_t)ctx->gpr[0];
-+        des_pt_input(_pt_dlg, _pt_id, (uint32_t)ctx->gpr[3]);   /* PORT DEBUG pointing stage 0 */
++        ctx->gpr[3] = des_pt_input(_pt_dlg, _pt_id, (uint32_t)ctx->gpr[3]);   /* PORT PATCH: menu pointing (a clicked tab), log */
          ctx->gpr[0] = vm_read64(ctx->gpr[1] + 0xB0);
          ctx->gpr[1] = ctx->gpr[1] + (int64_t)(0xA0);
          ctx->lr = ctx->gpr[0];
-@@ -47663,6 +48156,7 @@
+@@ -47663,6 +48225,7 @@
          vm_write64(ctx->gpr[1] + 0x28, ctx->gpr[2]);
          ctx->ctr = ctx->gpr[0];
          ctx->gpr[2] = vm_read32(ctx->gpr[11] + 0x4);
@@ -4110,7 +4179,7 @@ diff -ruN a/recompiled/ppu_recomp_086.cpp b/recompiled/ppu_recomp_086.cpp
          ctx->lr = 0x00F611CC; ps3_indirect_call(ctx); DRAIN_TRAMPOLINE(ctx);
          ctx->gpr[2] = vm_read64(ctx->gpr[1] + 0x28);
  loc_00F611D0:
-@@ -47732,6 +48226,7 @@
+@@ -47732,6 +48295,7 @@
          vm_write64(ctx->gpr[1] + 0x28, ctx->gpr[2]);
          ctx->ctr = ctx->gpr[0];
          ctx->gpr[2] = vm_read32(ctx->gpr[9] + 0x4);
@@ -4118,7 +4187,7 @@ diff -ruN a/recompiled/ppu_recomp_086.cpp b/recompiled/ppu_recomp_086.cpp
          ctx->lr = 0x00F612D4; ps3_indirect_call(ctx); DRAIN_TRAMPOLINE(ctx);
          ctx->gpr[2] = vm_read64(ctx->gpr[1] + 0x28);
          ctx->gpr[3] = ctx->gpr[29] | ctx->gpr[29];
-@@ -48606,6 +49101,7 @@
+@@ -48606,6 +49170,7 @@
          vm_write64(ctx->gpr[1] + 0x28, ctx->gpr[2]);
          ctx->ctr = ctx->gpr[0];
          ctx->gpr[2] = vm_read32(ctx->gpr[11] + 0x4);
@@ -4126,7 +4195,7 @@ diff -ruN a/recompiled/ppu_recomp_086.cpp b/recompiled/ppu_recomp_086.cpp
          ctx->lr = 0x00F61FC4; ps3_indirect_call(ctx); DRAIN_TRAMPOLINE(ctx);
          ctx->gpr[2] = vm_read64(ctx->gpr[1] + 0x28);
  loc_00F61FC8:
-@@ -49000,6 +49496,7 @@
+@@ -49000,6 +49565,7 @@
          vm_write64(ctx->gpr[1] + 0x28, ctx->gpr[2]);
          ctx->ctr = ctx->gpr[0];
          ctx->gpr[2] = vm_read32(ctx->gpr[9] + 0x4);

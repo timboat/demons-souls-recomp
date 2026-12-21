@@ -241,7 +241,7 @@ game window does not have the focus.
 | Esc or F1 | release the mouse | Alt+Enter / F11 | fullscreen |
 | F7 | Easy mode | F9 | god mode |
 
-- **Menus:** the mouse is a pointer: hover selects, left click confirms, right click goes back, the wheel scrolls.
+- **Menus:** the mouse is a pointer: hover selects, left click confirms or switches a category tab, right click goes back, the wheel scrolls.
 - **Button icons** follow what you used last: keys, or Xbox buttons for a controller (`LD_TEX_KBM`, `LD_TEX_PAD`
   to fix one).
 - **Keys go by position**, so AZERTY uses ZQSD (`PAD_KEYS_BY_LETTER=1` = by letter). Change any key under
