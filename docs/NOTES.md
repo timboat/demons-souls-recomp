@@ -6226,3 +6226,20 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Test: tools/tests/test_make_random_ai.py (made-up data).
     - To confirm in the game: moved-in enemies notice and attack; every world still loads (a bundle grows by up to about 26% of
       script text, and the room in the game's Lua memory is not known); Asia / Japan / Europe discs (only the US files were read).
+
+336. **Randomiser (items): random starting equipment for the ten classes (user request; branch randomizer-ai; tools only, not run in the game).**
+    - The classes are CharaInitParam rows 1000-1009 (Soldier, Knight, Hunter, Priest, Magician, Wanderer, Barbarian, Thief, Temple Knight,
+      Royalty): their Japanese row names and loadouts are the retail classes, and EBOOT.elf holds the list 1000..1009. No separate rows
+      for women (2003-2008 are black phantoms, 0-4 the tutorial's demo characters, 9000+ debug players).
+    - random_start() (modes items and both; its own stream 'des-random/start/<seed>/<row>', so items and enemies for a seed are unchanged):
+      right / left weapons and spares get one of the same role (melee, shield, catalyst, talisman, bow or crossbow), with that ammunition;
+      armour is unisex only (equipModelGender 3); total weight of weapons + armour never above the class's own, so no heavier roll class.
+      Requirements are met one-handed; a bow counts str x 1.5 (the Thief's own Short Bow needs that). Spells: same school and count, no
+      more slots, faithForGet within the class's Faith, an attack sorcery kept where there was one. Stats, rings, goods unchanged.
+    - Pool: weapons and armour in map treasures, GetRateItem rewards, drops of placed characters and ShopLineupParam; no upgraded ids.
+    - --start own / DES_RANDOM_START=own keeps the original loadouts; "start" is in RANDOM_BUILT.txt and the run's settings.txt.
+      RANDOM_SPOILER.txt has a section per class.
+    - Test: tools/tests/test_make_random_start.py (made-up data). On the US disc, several seeds, the written params re-read and checked
+      against these rules.
+    - To confirm in the game: the creation screen and a new character show the new equipment, attacks and spells work, the roll is as
+      before; Asia / Japan / Europe discs (only the US files were read).

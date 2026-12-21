@@ -1,0 +1,138 @@
+"""Tests for the randomiser's starting equipment (tools/make_random.py, NOTES fix 336): made-up data only.
+
+  python3 tools/tests/test_make_random_start.py
+"""
+import os
+import random
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+import make_random as mr                        # noqa: E402
+
+
+def weapon(cat, weight, need=(0, 0, 0, 0), magic=0, miracle=0, got=True):
+    return {'cat': cat, 'weight': weight, 'need': need, 'magic': magic, 'miracle': miracle, 'got': got}
+
+
+WEAPONS = {
+    1: weapon(1, 2.0, (10, 0, 0, 0)), 2: weapon(4, 2.5, (11, 0, 0, 0)), 3: weapon(1, 0.5, (6, 0, 0, 0)),
+    4: weapon(1, 1.0, (30, 0, 0, 0)),                   # too strong
+    5: weapon(1, 0.1, got=False),                       # nobody can get it
+    6: weapon(1, 30.0),                                 # too heavy
+    10: weapon(mr.BOW, 0.6, (12, 10, 0, 0)), 11: weapon(mr.CROSSBOW, 2.5, (10, 0, 0, 0)),
+    20: weapon(mr.SHIELD, 1.0, (8, 0, 0, 0)), 21: weapon(mr.SHIELD, 0.7, (6, 0, 0, 0)),
+    30: weapon(mr.CATALYST, 0.3, magic=1), 31: weapon(mr.CATALYST, 0.5, magic=1),
+    40: weapon(mr.CATALYST, 0.2, miracle=1),
+    50: weapon(mr.ARROW, 0.1), 60: weapon(mr.BOLT, 0.1),
+}
+ARMOUR = {none: (f, 0.0, True, False) for f, _, none in mr.ARMOUR_SLOTS}
+for n, (f, _, _) in enumerate(mr.ARMOUR_SLOTS):
+    ARMOUR.update({100 + n: (f, 3.0, True, True), 200 + n: (f, 1.0, True, True),
+                   300 + n: (f, 0.1, False, True),      # one sex only
+                   400 + n: (f, 0.1, True, False)})     # nobody can get it
+SPELLS = {1000: (1, -1), 1001: (1, -1), 1002: (1, -1), 1008: (2, -1), 1021: (3, -1),
+          2000: (1, 30), 2010: (1, -1), 2011: (1, -1), 2004: (1, -1)}
+
+
+def old(right, right2=-1, left=-1, armour=(100, 101, 102, 103), spells=(), arrow=-1, arrows=0):
+    d = {'equip_Wep_Right': right, 'equip_Subwep_Right': right2, 'equip_Wep_Left': left, 'equip_Subwep_Left': -1,
+         'equip_Arrow': arrow, 'arrowNum': arrows, 'equip_Bolt': -1, 'boltNum': 0}
+    d.update({a[0]: v for a, v in zip(mr.ARMOUR_SLOTS, armour)})
+    d.update({f: spells[i] if i < len(spells) else -1 for i, f in enumerate(mr.SPELL_SLOTS)})
+    return d
+
+
+class Chara:
+    def __init__(self, rows):
+        self.rows = rows
+        self.saved = False
+
+    def get(self, rid, field):
+        return self.rows[rid][field]
+
+    def put(self, rid, field, value):
+        self.rows[rid][field] = value
+
+    def save(self):
+        self.saved = True
+
+
+def heavy(gear):
+    return sum(WEAPONS[gear[f]]['weight'] for f in mr.WEAPON_SLOTS if gear[f] in WEAPONS) + \
+        sum(ARMOUR[gear[f]][1] for f, _, _ in mr.ARMOUR_SLOTS)
+
+
+class Gear(unittest.TestCase):
+    def test_every_loadout_keeps_the_rules(self):
+        start = old(1, 30, 20)
+        seen = set()
+        for seed in range(100):
+            new = dict(start, **mr.class_gear(start, [12, 10, 10, 10], WEAPONS, ARMOUR, random.Random(seed)))
+            self.assertIn(new['equip_Wep_Right'], (1, 2, 3))
+            self.assertIn(new['equip_Subwep_Right'], (30, 31))
+            self.assertIn(new['equip_Wep_Left'], (20, 21))
+            self.assertEqual(new['equip_Subwep_Left'], -1)
+            for f, _, none in mr.ARMOUR_SLOTS:
+                self.assertTrue(new[f] == none or ARMOUR[new[f]][2] and ARMOUR[new[f]][3], new[f])
+            self.assertLessEqual(heavy(new), heavy(start) + 0.001)
+            seen.add(new['equip_Wep_Right'])
+        self.assertEqual(seen, {1, 2, 3})
+
+    def test_a_class_with_no_armour_stays_light(self):
+        start = old(3, 3, 21, armour=(101700, 201700, 301500, 401500))
+        new = dict(start, **mr.class_gear(start, [15, 9, 11, 8], WEAPONS, ARMOUR, random.Random(1)))
+        self.assertLessEqual(heavy(new), heavy(start) + 0.001)
+        self.assertEqual([new[f] for f, _, _ in mr.ARMOUR_SLOTS], [101700, 201700, 301500, 401500])
+        start = old(1, 1, 21, armour=(101700, 201700, 301500, 401500))     # some weight to spare: still varied
+        seen = set()
+        for seed in range(50):
+            new = dict(start, **mr.class_gear(start, [15, 9, 11, 8], WEAPONS, ARMOUR, random.Random(seed)))
+            self.assertLessEqual(heavy(new), heavy(start) + 0.001)
+            seen.add(tuple(sorted(new.items())))
+        self.assertGreater(len(seen), 20)
+
+    def test_bow_is_two_handed_and_gets_its_ammunition(self):
+        self.assertTrue(mr.usable(WEAPONS[10], (9, 14, 10, 8)))
+        self.assertFalse(mr.usable(WEAPONS[10], (7, 14, 10, 8)))
+        self.assertFalse(mr.usable(WEAPONS[11], (9, 14, 10, 8)))
+        start = old(3, left=10, arrow=50, arrows=20)
+        kinds = set()
+        for seed in range(100):
+            rng = random.Random(seed)
+            new = dict(start, **mr.class_gear(start, [12, 12, 10, 8], WEAPONS, ARMOUR, rng))
+            new.update(mr.class_ammo(start, new, WEAPONS, rng))
+            kinds.add((new['equip_Wep_Left'], new['equip_Arrow'], new['arrowNum'], new['equip_Bolt'], new['boltNum']))
+        self.assertEqual(kinds, {(10, 50, 20, -1, 0), (11, -1, 0, 60, 20)})
+
+    def test_spells(self):
+        for seed in range(50):
+            got = mr.class_spells(old(3, spells=(1001, 1002)), 6, SPELLS, random.Random(seed))
+            pick = sorted(got.values())
+            self.assertEqual(len(set(pick)), 2)
+            self.assertLessEqual(sum(SPELLS[i][0] for i in pick), 2)
+            self.assertTrue(all(i < 2000 for i in pick) and set(pick) & set(mr.ATTACK_SPELLS), pick)
+            miracles = mr.class_spells(old(3, spells=(2010, 2011)), 13, SPELLS, random.Random(seed)).values()
+            self.assertTrue(set(miracles) <= {2010, 2011, 2004} and len(set(miracles)) == 2, miracles)
+
+    def test_random_start_is_seeded_and_changes_only_the_classes(self):
+        def run(seed):
+            chara = Chara({r: dict(old(1, left=20), baseStr=12, baseDex=10, baseMag=10, baseFai=10)
+                           for r in (1000, 1001, 3000)})
+            mr.random_start(chara, WEAPONS, ARMOUR, SPELLS, seed)
+            self.assertTrue(chara.saved)
+            return chara.rows
+        a, b = run('a'), run('a')
+        self.assertEqual(a, b)
+        self.assertEqual(a[3000], dict(old(1, left=20), baseStr=12, baseDex=10, baseMag=10, baseFai=10))
+        self.assertTrue(any(run(s)[1000] != a[1000] for s in ('b', 'c', 'd')))
+
+    def test_spoiler(self):
+        lines = mr.start_lines({(0, 1): 'Sword', (mr.SPELL, 1000): 'Soul Arrow'},
+                               [(1000, {}, old(1, spells=(1000,), armour=(101700, 201700, 301500, 401500)))])
+        self.assertEqual(lines[1:], ['Soldier', '  weapons: Sword (right)', '  armour: none', '  spells: Soul Arrow'])
+
+
+if __name__ == '__main__':
+    unittest.main()
