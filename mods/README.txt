@@ -21,6 +21,9 @@ lists what came from which archive. The messages at start say when an archive is
 - Mods are made for the USA / Europe discs (msg/na_english, gameparamna ...); on the Asia and Japan discs files
   for folders the game does not have are left out, and you are told. A mod whose maps or parts need its own
   gameparamna (new armour, new objects) is not used there at all.
+- Button icons: when a mod changes the menu art, the keyboard / mouse and Xbox icons are drawn into the mod's art
+  too. A button the mod has drawn its own way or taken off the screen stays as the mod has it (Royal HUD has no
+  button badges on the HUD's item slots); DES_MOD_HUD_ICONS=1 draws the badges a mod has taken off.
 - Not used with boss rush, co-op, the PC Remaster copy or your imported models.
 - Saves: whenever the set of mods changes (one added, one taken out, all taken out), your saves are first copied
   to gamedata/mod_backups/<date time>/ (the newest 10 are kept; WHY.txt says which mods were in and out). A mod

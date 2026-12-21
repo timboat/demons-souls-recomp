@@ -1415,7 +1415,31 @@ diff -ruN a/recompiled/ppu_recomp_017.cpp b/recompiled/ppu_recomp_017.cpp
          /* nop */;
          { int64_t a = (int32_t)ctx->gpr[3]; int64_t b = (int64_t)1; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
          if (((ctx->cr >> 1) & 1)) goto loc_00185710;
-@@ -63474,9 +63488,30 @@
+@@ -50054,7 +50068,22 @@
+         ctx->gpr[5] = ctx->gpr[5] | 0xAFC8;
+         ctx->gpr[6] = (int64_t)(int32_t)(1);
+         ctx->gpr[7] = (int64_t)(int32_t)(0);
+-        ctx->lr = 0x0018C964; func_0018BF08(ctx); DRAIN_TRAMPOLINE(ctx);
++        /* DES_SKIP_NOTICE=1 (PORT PATCH, NOTES fix 340): the auto-save notice at start (msg 45000) is not opened. This is
++         * state 2 of the title step (state at +0x8); state 3 (func_0018CAC8) only waits for the box to be confirmed. Do
++         * what it does then -- its byte set, the box's answer back to -1 -- and count it as done too. The
++         * next states wait for the save data check themselves. */
++        { static int on = -1;
++          if (on < 0) { const char* e = getenv("DES_SKIP_NOTICE"); on = (e && *e == '1') ? 1 : 0; }
++          if (on) {
++              fprintf(stderr, "[des] auto-save notice skipped\n");
++              vm_write8(vm_read32(ctx->gpr[30] + -0x7E2C) + 0x0, 1);
++              ctx->gpr[3] = (int64_t)(int32_t)(-1);
++              ctx->gpr[4] = (int64_t)(int32_t)(-1);
++              ctx->lr = 0x0018C964; func_007216D0(ctx); DRAIN_TRAMPOLINE(ctx);
++              vm_write32(ctx->gpr[31] + 0x8, vm_read32(ctx->gpr[31] + 0x8) + 1);
++          } else {
++              ctx->lr = 0x0018C964; func_0018BF08(ctx); DRAIN_TRAMPOLINE(ctx);
++          } }
+         ctx->gpr[3] = (int64_t)(int32_t)(0x26);
+         ctx->gpr[4] = (int64_t)(int32_t)(1);
+         ctx->lr = 0x0018C970; func_00720F50(ctx); DRAIN_TRAMPOLINE(ctx);
+@@ -63474,9 +63503,30 @@
          ctx->gpr[1] = ctx->gpr[1] + (int64_t)(0x80);
          return;
  loc_001978F0:
