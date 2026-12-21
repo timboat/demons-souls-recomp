@@ -6213,3 +6213,16 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       lift_opt vs base: +15.7% fps, -8.5% CPU per frame at locked 60. v3 on top: +0.1% fps, +0.4% CPU per frame at locked 60, within noise.
     - Checks: lift_opt output is byte-identical run to run; tools/tests, setup/tests pass (test_make_mods needs 4 path arguments); mac/tests: the same errors as a clean HEAD~ (posix scripts / wrap_spu_elf on Windows).
     - Not checked: a real CPU without v3, a Linux/Mac build of this branch.
+
+335. **Randomiser (enemies): swapped enemies had no AI (player report; branch randomizer-ai; tools only, not run in the game).**
+    - Cause: an enemy's AI is Lua. NpcParam.aiThinkId -> NpcThinkParam (battleGoalID, logicId) -> `<id>_battle.lua` / `<id>_logic.lua`,
+      and each world's SCRIPT/mXX.luabnd.dcx holds only its own enemies' scripts. make_random.py moved enemies between worlds and
+      never touched the bundles. On the US disc, 730 to 817 of 978 swapped enemies (5 seeds) had no script of theirs in their world.
+    - Fix: ai_bundles() adds the missing scripts (and those whose functions they use) to each world's bundle, written as
+      game_random/.../SCRIPT/mXX.luabnd.dcx.sdat (a plain DCX, as boss rush does; ps3recomp's edat_resolve only uses a .dec cache for NPD files).
+      The same 5 seeds: 0 of 978 without a script, 65 to 105 scripts added. goal_list / logic_list are the same in all six bundles,
+      and no script differs between worlds.
+    - The tool hash is in RANDOM_BUILT.txt, so an existing game_random rebuilds at the next start; same run, seed and enemies.
+    - Test: tools/tests/test_make_random_ai.py (made-up data).
+    - To confirm in the game: moved-in enemies notice and attack; every world still loads (a bundle grows by up to about 26% of
+      script text, and the room in the game's Lua memory is not known); Asia / Japan / Europe discs (only the US files were read).
