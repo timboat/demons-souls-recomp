@@ -6336,3 +6336,21 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Test: tools/tests/test_make_random_ai.py (made-up data).
     - To confirm in the game: moved-in enemies notice and attack; every world still loads (a bundle grows by up to about 26% of
       script text, and the room in the game's Lua memory is not known); Asia / Japan / Europe discs (only the US files were read).
+
+342. **Setup downloads: big files come over up to 8 connections (player report: LLVM at 803 KB/s on a much faster line; branch fast-download, 2026-12-21; local test server only).**
+    - setup/dl.py fetched every file over one connection. It has no speed limit of its own; the slow part is the route or the host's limit per connection.
+    - Now: the first request is the same plain GET. When the answer says `Accept-Ranges: bytes`, has a length and at least 8 MB are left, further connections (one for each
+      4 MB, at most 8) take ranges of the same file. An idle connection takes a free range, half of the biggest one, or all of one that hangs (10 s) or crawls.
+      Smaller files and servers without ranges: one connection, as before.
+    - All write into the one `<dest>.part`, which gets its full size at the start. The missing ranges are in `<dest>.map.part` (saved every second, and at Cancel): a killed or
+      cancelled setup goes on from there. A .part from an older version (first bytes only) is continued too. An older dl.py that finds such a .part gets a 416 and starts over.
+    - Every 206 must have the right start, length, ETag and Last-Modified. If not (file changed, ranges ignored or refused), the download starts over with one connection.
+      The SHA-256 check is the same, over the whole file; a mismatch of a download made of several answers is tried once more over one connection before it is an error.
+    - Failures: a connection gives up after 4 in a row (or at once on an HTTP error while others work); fetch() still has its 3 tries, the last one with one connection.
+      Text mode, events and error codes are unchanged. `DS_DL_CONNECTIONS=1` (to 8) sets the number.
+    - setup/netcert.py: when Windows downloads a file itself (missing root certificate), the Range header is left out: WebClient refuses it, so a resume could not work there.
+    - Uses it: LLVM, PortableGit (Android), the update zip, the launcher. Not changed: setup/fetch.ps1 and the launcher's bootstrap.rs (Python 15 MB, MinGit 40 MB, before Python
+      exists), RPCS3 (only when the key route fails), tools/ps3_update.py, xwin's own downloads.
+    - Tests: setup/tests/test_dl_multi.py (local server: slow, hung, dropped and refused connections, no or wrong ranges, a changed file, cancel, kill, full disk).
+      A server with 4 MB/s per connection: 64 MB in 2.3 s instead of 16.2 s. GitHub's release host answers a range request for the LLVM file with 206 and the same ETag (checked).
+      Not tested: a whole download from GitHub, the player's line, the launcher's progress bar, Linux / macOS / Termux.
