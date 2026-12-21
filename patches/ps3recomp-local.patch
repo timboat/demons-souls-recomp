@@ -47366,20 +47366,22 @@ index 8b976c05..e759fa7b 100644
      { static int _n=0, st = -1; if (st < 0) st = getenv("SEMTID") ? 1 : 0;
        if (st && _n < 60000)
 diff --git a/runtime/syscalls/sys_timer.c b/runtime/syscalls/sys_timer.c
-index 3a022815..6aaf6c40 100644
+index 3a02281..080ce1b 100644
 --- a/runtime/syscalls/sys_timer.c
 +++ b/runtime/syscalls/sys_timer.c
-@@ -8,6 +8,9 @@
+@@ -8,6 +8,11 @@
  #include "sys_timer.h"
  #include "sys_ppu_thread.h"   /* ppu_thread_note_block */
  #include <time.h>
 +#ifndef _WIN32
 +#include <sched.h>
++#include <errno.h>
++#include <unistd.h>
 +#endif
  #include "sys_event.h"
  #include "../memory/vm.h"
  #include <stdlib.h>   /* getenv -- an implicit decl returns int, truncating the pointer */
-@@ -64,6 +67,25 @@ int lv2_deadline_passed(int64_t deadline)
+@@ -64,6 +69,25 @@ int lv2_deadline_passed(int64_t deadline)
   * polled. Overflow-safe split multiply (rem < qpf, so
   * rem * 79.8e6 < ~8e14 << 2^63).
   * -----------------------------------------------------------------------*/
@@ -47405,7 +47407,7 @@ index 3a022815..6aaf6c40 100644
  uint64_t ppu_timebase_now(void)
  {
  #ifdef _WIN32
-@@ -73,6 +95,7 @@ uint64_t ppu_timebase_now(void)
+@@ -73,6 +97,7 @@ uint64_t ppu_timebase_now(void)
      QueryPerformanceCounter(&now);
      if (!t0) t0 = now.QuadPart;   /* benign race: same anchor either way */
      uint64_t d = (uint64_t)(now.QuadPart - t0);
@@ -47413,7 +47415,7 @@ index 3a022815..6aaf6c40 100644
      uint64_t q = (uint64_t)s_qpc_freq.QuadPart;
      return (d / q) * PS3_TIMEBASE_FREQ + (d % q) * PS3_TIMEBASE_FREQ / q;
  #else
-@@ -134,6 +157,82 @@ static void write_be64(uint32_t addr, uint64_t val)
+@@ -134,6 +159,82 @@ static void write_be64(uint32_t addr, uint64_t val)
   *
   * r3 = microseconds
   * -----------------------------------------------------------------------*/
@@ -47496,7 +47498,7 @@ index 3a022815..6aaf6c40 100644
  int64_t sys_timer_usleep(ppu_context* ctx)
  {
      uint64_t usec = LV2_ARG_U64(ctx, 0);
-@@ -244,18 +343,32 @@ int64_t sys_timer_usleep(ppu_context* ctx)
+@@ -244,18 +345,32 @@ int64_t sys_timer_usleep(ppu_context* ctx)
          ppu_log_host_chain("usleep1ms"); } }
  
  #ifdef _WIN32
@@ -47534,7 +47536,7 @@ index 3a022815..6aaf6c40 100644
      } else if (usec > 0) {
          /* Sub-millisecond sleep. Sleep()/waitable timers round up to the
           * ~0.5-1 ms scheduler quantum, far too coarse for a guest that relies
-@@ -277,10 +390,35 @@ int64_t sys_timer_usleep(ppu_context* ctx)
+@@ -277,10 +392,37 @@ int64_t sys_timer_usleep(ppu_context* ctx)
      }
  #else
      if (usec > 0) {
@@ -47569,12 +47571,24 @@ index 3a022815..6aaf6c40 100644
 +            struct timespec ts;
 +            ts.tv_sec  = (time_t)(usec / 1000000);
 +            ts.tv_nsec = (long)((usec % 1000000) * 1000);
-+            nanosleep(&ts, NULL);
++            /* A signal (the timer-slack check's) ends nanosleep early with EINTR: sleep the rest. */
++            struct timespec rem;
++            while (nanosleep(&ts, &rem) != 0 && errno == EINTR) ts = rem;
 +        }
      }
  #endif
  
-@@ -363,6 +501,8 @@ int64_t sys_time_get_current_time(ppu_context* ctx)
+@@ -300,7 +442,8 @@ int64_t sys_timer_sleep(ppu_context* ctx)
+ #ifdef _WIN32
+     Sleep(sec * 1000);
+ #else
+-    sleep(sec);
++    struct timespec ts = { (time_t)sec, 0 }, rem;
++    while (nanosleep(&ts, &rem) != 0 && errno == EINTR) ts = rem;   /* as in sys_timer_usleep */
+ #endif
+ 
+     return CELL_OK;
+@@ -363,6 +506,8 @@ int64_t sys_time_get_current_time(ppu_context* ctx)
      LARGE_INTEGER now;
      QueryPerformanceCounter(&now);
  
