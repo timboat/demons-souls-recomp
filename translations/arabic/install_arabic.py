@@ -1,11 +1,12 @@
-"""Install the Arabic translation (USA disc, BLUS-30443) into this folder's game, built from YOUR game files.
+"""Install the Arabic translation into this folder's game (USA, European, Asian or Japanese disc), built from YOUR
+game files. It replaces the disc's English text (Japanese on the Japanese disc); its other languages stay.
 
   Windows:        .venv\\Scripts\\python translations\\arabic\\install_arabic.py
   Linux / macOS:  .venv/bin/python translations/arabic/install_arabic.py
-  --uninstall     put the original English files back
+  --uninstall     put the original files back
   --game PATH     another game folder (the one with PS3_GAME, or its PS3_GAME/USRDIR)
 
-What it does: reads the game's own English font, text, menu layout, menu textures and title movie, and writes
+What it does: reads the game's own font, text, menu layout, menu textures and title movie, and writes
 Arabic versions of them (apply_ar.py): menu and item text (ar_text.json, our own translation), the fonts with the
 Arabic letter forms added (Noto Sans Arabic, SIL OFL), right-to-left menu layout, the title logo and the title movie
 (the movie needs ffmpeg: one on PATH, or else the imageio-ffmpeg package, which this fetches into this Python
@@ -22,6 +23,8 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(ROOT, 'translations'))
+import gamefiles  # noqa: E402
 
 
 def usrdir_of(game):
@@ -57,7 +60,7 @@ def uninstall(usrdir, quiet=False):
             replace(os.path.join(d, f), os.path.join(usrdir, rel))
             n += 1
     shutil.rmtree(bk)
-    print(f'Original English files restored ({n} files).')
+    print(f'Original files restored ({n} files).')
 
 
 def need_numpy():
@@ -104,10 +107,19 @@ def need_ffmpeg():
 
 
 def install(usrdir):
-    if not (os.path.exists(os.path.join(usrdir, 'MSG', 'NA_ENGLISH', 'menu.msgbnd')) or
-            os.path.exists(os.path.join(usrdir, 'MSG', 'NA_ENGLISH', 'menu.msgbnd.dcx'))):
-        sys.exit('This is not the USA disc (no MSG/NA_ENGLISH). The Arabic translation is made for BLUS-30443.')
-    uninstall(usrdir, quiet=True)         # always build from the original English files
+    release = gamefiles.release_of(usrdir)
+    if release is None:
+        sys.exit('No game text found in MSG (looked for the USA, European, Asian and Japanese folders). The game files '
+                 'may be incomplete: run setup again, or repair the game files.')
+    font = os.path.join(usrdir, gamefiles.font_from(release))
+    missing = [p for p in [os.path.join(usrdir, gamefiles.msg_dir(release), 'item.msgbnd'),
+                           os.path.join(usrdir, 'MENU', 'menu.drb'), os.path.join(usrdir, 'MENU', 'menu.tpf')] +
+               [os.path.join(font, f + x) for f in ('dsfont24', 'talkfont24') for x in ('.ccm', '.tpf')]
+               if not gamefiles.has(p)]
+    if missing:
+        sys.exit('These game files are missing, so the translation cannot be built: ' +
+                 ', '.join(os.path.relpath(p, usrdir) for p in missing))
+    uninstall(usrdir, quiet=True)         # always build from the original files
     need_numpy()
     if not need_ffmpeg():
         print('Note: no ffmpeg (none on PATH and imageio-ffmpeg could not be fetched), so the title movie keeps the '
@@ -137,8 +149,8 @@ def install(usrdir):
 
 
 def main():
-    ap = argparse.ArgumentParser(description='Install the Arabic translation of Demon\'s Souls (USA disc).')
-    ap.add_argument('--uninstall', action='store_true', help='put the original English files back')
+    ap = argparse.ArgumentParser(description='Install the Arabic translation of Demon\'s Souls.')
+    ap.add_argument('--uninstall', action='store_true', help='put the original files back')
     ap.add_argument('--game', default=os.path.join(ROOT, 'game'), help='the game folder (default: game/)')
     a = ap.parse_args()
     usrdir = usrdir_of(a.game)

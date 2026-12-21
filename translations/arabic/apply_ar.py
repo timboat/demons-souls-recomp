@@ -2,7 +2,8 @@
 
   python apply_ar.py <USRDIR> <out_dir>
 
-<USRDIR> = .../PS3_GAME/USRDIR of an extracted US game (read only). Writes to <out_dir>:
+<USRDIR> = .../PS3_GAME/USRDIR of an extracted game (read only), any release. Writes to <out_dir>, for the USA disc
+(the folders of the other releases: ../gamefiles.py; a file the release has no .dcx of gets none):
   FONT/NA_ENGLISH/{dsfont24,talkfont24}.{ccm,tpf}[.dcx]   fonts with the Arabic letter forms added
   MSG/NA_ENGLISH/{menu,item}.msgbnd[.dcx]                 all game text from ar_text.json
   MENU/menu.drb                                           menu layout with the text right-aligned (drb_rtl.py)
@@ -27,6 +28,7 @@ import drb_rtl       # noqa: E402
 import arshape       # noqa: E402
 import souls_formats as sf  # noqa: E402
 import fmg           # noqa: E402
+import gamefiles     # noqa: E402  (translations/: the text and font folder of each release)
 from ccm import Ccm  # noqa: E402
 
 TAG = re.compile(r'<\?[^?]*\?>')
@@ -41,17 +43,20 @@ REWRAP = {('menu', 1): 'talkfont24', ('menu', 3): 'talkfont24', ('menu', 30): 'd
           ('item', 25): 'dsfont24', ('item', 26): 'dsfont24', ('item', 27): 'dsfont24', ('item', 29): 'dsfont24'}
 ICON_W = 26
 # strings the game does not have, added for menu.drb shapes that drb_rtl.RETARGET points at: (bnd, fmg) -> {id: Arabic}
+# (the European text has that id, with "HUD": replaced)
 EXTRA = {('menu', 70): {6104: 'عناصر الشاشة'}}     # options "HUD" (reviewer Zack)
+# strings that say something else on the other releases, left as the disc has them there: the copyright line (the
+# Arabic one names the USA publisher)
+US_ONLY = {('menu', 77): {30101}}
 
 
-def load(path):
-    if os.path.exists(path):
-        return open(path, 'rb').read()
-    return sf.dcx_decompress(open(path + '.dcx', 'rb').read())[0]
+load = gamefiles.load
 
 
 def save(path, payload, dcx_template):
     open(path, 'wb').write(payload)
+    if not os.path.isfile(dcx_template):     # the Asian and Japanese discs have menu.tpf only as it is
+        return
     _, info = sf.dcx_decompress(open(dcx_template, 'rb').read())
     d = sf.dcx_compress(payload, info)
     assert sf.dcx_decompress(d)[0] == payload
@@ -60,12 +65,14 @@ def save(path, payload, dcx_template):
 
 def width_fn(font):
     """Pixel width of a string as the engine steps it: advance + pre per glyph; a tag counts as an icon."""
+    adv = {}        # looked up once per character: the Japanese fonts have thousands of groups to search
     def chars(s):
         w = 0
         for ch in s:
-            gi = font.index(ord(ch))
-            if gi is not None:
-                w += font.glyphs[gi][6] + font.glyphs[gi][4]
+            if ch not in adv:
+                gi = font.index(ord(ch))
+                adv[ch] = 0 if gi is None else font.glyphs[gi][6] + font.glyphs[gi][4]
+            w += adv[ch]
         return w
 
     def fn(s):
@@ -76,14 +83,14 @@ def width_fn(font):
     return fn
 
 
-def to_game(text, wrap_font=None, max_w=None):
+def to_game(text, width=None, max_w=None):
     """Logical Arabic -> what the FMG stores: per line, shaped and in visual order, outer spaces trimmed;
-    with wrap_font, each non-empty line is first broken (logical order) to max_w pixels."""
+    with width (a width_fn), each non-empty line is first broken (logical order) to max_w pixels."""
     out = []
     for line in text.split('\n'):
         line = line.strip(' ')
-        if wrap_font is not None and line:
-            out.extend(arshape.wrap(line, width_fn(wrap_font), max_w, token_re=TOKENS))
+        if width is not None and line:
+            out.extend(arshape.wrap(line, width, max_w, token_re=TOKENS))
         else:
             out.append(arshape.visual(arshape.shape(line, token_re=TOKENS), token_re=TOKENS))
     return '\n'.join(out)
@@ -99,14 +106,19 @@ def main():
     ap.add_argument('--only', default='', help='comma list of FMG ids to translate (default: all in the JSON)')
     a = ap.parse_args()
     assert os.path.abspath(a.out) not in os.path.abspath(a.usrdir), 'out must not be inside the game folder'
-    src_font = os.path.join(a.usrdir, 'FONT', 'NA_ENGLISH')
-    src_msg = os.path.join(a.usrdir, 'MSG', 'NA_ENGLISH')
-    dst_font = os.path.join(a.out, 'FONT', 'NA_ENGLISH')
-    dst_msg = os.path.join(a.out, 'MSG', 'NA_ENGLISH')
+    release = gamefiles.release_of(a.usrdir)
+    if release is None:
+        sys.exit(f'no game text in {a.usrdir} (MSG/.../menu.msgbnd)')
+    fdir, mdir = gamefiles.font_dir(release), gamefiles.msg_dir(release)
+    print(f"{gamefiles.RELEASES[release]['name']} disc: text in {mdir}, fonts in {fdir}")
+    src_font = os.path.join(a.usrdir, gamefiles.font_from(release))
+    src_msg = os.path.join(a.usrdir, mdir)
+    dst_font = os.path.join(a.out, fdir)
+    dst_msg = os.path.join(a.out, mdir)
     os.makedirs(dst_font, exist_ok=True)
     os.makedirs(dst_msg, exist_ok=True)
 
-    used = make_ar_font.used_codepoints(a.usrdir)
+    used = make_ar_font.used_codepoints(a.usrdir, mdir)
     tmp = tempfile.mkdtemp()
     fonts = {}
     for f in ('dsfont24', 'talkfont24'):
@@ -123,6 +135,8 @@ def main():
 
     ar = json.load(open(a.text, encoding='utf-8'))
     only = set(a.only.split(',')) if a.only else None
+    width = {f: width_fn(fonts[f]) for f in fonts}
+    drawable = {f: {cp for x, y, _ in fonts[f].groups for cp in range(x, y + 1)} for f in fonts}
     orig = {f: Ccm(load(os.path.join(src_font, f + '.ccm'))) for f in fonts}
     for bname in ('menu', 'item'):
         tr_b = ar.get(bname, {})
@@ -143,23 +157,27 @@ def main():
             for k, v in tr.items():
                 k = int(k)
                 en = m.get(k)
+                if release != 'US' and k in US_ONLY.get((bname, e['id']), ()):
+                    kept += 1
+                    continue
                 if en is None or not ARABIC.search(v):
                     kept += 1
                     continue
-                g = to_game(v, fonts[wf] if wf else None, max_w)
-                lines_ok = (g.count('\n') == en.count('\n')) if not wf else True
+                g = to_game(v, width[wf] if wf else None, max_w)
+                # the line breaks were made for the USA text; the other releases break some strings elsewhere (the
+                # boxes are the same)
+                lines_ok = (g.count('\n') == en.count('\n')) if not wf and release == 'US' else True
                 ok = (sorted(TAG.findall(g)) == sorted(TAG.findall(en)) and lines_ok
-                      and all(fonts[f].index(ord(ch)) is not None for f in fonts for ch in TAG.sub('', g) if ch != '\n' and ch not in en))
+                      and all(ord(ch) in drawable[f] for f in fonts for ch in TAG.sub('', g) if ch != '\n' and ch not in en))
                 if not ok:
                     skipped += 1
-                    print('  skipped (check failed):', bname, e['id'], k)
+                    print('  left as on the disc (its placeholders or letters differ):', bname, e['id'], k)
                     continue
-                if wf and g.count('\n') > en.count('\n') + 1:
+                if wf and release == 'US' and g.count('\n') > en.count('\n') + 1:
                     print(f'  note: {bname} {e["id"]} {k}: {g.count(chr(10)) + 1} lines (English {en.count(chr(10)) + 1})')
                 m[k] = g
                 changed += 1
             for k, v in EXTRA.get((bname, e['id']), {}).items():
-                assert k not in m, (bname, e['id'], k)
                 m[k] = to_game(v)
             e['data'] = fmg.write(m)
         save(os.path.join(dst_msg, bname + '.msgbnd'), bnd.write(), os.path.join(src_msg, bname + '.msgbnd.dcx'))
@@ -187,7 +205,13 @@ def layout(usrdir, out):
     if _sh.which('ffmpeg'):
         import make_ar_title_movie
         os.makedirs(os.path.join(out, 'MOVIE'), exist_ok=True)
-        make_ar_title_movie.build(os.path.join(usrdir, 'MOVIE', 'ds_title.pam'), os.path.join(out, 'MOVIE', 'ds_title.pam'))
+        dst = os.path.join(out, 'MOVIE', 'ds_title.pam')
+        try:
+            make_ar_title_movie.build(os.path.join(usrdir, 'MOVIE', 'ds_title.pam'), dst)
+        except Exception as e:        # the rest of the translation does not need it
+            if os.path.exists(dst):
+                os.remove(dst)
+            print(f'MOVIE/ds_title.pam: not made ({type(e).__name__}: {e}): the title movie keeps its own logo')
     else:
         print('MOVIE/ds_title.pam: skipped (no ffmpeg): the title movie still draws the English logo')
 

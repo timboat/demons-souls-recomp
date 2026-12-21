@@ -497,8 +497,8 @@ ENGLISH = {'id': 'en', 'label': 'English', 'kind': 'original', 'env': {}, 'avail
 
 
 def lang_choice(data, lang):
-    """The choice to play with: the saved one when this game folder has it, otherwise English (an Arabic setting
-    on the European disc plays in English, and the setting stays for the disc it is for)."""
+    """The choice to play with: the saved one when this game folder has it, otherwise English (a French setting
+    on the USA disc plays in English, and the setting stays for the disc it is for)."""
     for ch in (data or {}).get('choices', []):
         if ch['id'] == lang and ch.get('available'):
             return ch

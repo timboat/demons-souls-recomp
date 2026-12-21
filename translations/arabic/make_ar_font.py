@@ -1,10 +1,12 @@
 """Add Arabic presentation forms (U+FE80-U+FEFC, lam-alef ligatures included) and Arabic punctuation to the
-Demon's Souls NA_ENGLISH fonts (dsfont24 = menus, talkfont24 = dialogue / subtitles).
+Demon's Souls English fonts (../gamefiles.py says which folder; Japanese on the Japan disc) (dsfont24 = menus, talkfont24 = dialogue / subtitles).
 
 The glyphs are rendered from Noto Sans Arabic (SIL OFL 1.1). Where they go on the glyph page, in order:
   1. the empty bottom of the text page (below the last ink row), packed in rows;
   2. then cells of characters no US English string uses (Cyrillic, Greek, ... : see REUSE_BLOCKS), cleared and
      reused; those characters' own CCM entries keep pointing at the cell (they never appear in US text).
+  3. when the page is full (the Japanese fonts: 20 pages of kanji), the same on the font's other pages, but never
+     the page of button icons.
 Only the BC3 blocks (and mip blocks) that change are re-encoded; the rest of the page stays byte-identical.
 
 Each joining form is drawn so its joining stroke reaches the cell edge, and its advance is the cell width minus
@@ -25,6 +27,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'tools'))
+sys.path.insert(0, os.path.join(HERE, '..'))      # gamefiles.py
 sys.path.insert(0, HERE)
 import make_font as mf            # noqa: E402  (BC3 helpers, souls_formats via its sys.path)
 from ccm import Ccm               # noqa: E402
@@ -32,9 +35,11 @@ from ccm import Ccm               # noqa: E402
 FONT = os.path.join(HERE, 'fonts', 'NotoSansArabic.ttf')
 ARABIC = list(range(0xFE80, 0xFEFD)) + [0x060C, 0x061B, 0x061F, 0x0640]
 DIGITS = range(0x0660, 0x066A)      # Arabic-Indic digits 0-9
+ALL_ADDED = ARABIC + list(DIGITS)   # every character build() can add (../check_translation.py)
 # per font: pixel size, weight, baseline row in the 26-px cell, overlap of joining strokes
 STYLE = {'dsfont24': dict(size=20, wght=500, base=19, overlap=1),
          'talkfont24': dict(size=20, wght=700, base=19, overlap=1)}
+H_BOTTOM = {'dsfont24': 20, 'talkfont24': 19}   # the row under the H in the English fonts 'base' was set for
 REUSE_BLOCKS = (0x03, 0x04, 0xFF, 0x30, 0x31, 0x32, 0x4E, 0x4F, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57,
                 0x58, 0x59, 0x5A, 0x5B, 0x5C, 0x5D, 0x5E, 0x5F, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67,
                 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F, 0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77,
@@ -235,14 +240,13 @@ def thicken_edge(cell, left, rows=slice(None)):
     return c
 
 
-def used_codepoints(usrdir):
+def used_codepoints(usrdir, msg='MSG/NA_ENGLISH'):
     import souls_formats as sf
     import fmg
+    import gamefiles
     used = set()
     for b in ('menu.msgbnd', 'item.msgbnd'):
-        p = os.path.join(usrdir, 'MSG', 'NA_ENGLISH', b)
-        d = open(p, 'rb').read() if os.path.exists(p) else sf.dcx_decompress(open(p + '.dcx', 'rb').read())[0]
-        for e in sf.Bnd3(d).entries:
+        for e in sf.Bnd3(gamefiles.load(os.path.join(usrdir, msg, b))).entries:
             try:
                 m = fmg.read(e['data'])
             except Exception:
@@ -266,18 +270,119 @@ def digit_cell(cp, st, H, w):
     return cell
 
 
+class Page:
+    """One glyph page of the font: its pixels, and where new cells can go."""
+
+    def __init__(self, tex, c, tex_i, used):
+        self.i, self.tex = tex_i, tex
+        self.w, self.h = tex['w'], tex['h']
+        self.levels = mf.bc3_levels(tex['data'], self.w, self.h)
+        self.page = mf.alpha_of(tex['data'], self.w, self.h, self.levels[0][2], self.levels[0][3])
+        self.new = self.page.copy()
+        TW, TH, H = self.w, self.h, c.h
+        # free space 1: the bottom of the page
+        bottom = mf.ink_bbox(self.page, 0)[3]
+        self.rects = []      # (x, y, w) free row segments of height H
+        y = (bottom + 4 + 3) // 4 * 4
+        while y + H <= TH:
+            self.rects.append([1, y, TW - 2])
+            y += H + 2
+        # free space 2: cells of characters the text never uses, on this page
+        reuse = []
+        seen = set()
+        for a, b, gi0 in c.groups:
+            for cp in range(a, b + 1):
+                g = c.glyphs[gi0 + cp - a]
+                if g[7] != tex_i or cp in used or (cp >> 8) not in REUSE_BLOCKS:
+                    continue
+                x, yy = round(g[0] * TW), round(g[1] * TH)
+                x2, y2 = round(g[2] * TW), round(g[3] * TH)
+                if (x, yy) in seen or y2 - yy != H:
+                    continue
+                seen.add((x, yy))
+                reuse.append([x, yy, x2 - x])
+        # a reused cell may be shared with a used character (two code points, one cell): drop those
+        used_rects = set()
+        for a, b, gi0 in c.groups:
+            for cp in range(a, b + 1):
+                g = c.glyphs[gi0 + cp - a]
+                if cp in used and g[7] == tex_i:
+                    used_rects.add((round(g[0] * TW), round(g[1] * TH)))
+        self.reuse = sorted((r for r in reuse if (r[0], r[1]) not in used_rects), key=lambda r: r[2])
+
+    def place(self, w, H):
+        """(x, y) of a free cell w pixels wide, taken; None when there is none."""
+        for r in self.rects:
+            if r[2] >= w:
+                spot = (r[0], r[1])
+                r[0] += w + 2
+                r[2] -= w + 2
+                return spot
+        for k, r in enumerate(self.reuse):
+            if r[2] >= w:
+                self.new[r[1]:r[1] + H, r[0]:r[0] + r[2]] = 0
+                del self.reuse[k]
+                return r[0], r[1]
+        return None
+
+    def encode(self):
+        """The texture with only the blocks whose pixels changed encoded again, at every mip level."""
+        data = bytearray(self.tex['data'])
+        dirty = (self.new != self.page)
+        lvl = self.new
+        for li, (w, h, o, n) in enumerate(self.levels):
+            if li > 0:
+                p = lvl.astype(np.uint16)
+                ph, pw = p.shape
+                if ph > 1 and pw > 1:
+                    p = p[:ph // 2 * 2, :pw // 2 * 2]
+                    lvl = ((p[0::2, 0::2] + p[1::2, 0::2] + p[0::2, 1::2] + p[1::2, 1::2] + 2) // 4).astype(np.uint8)
+                d = dirty[:dirty.shape[0] // 2 * 2, :dirty.shape[1] // 2 * 2]
+                dirty = d[0::2, 0::2] | d[1::2, 0::2] | d[0::2, 1::2] | d[1::2, 1::2] if d.size else d
+            bw, bh = max(1, (w + 3) // 4), max(1, (h + 3) // 4)
+            for by in range(bh):
+                for bx in range(bw):
+                    if not dirty[by * 4:by * 4 + 4, bx * 4:bx * 4 + 4].any():
+                        continue
+                    blk = np.zeros((4, 4), int)
+                    sub = lvl[by * 4:by * 4 + 4, bx * 4:bx * 4 + 4]
+                    blk[:sub.shape[0], :sub.shape[1]] = sub
+                    off = o + (by * bw + bx) * 16
+                    data[off:off + 16] = mf.enc_alpha_block(blk) + mf.WHITE
+        return data
+
+
+def style_of(c, tpf, fontname):
+    """STYLE with the baseline moved to where this font has it: the Japanese fonts sit lower in the cell than the
+    English ones (at least 6 rows are kept below it for the descenders)."""
+    st = dict(STYLE[fontname])
+    g = c.glyphs[c.index(ord('H'))]
+    t = tpf.textures[g[7]]
+    lv = mf.bc3_levels(t['data'], t['w'], t['h'])[0]
+    y, y2 = round(g[1] * t['h']), round(g[3] * t['h'])
+    cell = mf.alpha_of(t['data'], t['w'], t['h'], lv[2], lv[3])[y:y2, round(g[0] * t['w']):round(g[2] * t['w'])]
+    bottom = int(np.nonzero(cell.max(axis=1) > 100)[0].max()) + 1
+    if bottom > H_BOTTOM[fontname]:
+        st['base'] = min(st['base'] + bottom - H_BOTTOM[fontname], c.h - 6)
+    return st
+
+
 def build(ccm_path, tpf_path, out_ccm, out_tpf, fontname, used, preview=None, cps=ARABIC, digits=True):
-    st = STYLE[fontname]
     c = Ccm(open(ccm_path, 'rb').read())
     tpfb = bytearray(open(tpf_path, 'rb').read())
     tpf = mf.sf.Tpf(bytes(tpfb))
+    st = style_of(c, tpf, fontname)
     H = c.h
     tex_i = c.glyphs[c.index(ord('e'))][7]
-    tex = tpf.textures[tex_i]
-    TW, TH = tex['w'], tex['h']
-    levels = mf.bc3_levels(tex['data'], TW, TH)
-    page = mf.alpha_of(tex['data'], TW, TH, levels[0][2], levels[0][3])
-    newpage = page.copy()
+    pages = [Page(tpf.textures[tex_i], c, tex_i, used)]
+    # the other text pages, opened when the first is full (NAME_1000 holds the button icons): the emptiest first,
+    # by where their last row of cells ends (decoding a page takes seconds)
+    last = {}
+    for g in c.glyphs:
+        last[g[7]] = max(last.get(g[7], 0), g[3])
+    more = sorted((i for i, t in enumerate(tpf.textures) if i != tex_i and not t['name'].endswith('_1000')),
+                  key=lambda i: -last.get(i, 0))
+    TW, TH, newpage = pages[0].w, pages[0].h, pages[0].new
 
     cells = {}
     for cp in cps:
@@ -294,64 +399,29 @@ def build(ccm_path, tpf_path, out_ccm, out_tpf, fontname, used, preview=None, cp
             newpage[y:y2, x:x2] = digit_cell(cp, st, H, x2 - x)
             digit_entries[cp] = g
 
-    # free space 1: the bottom of the page
-    bottom = mf.ink_bbox(page, 0)[3]
-    rects = []      # (x, y, w) free row segments of height H
-    y = (bottom + 4 + 3) // 4 * 4
-    while y + H <= TH:
-        rects.append([1, y, TW - 2])
-        y += H + 2
-    # free space 2: cells of characters the US text never uses, on this page
-    reuse = []
-    seen = set()
-    for a, b, gi0 in c.groups:
-        for cp in range(a, b + 1):
-            g = c.glyphs[gi0 + cp - a]
-            if g[7] != tex_i or cp in used or (cp >> 8) not in REUSE_BLOCKS:
-                continue
-            x, yy = round(g[0] * TW), round(g[1] * TH)
-            x2, y2 = round(g[2] * TW), round(g[3] * TH)
-            if (x, yy) in seen or y2 - yy != H:
-                continue
-            seen.add((x, yy))
-            reuse.append([x, yy, x2 - x])
-    # a reused cell may be shared with a used character (two code points, one cell): drop those
-    used_rects = set()
-    for a, b, gi0 in c.groups:
-        for cp in range(a, b + 1):
-            if cp in used:
-                g = c.glyphs[gi0 + cp - a]
-                used_rects.add((round(g[0] * TW), round(g[1] * TH)))
-    reuse = [r for r in reuse if (r[0], r[1]) not in used_rects]
-    reuse.sort(key=lambda r: r[2])
-
     entries = {}
     order = sorted(cells, key=lambda cp: -cells[cp].shape[1])
     for cp in order:
         cell = cells[cp]
         w = cell.shape[1]
-        spot = None
-        for r in rects:
-            if r[2] >= w:
-                spot = (r[0], r[1])
-                r[0] += w + 2
-                r[2] -= w + 2
+        k = 0
+        while True:
+            if k == len(pages):
+                if not more:
+                    raise SystemExit(f'{fontname}: no room for U+{cp:04X} ({w} px)')
+                i = more.pop()
+                pages.append(Page(tpf.textures[i], c, i, used))
+            pg = pages[k]
+            spot = pg.place(w, H)
+            if spot:
                 break
-        if spot is None:
-            for k, r in enumerate(reuse):
-                if r[2] >= w:
-                    spot = (r[0], r[1])
-                    newpage[r[1]:r[1] + H, r[0]:r[0] + r[2]] = 0
-                    del reuse[k]
-                    break
-        if spot is None:
-            raise SystemExit(f'{fontname}: no room for U+{cp:04X} ({w} px)')
+            k += 1
         x, y = spot
-        newpage[y:y + H, x:x + w] = cell
+        pg.new[y:y + H, x:x + w] = cell
         # text is drawn in visual order, so this glyph's right edge meets the letter drawn after it (to its
         # right); a final / medial form joins there: overlap that neighbour so the join has no gap
         adv = w - st['overlap'] if cp in JOINS_RIGHT else w
-        entries[cp] = [x / TW, y / TH, (x + w) / TW, (y + H) / TH, 0, w, adv, tex_i]
+        entries[cp] = [x / pg.w, y / pg.h, (x + w) / pg.w, (y + H) / pg.h, 0, w, adv, pg.i]
 
     n_letters = len(entries)
     entries.update(digit_entries)
@@ -368,42 +438,18 @@ def build(ccm_path, tpf_path, out_ccm, out_tpf, fontname, used, preview=None, cp
             runs.append([cp, cp, first + k])
     c.groups = sorted(c.groups + runs, key=lambda g: g[0])
 
-    # re-encode only the blocks whose pixels changed, at every mip level
-    data = bytearray(tex['data'])
-    dirty = (newpage != page)
-    lvl = newpage
-    for li, (w, h, o, n) in enumerate(levels):
-        if li > 0:
-            p = lvl.astype(np.uint16)
-            ph, pw = p.shape
-            if ph > 1 and pw > 1:
-                p = p[:ph // 2 * 2, :pw // 2 * 2]
-                lvl = ((p[0::2, 0::2] + p[1::2, 0::2] + p[0::2, 1::2] + p[1::2, 1::2] + 2) // 4).astype(np.uint8)
-            d = dirty[:dirty.shape[0] // 2 * 2, :dirty.shape[1] // 2 * 2]
-            dirty = d[0::2, 0::2] | d[1::2, 0::2] | d[0::2, 1::2] | d[1::2, 1::2] if d.size else d
-        bw, bh = max(1, (w + 3) // 4), max(1, (h + 3) // 4)
-        for by in range(bh):
-            for bx in range(bw):
-                if not dirty[by * 4:by * 4 + 4, bx * 4:bx * 4 + 4].any():
-                    continue
-                blk = np.zeros((4, 4), int)
-                sub = lvl[by * 4:by * 4 + 4, bx * 4:bx * 4 + 4]
-                blk[:sub.shape[0], :sub.shape[1]] = sub
-                off = o + (by * bw + bx) * 16
-                data[off:off + 16] = mf.enc_alpha_block(blk) + mf.WHITE
+    done = {pg.i: pg.encode() for pg in pages}
     o = 0x10
     flag2 = tpfb[0x0D]
-    toff = None
     for i in range(len(tpf.textures)):
         off, size = struct.unpack_from('>Ii', tpfb, o)
-        if i == tex_i:
-            toff = off
-            assert size == len(data)
+        if i in done:
+            assert size == len(done[i])
+            tpfb[off:off + size] = done[i]
         o += 20 + (4 if flag2 else 0) + 8
-    tpfb[toff:toff + len(data)] = data
     open(out_ccm, 'wb').write(c.write())
     open(out_tpf, 'wb').write(bytes(tpfb))
     if preview:
-        dec = mf.alpha_of(bytes(data), TW, TH, 0, levels[0][3])
+        dec = mf.alpha_of(bytes(done[tex_i]), TW, TH, 0, pages[0].levels[0][3])
         Image.fromarray(dec).save(preview)
-    return n_letters, len(reuse)
+    return n_letters, sum(len(pg.reuse) for pg in pages)

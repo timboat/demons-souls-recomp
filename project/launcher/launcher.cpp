@@ -1590,7 +1590,7 @@ static void on_update() {
 
 // ---- the Language setting (NOTES fix 162) -----------------------------------------------------------------
 // translations\translations.py is the one place that knows the choices: "list --game <folder>" prints them as one
-// line of JSON (English; the European disc's own French, German, Spanish and Italian, which only need PS3_LANG; the
+// line of JSON (English; the European and Asian discs' other languages, which only need PS3_LANG; the
 // custom translations, which are installed into the game folder), "apply <id> --game <folder>" installs or removes
 // translation files and ends with "OK <id>". The Linux launcher runs the same script, so both show the same list.
 

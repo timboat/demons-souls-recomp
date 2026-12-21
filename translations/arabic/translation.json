@@ -2,8 +2,11 @@
  "id": "ar",
  "name": "Arabic",
  "native": "العربية",
- "disc": "US",
+ "discs": ["US", "EU", "ASIA", "JAPAN"],
  "installer": "install_arabic.py",
  "backup": "arabic_backup",
+ "text": "ar_text.json",
+ "to_game": "apply_ar.to_game",
+ "adds_glyphs": "make_ar_font.ALL_ADDED",
  "needs": "Community translation."
 }
