@@ -132,7 +132,7 @@ something the player can do.
   The game build makes no launcher. When a `build` ends and the folder has no Tauri launcher (a git clone, or an
   update started by a classic launcher), it fetches the same file; offline it says that PLAY.bat starts the game.
 - **The classic launcher** (`DemonsSoulsLauncher-classic.exe`, gone since NOTES fix 347) is deleted by these steps once
-  the Tauri one is there. While it is running it stays, with a message.
+  the Tauri one is there. While it is running, or on a PC without WebView2, it stays, with a message.
 
 ## The launcher side (mac/launcher, NOTES fix 246)
 

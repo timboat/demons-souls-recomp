@@ -329,7 +329,8 @@ class Updates(Gui):
                 f.write(data)
         return p
 
-    def ensure(self, **patches):
+    def ensure(self, webview2=True, **patches):
+        patches['webview2_present'] = lambda: webview2
         with mock.patch.object(update.os, 'name', 'nt'), mock.patch.multiple(update, **patches), \
                 redirect_stdout(io.StringIO()) as out:
             update.ensure_launcher(self.tmp.name)
@@ -347,9 +348,25 @@ class Updates(Gui):
         self.exe('DemonsSoulsLauncher.exe', b'MZ WebView2')
         old = self.exe('DemonsSoulsLauncher-classic.exe', b'MZ classic')
         with open(old, 'rb'):   # like a running program: it cannot be deleted
-            ev = self.ensure(LAUNCHER='DemonsSoulsLauncher.exe')
+            ev = self.ensure()
         self.assertTrue(os.path.exists(old))
         self.assertEqual(ev[-1]['level'], 'warn')
+
+    def test_classic_stays_without_webview2(self):
+        self.exe('DemonsSoulsLauncher.exe', b'MZ WebView2')
+        old = self.exe('DemonsSoulsLauncher-classic.exe', b'MZ classic')
+        ev = self.ensure(webview2=False)
+        self.assertTrue(os.path.exists(old), 'the only launcher that opens on this PC')
+        self.assertIn('WebView2 Runtime', ev[-1]['text'])
+
+    @unittest.skipUnless(os.name == 'nt', 'the registry')
+    def test_webview2_check_reads_the_registry(self):
+        import winreg
+        with mock.patch.object(winreg, 'OpenKey', side_effect=FileNotFoundError):
+            self.assertFalse(update.webview2_present())
+        for pv, want in (('0.0.0.0', False), ('', False), ('130.0.1', True)):
+            with mock.patch.object(winreg, 'OpenKey'), mock.patch.object(winreg, 'QueryValueEx', return_value=(pv, 1)):
+                self.assertEqual(update.webview2_present(), want)
 
     def test_build_offline_keeps_the_classic_and_names_play_bat(self):
         old = self.exe('DemonsSoulsLauncher-classic.exe', b'MZ classic')
@@ -361,6 +378,8 @@ class Updates(Gui):
         import progress
         ev = self.ensure(update_launcher=mock.Mock(side_effect=progress.Failure('download_hash', 'bad hash')))
         self.assertEqual([e['ev'] for e in ev], ['msg'])   # a warning, no error event
+        ev = self.ensure(update_launcher=mock.Mock(side_effect=RuntimeError('anything')))
+        self.assertEqual([e['ev'] for e in ev], ['msg'])
 
 
 class Folders(unittest.TestCase):

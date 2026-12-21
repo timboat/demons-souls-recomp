@@ -230,13 +230,36 @@ def _still(root):
     return 'this folder has no launcher yet. PLAY.bat starts the game, and the next BUILD.bat tries again'
 
 
+def webview2_present():
+    """The Edge WebView2 Runtime, which the Tauri launcher's window needs (win.rs webview2_present reads the same)."""
+    import winreg
+    key = r'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+    for hive, view in ((winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_32KEY),
+                       (winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_64KEY), (winreg.HKEY_CURRENT_USER, 0)):
+        try:
+            with winreg.OpenKey(hive, key, 0, winreg.KEY_READ | view) as k:
+                if winreg.QueryValueEx(k, 'pv')[0] not in ('', '0.0.0.0'):
+                    return True
+        except OSError:
+            pass
+    return False
+
+
 def remove_classic(root=None):
-    """Delete the classic launcher that older releases and builds left here, once this folder has the Tauri one.
+    """Delete the classic launcher that older releases and builds left here, once this folder has the Tauri one and
+    this PC can show it (without WebView2 the classic is the only launcher that opens: it stays until then).
     Windows does not delete a program that is running: it stays then, and the next update or build tries again.
     Returns True when it was deleted."""
     root = root or ROOT
     old = os.path.join(root, CLASSIC)
     if not os.path.isfile(old) or not runstate.is_tauri_launcher(os.path.join(root, LAUNCHER)):
+        return False
+    if not webview2_present():
+        text = (f'{LAUNCHER} needs the Microsoft Edge WebView2 Runtime, which this PC does not have. Install it from '
+                f'https://developer.microsoft.com/microsoft-edge/webview2. Until then the old launcher {CLASSIC} stays, '
+                'but it is no longer updated.')
+        progress.msg(text, 'warn')
+        say('  ' + text)
         return False
     try:
         os.remove(old)
@@ -263,7 +286,7 @@ def ensure_launcher(root=None):
         if not runstate.is_tauri_launcher(os.path.join(root, LAUNCHER)):
             update_launcher(root=root)
         remove_classic(root)
-    except (progress.Failure, OSError, ValueError, KeyError) as e:
+    except Exception as e:   # noqa: BLE001 -- the game is built: a launcher problem is only a warning
         progress.msg(f'The launcher could not be updated ({e}); {_still(root)}.', 'warn')
         say(f'  launcher: not updated ({e}); {_still(root)}')
 

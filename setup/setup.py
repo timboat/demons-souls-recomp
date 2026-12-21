@@ -1332,7 +1332,13 @@ def install(args):
     finish_record()
     import update
     with progress.stage('launcher') as st:
-        why = update.update_launcher()
+        try:
+            why = update.update_launcher()
+        except progress.Failure as e:   # a bad download, an antivirus: the game is built and PLAY.bat starts it
+            if progress.gui():
+                raise
+            why = str(e)
+            say(f'  launcher: not updated ({e})')
         if why:
             st.skip(why)
     say('\nCleaning up what only the setup needed (the compiler and what updates need stay):')

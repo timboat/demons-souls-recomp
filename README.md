@@ -119,8 +119,8 @@ If something fails, the window says what and offers **Try again** (finished step
 Closing the window mid-setup asks first; the next start offers **Continue**. **Updating:** the launcher checks
 for updates at start; **Update now** downloads the new version, shows what has to be recompiled and builds it in
 the window. Game files, saves and settings (`launcher.ini`) are kept.
-The older `DemonsSoulsLauncher-classic.exe` is gone: an update removes it, so point a shortcut to it at
-`DemonsSoulsLauncher.exe` instead.
+The older `DemonsSoulsLauncher-classic.exe` is gone: an update removes it (on a PC without WebView2 it stays,
+but is no longer updated), so point a shortcut to it at `DemonsSoulsLauncher.exe` instead.
 `SETUP.bat` and `BUILD.bat` still work from a console for those who prefer it, with the same steps.
 
 <details><summary>What SETUP does</summary>

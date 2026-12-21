@@ -6343,8 +6343,10 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - The game build only ever made the classic. A git clone gets the Tauri exe from the newest release (setup/update.py update_launcher, digest-checked) at
       the end of SETUP.bat and of an update, and now also after BUILD.bat when the folder has none or still a classic one (ensure_launcher; never fails the
       build). Building it on the player's PC would need Rust and Node. Offline: a message that PLAY.bat starts the game and the next BUILD.bat tries again.
-    - DemonsSoulsLauncher-classic.exe is deleted after an update or build, only when DemonsSoulsLauncher.exe is the Tauri one. Running: it stays, with a
-      message. Desktop shortcuts to it stop working; the message and README.md say so. DES_KEEP_LAUNCHER=1 still means no launcher is downloaded.
+    - DemonsSoulsLauncher-classic.exe is deleted after an update or build, only when DemonsSoulsLauncher.exe is the Tauri one. Running, or no WebView2
+      on this PC (it is then the only launcher that opens; it gets no more updates): it stays, with a message. Desktop shortcuts to it stop working; the message and README.md say so. DES_KEEP_LAUNCHER=1 still means no launcher is downloaded.
+    - SETUP.bat: a launcher that cannot be downloaded (bad checksum, antivirus) no longer stops the setup after the game is built; under the launcher it is
+      still an error with its advice.
     - An update started by a classic launcher: it closes, its script runs update.py and the new BUILD.bat, then starts DemonsSoulsLauncher.exe. So
       `update.py --check / --install`, PLAY.bat's DES_LAUNCHER without DES_BUILD_CHECKED, and setup/rebuild_window.bat stay.
     - No WebView2: a message box names Microsoft's WebView2 Runtime with its address and says PLAY.bat still starts the game (win.rs no_window_text). A damaged
