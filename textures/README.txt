@@ -23,6 +23,7 @@ kbm\      Keyboard / mouse button icons (docs/NOTES.md fix 91): files named like
           of their texture only while the keyboard / mouse was used last (the controller brings the PS3 art
           back). BUILD.bat makes them from your copy of the game (tools\kbm_icons.py); edit them like any
           replacement, or delete version.txt to have BUILD.bat draw them again.
+          Files with _mod_ in the name are for the menu art of a mod in mods\ (made when the game starts).
 
 Settings (environment variables, set before starting the launcher or PLAY.bat; or in the launcher's
 Extra settings box):

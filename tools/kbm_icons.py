@@ -14,14 +14,16 @@ folder records the bindings drawn; --if-stale only draws again when they or the 
 launcher runs that before Play, BUILD.bat after a build (setup/build.py kbm_icons). By hand:
     .venv\\Scripts\\python.exe tools\\kbm_icons.py [<game>\\PS3_GAME\\USRDIR] [<out folder>] [--preview] [--if-stale]
 defaults game\\PS3_GAME\\USRDIR and textures\\kbm next to this repo. Needs Pillow (pip install Pillow).
+The menu art of a mod (game_mods, tools/make_mods.py): mod_icons() makes the same icons for the mod's own version of an
+atlas (fix 340).
 --preview also writes <out>\\preview.png: each atlas's original cells above the new ones, 4x.
 """
-import hashlib, os, struct, sys
+import glob, hashlib, os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import souls_formats as sf
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageStat
 
-VERSION = 2                                # bump when the art changes: BUILD.bat then makes the files again
+VERSION = 3                                # bump when the art changes: BUILD.bat then makes the files again
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 U = os.path.join(ROOT, 'game', 'PS3_GAME', 'USRDIR')
 SS = 8                                     # supersampling for drawn shapes
@@ -393,15 +395,16 @@ def menu_plate_icon(inner):
 
 
 def emboss(s):
-    """Menu00 L2/R2 'emboss' cells: engraved game-font text in the cell's own muted blue-grey."""
+    """Menu00 L2/R2 'emboss' cells beside the menu tabs: game-font text without a plate, in the beige of the other
+    icons with a dark edge (fix 340; it was a blue-grey, which looked out of place beside them)."""
     def f(w, h):
         lab = text_img(s)
         sc = min(h * 0.52 / lab.height, w * 0.92 / lab.width)
         L = lab.resize((max(1, int(lab.width * sc)), max(1, int(lab.height * sc))), Image.LANCZOS)
         im = Image.new('RGBA', (w, h), (0, 0, 0, 0))
         x, y = (w - L.width) // 2, (h - L.height) // 2
-        im.alpha_composite(tint(L, (40, 52, 70)), (x + 1, y + 1))
-        im.alpha_composite(tint(L, (150, 165, 185)), (x, y))
+        im.alpha_composite(tint(L, (24, 20, 14)), (x + 1, y + 1))
+        im.alpha_composite(tint(L, CREAM), (x, y))
         return im
     return f
 
@@ -450,7 +453,7 @@ def cells():
 
 # ---- Xbox controller icons (docs/NOTES.md fix 163): the same cells drawn as the Xbox pad's buttons. The runtime shows
 # them from textures/xbox while an Xbox-style pad (on Windows every XInput pad) is what was used last.
-XBOX_VERSION = 1
+XBOX_VERSION = 2
 XBOX_FACE = {'A': (96, 176, 72), 'B': (210, 64, 52), 'X': (66, 122, 214), 'Y': (232, 190, 52)}
 
 
@@ -596,6 +599,16 @@ def up_to_date(out, keys=None):
     return v == str(VERSION) and k == signature(keys)
 
 
+def draw_cells(atlas, cl):
+    """A copy of the atlas with these cells drawn again."""
+    im = atlas.copy()
+    for (x0, y0, x1, y1), mk in cl:
+        w, h = x1 - x0, y1 - y0
+        im.paste(Image.new('RGBA', (w, h), (0, 0, 0, 0)), (x0, y0))
+        im.alpha_composite(mk(w, h), (x0, y0))
+    return im
+
+
 def make(usrdir, out, preview=False, keys=None, xbox=False):
     """-> how many atlases were written to out (<KEY>_kbm_<name>.png each), plus out\\version.txt and keys.txt
     (the bindings drawn; keys: action -> [key, key], default read_bindings()). xbox: the Xbox pad's icons instead
@@ -614,11 +627,7 @@ def make(usrdir, out, preview=False, keys=None, xbox=False):
         if hashlib.sha1(orig.tobytes()).hexdigest()[:16] != sha:
             print(f'  {name}: not the BLUS-30443 English one, left as it is')
             continue
-        im = orig.copy()
-        for (x0, y0, x1, y1), mk in cl:
-            w, h = x1 - x0, y1 - y0
-            im.paste(Image.new('RGBA', (w, h), (0, 0, 0, 0)), (x0, y0))
-            im.alpha_composite(mk(w, h), (x0, y0))
+        im = draw_cells(orig, cl)
         im.save(os.path.join(out, '%s_%s_%s.png' % (key, 'xbox' if xbox else 'kbm', name)))
         n += 1
         if preview:
@@ -642,6 +651,136 @@ def make(usrdir, out, preview=False, keys=None, xbox=False):
             sheet.alpha_composite(r, (0, y)); y += r.height + 8
         sheet.save(os.path.join(out, 'preview.png'))
     return n
+
+
+# ---- the menu art of a mod (docs/NOTES.md fix 340). The runtime finds an icon file by the KEY of the texture the game
+# draws, which is a hash of its data: a mod that changes anything in Menu00 (Royal HUD: the crosshair, the item slot
+# frames) gives it another KEY, and the menus went back to the PS3 buttons. So the icons are also drawn into the mod's
+# own atlas and saved under its KEY.
+def texture_key(t):
+    """The KEY of a TPF texture as the game draws it: rsx_live_draw.c texture_content_hash of its data, then
+    rsx_tex_pack.c texpack_key with the identity remap (all three of JOBS give their KEY this way)."""
+    M, P = (1 << 64) - 1, 1099511628211
+    d = t['data']
+    H = 1469598103934665603
+    h0, h1, h2, h3 = H, H ^ 1, H ^ 2, H ^ 3
+    n = len(d) & ~31
+    for a, b, c, e in struct.iter_unpack('<4Q', d[:n]):
+        h0, h1, h2, h3 = (h0 ^ a) * P & M, (h1 ^ b) * P & M, (h2 ^ c) * P & M, (h3 ^ e) * P & M
+    H = ((((h0 * P ^ h1) * P ^ h2) * P) ^ h3) & M
+    m = len(d) & ~7
+    for (w,) in struct.iter_unpack('<Q', d[n:m]):
+        H = (H ^ w) * P & M
+    for b in d[m:]:
+        H = (H ^ b) * P & M
+
+    def mix(x):
+        x = (x ^ x >> 30) * 0xBF58476D1CE4E5B9 & M
+        x = (x ^ x >> 27) * 0x94D049BB133111EB & M
+        return x ^ x >> 31
+    fmt = {1: 0x86, 2: 0x87, 3: 0x88}.get(sf.TPF_BC.get(t['format']), 0x85)
+    shape = fmt << 56 ^ 0xAAE4 << 32 ^ t['w'] << 16 ^ t['h']
+    return mix(H ^ mix((shape + 0x9E3779B97F4A7C15) & M)) or 1
+
+
+def cell_diff(a, b):
+    """How different two pictures of a cell look: mean difference per channel (0..255) on a grey background."""
+    out = []
+    for im in (a, b):
+        bg = Image.new('RGBA', im.size, (110, 110, 110, 255))
+        bg.alpha_composite(im)
+        out.append(bg.convert('RGB'))
+    return sum(ImageStat.Stat(ImageChops.difference(*out)).mean) / 3
+
+
+SAME_CELL = 4.0   # a mod's cell this close to the game's still is that button (Royal HUD's saved again: 0.0 to 0.42;
+                  # the game's own buttons differ from each other by more: tools/tests/test_kbm_icons.py)
+
+
+def mod_cells(orig, atlas, cl, hud=False):
+    """The cells to draw in a mod's atlas: those where it still has the game's button. A button the mod has drawn its
+    own way or taken off stays so; with hud, the ones it has left empty are drawn too."""
+    out = []
+    for box, mk in cl:
+        c = atlas.crop(box)
+        if cell_diff(orig.crop(box), c) <= SAME_CELL or (hud and c.getchannel('A').getextrema()[1] < 8):
+            out.append((box, mk))
+    return out
+
+
+def mod_icons(usr, mod_usr, textures, keys=None, hud=None):
+    """The icons for the atlases that mod_usr (game_mods/PS3_GAME/USRDIR) has changed from usr (game/PS3_GAME/USRDIR):
+    <textures>/kbm/<KEY>_kbm_mod_<name>.png and xbox/<KEY>_xbox_mod_<name>.png. Files of an earlier set of mods are
+    removed. -> files written, or None when they were up to date (kbm/mod_icons.txt: art versions, bindings, the
+    atlases' files, and on its last line the icon files made: one deleted since is made again). DES_MOD_HUD_ICONS=1 (hud):
+    also where the mod has taken the button off."""
+    global U
+    keys = keys or read_bindings()
+    hud = os.environ.get('DES_MOD_HUD_ICONS', '') == '1' if hud is None else hud
+    U = usr
+    files, sums = {}, []
+    for tpf in dict.fromkeys(j[0] for j in JOBS):
+        rel = os.path.normpath(tpf.replace('NA_ENGLISH', eng_dir()).replace('\\', os.sep))
+        for f in (rel + '.dcx', rel):   # the game reads the .dcx when there is one
+            a, b = os.path.join(usr, f), os.path.join(mod_usr, f)
+            if os.path.isfile(b):
+                with open(b, 'rb') as fh:
+                    raw = fh.read()
+                same = False
+                if os.path.isfile(a):
+                    with open(a, 'rb') as fh:
+                        same = fh.read() == raw
+                if not same:
+                    files[tpf] = (rel, raw)
+                    sums.append(rel + '=' + hashlib.sha1(raw).hexdigest())
+                break
+    dirs = {'kbm': os.path.join(textures, 'kbm'), 'xbox': os.path.join(textures, 'xbox')}
+    old = [p for s, d in dirs.items() for p in glob.glob(os.path.join(glob.escape(d), '*_%s_mod_*.png' % s))]
+    stamp = os.path.join(dirs['kbm'], 'mod_icons.txt')
+    sig = '\n'.join(['%d %d %d' % (VERSION, XBOX_VERSION, hud), signature(keys)] + sums)
+    try:
+        with open(stamp, encoding='utf-8') as f:
+            was, _, names = f.read().strip().rpartition('\nmade=')
+        if was == sig and all(os.path.isfile(os.path.join(textures, *n.split('/'))) for n in names.split('|') if n):
+            return None
+        os.remove(stamp)   # until all of it is written: a run that was stopped halfway is done again
+    except (OSError, UnicodeError):
+        if not files and not old:
+            return None
+    made = []
+    if files:
+        KEYS.clear()
+        KEYS.update(keys)
+        load_font()
+        for tpf, name, _, sha in JOBS:
+            if tpf not in files:
+                continue
+            rel, raw = files[tpf]
+            if raw[:4] in (b'DCX\0', b'DCP\0'):
+                raw = sf.dcx_decompress(raw)[0]
+            t = next((x for x in sf.Tpf(raw).textures if x['name'] == name), None)
+            with open(os.path.join(usr, rel), 'rb') as f:
+                g = next(x for x in sf.Tpf(f.read()).textures if x['name'] == name)
+            if t is None or t['data'] == g['data'] or (t['w'], t['h']) != (g['w'], g['h']):
+                continue   # not changed, or drawn at another size: the cells are not where they were
+            orig, px = tex(rel, name), sf.decode_texture(t)
+            if px is None or hashlib.sha1(orig.tobytes()).hexdigest()[:16] != sha:
+                continue
+            atlas = Image.frombytes('RGBA', (t['w'], t['h']), bytes(px[2]))
+            for s, table in (('kbm', cells()), ('xbox', xbox_cells())):
+                cl = mod_cells(orig, atlas, table[name], hud)
+                if cl:
+                    p = os.path.join(dirs[s], '%016X_%s_mod_%s.png' % (texture_key(t), s, name))
+                    os.makedirs(dirs[s], exist_ok=True)
+                    draw_cells(atlas, cl).save(p)
+                    made.append(p)
+    for p in old:
+        if p not in made:
+            os.remove(p)
+    os.makedirs(dirs['kbm'], exist_ok=True)
+    with open(stamp, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(sig + '\nmade=' + '|'.join(os.path.relpath(p, textures).replace(os.sep, '/') for p in made) + '\n')
+    return len(made)
 
 
 if __name__ == '__main__':

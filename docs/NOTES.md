@@ -6400,6 +6400,28 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       libs/input/tests/test_menu_mouse.c in the runtime patch. The real step functions were run in a small interpreter on the US EBOOT:
       every System row from every row, with and without a save; every tab from every tab.
     - To confirm in the game: all of the above (DES_POINT_LOG=1 prints hits and moves).
+340. **Auto-save notice can be skipped; Shift / Ctrl beside the menu tabs are beige; button icons with menu art mods such as Royal HUD (branch notice-icons, 2026-12-21; read and unit-tested, not run in the game).**
+    - **DES_SKIP_NOTICE=1 (off by default; US lift only).** The notice (menu FMG entry 78, id 45000) is opened by state 2 of the title step (func_0018C8C8; state at +0x8, handler table at
+      0x018D1AE4 = state 0). State 3 (func_0018CAC8) sets a byte, waits for the box (menu job 0x11) to be answered, resets the answer (func_007216D0(-1, -1)) and goes on; state 4 only counts;
+      state 5 (func_0018C7E0) waits for the save data check by itself. PORT PATCH in state 2: the box is not opened, state 3's byte and answer reset are done, and the state goes to 4. The logos and
+      the opening movie are as before. DES_SKIP_INTRO=1 already covers the notice (it presses CROSS on it) and works on every disc.
+    - Not in the Europe, Asia, Japan and 1.04 patches: their unpatched lifts were not on this machine, and the hunk needs the function's text (to find it: the only `| 0xAFC8` in the US lift).
+      The setting does nothing there. No launcher checkbox (the launcher was being changed on another branch): Extra settings, or the environment.
+    - **Icon colour.** "Ctrl" / "Shift" next to the menu tabs (the engraved L2 / R2 cells of Menu00, fix 91) were drawn in a blue-grey; menu.drb draws those sprites white, so that was the colour seen.
+      Now the same beige as the other icons with a dark edge. LT / RT of the Xbox set use the same cells and change too. kbm_icons.py VERSION 3, XBOX_VERSION 2: made again by the launcher or BUILD.bat.
+    - **Royal HUD, menus: our side, fixed.** The runtime finds an icon file by the KEY of the texture, a hash of its data. Royal HUD changes other parts of Menu00 (crosshair, slot frames, eyes), so its Menu00
+      has another KEY, no file matches and the menus fall back to the PS3 buttons, with keyboard and pad alike. (A textures\replace file is not involved: an icon file always wins over it.)
+      Now make_mods.py calls kbm_icons.mod_icons() at each start with mods: for DSFont24_1000 / Menu00 / Menu08 that game_mods has changed it works the KEY out from the file (texture_key = the
+      runtime's hash; gives the three known KEYs exactly), draws our cells into the mod's atlas and saves <KEY>_kbm_mod_<name>.png and <KEY>_xbox_mod_<name>.png. Again only when the mods' files, the key
+      bindings or the art change, or one of its files is gone (kbm\mod_icons.txt); files of an earlier set of mods are removed when
+      another set is played (with every mod taken out they stay; nothing in the plain game has their KEYs). No runtime change.
+    - Only cells where the mod still has the game's button are drawn (mean difference up to 4 of 255; Royal HUD's saved-again cells measure 0.0 to 0.42). An atlas of another size is left alone (HD fonts).
+    - **Royal HUD, the HUD itself: the mod's own art, not changed.** It has emptied the L / R / square badges of the item slots in Menu08 (FE_key_L / _R / _Square), so there is no button to redraw.
+      DES_MOD_HUD_ICONS=1 draws the keyboard / Xbox badges there anyway. The icon beside the area name is eye_BG_s (Menu08 300,276-374,323) + icon_eye_normal1 (Menu00 264,313-303,352): the mod has emptied both,
+      because the big eye by the health bar uses the same Menu00 cells and it draws that one in Menu08 instead. Bringing it back needs a change to the mod's art or to menu.drb; not done.
+    - Tests: tools/tests/test_kbm_icons.py <usa game dir> <empty work dir> (KEYs, made-up mods); Royal HUD "Big Status Icons" merged by make_mods' own merge_tpf, both settings, looked at as pictures;
+      the edited ppu_recomp_018.cpp, also after lift_opt.py, passes clang-cl -fsyntax-only.
+    - To confirm in the game: all of it. The other Royal HUD versions were not looked at.
 342. **Setup downloads: big files come over up to 8 connections (player report: LLVM at 803 KB/s on a much faster line; branch fast-download, 2026-12-21; local test server only).**
     - setup/dl.py fetched every file over one connection. It has no speed limit of its own; the slow part is the route or the host's limit per connection.
     - Now: the first request is the same plain GET. When the answer says `Accept-Ranges: bytes`, has a length and at least 8 MB are left, further connections (one for each

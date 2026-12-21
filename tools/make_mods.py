@@ -869,6 +869,18 @@ def build(game_dir, mods_dir, dst, list_only=False, gamedata=None):
     return dst
 
 
+def button_icons(game_dir, dst):
+    """The keyboard / mouse and Xbox button icons for menu art a mod has changed (tools/kbm_icons.py mod_icons, NOTES
+    fix 340). Never stops the game: without them those menus show the PS3 buttons."""
+    try:
+        import kbm_icons as k                    # needs Pillow (setup/requirements.txt)
+        n = k.mod_icons(os.path.join(game_dir, USR), os.path.join(dst, USR), os.path.join(ROOT, 'textures'))
+        if n:
+            log('button icons for the mods\' menu art: %d files' % n)
+    except Exception as e:   # noqa: BLE001 -- an optional extra
+        log('button icons for the mods\' menu art not made (%s)' % e)
+
+
 def main():
     import argparse
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
@@ -913,6 +925,8 @@ def main():
         sys.exit(3)
     if build(a.game, a.mods, a.out, list_only=a.list, gamedata=gamedata) is None and not a.list:
         plain_again()
+    if not a.list and os.path.realpath(a.out) == os.path.realpath(os.path.join(ROOT, 'game_mods')):
+        button_icons(a.game, a.out)
 
 
 if __name__ == '__main__':

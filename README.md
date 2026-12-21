@@ -212,6 +212,7 @@ shortcut). Without the launcher, set the switches before running `PLAY.bat`.
 | *Upscale filter* (More picture options) | `DES_UPSCALE=nearest` | how the picture is enlarged to the window: nothing set = smooth, nearest = hard square pixels |
 | *Game* | `DES_GAME=game_remaster\|game_mod`, `DES_BOSS_RUSH=1`, `DES_RANDOM=items\|enemies\|both` | the PC Remaster mod, your imported models, [boss rush](#boss-rush) or the [randomiser](#randomiser) |
 | *Skip the intro* | `DES_SKIP_INTRO=1` | starts at PRESS START; story movies still play |
+| *(Extra settings only)* | `DES_SKIP_NOTICE=1` | the auto-save notice at start is not shown, the logos and the opening movie still are (USA disc only; *Skip the intro* skips the notice on every disc) |
 | *QoL Fixes: Easy mode* | `DES_EASY=1` | hits take half your HP (F7 in game; `DES_EASY_DAMAGE=1-99` sets the percent) |
 | *QoL Fixes: Mana regen* | `DES_MANA_REGEN=1` | 3 MP a second while alive (`DES_MANA_REGEN_RATE` = MP a minute) |
 | *QoL Fixes: OmniRoll* | `DES_OMNIROLL=1` | locked on, you roll where the stick points instead of in 4 directions ([mods](#mods)) |
@@ -331,7 +332,7 @@ Pictures with text (NOW LOADING, YOU DIED, area titles) are still English.
   | HD Font (7) | Works (sharper text at higher resolutions); USA / Europe only |
   | HemEnv Lighting (70) | Works |
   | Modern Loading Screens (71) | Works |
-  | Royal HUD, all 6 versions (57) | Works (pick one); stacks with the other HUD mods |
+  | Royal HUD, all 6 versions (57) | Works (pick one); stacks with the other HUD mods. Its art has no L / R / square badges on the item slots and no eye icon beside the area name (checked in Big Status Icons); `DES_MOD_HUD_ICONS=1` draws key / Xbox badges on the slots |
   | Soul values (51) | Works; stacks with the HUD mods |
   | Gray outline removal (8) | Partly: the line around loading screens turns dark instead of going away |
   | Open Nexus Pantheon (18) | Loads |
