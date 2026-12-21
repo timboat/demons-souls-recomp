@@ -6336,6 +6336,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Test: tools/tests/test_make_random_ai.py (made-up data).
     - To confirm in the game: moved-in enemies notice and attack; every world still loads (a bundle grows by up to about 26% of
       script text, and the room in the game's Lua memory is not known); Asia / Japan / Europe discs (only the US files were read).
+
 336. **Randomiser (items): random starting equipment for the ten classes (user request; branch randomizer-ai; tools only, not run in the game).**
     - The classes are CharaInitParam rows 1000-1009 (Soldier, Knight, Hunter, Priest, Magician, Wanderer, Barbarian, Thief, Temple Knight,
       Royalty): their Japanese row names and loadouts are the retail classes, and EBOOT.elf holds the list 1000..1009. No separate rows
@@ -6354,6 +6355,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       against these rules.
     - To confirm in the game: the creation screen and a new character show the new equipment, attacks and spells work, the roll is as
       before; Asia / Japan / Europe discs (only the US files were read).
+
 337. **Thin rectangle lines round HUD and menu pieces above 1x: DES_UI_EDGE (branch ui-lines, 2026-12-21; off by default, the cure itself not yet run in the game).**
     - Cause: the 2D layer is quads cut from texture atlases (menu.tpf), bilinear, one texel per pixel at 1280x720. At 1x every sample is a texel centre. At 2x
       the outermost host pixel is a quarter texel from the sprite's edge, so 25% of it is the atlas texel beside the sprite (more at a corner, up to half at 1.5x).
@@ -6376,6 +6378,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Tests: mac/tests/test_ui_edge.c (software rasteriser: neighbour share at 1.25x to 4x goes to 0, no pixel lost or drawn twice, the inside unmoved).
     - Not known: whether the start-up logos and the loading pictures use these two programs (if not, they are not treated).
     - To do after the game test: make the mode that looks best the default (rsx_ui_edge_mode).
+
 338. **Menus with the mouse: title click, System menu, vendor tabs, flicker between rows (branch menu-mouse; unit tests only, not run in the game).**
     Continues 89 and 93. Code: the pointing block in ppu_recomp_086 (lifted-code patches), cellPad.c (Windows and the other platforms).
     - Title: PRESS START (menu parameter 0x14 = 2) asks only for START, and a click was CROSS, or dropped as "no item". Hit state 3 now
@@ -6400,11 +6403,12 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       libs/input/tests/test_menu_mouse.c in the runtime patch. The real step functions were run in a small interpreter on the US EBOOT:
       every System row from every row, with and without a save; every tab from every tab.
     - To confirm in the game: all of the above (DES_POINT_LOG=1 prints hits and moves).
+
 339. **Launcher: extra mouse buttons, Quality "Custom", first-frame language, the Custom rate line, mods help (branch launcher-fixes, 2026-12-21).**
     - Mouse buttons 4 and 5: no fault found in the Windows Controls page. In Edge (headless, simulated back / forward buttons) they bind as MB4 / MB5
       and the page does not navigate. What did fail: Windows has only five mouse buttons (VK_XBUTTON2 is the last), so a mouse's own software sends the
       others as keys, and the page dropped keys it did not know without a word. Now F13-F24 and the browser back / forward keys (BBACK, BFWD) can be
-      bound in both launchers and in cellPad.c (PAD_KEYS), an unusable key is named, and a line says how to set up button 6 and up.
+      bound in the launcher (also in the classic one, until fix 347 took it out) and in cellPad.c (PAD_KEYS), an unusable key is named, and a line says how to set up button 6 and up.
     - macOS / Linux: the game takes Button4 to Button8, but the web view may not report them (WebKit, not checked on a device), so the mouse
       column has a list to pick from while it waits, as the controller column had.
     - Quality "Custom" did nothing: its handler returned, because Custom only named "the values match no profile". It now opens anti-aliasing, sharpening and
@@ -6421,6 +6425,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       mods text says an archive with a program in it is not used.
     - Checks: tsc, vitest, cargo test, selftest_patches.py, and the built page in headless Edge with a stubbed backend. Not run: the launcher itself (WebView2),
       a real mouse, the game, macOS, Linux.
+
 340. **Auto-save notice can be skipped; Shift / Ctrl beside the menu tabs are beige; button icons with menu art mods such as Royal HUD (branch notice-icons, 2026-12-21; read and unit-tested, not run in the game).**
     - **DES_SKIP_NOTICE=1 (off by default; US lift only).** The notice (menu FMG entry 78, id 45000) is opened by state 2 of the title step (func_0018C8C8; state at +0x8, handler table at
       0x018D1AE4 = state 0). State 3 (func_0018CAC8) sets a byte, waits for the box (menu job 0x11) to be answered, resets the answer (func_007216D0(-1, -1)) and goes on; state 4 only counts;
@@ -6443,6 +6448,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Tests: tools/tests/test_kbm_icons.py <usa game dir> <empty work dir> (KEYs, made-up mods); Royal HUD "Big Status Icons" merged by make_mods' own merge_tpf, both settings, looked at as pictures;
       the edited ppu_recomp_018.cpp, also after lift_opt.py, passes clang-cl -fsyntax-only.
     - To confirm in the game: all of it. The other Royal HUD versions were not looked at.
+
 341. **Translations on every disc, and a check script (branch translations-all, 2026-12-21; not run in the game).**
     - Arabic was tied to the USA disc by translation.json ("disc": "US") and by MSG/NA_ENGLISH and FONT/NA_ENGLISH written into the
       scripts. The string ids are the same on all discs. What differs is the folder the executable reads for English: Europe
@@ -6470,6 +6476,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       Not tested: anything in the game, the title movie off the USA disc, the Asia 1.00 and Japan 1.00 text and layout.
     - Seen, not changed: make_boss_rush.py eng_dir() and kbm_icons.py eng_dir() use NA_ENGLISH on the European disc, which the game does
       not read there.
+
 342. **Setup downloads: big files come over up to 8 connections (player report: LLVM at 803 KB/s on a much faster line; branch fast-download, 2026-12-21; local test server only).**
     - setup/dl.py fetched every file over one connection. It has no speed limit of its own; the slow part is the route or the host's limit per connection.
     - Now: the first request is the same plain GET. When the answer says `Accept-Ranges: bytes`, has a length and at least 8 MB are left, further connections (one for each
@@ -6490,6 +6497,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Tests: setup/tests/test_dl_multi.py (local server: slow, hung, dropped and refused connections, no or wrong ranges, a changed file, cancel, kill, full disk).
       A server with 4 MB/s per connection: 64 MB in 2.3 s instead of 16.2 s. GitHub's release host answers a range request for the LLVM file with 206 and the same ETag (checked).
       Not tested: a whole download from GitHub, the player's line, the launcher's progress bar, Linux / macOS / Termux.
+
 343. **A save is all old or all new after a crash or a power cut (study idea 4; branch safe-saves, 2026-12-21; unit tests only, not run in the game).**
     - Before: cellSaveData.c opened the live files with wb / r+b, and deletes ran at once. An autosave is "delete 02USER.DAT, write 202USER.DAT" (262144
       bytes; the two or three names rotate, seen in the logs), some also write ICON0.PNG and PIC1.PNG. A stop in between left a mix or a cut file, nothing was
@@ -6516,6 +6524,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       files held open, read-only files. With either of two folder flushes taken out, the power model fails, as it should. Run on Windows only; the POSIX code was compiled for
       Android (NDK) and never run. test_savedata_param_sfo.c was adapted.
     - Relies on: a drive that honours a flush, an atomic rename. Under Proton the folder flush (FlushFileBuffers on a directory) is assumed to reach fsync; not checked.
+
 344. **Northern Limit 2 enemies: no AI scripts and no navmesh are loaded for that world (branch nl2-enemies; tools only, not run in the game).**
     - First cause, from the disc and the lifted code: there is no SCRIPT/m07.luabnd (every played world has one). func_0034E338 asks for
       script:/m%02d.luabnd and gets a file object even when the file is missing; func_001419D8 then loads the loose AI list
@@ -6541,6 +6550,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Tests: tools/tests/test_make_nl2_enemies.py (made-up data); on the US disc's files the archive builds and make_mods.py takes all 5 files.
     - To confirm in the game: the enemies stand, notice, chase and attack; none falls (322 saw falls with parts 104-107 and 122-124, which
       include floors now used: h0000, h0018, h0019); Northern Limit 1 still loads with the mod. Asia / Japan / Europe: not looked at.
+
 345. **Sound out of sync (player report, Europe disc on Windows, custom 120 fps; branch sound-sync, 2026-12-21): what can make sound late,
      two faults of the output fixed, the delay now in the recording. The player's own cause is NOT known; nothing here was run in the game.**
      - Checked and ruled out:
@@ -6577,6 +6587,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
        cellAudio.c and sys_event.c pass a syntax check for Android; not compiled for Linux or macOS. setup/selftest_patches.py ok.
      - Next report: "voice synthesis behind" at the marks = CPU; "missed" = the game's mixer starved; delay growing from the first to the last
        minute = the output; all flat = Bluetooth / the TV, or a freeze during a cutscene.
+
 346. **macOS: tools/lift_opt.py on by default, user-interactive QoS on the threads a frame waits on (branch mac-perf, 2026-12-21; NOT run or built on a Mac).**
     - *lift_opt.* mac/rebuild.sh built the lifter's output as it is. It now passes -DDS_LIFT_OPT=ON with drain,mem,so,cs,cr,vscr,vbyte,nan,tail: Android's
       arm64 set (fix 240) without noalias (it hangs the clang-cl build, fix 324). vbyte is in because its NEON form is chosen by __aarch64__, not by Android.
@@ -6606,6 +6617,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
          A = DES_BUILD=port/build_mac_nolo DES_MAC_QOS=0, B = DES_MAC_QOS=0, C = defaults. B against A is lift_opt, C against B is QoS. Take the frames published a second (mean, lowest second)
          and the uneven share from the window's stats line (PS3RECOMP_HOST_STATS=1), and the game's CPU time over the run (ps -o time).
       6. C for 20 minutes at 60: sound without gaps, menus and other apps still responsive, loading screens not longer than with B.
+
 347. **The classic Windows launcher is gone (branch drop-classic, 2026-12-21; unit tests only, nothing run on a clean Windows).**
     - Removed: project/launcher (launcher.cpp, launcher_res.h, copy_to_root.cmake), its CMake target, its release step and place in the ZIP, the
       "More settings (classic window)" row, and the tests that read its source. The Tauri launcher (mac/launcher) is the only one on Windows.
