@@ -97,6 +97,7 @@ def urlopen(url, *a, **k):
     fd, out = tempfile.mkstemp(prefix='ds_dl_', suffix='.part')
     os.close(fd)
     hdrs = {k.title(): v for k, v in (req.header_items() if req else [])}   # urllib says 'User-agent'
+    hdrs.pop('Range', None)   # WebClient refuses it; the answer is the whole file (status 200)
     hdrs.setdefault('User-Agent', 'DemonsSoulsRecomp-setup')     # (PowerShell's JSON reader rejects case twins)
     try:
         r = _ps(_FETCH, {'DS_URL': full, 'DS_OUT': out, 'DS_HDRS': json.dumps(hdrs)}, 3 * 3600)
