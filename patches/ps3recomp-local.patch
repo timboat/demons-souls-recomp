@@ -10362,10 +10362,10 @@ index 0000000..41ef9a8
 +#endif
 diff --git a/libs/input/pad_win_sdl.h b/libs/input/pad_win_sdl.h
 new file mode 100644
-index 0000000..6db7529
+index 0000000..7e0cec6
 --- /dev/null
 +++ b/libs/input/pad_win_sdl.h
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,194 @@
 +/* PlayStation pads on Windows through SDL2.dll, beside XInput (cellPad.c, Demon's Souls NOTES fix 332).
 + *
 + * XInput does not see a DualSense, DualShock 4 or DualShock 3. SDL2's HIDAPI drivers do. The DLL is loaded
@@ -10445,6 +10445,41 @@ index 0000000..6db7529
 +    return LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
 +}
 +
++/* SDL's HIDAPI device watcher is a hidden window on the thread that starts SDL: a pad plugged in later is
++ * only noticed when that thread handles window messages. The game's threads do not, and the one that polls
++ * need not be the one that called cellPadInit, so SDL is started on a thread of its own, which does nothing
++ * but that afterwards. Every other SDL call here stays on the polling thread. */
++static HANDLE s_pws_started;
++
++static DWORD WINAPI pws_thread(LPVOID unused)
++{
++    (void)unused;
++    static const char* const hints[][2] = {
++        { "SDL_NO_SIGNAL_HANDLERS", "1" },
++        { "SDL_XINPUT_ENABLED", "0" }, { "SDL_DIRECTINPUT_ENABLED", "0" },
++        { "SDL_JOYSTICK_RAWINPUT", "0" }, { "SDL_JOYSTICK_WGI", "0" },
++        { "SDL_JOYSTICK_HIDAPI", "0" },
++        { "SDL_JOYSTICK_HIDAPI_PS3", "1" }, { "SDL_JOYSTICK_HIDAPI_PS4", "1" }, { "SDL_JOYSTICK_HIDAPI_PS5", "1" },
++        { "SDL_JOYSTICK_HIDAPI_PS4_RUMBLE", "1" }, { "SDL_JOYSTICK_HIDAPI_PS5_RUMBLE", "1" },   /* rumble over Bluetooth */
++        { "SDL_JOYSTICK_THREAD", "1" },
++        { "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1" },      /* as XInput: read without focus */
++    };
++    for (size_t i = 0; i < sizeof hints / sizeof hints[0]; i++) s_pws.SDL_SetHint(hints[i][0], hints[i][1]);
++    s_pws.SDL_SetMainReady();
++    const int ok = s_pws.SDL_InitSubSystem(PWS_INIT_GAMECONTROLLER) == 0;
++    if (ok) {
++        s_pws.SDL_JoystickEventState(0);        /* nothing reads the event queue: keep it empty */
++        s_pws.SDL_GameControllerEventState(0);
++        s_pws_ready = 1;
++        printf("[cellPad] SDL2.dll loaded: PlayStation pads are read directly\n");
++    } else
++        printf("[cellPad] SDL: %s: PlayStation pads not read\n", s_pws.SDL_GetError());
++    SetEvent(s_pws_started);
++    MSG msg;
++    while (ok && GetMessageW(&msg, NULL, 0, 0) > 0) DispatchMessageW(&msg);   /* until the process ends */
++    return 0;
++}
++
 +static void pws_init(void)
 +{
 +    if (s_pws_tried) return;
@@ -10466,26 +10501,14 @@ index 0000000..6db7529
 +        FreeLibrary(m);
 +        return;
 +    }
-+    static const char* const hints[][2] = {
-+        { "SDL_NO_SIGNAL_HANDLERS", "1" },
-+        { "SDL_XINPUT_ENABLED", "0" }, { "SDL_DIRECTINPUT_ENABLED", "0" },
-+        { "SDL_JOYSTICK_RAWINPUT", "0" }, { "SDL_JOYSTICK_WGI", "0" },
-+        { "SDL_JOYSTICK_HIDAPI", "0" },
-+        { "SDL_JOYSTICK_HIDAPI_PS3", "1" }, { "SDL_JOYSTICK_HIDAPI_PS4", "1" }, { "SDL_JOYSTICK_HIDAPI_PS5", "1" },
-+        { "SDL_JOYSTICK_HIDAPI_PS4_RUMBLE", "1" }, { "SDL_JOYSTICK_HIDAPI_PS5_RUMBLE", "1" },   /* rumble over Bluetooth */
-+        { "SDL_JOYSTICK_THREAD", "1" },                       /* sees pads plugged in later, no window needed */
-+        { "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1" },      /* as XInput: read without focus */
-+    };
-+    for (size_t i = 0; i < sizeof hints / sizeof hints[0]; i++) s_pws.SDL_SetHint(hints[i][0], hints[i][1]);
-+    s_pws.SDL_SetMainReady();
-+    if (s_pws.SDL_InitSubSystem(PWS_INIT_GAMECONTROLLER) != 0) {
-+        printf("[cellPad] SDL: %s: PlayStation pads not read\n", s_pws.SDL_GetError());
++    s_pws_started = CreateEventW(NULL, TRUE, FALSE, NULL);
++    HANDLE t = s_pws_started ? CreateThread(NULL, 0, pws_thread, NULL, 0, NULL) : NULL;
++    if (!t) {
++        printf("[cellPad] SDL thread not started: PlayStation pads not read\n");
 +        return;
 +    }
-+    s_pws.SDL_JoystickEventState(0);        /* nothing reads the event queue: keep it empty */
-+    s_pws.SDL_GameControllerEventState(0);
-+    s_pws_ready = 1;
-+    printf("[cellPad] SDL2.dll loaded: PlayStation pads are read directly\n");
++    WaitForSingleObject(s_pws_started, INFINITE);   /* set on success and on failure */
++    CloseHandle(t);
 +}
 +
 +/* Open and close pads. A new pad takes the lowest free place; a new device is looked for twice a second. */

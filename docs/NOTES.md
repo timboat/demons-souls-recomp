@@ -6251,6 +6251,8 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
 
 332. **DualSense and DualShock 4 on Windows without Steam Input or DS4Windows (branch pads-ps-rumble, 2026-12-21; fake pads and SDL's virtual pad only, no real pad test).**
      - XInput does not see these pads. SDL2.dll is loaded at run time from the exe's folder (pad_win_sdl.h): no link dependency, no headers. Without it, or with PS3_PAD_SDL=0, nothing changes.
+     - SDL is started on a thread of its own, which then only handles window messages: SDL's HIDAPI device watcher is a hidden window on the starting thread, and a pad plugged in later is
+       noticed only if that thread does so (read in SDL3's SDL_hidapi.c; SDL 2.32 assumed the same, not checked). Started on the cellPadInit thread it would have depended on which guest thread polls.
      - SDL opens PlayStation pads only, through its HIDAPI PS3 / PS4 / PS5 drivers. Its XInput, DirectInput, raw input, WGI and other HIDAPI drivers are off, so an XInput pad is never read twice. Steam Input hides the real pad from SDL itself.
      - DS4Windows can leave the real pad visible beside its virtual XInput pad. Port 0 reads one source, never a mix, and XInput wins: an SDL pad takes port 0 from a connected XInput pad only after 150 ms in use while every XInput pad is idle (pad_win_route.h).
      - XInput slots, the port 0 follow rule (fixes 204-206; PAD_PORT0_FOLLOW=0) and keyboard + mouse are as before. SDL pads take the ports left over. While port 0 is an SDL pad the game shows PS3 button icons.
