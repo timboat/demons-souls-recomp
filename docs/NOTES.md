@@ -6189,7 +6189,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
      - Fix that works (tested): give every enemy part a valid collision index (112, any NL2 collision part, 104-147 in the table; 104-107 and 122-124 made the characters fall into the void at y -1097, 108-121 stood on
        the floor). With it all 21 are active at their MSB positions standing on the floor (y 96.5 / 76.5 / 46.5 ...), flags 0x00190040, and with the lua hide removed they render (translucent figures, screenshot
        testenv/stress/runs/nl2h/shot.png). tools/make_nl2_enemies.py writes mods/50-NL2-enemies-EXPERIMENTAL.zip (MSB + lua); the files it makes are byte-identical to the tested ones.
-     - NOT proven: that they attack or chase (in 18 s with the player 11-13 m away, in god mode, none moved or aggroed; the translucent Shadow Man may need its own trigger / the destroyed candelabra, or a navmesh
+     - (See fix 344: no AI scripts or navmesh are loaded there.) NOT proven: that they attack or chase (in 18 s with the player 11-13 m away, in god mode, none moved or aggroed; the translucent Shadow Man may need its own trigger / the destroyed candelabra, or a navmesh
        link), that the mods/ loader picks up this archive (tested with a hard-linked game copy, not through game_mods), that the right collision per enemy matters for far groups (they were active from 50-250 m
        away with 112, so probably not), the candelabra objects (1007-1019) and the shadow objects, EU / Asia / Japan.
      - Test aid: DES_MODMENU_TEST_SPAWNPAGE="<sec>:chrs,<tag>" logs every placed enemy's slot, entity id, think / npc, team, HP, flags, position and distance to the player ([nl2] lines).
@@ -6336,7 +6336,6 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Test: tools/tests/test_make_random_ai.py (made-up data).
     - To confirm in the game: moved-in enemies notice and attack; every world still loads (a bundle grows by up to about 26% of
       script text, and the room in the game's Lua memory is not known); Asia / Japan / Europe discs (only the US files were read).
-
 336. **Randomiser (items): random starting equipment for the ten classes (user request; branch randomizer-ai; tools only, not run in the game).**
     - The classes are CharaInitParam rows 1000-1009 (Soldier, Knight, Hunter, Priest, Magician, Wanderer, Barbarian, Thief, Temple Knight,
       Royalty): their Japanese row names and loadouts are the retail classes, and EBOOT.elf holds the list 1000..1009. No separate rows
@@ -6355,3 +6354,28 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       against these rules.
     - To confirm in the game: the creation screen and a new character show the new equipment, attacks and spells work, the roll is as
       before; Asia / Japan / Europe discs (only the US files were read).
+344. **Northern Limit 2 enemies: no AI scripts and no navmesh are loaded for that world (branch nl2-enemies; tools only, not run in the game).**
+    - First cause, from the disc and the lifted code: there is no SCRIPT/m07.luabnd (every played world has one). func_0034E338 asks for
+      script:/m%02d.luabnd and gets a file object even when the file is missing; func_001419D8 then loads the loose AI list
+      (ai:/ai_script.loadlist) only when that object is null, so it never does. The event scripts are asked for by name, which is why the loose
+      m07_01_00_00.lua runs. So the Shadow Men (NpcParam / think 212000, 212000_battle + 010000_logic, the same as in Latria 3-2) had no script.
+      A log of an older run of the randomiser without fix 335 shows the same rule: the missing AI scripts were never opened as loose files.
+    - Navmesh: MAP/M07_01_00_00 has 43 loose nXXXXb1.nvm + n_layout.nvm, but no .nvmbnd, and its .arealoadlist does not name one (Northern Limit 1
+      has the file but not the line). The .mcp lists the 43 rooms. n0035B1 has the group bits of n0034B1 in the MSB (a slip: h0035B1 has its own).
+    - Collision index: navmesh nXXXX and collision hXXXX cover the same floor (42 of 43 by a rough check of their extents, h0001B1 not confirmed; no enemy is on it), and every enemy stands on a navmesh
+      (gap 0.0-0.5 m). Fix 322 gave them all part 112 (h0008B1), whose floor none of them stands on. The finished maps mostly use the enemy's own: of 952
+      placed enemies on 16 maps, 651 have the number of the navmesh under them and 36 another number of the same group; 265 have neither.
+      A guess, not checked in the code: the game moves an enemy only while the room of its collision part is near the player. The parts 104-107 that
+      made enemies fall in fix 322 are rooms 0-3, at the test spot (140, 96.5, -1), so enemies of rooms that were not loaded would have dropped; and with 112
+      (37 m away) they may have stood only because they were frozen. It does not explain 122-124 (rooms 18-20, over 100 m away). So
+      `--coll 112` is not proof of a good index, only fix 322's state again.
+    - Events: the lua only hides and shows the enemies (SetDrawEnable); nothing in it turns their AI on or off.
+    - tools/make_nl2_enemies.py now also writes SCRIPT/m07.luabnd.dcx.sdat (shared scripts, the m07 event scripts, AI library, the 4 AI scripts these
+      enemies need, copied from the other worlds), m07_01_00_00.nvmbnd, the load list line, each enemy's own collision and the n0035B1 bits.
+      18 of 21 enemies: c4040 / c7050 / c7090 point at an NpcParam that does not exist (705000) and stay inactive (322 activated them).
+      `--coll 112 --no-ai --no-navmesh` gives fix 322's enemies again (one MSB byte differs, the n0035B1 bits), to try the parts one by one.
+    - The bundle is for the whole world: with the mod, Northern Limit 1 and 3 also take their event scripts from it (the same text).
+    - NVM (big-endian): u32 1, vertex count / offset, triangle count / offset; vertices 3 x f32, triangles 28 bytes (3 vertices, 3 neighbours, flags).
+    - Tests: tools/tests/test_make_nl2_enemies.py (made-up data); on the US disc's files the archive builds and make_mods.py takes all 5 files.
+    - To confirm in the game: the enemies stand, notice, chase and attack; none falls (322 saw falls with parts 104-107 and 122-124, which
+      include floors now used: h0000, h0018, h0019); Northern Limit 1 still loads with the mod. Asia / Japan / Europe: not looked at.
