@@ -273,13 +273,18 @@ all -- is swapped with another one: a boss gives whatever landed in its place, a
 world. Keys stay where they are, so nothing needed to get through is moved. Enemy drops, shops and NPC gifts are as
 in the normal game.
 
+- **Starting equipment** is random too: each of the ten classes gets other weapons, shields, catalysts, armour and
+  spells, chosen so that the class can use them with its stats and carries no more weight than before. Stats, rings
+  and supplies stay. It takes effect when you create a character. `DES_RANDOM_START=own` keeps the normal equipment.
+
 - **Runs:** each playthrough is a run with its own world and saves. Under *Run* in the launcher, pick one to go on
   with it (its mode and enemy HP come back with it) or *New run* for a fresh world. Without the launcher:
   `DES_RANDOM_RUN=2` (a number; default: the last one played, else 1).
 - **The seed** of a run is made the first time and kept in `random\runs\<n>\seed.txt`, so its world stays the same
   between sessions. `DES_RANDOM_SEED=<any text>` gives the chosen run that seed (the same text gives the same world
   on every PC); `DES_RANDOM_SEED=new` gives it a new one.
-- **Spoilers:** `game_random\RANDOM_SPOILER.txt` lists every place and what it holds now.
+- **Spoilers:** `game_random\RANDOM_SPOILER.txt` lists every place and what it holds now, and what each class starts
+  with.
 
 **Randomiser (enemies)** (`DES_RANDOM=enemies`; *items + enemies* is `both`): every ordinary enemy in the worlds and
 the tutorial becomes a random enemy type from anywhere in the game -- a Plague Rat where a Dregling stood, a Skeleton

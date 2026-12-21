@@ -4,6 +4,7 @@
                                               made the first time and kept, so a playthrough's world stays the same)
   python tools/make_random.py --run <n>       the run (default: DES_RANDOM_RUN, else the last played, else 1)
   python tools/make_random.py --seed <text>   another seed for that run; --seed new = a fresh one
+  python tools/make_random.py --start own     the ten starting classes keep their own equipment and spells
   python tools/make_random.py --check         builds nothing: prints what would be shuffled and checks the rules
 
 What is shuffled (mode "items"): what lies in the world -- every treasure the maps place (MSB treasure events: on
@@ -12,7 +13,13 @@ with GetRateItem), swapped between all those places. Each place keeps its own it
 what you already picked up stays right; only what the lot holds moves (items, counts, chances). A boss gives what
 landed in its lot, and its demon's soul lies somewhere in the world. Stays where it is: keys and other key items
 (goods type 1: the Prison of Hope keys, the Copper Key ...), lots that enemies also drop (NpcParam), empty lots and
-the unused test map (m99). Enemy drops, shops, other NPC gifts and the starting classes are not changed.
+the unused test map (m99). Enemy drops, shops and other NPC gifts are not changed.
+
+Modes "items" and "both" also give the ten starting classes random equipment (--start own / DES_RANDOM_START=own keeps
+theirs): weapons, shields, catalysts, talismans and spares, armour, ammunition for the bow or crossbow, and the spells
+of the classes that have them. Picked from what a player can get in the game, usable with the class's stats, unisex
+armour only, never heavier in total than the class's own loadout, never more attunement slots. Stats, rings, goods and
+keys stay. A class's equipment is taken when the character is created.
 
 game_random/ = hard links to game/ (no extra space) + the shuffled gameparam bundle (loose and .dcx); with enemies
 also the maps and the world script bundles, which get the AI scripts of the enemies moved in. game/ is never
@@ -21,7 +28,7 @@ written. game_random/RANDOM_SPOILER.txt lists every place and what it now holds.
 Runs (one world per playthrough), never your normal saves -- start a new character in each:
   random/runs/<n>/seed.txt       the run's seed
   random/runs/<n>/gamedata/      its saves (PS3_GAMEDATA_ROOT)
-  random/runs/<n>/settings.txt   "mode=items|enemies|both" and "hp=match|own", as last built
+  random/runs/<n>/settings.txt   "mode=items|enemies|both", "hp=match|own" and "start=random|own", as last built
   random/last.txt                the number of the run built last: the play scripts read it after this tool
 The one random/seed.txt and random/gamedata of older versions are moved (never copied or deleted) into a run.
 """
@@ -48,6 +55,7 @@ GOODS = 0x40000000
 KEEP_GOODS_TYPES = (1,)          # key items: never moved (they open the way)
 SOULS_TYPE = 3                   # demon's souls: shuffled, and the bosses' rewards with them
 TEST_MAPS = ('m99',)
+SPELL = 'spell'                  # the key of spell names in names(): not an item category
 
 
 def log(msg):
@@ -115,6 +123,10 @@ class Param:
         o, t = self.f[field]
         return struct.unpack_from('>' + FMTS[t], self.b, self.rows[rid] + o)[0]
 
+    def put(self, rid, field, value):
+        o, t = self.f[field]
+        struct.pack_into('>' + FMTS[t], self.b, self.rows[rid] + o, value)
+
     def save(self):
         self.entry['data'] = bytes(self.b)
 
@@ -172,7 +184,7 @@ def names(usr):
     else:
         return {}
     bnd = sf.Bnd3(sf.dcx_decompress(rd(p))[0])
-    tables = {'アイテム名': GOODS, '武器名': 0, '防具名': 0x10000000, 'アクセサリ名': 0x20000000}
+    tables = {'アイテム名': GOODS, '武器名': 0, '防具名': 0x10000000, 'アクセサリ名': 0x20000000, '魔法名': SPELL}
     out = {}
     for e in bnd.entries:
         base = e['name'].replace('\\', '/').rsplit('/', 1)[-1].rsplit('.', 1)[0]
@@ -238,6 +250,223 @@ def apply(lots, pairs):
         d = lots.rows[place]
         lots.b[d:d + end] = old[s]
     lots.save()
+
+
+# ------------------------------------------------------------------------------------------------- starting classes
+
+# The CharaInitParam rows of the ten classes of the character creation screen (EBOOT.elf has the list 1000..1009; the
+# other rows are NPCs, phantoms, the tutorial's demo characters and debug players). Men and women share a row.
+CLASSES = {1000: 'Soldier', 1001: 'Knight', 1002: 'Hunter', 1003: 'Priest', 1004: 'Magician', 1005: 'Wanderer',
+           1006: 'Barbarian', 1007: 'Thief', 1008: 'Temple Knight', 1009: 'Royalty'}
+WEAPON_SLOTS = ('equip_Wep_Right', 'equip_Subwep_Right', 'equip_Wep_Left', 'equip_Subwep_Left')
+# (field, EquipParamProtector flag, the "No Equipment" row of that slot)
+ARMOUR_SLOTS = (('equip_Helm', 'headEquip', 101700), ('equip_Armer', 'bodyEquip', 201700),
+                ('equip_Gaunt', 'armEquip', 301500), ('equip_Leg', 'legEquip', 401500))
+SPELL_SLOTS = tuple('equip_Spell_0%d' % k for k in range(1, 8))
+BOW, CROSSBOW = 10, 11                   # EquipParamWeapon.weaponCategory
+CATALYST, SHIELD, ARROW, BOLT, FIST = 8, 12, 13, 14, 100300
+UNISEX = 3                               # equipModelGender: 1 men only, 2 women only
+FIRST_MIRACLE = 2000                     # Magic.param: sorceries from 1000, miracles from 2000
+ATTACK_SPELLS = (1000, 1001, 1008, 1010, 1011, 1017, 1021)    # sorceries that hurt on their own
+TRIES = 4000
+MIN_DURABILITY = 30    # a starting weapon below this is left out (Storm Ruler 10, Broken Sword 11)
+
+
+def placed_npcs(usr):
+    """NpcParam ids of the characters the maps place (the test map aside)."""
+    out, d = set(), find(usr, 'MAP', 'MAPSTUDIO')
+    for f in sorted(os.listdir(d)):
+        if not f.lower().endswith('.msb') or f.startswith(TEST_MAPS):
+            continue
+        b = rd(os.path.join(d, f))
+        for r in br.msb_lists(b).get('PARTS_PARAM_ST', []):
+            if struct.unpack_from('>i', b, r + 4)[0] == PART_ENEMY:
+                to = struct.unpack_from('>I', b, r + 0x5C)[0]
+                out.add(struct.unpack_from('>i', b, r + to + 0xC)[0])
+    return out
+
+
+def obtainable(usr, bnd, defs, lots):
+    """{(category, id)} of the weapons and armour a player can get: the maps' treasures, the bosses' and events'
+    rewards, the drops of the characters the maps place, and the shops. Upgraded ones (+n, the other paths) are left
+    out."""
+    npc = Param(bundle_entry(bnd, 'npcparam'), defs['NpcParam'])
+    shop = Param(bundle_entry(bnd, 'shoplineupparam'), defs['ShopLineupParam'])
+    ids = {lot for lot, maps in treasures(usr).items() if not all(m.startswith(TEST_MAPS) for m in maps)}
+    ids |= set(boss_rewards(usr))
+    ids |= {npc.get(n, 'itemLotId_%d' % k) for n in placed_npcs(usr) if n in npc.rows for k in range(1, 7)}
+    out = {(c, i) for lot in ids if lot in lots.rows for c, i, _, _ in lot_items(lots, lot)}
+    for r in shop.rows:
+        t = shop.get(r, 'equipType')
+        if t in (0, 1):                        # weapon, armour
+            out.add((t * 0x10000000, shop.get(r, 'equipId')))
+    return {(c, i) for c, i in out if c in (0, 0x10000000) and i % 100 == 0}
+
+
+def gear_tables(bnd, defs, got):
+    """-> (weapons {id: {...}}, armour {id: (slot field, weight, unisex)}, spells {id: (slots, faith)}); "got" marks
+    what obtainable() found."""
+    wp = Param(bundle_entry(bnd, 'equipparamweapon'), defs['EquipParamWeapon'])
+    pr = Param(bundle_entry(bnd, 'equipparamprotector'), defs['EquipParamProtector'])
+    mg = Param(bundle_entry(bnd, 'magic'), defs['MagicParam'])
+    weapons = {}
+    for i in wp.rows:
+        weapons[i] = {'cat': wp.get(i, 'weaponCategory'), 'weight': wp.get(i, 'weight'),
+                      'need': tuple(wp.get(i, 'proper' + s) for s in ('Strength', 'Agility', 'Magic', 'Faith')),
+                      'magic': wp.get(i, 'enableMagic'), 'miracle': wp.get(i, 'enableMiracle'),
+                      'got': (0, i) in got and i != FIST and wp.get(i, 'durabilityMax') >= MIN_DURABILITY}
+    armour = {}
+    for i in pr.rows:
+        for field, flag, none in ARMOUR_SLOTS:
+            if pr.get(i, flag):
+                armour[i] = (field, pr.get(i, 'weight'), pr.get(i, 'equipModelGender') == UNISEX,
+                             (0x10000000, i) in got and i != none)
+    spells = {i: (mg.get(i, 'slotLength'), mg.get(i, 'faithForGet')) for i in mg.rows
+              if not mg.get(i, 'disableOffline')}          # Resurrection, Banish: online only
+    return weapons, armour, spells
+
+
+def roles(w):
+    """What a weapon can stand in for: a class's slot gets another of the same role."""
+    if w['cat'] in (BOW, CROSSBOW):
+        return {'ranged'}
+    if w['cat'] == CATALYST:
+        return ({'catalyst'} if w['magic'] else set()) | ({'talisman'} if w['miracle'] else set())
+    return {{SHIELD: 'shield', ARROW: 'arrow', BOLT: 'bolt'}.get(w['cat'], 'melee')}
+
+
+def usable(w, stats):
+    """One-handed with (str, dex, int, faith) -- a bow is always held in both hands, which counts str x 1.5."""
+    st = (stats[0] * 3 // 2 if w['cat'] == BOW else stats[0],) + tuple(stats[1:])
+    return all(have >= need for have, need in zip(st, w['need']))
+
+
+def class_gear(old, stats, weapons, armour, rng):
+    """old = {field: value} of a class -> its new weapon and armour fields. Never heavier than the old ones together;
+    an empty hand stays empty."""
+    held = [f for f in WEAPON_SLOTS if old[f] in weapons and old[f] != FIST]
+    choices = {}
+    for f in held:
+        role = roles(weapons[old[f]])
+        # the class's own one is always there: it is obtainable, and it is what fits when nothing else does
+        choices[f] = sorted({i for i, w in weapons.items()
+                             if w['got'] and roles(w) & role and usable(w, stats)} | {old[f]})
+    worn = [(f, none) for f, _, none in ARMOUR_SLOTS if old[f] in armour]
+    for f, none in worn:
+        choices[f] = sorted(i for i, a in armour.items() if a[0] == f and a[2] and a[3]) or [old[f]]
+
+    def weight(new):
+        return sum(weapons[new[f]]['weight'] for f in held) + sum(armour[new[f]][1] for f, _ in worn)
+
+    limit = weight(old) + 1e-3
+    for _ in range(TRIES):              # first a whole loadout at once, with something in every armour slot worn
+        new = {f: rng.choice(choices[f]) for f in choices}
+        if len({new[f] for f in held}) == len(held) and weight(new) <= limit:
+            return new
+    # the light classes: slot by slot in a random order, always leaving enough weight for the slots still to fill
+    weighs = {f: {i: weapons[i]['weight'] for i in choices[f]} for f in held}
+    for f, none in worn:
+        weighs[f] = {i: armour[i][1] for i in choices[f]}
+        if none in armour:
+            weighs[f][none] = armour[none][1]
+    todo, new, left = rng.sample(list(weighs), len(weighs)), {}, limit
+    while todo:
+        f = todo.pop()
+        fit = sorted(i for i, w in weighs[f].items() if w <= left - sum(min(weighs[g].values()) for g in todo))
+        if f in held:                                     # the same weapon twice: only if it must be
+            fit = [i for i in fit if i not in [new.get(g) for g in held]] or fit
+        else:
+            fit = [i for i in fit if weighs[f][i] > 0] or fit
+        new[f] = rng.choice(fit)
+        left -= weighs[f][new[f]]
+    return new
+
+
+def class_ammo(old, new, weapons, rng):
+    """The ammunition fields that go with the class's new bow or crossbow (as many as it had)."""
+    def kinds(gear):
+        return [weapons[gear[f]]['cat'] for f in WEAPON_SLOTS
+                if gear.get(f, old[f]) in weapons and weapons[gear.get(f, old[f])]['cat'] in (BOW, CROSSBOW)]
+    was, now = kinds(old), kinds(new)
+    out = {}
+    if not now:
+        return out
+    fields = {BOW: ('equip_Arrow', 'arrowNum', ARROW), CROSSBOW: ('equip_Bolt', 'boltNum', BOLT)}
+    count = max([old[fields[k][1]] for k in was] + [0]) or 30
+    for k in (BOW, CROSSBOW):
+        ammo, num, cat = fields[k]
+        if k in now:
+            have = sorted(i for i, w in weapons.items() if w['cat'] == cat and w['got'])
+            if have:
+                out[ammo], out[num] = rng.choice(have), count
+        elif k in was:
+            out[ammo], out[num] = -1, 0
+    return out
+
+
+def class_spells(old, faith, spells, rng):
+    """New spells for the filled spell slots: sorceries for sorceries, miracles for miracles, no more attunement slots
+    than before, no miracle that needs more faith, and an attack sorcery where there was one."""
+    out = {}
+    for miracle in (False, True):
+        fields = [f for f in SPELL_SLOTS if old[f] in spells and (old[f] >= FIRST_MIRACLE) == miracle]
+        if not fields:
+            continue
+        room = sum(spells[old[f]][0] for f in fields)
+        attack = any(old[f] in ATTACK_SPELLS for f in fields)
+        have = sorted(i for i, (_, need) in spells.items() if (i >= FIRST_MIRACLE) == miracle and need <= faith)
+        for _ in range(TRIES):
+            pick = rng.sample(have, len(fields)) if len(have) >= len(fields) else []
+            if pick and sum(spells[i][0] for i in pick) <= room and (not attack or set(pick) & set(ATTACK_SPELLS)):
+                out.update(zip(fields, pick))
+                break
+    return out
+
+
+def random_start(chara, weapons, armour, spells, seed):
+    """Changes the class rows of CharaInitParam in place -> [(row, {field: old}, {field: new})]."""
+    out = []
+    ammo = ('equip_Arrow', 'arrowNum', 'equip_Bolt', 'boltNum')
+    for row in sorted(CLASSES):
+        if row not in chara.rows:
+            continue
+        rng = random.Random('des-random/start/%s/%d' % (seed, row))     # its own: nothing else moves with it
+        old = {f: chara.get(row, f) for f in
+               WEAPON_SLOTS + tuple(a[0] for a in ARMOUR_SLOTS) + ammo + SPELL_SLOTS}
+        stats = [chara.get(row, 'base' + s) for s in ('Str', 'Dex', 'Mag', 'Fai')]
+        new = dict(old)
+        new.update(class_gear(old, stats, weapons, armour, rng))
+        new.update(class_ammo(old, new, weapons, rng))
+        new.update(class_spells(old, stats[3], spells, rng))
+        for f, v in new.items():
+            if v != old[f]:
+                chara.put(row, f, v)
+        out.append((row, old, new))
+    chara.save()
+    return out
+
+
+def start_lines(nm, classes):
+    """The spoiler's section: what each class now starts with."""
+    def one(cat, i):
+        return nm.get((cat, i), '%s %d' % (CAT.get(cat, cat), i))
+    out = ['\nSTARTING EQUIPMENT of each class (taken when a character is created).']
+    for row, _, new in classes:
+        out.append(CLASSES[row])
+        hands = [(label, one(0, new[f])) for f, label in zip(WEAPON_SLOTS, ('right', 'right spare', 'left',
+                                                                            'left spare'))
+                 if new[f] > 0 and new[f] != FIST]
+        out.append('  weapons: ' + (', '.join('%s (%s)' % (n, label) for label, n in hands) or 'none'))
+        worn = [one(0x10000000, new[f]) for f, _, none in ARMOUR_SLOTS if new[f] > 0 and new[f] != none]
+        out.append('  armour: ' + (', '.join(worn) or 'none'))
+        ammo = ['%s x%d' % (one(0, new[f]), new[n]) for f, n in (('equip_Arrow', 'arrowNum'), ('equip_Bolt', 'boltNum'))
+                if new[f] > 0 and new[n] > 0]
+        if ammo:
+            out.append('  ammunition: ' + ', '.join(ammo))
+        magic = [nm.get((SPELL, new[f]), 'spell %d' % new[f]) for f in SPELL_SLOTS if new[f] > 0]
+        if magic:
+            out.append('  spells: ' + ', '.join(magic))
+    return out
 
 
 # ---------------------------------------------------------------------------------------------------- enemies
@@ -506,10 +735,10 @@ def tool_hash():
     return hashlib.sha256(rd(os.path.abspath(__file__))).hexdigest()[:16]
 
 
-def stamp_text(mode, seed, game_dir, hp_match):
+def stamp_text(mode, seed, game_dir, hp_match, start_random):
     tr = sorted(d for d in os.listdir(game_dir) if d.endswith('_backup'))
-    return 'built by tools/make_random.py from game/\nmode %s\nseed %s\nhp %s\ntool %s\ntranslation %s\n' % (
-        mode, seed, 'match' if hp_match else 'own', tool_hash(), ','.join(tr))
+    return 'built by tools/make_random.py from game/\nmode %s\nseed %s\nhp %s\nstart %s\ntool %s\ntranslation %s\n' % (
+        mode, seed, 'match' if hp_match else 'own', 'random' if start_random else 'own', tool_hash(), ','.join(tr))
 
 
 def describe(nm, items):
@@ -538,7 +767,7 @@ def put(out, game_dir, rel, data):
     assert not (os.path.exists(src) and os.path.samefile(src, p))
 
 
-def build(game_dir, out, mode, seed, hp_match=True, check=False):
+def build(game_dir, out, mode, seed, hp_match=True, check=False, start_random=True):
     usr = os.path.join(game_dir, USR)
     gp = find(usr, 'PARAM', 'GAMEPARAM')
     pb = next((b for b in ('gameparamna.parambnd', 'gameparam.parambnd')
@@ -552,6 +781,12 @@ def build(game_dir, out, mode, seed, hp_match=True, check=False):
     if mode in ('items', 'both'):
         lots, pairs, kept, where = plan(usr, bnd, defs, seed)
         nm = names(usr)
+        classes = []
+        if start_random:                          # read before the shuffle moves what the lots hold
+            chara = Param(bundle_entry(bnd, 'charainitparam'), defs['CharaInitParam'])
+            tables = gear_tables(bnd, defs, obtainable(usr, bnd, defs, lots))
+            classes = random_start(chara, *tables, seed)
+            log('starting classes: %d given random equipment' % len(classes))
         before = {p: lot_items(lots, p) for p, _ in pairs}
         apply(lots, pairs)
         after = {p: lot_items(lots, p) for p, _ in pairs}
@@ -567,7 +802,12 @@ def build(game_dir, out, mode, seed, hp_match=True, check=False):
         for lot, why in sorted(kept.items()):
             lines.append('%s  lot %-7d %s (%s)' % (','.join(sorted(set(where[lot]))), lot,
                                                    describe(nm, lot_items(lots, lot)), why))
+        if classes:
+            lines += start_lines(nm, classes)
         if check:
+            if classes:
+                for line in start_lines(nm, classes):
+                    log(line.strip())
             for lot, why in sorted(kept.items()):
                 log('kept %d (%s): %s' % (lot, why, describe(nm, lot_items(lots, lot))))
     msbs, scripts = {}, {}
@@ -592,7 +832,7 @@ def build(game_dir, out, mode, seed, hp_match=True, check=False):
     assert sf.dcx_decompress(new_dcx)[0] == new_raw
 
     sp = os.path.join(out, STAMP)
-    text = stamp_text(mode, seed, game_dir, hp_match)
+    text = stamp_text(mode, seed, game_dir, hp_match, start_random)
     if os.path.isfile(sp) and rd(sp).decode() == text and os.path.isfile(os.path.join(out, USR, 'EBOOT.elf')):
         log('game_random is up to date (seed %s)' % seed)
         return out
@@ -755,6 +995,8 @@ def main():
                     help='which run (world + saves), a number; default: the last played, else 1')
     ap.add_argument('--hp', default=os.environ.get('DES_RANDOM_HP') or 'match', choices=('match', 'own'),
                     help='enemies: match = a new enemy has the HP of the one it replaced (default); own = its own')
+    ap.add_argument('--start', default=os.environ.get('DES_RANDOM_START') or 'random', choices=('random', 'own'),
+                    help='items: random = the classes start with random equipment (default); own = their own')
     ap.add_argument('--check', action='store_true', help='print the plan, build nothing')
     ap.add_argument('--game', default=os.path.join(ROOT, 'game'))
     ap.add_argument('--out', default=os.path.join(ROOT, 'game_random'))
@@ -765,7 +1007,8 @@ def main():
     if os.path.realpath(a.out) == os.path.realpath(a.game):
         sys.exit('--out must not be the game folder')
     if a.check:
-        build(a.game, a.out, a.mode, a.seed or 'check', hp_match=a.hp == 'match', check=True)
+        build(a.game, a.out, a.mode, a.seed or 'check', hp_match=a.hp == 'match', check=True,
+              start_random=a.start != 'own')
         return
     try:
         migrate(a.state)
@@ -780,8 +1023,8 @@ def main():
         sys.exit('no save folder for run %d (%s). If it is a link, make sure the folder it points to is there.' % (n, e))
     seed = read_seed(run, a.seed)
     log('randomiser run %d' % n)
-    build(a.game, a.out, a.mode, seed, hp_match=a.hp == 'match')
-    write_text(os.path.join(run, 'settings.txt'), 'mode=%s\nhp=%s\n' % (a.mode, a.hp))
+    build(a.game, a.out, a.mode, seed, hp_match=a.hp == 'match', start_random=a.start != 'own')
+    write_text(os.path.join(run, 'settings.txt'), 'mode=%s\nhp=%s\nstart=%s\n' % (a.mode, a.hp, a.start))
     write_text(os.path.join(a.state, 'last.txt'), '%d\n' % n)
     if os.environ.get('DES_MODMENU') == '1':
         item_catalog(a.game, os.path.join(run, 'gamedata'))
