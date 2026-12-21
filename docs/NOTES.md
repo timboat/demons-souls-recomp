@@ -6213,3 +6213,28 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       lift_opt vs base: +15.7% fps, -8.5% CPU per frame at locked 60. v3 on top: +0.1% fps, +0.4% CPU per frame at locked 60, within noise.
     - Checks: lift_opt output is byte-identical run to run; tools/tests, setup/tests pass (test_make_mods needs 4 path arguments); mac/tests: the same errors as a clean HEAD~ (posix scripts / wrap_spu_elf on Windows).
     - Not checked: a real CPU without v3, a Linux/Mac build of this branch.
+
+326. **D3D12: the pipelines the renderer creates are listed and rebuilt at the next start (2026-12-21; branch d3d12-pso-list; not yet built or measured).**
+    - The shader disk cache saves fxc only. A pipeline the driver has not cached (cold driver cache) still costs its CreateGraphicsPipelineState when the game first draws with it.
+    - File: `pipelines.lst` in the shader cache folder (`scratch\rsx_shader_cache_v*`, or RSX_SHADER_CACHE_DIR). Format and checks: libs/video/rsx_pso_list.h (168-byte records with a checksum).
+      A record is the two shader texts (hash + length; the text and bytecode are in the shader cache), the render state apply_render_state reads and the input layout. No resolution scale, no setting and no
+      renderer cache key. get_pso() takes a rebuilt pipeline only when what it just produced equals a record, so a stale list cannot give a draw the wrong pipeline.
+      A setting or an update that changes a shader text makes a new record; records whose shader files are gone are dropped at start; the newest 4096 are kept.
+      Damaged records, duplicates and a cut-off tail are dropped and the file is rewritten. A wrong header or shader cache version starts an empty list.
+    - Boot: rsx_live_draw_init starts LD_PSO_THREADS (default 4, at most cores - 1) threads at normal priority and waits for them at most LD_PSO_LIST_WAIT_MS (default 2000, 0 to 10000).
+      Then they drop to below normal and finish in the background. `LD_PSO_LIST=0` turns the whole thing off.
+    - Priority during loading screens: not changed. The renderer has no loading state. `g_loading` in ds_boss_rush.cpp follows debug prints of the boss rush mod only, and the mod menu's G_LOADING gate
+      is a mod menu build's reading of guest memory. Neither is a reliable signal for the normal game. Only the boot wait raises priority.
+    - Checked: tests/test_pso_list.c passes; rsx_live_draw.c passes a clang-cl syntax check; patches/ps3recomp-local.patch applies to a clean base and reproduces the files.
+    - Not checked: a build, a run, any timing, whether the driver keeps enough of a rebuilt pipeline to matter, a Linux cross build (Proton) and a 2 s wait on the thread that calls init.
+    - Measure later (a test copy, never DemonsSouls-play, with nothing else running):
+      1. Build: `git checkout --detach d3d12-pso-list` in the test copy, then BUILD.bat (patch_sync puts the new runtime patch on). Check the log for "updating the runtime".
+      2. Test program: cd port\build_opt\tests or any empty folder, `clang-cl /W3 <deps>\ps3recomp\libs\video\tests\test_pso_list.c`, run it.
+      3. Record a list: start once with `LD_PSO_TIME=1`, play a fixed route (title, load a save, Nexus, one 1-1 walk), quit. Check `pipelines.lst` exists beside the shader cache and keep a copy.
+      4. Cold, list off: clear the driver caches (%LOCALAPPDATA%\NVIDIA\DXCache and %LOCALAPPDATA%\D3DSCache; this also makes other games rebuild theirs, so ask first). Keep the shader cache folder.
+         Run the route with `LD_PSO_LIST=0 LD_PSO_TIME=1 LD_PRESENT_LOG=cold_off.log LD_PRESENT_LOG_FROM=0 LD_PRESENT_LOG_SECS=0`, stderr to a file.
+      5. Cold, list on: restore the copy of pipelines.lst, clear the driver caches again, same run without LD_PSO_LIST, log cold_on.log.
+      6. Warm, both: repeat 4 and 5 without clearing.
+      7. Compare: the "[pso-list] N of M saved pipelines rebuilt in X ms" line (and whether the wait ran out), "saved pipeline used" lines, "[pso-time] ... create" times, the "draws skipped" count in
+         the "[pso-async]" line at exit, psoa / psow / pso notes and frame time spikes in the present logs, and time from start to the first picture. Repeat each at least 3 times.
+      8. Failure checks: cut the last bytes off pipelines.lst, overwrite it with random bytes, delete a V_ file from the shader cache, change DES_RES_SCALE between runs. All must start and look right.
