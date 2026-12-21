@@ -217,6 +217,9 @@ def get_file(given, url, sha256, timeout):
             source, raw = found
             log('  using %s' % source)
         else:
+            for d in local_dirs():   # say so: a page saved by a browser is not the file itself
+                for p in sorted(glob.glob(os.path.join(glob.escape(d), name.replace('.', '*.') + '*'))):
+                    log('  %s is not the expected file; not used' % p)
             raw, source = download(url, timeout), url
     got = hashlib.sha256(raw).hexdigest()
     if got != sha256:
@@ -281,6 +284,7 @@ def parse_header_keys(text):
 
 
 def key_file_text(keys, source, npdrm=(), header=None):
+    source = str(source).encode('ascii', 'backslashreplace').decode()   # a hand-placed file's path; the key file is ASCII
     out = ['# SELF keys for program type APP (appldr), in scetool\'s key-file format,',
            '# for tools/decrypt_self.py. Written by tools/fetch_keys.py from',
            '# %s' % source,

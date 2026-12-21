@@ -150,6 +150,14 @@ class Downloads(unittest.TestCase):
                 fetch_keys.get_file(os.path.join(d, 'key_vault.cpp'), 'http://x/key_vault.cpp', SHA, 1)
 
 
+class KeyFile(unittest.TestCase):
+    def test_non_ascii_source_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'keys.txt')
+            fetch_keys.write_private(path, fetch_keys.key_file_text([], 'C:/Users/Andr\u00e9/Downloads/key_vault.cpp'))
+            self.assertTrue(os.path.getsize(path))
+
+
 class Setup(unittest.TestCase):
     def fake_tool(self, code, limit=30):
         d = tempfile.TemporaryDirectory()
@@ -185,6 +193,15 @@ class Setup(unittest.TestCase):
             text = out.getvalue() + err.getvalue()
             self.assertIn(want, text, why)
             self.assertNotIn('using RPCS3', text)
+            self.assertNotIn('damaged', text, why)
+
+    def test_android_declined_and_full(self):
+        for why, want in (('declined', 'press Enter'), ('disk_space', 'Free some space')):
+            with mock.patch.object(setup, 'DECRYPT_WHY', why), contextlib.redirect_stdout(io.StringIO()) as out:
+                with self.assertRaises(SystemExit):
+                    setup.decrypt_failed_android()
+            self.assertIn(want, out.getvalue(), why)
+            self.assertNotIn('EBOOT.elf', out.getvalue(), why)
 
 
 if __name__ == '__main__':

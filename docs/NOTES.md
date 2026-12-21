@@ -6223,4 +6223,6 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - By hand: key_vault*.cpp / .h in DES_KEY_DIR, /sdcard/DemonsSoulsRecomp, /sdcard/Download or ~/Downloads are used if the SHA-256 matches.
     - --lift-only (Termux) no longer says "using RPCS3 instead" (RPCS3 does not run there); the failure text says what to do on a phone.
     - setup.py showed only the last line of fetch_keys' error ("They come from: URL"), not the reason; the reason is one line now.
+    - A non-ASCII path to a hand-placed file no longer breaks writing the key file; a key_vault file with the wrong
+      SHA-256 is named. The phone message for a declined download or full storage says that, not "bad disc".
     - Tested on Windows with a local fake server (setup/tests/test_fetch_keys.py). Not tested on Android / Termux.

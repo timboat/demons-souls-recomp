@@ -827,8 +827,16 @@ def decrypt_failed_android():
         say('   ' + fetch_keys.KEY_VAULT_H_URL)
         say('   Then run the same command again. It finds them there.')
         fail('the keys could not be downloaded (see above)', why)
-    say('Run the same command again. If it fails the same way, your disc image may be changed or damaged.')
-    say('Use an unchanged dump of your disc. A decrypted EBOOT.elf made on a computer also works, put here:')
+    if why == 'declined':
+        say('The key file is needed to decrypt the game.')
+        say('Run the same command again and press Enter at the download question.')
+        fail('the key download was declined', 'eboot_hash')
+    if why == 'disk_space':
+        say('Free some space on the phone and run the same command again.')
+        fail('the storage is full', why)
+    say('Run the same command again. If it fails the same way, report it and attach port/termux_build.log.')
+    say('If the setup warned above that EBOOT.BIN is not the tested one, use an unchanged dump of your disc.')
+    say('A decrypted EBOOT.elf made on a computer also works, put here:')
     say('   ' + elf)
     fail('EBOOT.BIN could not be decrypted (see above)', 'eboot_hash')
 
