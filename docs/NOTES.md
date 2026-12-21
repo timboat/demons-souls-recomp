@@ -6344,8 +6344,11 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       Smaller files and servers without ranges: one connection, as before.
     - All write into the one `<dest>.part`, which gets its full size at the start. The missing ranges are in `<dest>.map.part` (saved every second, and at Cancel): a killed or
       cancelled setup goes on from there. A .part from an older version (first bytes only) is continued too. An older dl.py that finds such a .part gets a 416 and starts over.
+      Windows fills the .part with zeros up to that size (0.9 s for 264 MB on an NVMe disk; no progress and no Cancel meanwhile). A setup killed in that moment, or a disk
+      that gets full there, leaves a .part of some size between: only its bytes before the first hole are used, the rest is cut off (found in review; the update zip may have no checksum).
     - Every 206 must have the right start, length, ETag and Last-Modified. If not (file changed, ranges ignored or refused), the download starts over with one connection.
       The SHA-256 check is the same, over the whole file; a mismatch of a download made of several answers is tried once more over one connection before it is an error.
+      A resume answered with 400, 403, 405 or 416 asks for the whole file; the .part is given up only when that really comes (a host that refuses for a while costs nothing).
     - Failures: a connection gives up after 4 in a row (or at once on an HTTP error while others work); fetch() still has its 3 tries, the last one with one connection.
       Text mode, events and error codes are unchanged. `DS_DL_CONNECTIONS=1` (to 8) sets the number.
     - setup/netcert.py: when Windows downloads a file itself (missing root certificate), the Range header is left out: WebClient refuses it, so a resume could not work there.

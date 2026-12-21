@@ -191,7 +191,7 @@ class Multi(unittest.TestCase):
         self.srv.reset(lambda h, n, start: {'rate': 4 << 20} if n == 0 else {'ranges': False})
         self.fetch()
         self.good()
-        self.assertIsNone(self.srv.hits[-1])   # started over in one piece
+        self.assertEqual(self.srv.hits.count(None), 2)   # started over in one piece (a late range request may be logged after it)
 
     def test_wrong_range(self):
         self.srv.reset(lambda h, n, start: {'rate': 4 << 20} if n == 0 else {'shift': 5} if start else {})
@@ -215,7 +215,7 @@ class Multi(unittest.TestCase):
         self.srv.reset(lambda h, n, start: {'data': OTHER} if start else {'rate': 4 << 20} if n == 0 else {})
         self.fetch()
         self.good()
-        self.assertIsNone(self.srv.hits[-1])
+        self.assertEqual(self.srv.hits.count(None), 2)
 
     def test_bad_checksum(self):
         with self.assertRaises(progress.Failure) as cm:
@@ -252,7 +252,7 @@ class Multi(unittest.TestCase):
             self.srv.reset(lambda h, n, start: {'status': code} if start else {'rate': 16 << 20})
             self.fetch()
             self.good()
-            self.assertIsNone(self.srv.hits[-1])
+            self.assertEqual(self.srv.hits.count(None), 2)
             os.remove(self.dest)
 
     def test_offline_in_the_middle_keeps_everything(self):
@@ -386,6 +386,40 @@ class Multi(unittest.TestCase):
             f.write(OTHER[:1000000])
         self.fetch()
         self.good()
+
+    def test_killed_while_the_part_grew_to_its_full_size(self):
+        # Windows writes zeros up to the new size: those are not bytes of the file. No checksum here to catch it.
+        for have, first in ((1500000, 1000000), (1000000, 1000000), (700000, 0), (0, 0), (None, 0)):
+            self.srv.reset()
+            os.makedirs(os.path.dirname(self.dest), exist_ok=True)
+            if have is not None:
+                with open(self.part, 'wb') as f:
+                    f.write(DATA[:first] + bytes(have - first))
+            with open(self.map, 'w', encoding='utf-8') as f:
+                json.dump({'url': self.url, 'sha256': None, 'size': len(DATA), 'ident': ['"v1"', None],
+                           'holes': [[first, len(DATA)]]}, f)
+            self.fetch(sha=None)
+            self.good()
+            self.assertEqual(self.ev[0]['done'], first)
+            os.remove(self.dest)
+
+    def test_a_host_that_refuses_for_a_while_does_not_cost_the_part(self):
+        left = sum(b - a for a, b in self.cancel()['holes'])
+        self.srv.reset(lambda h, n, start: {'status': 403})
+        with self.assertRaises(progress.Failure) as cm:
+            self.fetch()
+        self.assertEqual((cm.exception.code, cm.exception.extra['status']), ('network', 403))
+        self.srv.reset()
+        self.fetch()
+        self.good()
+        self.assertEqual(self.ev[0]['done'], len(DATA) - left)
+
+    def test_resume_where_ranges_are_now_refused(self):
+        self.cancel()
+        self.srv.reset(lambda h, n, start: {'status': 403} if start else {})
+        self.fetch()
+        self.good()
+        self.assertEqual(self.srv.hits.count(None), 1)
 
     def holes(self):
         try:

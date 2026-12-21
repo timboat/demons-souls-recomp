@@ -89,9 +89,13 @@ def _map_of(part):
     return part[:-len('.part')] + '.map.part'
 
 
+def _new_map(part):
+    return part[:-len('.part')] + '.map.new.part'   # a map being written
+
+
 def _discard(part):
     # the .part first: with the map gone, a .part is read as "complete up to its size"
-    for p in (part, _map_of(part)):
+    for p in (part, _map_of(part), _new_map(part)):
         end = time.monotonic() + 5
         while True:
             try:
@@ -125,10 +129,17 @@ def _load_map(part, url, want):
         if m['url'] != url or m['sha256'] != want:
             raise ValueError('another file')
         ident = list(m['ident'])
+        if have != size:
+            # stopped before the .part got its full size. Windows fills it with zeros on the way there, so only the
+            # bytes before the first hole count: cut the rest off, then it is an ordinary .part
+            if have:
+                if not holes:
+                    raise ValueError('size')
+                os.truncate(part, min(have, holes[0][0]))
+            os.remove(path)
+            return None
     except (OSError, ValueError, KeyError, TypeError):
         _discard(part)
-        return None
-    if have != size:   # stopped before the .part got its full size (the map is replaced or removed later)
         return None
     return {'size': size, 'ident': ident, 'holes': holes}
 
@@ -171,8 +182,7 @@ class _Multi:
     def save(self):
         with self.lock:
             holes = sorted([s.pos, s.end] for s in self.ranges if s.pos < s.end)
-        path = _map_of(self.part)
-        tmp = path[:-len('.part')] + '.new.part'
+        path, tmp = _map_of(self.part), _new_map(self.part)
         with open(tmp, 'w', encoding='utf-8') as f:
             json.dump({'url': self.url, 'sha256': self.want, 'size': self.size, 'ident': self.ident, 'holes': holes}, f)
         os.replace(tmp, path)
@@ -242,7 +252,9 @@ class _Multi:
             while not self.stop.is_set():
                 s = s or self.take()
                 if not s:
-                    if not self.left():
+                    with self.lock:   # a range just being taken over is not in the list for a moment
+                        left = self.left()
+                    if not left:
                         return
                     self.stop.wait(0.2)   # one of the others may fail or turn out slow
                     continue
@@ -367,6 +379,7 @@ def fetch(url, dest, sha256=None, name=None, sid=None, size=None, tries=3, timeo
     last = None
     conns = _connections()
     old = os.path.isfile(part)   # an earlier run's bytes
+    whole = False                # ask for the whole file although there is a .part
     attempt = -1
     while attempt + 1 < tries:
         attempt += 1
@@ -381,16 +394,16 @@ def fetch(url, dest, sha256=None, name=None, sid=None, size=None, tries=3, timeo
         else:
             have = os.path.getsize(part) if os.path.isfile(part) else 0
         several = False
+        start, whole = 0 if whole else have, False
         if saved and not saved['holes']:   # every byte is there: only the check was missing
             r = None
         else:
             try:
-                r = urllib.request.urlopen(_req(url, have), timeout=timeout)
+                r = urllib.request.urlopen(_req(url, start), timeout=timeout)
             except urllib.error.HTTPError as e:
-                if have and e.code in (400, 403, 405, 416):   # no ranges here, or a .part that is complete or junk
-                    _discard(part)
-                    last = e
-                    conns, old = 1, False
+                if start and e.code in (400, 403, 405, 416):   # no ranges here, or a .part that is complete or junk
+                    last = e         # the .part stays until the whole file really comes: the host may refuse that too
+                    conns, whole = 1, True
                     attempt -= 1
                     continue
                 if 400 <= e.code < 500 and e.code not in (408, 429):
@@ -404,12 +417,12 @@ def fetch(url, dest, sha256=None, name=None, sid=None, size=None, tries=3, timeo
                 continue
         try:
             if r:
-                resumed = have > 0 and getattr(r, 'status', 200) == 206
+                resumed = start > 0 and getattr(r, 'status', 200) == 206
                 if have and saved and not resumed:   # the whole file came: nothing to keep
                     _discard(part)
                     saved = None
                 if not resumed:
-                    have = 0
+                    have, old = 0, False
                 info = _several(r, have, want)
                 rng = _content_range(r) if resumed else None
                 if (rng and rng[0] != have) or (saved and info != (saved['size'], saved['ident'])):
@@ -459,10 +472,11 @@ def fetch(url, dest, sha256=None, name=None, sid=None, size=None, tries=3, timeo
                 raise progress.Failure('download_hash', f'{name} from {host} does not match its checksum '
                                        f'(got {got}); it was deleted', host=host)
         progress.replace_retry(part, dest)
-        try:
-            os.remove(_map_of(part))
-        except OSError:
-            pass
+        for p in (_map_of(part), _new_map(part)):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
         return dest
     raise _fail_for(last or ConnectionError('no answer'), url, name)
 
