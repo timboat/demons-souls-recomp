@@ -5,6 +5,9 @@ export type Lang = "pt-BR" | "en";
 const en = {
   "mods.leadWin": "Put mod archives (.zip, .7z or .rar, as downloaded) in the mods folder: they are applied at the next Play, to the normal game only (not boss rush, the Randomiser, co-op or the other copies). Take an archive out and its change is gone. Replacement textures go in textures\\replace (README.txt there).",
   "mods.texturesWin": "Open textures folder",
+  "repair.title": "Game files",
+  "repair.hint": "Checks the game files against your disc and replaces only missing or damaged ones. Saves and mods stay. Close the game first. It opens in its own window.",
+  "repair.go": "Check and repair game files",
   "report.winTitle": "Report a problem",
   "report.winHint": "Packs your last session's recording (with your F8 marks), your PC's specs and the end of the log into a .zip, shows it and opens a new GitHub issue. It holds no saves, game files or keys.",
   "report.winGo": "Report a problem",
@@ -878,6 +881,9 @@ export type Key = keyof typeof en;
 const ptBR: Partial<Record<Key, string>> = {
   "mods.leadWin": "Coloque os arquivos de mods (.zip, .7z ou .rar, como baixados) na pasta mods: eles valem no próximo Jogar, só no jogo normal (não no boss rush, no randomizer, no co-op nem nas outras cópias). Tire o arquivo e a mudança some. Texturas substitutas vão em textures\\replace (há um README.txt lá).",
   "mods.texturesWin": "Abrir pasta de texturas",
+  "repair.title": "Arquivos do jogo",
+  "repair.hint": "Compara os arquivos do jogo com o seu disco e troca só os que faltam ou estão danificados. Saves e mods ficam. Feche o jogo antes. Abre em uma janela própria.",
+  "repair.go": "Verificar e reparar arquivos do jogo",
   "report.winTitle": "Relatar um problema",
   "report.winHint": "Junta num .zip a gravação da última sessão (com suas marcas do F8), as especificações do PC e o fim do log, mostra o arquivo e abre uma issue no GitHub. Não leva saves, arquivos do jogo nem chaves.",
   "report.winGo": "Relatar um problema",

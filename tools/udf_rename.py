@@ -19,10 +19,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from iso_extract import open_image, read_meta   # noqa: E402
 
 SECT = 2048
-zip_path, game_dir = sys.argv[1], sys.argv[2]
-dry = '--dry-run' in sys.argv
-
-head = read_meta(open_image(zip_path))[0]             # plain region 0: both filesystems' metadata
+head = b''                                            # plain region 0: both filesystems' metadata (load())
+iso = {}                                              # {first sector: ISO9660 path} (load())
 sec = lambda n: head[n * SECT:(n + 1) * SECT]
 u16 = lambda b, o: struct.unpack_from('<H', b, o)[0]
 u32 = lambda b, o: struct.unpack_from('<I', b, o)[0]
@@ -30,7 +28,6 @@ u64 = lambda b, o: struct.unpack_from('<Q', b, o)[0]
 tag = lambda b: u16(b, 0)
 
 # --- ISO9660 side (same walk as iso_extract.py) --------------------------------
-iso = {}
 def iwalk(lba, size, path):
     d = head[lba * SECT: lba * SECT + size]; i = 0
     while i < len(d):
@@ -42,8 +39,13 @@ def iwalk(lba, size, path):
             if r[25] & 2: iwalk(ext, sz, path + n + '/')
             else: iso[ext] = path + n
         i += L
-root = head[16 * SECT + 156:16 * SECT + 190]
-iwalk(u32(root, 2), u32(root, 10), '/')
+def load(image):
+    global head
+    with open_image(image) as f:
+        head = read_meta(f)[0]
+    iso.clear()
+    root = head[16 * SECT + 156:16 * SECT + 190]
+    iwalk(u32(root, 2), u32(root, 10), '/')
 
 
 def udf_names():
@@ -180,31 +182,55 @@ def lower_names():
     return names
 
 
-if len(sec(256)) == SECT and tag(sec(256)) == 2:
-    udf = udf_names()
-else:
+def real_names():
+    """{first sector: real path} of the loaded image."""
+    if len(sec(256)) == SECT and tag(sec(256)) == 2:
+        return udf_names()
     print('no UDF file system in this image (made on a PS3 or with makeps3iso?)')
-    udf = joliet_names() or lower_names()
+    return joliet_names() or lower_names()
 
-renamed = same = missing = 0
-for lba, ipath in iso.items():
-    real = udf.get(lba)
-    if real is None:
-        missing += 1; continue
-    if real == ipath:
-        same += 1; continue
-    src = os.path.join(game_dir, ipath.lstrip('/'))
-    dst = os.path.join(os.path.dirname(src), os.path.basename(real))
-    if not os.path.exists(src):
-        continue
-    if os.path.basename(src) == os.path.basename(dst):
-        same += 1; continue
-    if dry:
-        if renamed < 15: print(f'  {ipath} -> {os.path.basename(real)}')
-    else:
-        if os.path.basename(src).lower() == os.path.basename(dst).lower():
-            os.replace(src, src + '.~case')   # Android's shared storage keeps the old case on a direct rename
-            src += '.~case'
-        os.replace(src, dst)
-    renamed += 1
-print(f'renamed {renamed}, unchanged {same}, no UDF match {missing}')
+
+def disc_paths(image):
+    """{ISO9660 path: the path the extracted file ends up with} (folders keep their ISO9660 names, as main() leaves
+    them; setup/repair.py)."""
+    load(image)
+    udf = real_names()
+    out = {}
+    for lba, ipath in iso.items():
+        real = udf.get(lba)
+        out[ipath] = ipath if real is None else ipath.rsplit('/', 1)[0] + '/' + real.rsplit('/', 1)[-1]
+    return out
+
+
+def main(argv):
+    zip_path, game_dir = argv[0], argv[1]
+    dry = '--dry-run' in argv
+    load(zip_path)
+    udf = real_names()
+
+    renamed = same = missing = 0
+    for lba, ipath in iso.items():
+        real = udf.get(lba)
+        if real is None:
+            missing += 1; continue
+        if real == ipath:
+            same += 1; continue
+        src = os.path.join(game_dir, ipath.lstrip('/'))
+        dst = os.path.join(os.path.dirname(src), os.path.basename(real))
+        if not os.path.exists(src):
+            continue
+        if os.path.basename(src) == os.path.basename(dst):
+            same += 1; continue
+        if dry:
+            if renamed < 15: print(f'  {ipath} -> {os.path.basename(real)}')
+        else:
+            if os.path.basename(src).lower() == os.path.basename(dst).lower():
+                os.replace(src, src + '.~case')   # Android's shared storage keeps the old case on a direct rename
+                src += '.~case'
+            os.replace(src, dst)
+        renamed += 1
+    print(f'renamed {renamed}, unchanged {same}, no UDF match {missing}')
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])

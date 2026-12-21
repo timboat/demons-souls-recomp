@@ -1312,6 +1312,7 @@ function renderFfmpegWarn() {
 for (const [btn, folder] of [["mods-open-win", "mods"], ["textures-open-win", "textures"]] as const) {
   $(btn).addEventListener("click", () => void invoke("open_kit_folder", { folder }).catch((e) => ($("mods-win-msg").textContent = String(e))));
 }
+$("repair-win").addEventListener("click", () => void invoke("run_repair").catch((e) => ($("repair-win-msg").textContent = String(e))));
 $("report-win").addEventListener("click", () => void invoke("run_report").catch((e) => ($("report-win-msg").textContent = String(e))));
 initWinKeys();
 watchFit();

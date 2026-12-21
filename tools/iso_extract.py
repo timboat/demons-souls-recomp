@@ -179,10 +179,29 @@ def probe(path):
     return True, lambda key: dec_sector(key, first, lba)[:4] == b'SCE\0'
 
 
+def safe_name(name):
+    """A disc path that stays inside the folder it is extracted to."""
+    parts = name.lstrip('/').split('/')
+    return all(x not in ('', '.', '..') and '\\' not in x and ':' not in x and '\0' not in x for x in parts)
+
+
+class _Sink:
+    """extract(out_dir=None): the files are only hashed, nothing is written."""
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def write(self, b):
+        pass
+
+
 def extract(path, out_dir, wanted, key=None, on_file=None, hash_stream=False):
     """Extracts the wanted files. on_file(done, total, name) after each file (the setup's progress events and
     Cancel); hash_stream: sha256 of the image bytes read. Returns {'files': n, 'bytes': total,
-    'sizes': [file sizes], 'sha256': hex or None, 'hashed_bytes': n}."""
+    'sizes': [file sizes], 'sha256': hex or None, 'hashed_bytes': n, 'file_sha256': {name: hex}}; the per-file hashes only
+    with hash_stream. out_dir None: nothing is written."""
     f = open_image(path)
     hasher = HashingReader(f) if hash_stream else None
     if hasher:
@@ -197,10 +216,16 @@ def extract(path, out_dir, wanted, key=None, on_file=None, hash_stream=False):
     done = 0
     pos = HEAD
     total_bytes = sum(t[1] for t in targets)
+    bad = [t[2] for t in targets if not safe_name(t[2])]
+    if bad:
+        sys.exit(f'{path}: unsafe file name in the disc image: {bad[0]!r}')
+    file_sha = {}
     for lba, size, name in targets:
-        out = os.path.join(out_dir, name.lstrip('/')); os.makedirs(os.path.dirname(out), exist_ok=True)
+        if out_dir is not None:
+            out = os.path.join(out_dir, name.lstrip('/')); os.makedirs(os.path.dirname(out), exist_ok=True)
+        fh = hashlib.sha256() if hash_stream else None
         nsec = (size + SECT - 1) // SECT
-        with open(out, 'wb') as o:
+        with (open(out, 'wb') if out_dir is not None else _Sink()) as o:
             left = size
             k = 0
             while k < nsec:
@@ -222,9 +247,14 @@ def extract(path, out_dir, wanted, key=None, on_file=None, hash_stream=False):
                     part = buf[i * SECT:j * SECT]
                     if enc:
                         part = dec_run(key, part, l + i)
-                    o.write(part[:left]); left -= min(left, len(part))
+                    piece = part[:left]
+                    o.write(piece); left -= len(piece)
+                    if fh:
+                        fh.update(piece)
                     i = j
                 k += n
+        if fh:
+            file_sha[name] = fh.hexdigest()
         done += 1
         if on_file:
             on_file(done, len(targets), name)
@@ -232,7 +262,8 @@ def extract(path, out_dir, wanted, key=None, on_file=None, hash_stream=False):
             print(f'  [{done}/{len(targets)}] {name}', flush=True)
     f.close()
     return {'files': len(targets), 'bytes': total_bytes, 'sizes': [t[1] for t in targets],
-            'sha256': hasher.hexdigest() if hasher else None, 'hashed_bytes': hasher.count if hasher else 0}
+            'sha256': hasher.hexdigest() if hasher else None, 'hashed_bytes': hasher.count if hasher else 0,
+            'file_sha256': file_sha}
 
 
 if __name__ == '__main__':

@@ -212,7 +212,7 @@ describe("Windows (the build has no SDL, Metal or texture packs)", () => {
   it("hides those rows there and offers its own cards", () => {
     for (const id of ["vsync", "display", "show-fps", "game-window-icon", "mods-section", "input-mode", "mouse-on", "stall-sample", "controls-test", "report-card"])
       expect(byId(id)!.closest("[data-os]")?.getAttribute("data-os"), id).toBe("macos linux");
-    for (const id of ["mods-open-win", "textures-open-win", "report-win", "win-keys", "win-keys-reset"])
+    for (const id of ["mods-open-win", "textures-open-win", "repair-win", "report-win", "win-keys", "win-keys-reset"])
       expect(byId(id)!.closest("[data-os]")?.getAttribute("data-os"), id).toBe("windows");
   });
 

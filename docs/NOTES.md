@@ -6213,3 +6213,15 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       lift_opt vs base: +15.7% fps, -8.5% CPU per frame at locked 60. v3 on top: +0.1% fps, +0.4% CPU per frame at locked 60, within noise.
     - Checks: lift_opt output is byte-identical run to run; tools/tests, setup/tests pass (test_make_mods needs 4 path arguments); mac/tests: the same errors as a clean HEAD~ (posix scripts / wrap_spu_elf on Windows).
     - Not checked: a real CPU without v3, a Linux/Mac build of this branch.
+
+330. **A damaged install can be repaired (branch game-repair, 2026-12-21).**
+    - Cause: setup.step_game says "already extracted" whenever game/.extracted and EBOOT.BIN exist, so a damaged or missing file was never read again,
+      although the README said keeping the image repairs the folder. With EBOOT.BIN gone the whole disc was extracted again over game/, which also put
+      1.00 files over update 1.04 while game/.update still said it was installed.
+    - setup/repair.py (REPAIR.bat, a button in both Windows launchers): check / repair. The game step now writes game/.disc_record.json (size + sha256
+      of every disc file, real names; iso_extract.extract returns per-file hashes, udf_rename.disc_paths gives the names). Older installs make it from the
+      image after matching it to the install. Bad files are staged in game/.repair_tmp, all verified, then moved; old ones go to repair_backup/.
+    - Update 1.04: tools/ps3_update.py records what it wrote ("written" in game/.update); without that list the package is needed. Translations: files with
+      an original in game/*_backup are only checked for being there. Hard-linked copies (game_*) that shared a replaced file are linked to the new one.
+    - Checks: setup/tests/test_repair.py (small fake discs). Not checked: a real disc or install, a real update package, the launcher buttons.
+

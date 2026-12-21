@@ -1688,6 +1688,18 @@ fn open_kit_folder(folder: String) -> Result<(), String> {
     reveal(s(&dir))
 }
 
+/// Troubleshooting on Windows: REPAIR.bat (setup/repair.py) in a console of its own.
+#[tauri::command]
+fn run_repair() -> Result<(), String> {
+    let root = port_root(&load_settings_file()).ok_or("no port folder yet")?;
+    if platform::OS != platform::Os::Windows || !root.join("REPAIR.bat").is_file() {
+        return Err("REPAIR.bat is not in the game folder".into());
+    }
+    let mut cmd = Command::new("cmd");
+    cmd.args(["/d", "/c", "start", "", "cmd", "/c", "REPAIR.bat"]).current_dir(&root);
+    no_console(&mut cmd).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// Troubleshooting on Windows: REPORT.bat in a console of its own (it zips the last session).
 #[tauri::command]
 fn run_report() -> Result<(), String> {
@@ -3540,6 +3552,7 @@ pub fn run() {
             random_runs,
             win_languages,
             prepare_language,
+            run_repair,
             run_report,
             win_keys,
             win_set_key,

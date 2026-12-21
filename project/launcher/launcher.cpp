@@ -644,7 +644,7 @@ enum {
     ID_COOP, ID_COOP_LBL, ID_COOP_JOIN, ID_COOP_ADDR, ID_COOP_HINT, ID_COOP_NETLBL, ID_COOP_NET, ID_COOP_NETNOTE,
     ID_COOP_LANLBL, ID_COOP_COPY,
     ID_PIC0 = 600, ID_PIC_LBL0 = 620,   // the picture options (PICS): PIC_COUNT (up to 20) dropdowns, as many labels
-    ID_F_SAVES = 200, ID_F_LOGS, ID_F_PERF, ID_F_REPLACE, ID_F_DUMP, ID_F_CAPTURES, ID_F_MODELS, ID_F_ROOT,
+    ID_F_SAVES = 200, ID_F_LOGS, ID_F_PERF, ID_F_REPLACE, ID_F_DUMP, ID_F_CAPTURES, ID_F_MODELS, ID_F_ROOT, ID_F_REPAIR,
 };
 static const UINT WM_GAME_DONE = WM_APP + 1, WM_UPDATE_CHECKED = WM_APP + 2;
 static const UINT WM_LANG_LIST = WM_APP + 3, WM_LANG_LINE = WM_APP + 4, WM_LANG_DONE = WM_APP + 5;   // fix 162
@@ -2717,6 +2717,8 @@ static void on_folders() {
     AppendMenuW(m, MF_STRING, ID_F_CAPTURES, L"F12 captures");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, ID_F_ROOT, L"The port's folder");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, MF_STRING, ID_F_REPAIR, L"Check and repair game files...");
     RECT r;
     GetWindowRect(item(ID_FOLDERS), &r);
     int id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_BOTTOMALIGN, r.left, r.top, 0, g_wnd, nullptr);
@@ -2734,6 +2736,9 @@ static void on_folders() {
     case ID_F_MODELS: open_folder(at(L"models"), true); break;
     case ID_F_CAPTURES: open_folder(at(L"captures"), false); break;
     case ID_F_ROOT: open_folder(g_root, false); break;
+    case ID_F_REPAIR:
+        if (HANDLE h = run_cmd(q(at(L"REPAIR.bat")), true)) CloseHandle(h);
+        break;
     }
 }
 

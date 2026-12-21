@@ -111,7 +111,7 @@ Each release has one download per system: `-Windows.zip`, `-Linux.zip` (plus the
 6. **Free up the disc image's space (optional).** When the setup has proved that the finished game no longer needs
    your disc image (every step runs again with the image forbidden), that last screen offers to move *that one
    file* to the Recycle Bin. **Keep it** changes nothing. A folder dump is never deleted for you. Keep the image if
-   you may want to install again (it also repairs a damaged `game` folder); the Recycle Bin frees the space only
+   you may want to install again or [repair](#missing-or-damaged-game-files) a damaged `game` folder; the Recycle Bin frees the space only
    once it is emptied, and a file too big for it is only deleted for good after a second question.
 
 If something fails, the window says what and offers **Try again** (finished steps are skipped) and **Copy report**.
@@ -355,6 +355,28 @@ of the Mac's launcher app; on Windows the **Mod menu** box in the launcher, or `
 - `DES_SCREEN=4:3` (also `5:4`, `16:10`, `21:9`, `window`): the game draws the world for that shape instead of
   stretching 16:9. Limits: [docs/LINUX_NATIVE.md](docs/LINUX_NATIVE.md).
 
+## Missing or damaged game files
+
+The setup records every file of your disc (size and checksum) in `game/.disc_record.json`. A repair compares the
+game folder with that record and reads only the missing or damaged files back from your disc image or dumped folder.
+Running SETUP again does not do this: it only warns when files are missing or have the wrong size.
+
+- **Windows:** close the game, then press **Check and repair game files** in the launcher, under Troubleshooting (the
+  classic launcher has it under **Folders**), or run **`REPAIR.bat`**. You can drag your disc image onto `REPAIR.bat`.
+- **Linux and Mac:** `.venv/bin/python setup/repair.py` in the port's folder. Add `--image PATH` if the image moved.
+
+`check` only reports. `repair` replaces after asking. `--full` also compares the content of every file, which takes a
+few minutes and finds damage that keeps the size. Examples: `REPAIR.bat check --full`, `REPAIR.bat repair --full`.
+
+- It needs the disc image only when something has to be replaced. An encrypted image also needs its disc key.
+- An image of another disc or with other content is refused before any game file changes.
+- Saves, `gamedata`, mods, texture packs and files you added are not touched. A file of the disc that you changed by
+  hand counts as damaged. The replaced files are kept in `repair_backup/`, delete it when the game works.
+- Files that update 1.04 replaced are checked against the update and repaired from its package (kept in `updates/`,
+  or downloaded again). Files a translation replaced are only checked for being there.
+- An install made before the record existed needs the disc image the first time. It is read once to make the record.
+- If a repair is interrupted, run it again.
+
 ## Reporting stutters and crashes
 
 1. **Press F8** right after a stutter. Each press marks that moment.
@@ -398,6 +420,7 @@ SETUP.bat / BUILD.bat        one-time setup / rebuild
 DemonsSoulsLauncher.exe      launcher and setup window (source in mac/launcher/)
 DemonsSoulsLauncher-classic.exe  the earlier settings window (source in project/launcher/)
 PLAY.bat / REPORT.bat        start the game / pack a bug report
+REPAIR.bat                   check the game files and repair them from your disc image
 setup/                       setup pipeline, disc detection (region.py), toolchain finder
 project/                     CMake project
 patches/                     runtime patch (ps3recomp-local.patch) and game-code patches per disc

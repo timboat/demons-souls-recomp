@@ -218,8 +218,8 @@ def installed(game):
         return None
 
 
-def install(pkg_path, game, keyfile=None):
-    title = title_of(game)
+def open_update(pkg_path, title, keyfile=None):
+    """(Pkg, keys) of the official update of title, checked against its known sha256."""
     known = UPDATES.get(title)
     if not known:
         raise UpdateError('no update is known for this disc (%s)' % title)
@@ -231,6 +231,16 @@ def install(pkg_path, game, keyfile=None):
     pkg = Pkg(pkg_path, keys['PKG_AES_KEY'])
     if title not in pkg.content_id:
         raise UpdateError('the package is for %s, the game folder is %s' % (pkg.content_id, title))
+    return pkg, keys
+
+
+def install(pkg_path, game, keyfile=None):
+    title = title_of(game)
+    pkg, keys = open_update(pkg_path, title, keyfile)
+    h = sha256(pkg_path)
+    written = {}   # what the update put in game/ (setup/repair.py checks against it)
+    def note(p, data):
+        written[os.path.relpath(p, game).replace(os.sep, '/')] = [len(data), hashlib.sha256(data).hexdigest()]
     usrdir = os.path.join(game, 'PS3_GAME', 'USRDIR')
     def backup_rel(p):
         return os.path.relpath(p, game)
@@ -245,11 +255,13 @@ def install(pkg_path, game, keyfile=None):
             skipped += 1
             continue
         n += 1
+        note(dst, data)
         if rel.lower().endswith('.sdat'):
             plain = rel[:-len('.sdat')]
             p, exists = resolve(usrdir, plain)
             if exists:   # the disc's unencrypted copy of this file: the update's, decrypted
-                put(game, usrdir, plain, sdat_decrypt(data, keys), backup_rel)
+                clear = sdat_decrypt(data, keys)
+                note(put(game, usrdir, plain, clear, backup_rel), clear)
                 n += 1
         if rel.upper() == 'EBOOT.BIN':
             for e in ('EBOOT.elf', 'EBOOT.ELF'):
@@ -262,7 +274,7 @@ def install(pkg_path, game, keyfile=None):
                     else:
                         os.remove(p)
     with open(os.path.join(game, MARKER), 'w', encoding='utf-8') as f:
-        json.dump({'title_id': title, 'version': VERSION, 'pkg_sha256': h, 'files': n}, f, indent=1)
+        json.dump({'title_id': title, 'version': VERSION, 'pkg_sha256': h, 'files': n, 'written': written}, f, indent=1)
     log('  update %s installed: %d files%s' % (VERSION, n, ' (%d left out: no such folder on this disc)' % skipped
                                                      if skipped else ''))
     return n
