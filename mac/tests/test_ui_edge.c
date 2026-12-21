@@ -115,6 +115,17 @@ static void test_draw_state(void)
     memcpy(r.vp, RSX_UI_VP_FONT, sizeof RSX_UI_VP_FONT);
     assert(rsx_ui_program_kind(&r) == 2);
     assert(!rsx_ui_edge_get_units(&r, 2, &k));   /* no texture */
+    r.regs[0x1A0C >> 2] = 0x80000000u;           /* unit 0 enabled, 512 x 256 */
+    r.regs[0x1A18 >> 2] = (512u << 16) | 256u;
+    assert(rsx_ui_edge_get_units(&r, 2, &k) && k.px == 1 && k.tu == 512 && k.tv == 256);
+    assert(!rsx_ui_edge_get_units(&r, 1, &k));   /* Common without its scales */
+    const float px = 0.125f, uv = 0.25f;
+    memcpy(&r.constants[467][0], &px, 4);
+    memcpy(&r.constants[467][2], &uv, 4);
+    assert(rsx_ui_edge_get_units(&r, 1, &k) && k.px == 0.125f && k.tu == 128 && k.tv == 64);
+    r.regs[0x1A04 >> 2] = 0x40u << 8;            /* unnormalised: the coordinates are texels */
+    assert(rsx_ui_edge_get_units(&r, 1, &k) && k.tu == 0.25f && k.tv == 0.25f);
+    assert(rsx_ui_edge_get_units(&r, 2, &k) && k.tu == 1 && k.tv == 1);
 }
 
 int main(void)

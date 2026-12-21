@@ -6349,11 +6349,13 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       stretches the picture by up to a texel); `point` is nearest filtering. libs/video/rsx_ui_edge.h says how.
     - Only quads (primitive 8) of the two ds_menu vertex programs, matched on their exact ucode as in fix 250, and only on a target above 1x. 1x and below: unchanged.
       `clamp` and `texel` cut each quad into 3 x 3 (up to 9 times the vertices), so no shader changes and the saved pipelines and shader cache still fit. Such draws
-      bypass the vertex cache.
+      bypass the vertex cache. The test for a draw that must not be skipped while its shader compiles (6 vertices or fewer, no depth test) still
+      sees the game's own vertex count, not the cut one.
     - Direct3D 12: rsx_live_draw.c, ld_ui_edge_kind / ld_ui_edge_apply, right after the fetch and before the topology indices. Vulkan and Metal: the same in the shared
       rsx_draw_engine.c (eng_ui_edge_kind / eng_ui_edge_apply), nothing in either backend. `point` is the sampler: smp_slots there, samplers[0] here. With DES_SCREEN's
       HUD fit the quads are fitted first, then cut.
-    - The log says `[ui-edge] DES_UI_EDGE=...` once, then the first UI draw treated and the first one left alone.
+    - The log says `[ui-edge] DES_UI_EDGE=...` once, then the first quad draw treated and the first one left alone (a fill without a texture is one, harmless). A UI
+      draw that is not quads is not treated and not logged.
     - Tests: mac/tests/test_ui_edge.c (software rasteriser: neighbour share at 1.25x to 4x goes to 0, no pixel lost or drawn twice, the inside unmoved).
     - Not known: whether the start-up logos and the loading pictures use these two programs (if not, they are not treated).
     - To do after the game test: make the mode that looks best the default (rsx_ui_edge_mode).
