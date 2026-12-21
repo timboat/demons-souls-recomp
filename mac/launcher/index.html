@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="booting">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -35,19 +35,19 @@
           <div class="brand-sub">recomp · macOS</div>
         </div>
       </div>
-      <button class="nav active" data-view="home"><svg class="ico"><use href="#i-home" /></svg><span data-i18n="nav.play">Jogar</span></button>
-      <button class="nav" data-view="saves"><svg class="ico"><use href="#i-saves" /></svg><span data-i18n="nav.saves">Saves e troféus</span></button>
-      <button class="nav" data-view="controls"><svg class="ico"><use href="#i-controls" /></svg><span data-i18n="nav.controls">Controles</span></button>
+      <button class="nav active" data-view="home"><svg class="ico"><use href="#i-home" /></svg><span data-i18n="nav.play">Play</span></button>
+      <button class="nav" data-view="saves"><svg class="ico"><use href="#i-saves" /></svg><span data-i18n="nav.saves">Saves &amp; trophies</span></button>
+      <button class="nav" data-view="controls"><svg class="ico"><use href="#i-controls" /></svg><span data-i18n="nav.controls">Controls</span></button>
       <button class="nav hidden" data-view="android" data-os="windows"><svg class="ico"><use href="#i-android" /></svg><span data-i18n="nav.android">Android</span></button>
-      <button class="nav" data-view="updates"><svg class="ico"><use href="#i-updates" /></svg><span data-i18n="update.title">Atualizações</span></button>
-      <button class="nav" data-view="credits"><svg class="ico"><use href="#i-credits" /></svg><span data-i18n="nav.credits">Créditos</span></button>
+      <button class="nav" data-view="updates"><svg class="ico"><use href="#i-updates" /></svg><span data-i18n="update.title">Updates</span></button>
+      <button class="nav" data-view="credits"><svg class="ico"><use href="#i-credits" /></svg><span data-i18n="nav.credits">Credits</span></button>
       <div class="spacer"></div>
       <div class="sidebar-foot">
         <div id="save-state" class="save-state">
-          <span class="dot"></span><span id="save-state-text" data-i18n="ui.autosave">Salvo automaticamente</span>
+          <span class="dot"></span><span id="save-state-text" data-i18n="ui.autosave">Saved automatically</span>
         </div>
         <p class="hint" data-i18n="ui.autosaveHint"></p>
-        <label class="small" for="ui-lang" data-i18n="app.lang">Idioma do app</label>
+        <label class="small" for="ui-lang" data-i18n="app.lang">App language</label>
         <select id="ui-lang">
           <option value="en">English</option>
           <option value="pt-BR">Português (Brasil)</option>
@@ -69,10 +69,10 @@
               <h1 id="game-title" class="game-title">Demon's Souls</h1>
               <p id="game-meta" class="game-meta"></p>
               <div class="hero-save">
-                <span class="hero-save-label" data-i18n="home.lastSave">Último save</span>
+                <span class="hero-save-label" data-i18n="home.lastSave">Last save</span>
                 <span id="save-info" class="save-info"></span>
-                <button id="go-saves" class="link" data-i18n="home.manageSaves">Gerenciar saves</button>
-                <button id="open-saves" class="link" data-i18n="home.openSaves">Abrir pasta de saves</button>
+                <button id="go-saves" class="link" data-i18n="home.manageSaves">Manage saves</button>
+                <button id="open-saves" class="link" data-i18n="home.openSaves">Open saves folder</button>
               </div>
               <div id="home-unsupported" class="banner hidden">
                 <strong data-i18n="unsupported.title"></strong>
@@ -81,14 +81,14 @@
             </div>
             <div class="hero-side">
               <div class="row hero-actions">
-                <span id="run-state" class="pill warm hidden"><span class="pulse"></span><span id="run-state-text" data-i18n="home.running">Em execução</span></span>
-                <button id="hero-capture" class="primary hidden" data-i18n="report.capture">Capturar este quadro</button>
+                <span id="run-state" class="pill warm hidden"><span class="pulse"></span><span id="run-state-text" data-i18n="home.running">Running</span></span>
+                <button id="hero-capture" class="primary hidden" data-i18n="report.capture">Capture this frame</button>
                 <button id="play" class="play-btn">
                   <svg class="ico ico-play"><use href="#i-play" /></svg><svg class="ico ico-stop"><use href="#i-stop" /></svg>
-                  <span id="play-label" data-i18n="home.play">Jogar</span>
+                  <span id="play-label" data-i18n="home.play">Play</span>
                 </button>
               </div>
-              <span class="autosave-chip" data-i18n="ui.appliesNext">Vale no próximo Jogar</span>
+              <span class="autosave-chip" data-i18n="ui.appliesNext">Applies on the next Play</span>
             </div>
           </div>
           <p id="home-msg" class="home-msg"></p>
@@ -117,23 +117,23 @@
         <div id="home-update" class="notice-bar hidden">
           <svg class="ico"><use href="#i-alert" /></svg>
           <div class="grow" id="home-update-text"></div>
-          <button id="home-update-go" class="primary" data-i18n="update.title">Atualizações</button>
+          <button id="home-update-go" class="primary" data-i18n="update.title">Updates</button>
         </div>
 
         <!-- Install the game: from the player's own disc image to Play in one go -->
         <div id="home-install" class="card install-card hidden">
           <div class="row step-head">
-            <h2 data-i18n="inst.title">Instalar o jogo</h2>
+            <h2 data-i18n="inst.title">Install the game</h2>
             <span id="inst-pill" class="pill hidden"></span>
           </div>
           <p id="inst-lead" class="hint"></p>
           <div id="inst-inputs" class="inst-inputs">
-            <div class="inst-row"><span class="inst-label" data-i18n="inst.iso">Imagem do disco</span><code id="inst-iso" class="path"></code><button data-pick="iso" data-i18n="inst.pickImage">Imagem…</button><button data-pick="folder" data-i18n="inst.pickFolder">Pasta…</button></div>
-            <div class="inst-row"><span class="inst-label"><span data-i18n="inst.key">Chave do disco (Redump)</span> <span class="pill muted-pill" data-i18n="prereq.optionalTag">opcional</span></span><input id="inst-key" type="text" spellcheck="false" class="grow" data-i18n-placeholder="inst.keyPlaceholder" /><button data-pick="key" data-i18n="inst.pickKey">.dkey…</button><button id="inst-redump" class="link" data-i18n="inst.redump">Página da Redump</button></div>
+            <div class="inst-row"><span class="inst-label" data-i18n="inst.iso">Disc image</span><code id="inst-iso" class="path"></code><button data-pick="iso" data-i18n="inst.pickImage">Image…</button><button data-pick="folder" data-i18n="inst.pickFolder">Folder…</button></div>
+            <div class="inst-row"><span class="inst-label"><span data-i18n="inst.key">Disc key (Redump)</span> <span class="pill muted-pill" data-i18n="prereq.optionalTag">optional</span></span><input id="inst-key" type="text" spellcheck="false" class="grow" data-i18n-placeholder="inst.keyPlaceholder" /><button data-pick="key" data-i18n="inst.pickKey">.dkey…</button><button id="inst-redump" class="link" data-i18n="inst.redump">Redump's page</button></div>
             <p class="hint" data-i18n="inst.keyHint"></p>
-            <div class="inst-row"><span class="inst-label" data-i18n="inst.dest">Instalar em</span><code id="inst-dest" class="path"></code><button data-pick="dest" data-i18n="inst.pickDest">Mudar…</button><button id="inst-dest-reset" class="link" data-i18n="inst.destReset">Padrão</button></div>
+            <div class="inst-row"><span class="inst-label" data-i18n="inst.dest">Install into</span><code id="inst-dest" class="path"></code><button data-pick="dest" data-i18n="inst.pickDest">Change…</button><button id="inst-dest-reset" class="link" data-i18n="inst.destReset">Default</button></div>
             <label class="opt">
-              <span class="opt-text"><span class="opt-label" data-i18n="inst.update">Instalar a atualização 1.04 do jogo</span><span class="hint" data-i18n="inst.updateHint"></span></span>
+              <span class="opt-text"><span class="opt-label" data-i18n="inst.update">Install the game's update 1.04</span><span class="hint" data-i18n="inst.updateHint"></span></span>
               <span class="switch"><input id="inst-update" type="checkbox" checked /><i></i></span>
             </label>
           </div>
@@ -143,39 +143,39 @@
             <div id="inst-text" class="small muted"></div>
           </div>
           <div id="inst-error" class="banner hidden">
-            <strong data-i18n="inst.err.title">A instalação parou</strong>
+            <strong data-i18n="inst.err.title">The install stopped</strong>
             <p id="inst-error-text"></p>
             <p id="inst-error-detail" class="small muted"></p>
           </div>
           <p id="inst-msg" class="small"></p>
           <div class="row actions">
-            <button id="inst-start" class="primary big" data-i18n="inst.start">Instalar o jogo</button>
-            <button id="inst-cancel" class="danger hidden" data-i18n="install.cancel">Cancelar</button>
-            <button id="inst-copy" class="link hidden" data-i18n="install.copyLog">Copiar log</button>
-            <button id="inst-showlog" class="link hidden" data-i18n="inst.showLog">Mostrar o arquivo de log</button>
-            <button class="link" data-go="updates:install" data-i18n="inst.advanced">Usar uma pasta do port existente</button>
+            <button id="inst-start" class="primary big" data-i18n="inst.start">Install the game</button>
+            <button id="inst-cancel" class="danger hidden" data-i18n="install.cancel">Cancel</button>
+            <button id="inst-copy" class="link hidden" data-i18n="install.copyLog">Copy log</button>
+            <button id="inst-showlog" class="link hidden" data-i18n="inst.showLog">Show the log file</button>
+            <button class="link" data-go="updates:install" data-i18n="inst.advanced">Use an existing port folder</button>
           </div>
         </div>
 
         <!-- the everyday settings, all open (the classic launcher's Picture / World / Options / Co-op) -->
         <div class="main-grid">
           <div class="card set-card" id="sec-picture">
-            <h3 class="card-title" data-i18n="sec.picture">Imagem</h3>
+            <h3 class="card-title" data-i18n="sec.picture">Picture</h3>
             <div class="opt">
-              <span class="opt-text"><label class="opt-label" for="fps-rate" data-i18n="settings.fps">Taxa de quadros</label><span class="hint" data-os="macos linux" data-i18n="settings.fpsHint"></span><span class="hint" data-os="windows" data-i18n="settings.fpsHintWin"></span></span>
+              <span class="opt-text"><label class="opt-label" for="fps-rate" data-i18n="settings.fps">Frame rate</label><span class="hint" data-os="macos linux" data-i18n="settings.fpsHint"></span><span class="hint" data-os="windows" data-i18n="settings.fpsHintWin"></span></span>
               <select id="fps-rate" class="fps-select"></select>
             </div>
             <!-- Windows: the classic's Custom... rate (launcher.ini custom_fps), shown with Custom only -->
             <div class="opt sub hidden" id="custom-fps-row">
-              <span class="opt-text"><label class="opt-label" for="custom-fps" data-i18n="settings.customFps">Taxa personalizada</label><span class="hint" data-i18n="settings.customFpsHint"></span></span>
+              <span class="opt-text"><label class="opt-label" for="custom-fps" data-i18n="settings.customFps">Custom rate</label><span class="hint" data-i18n="settings.customFpsHint"></span></span>
               <input id="custom-fps" type="number" min="31" max="240" step="1" />
             </div>
             <div class="opt" data-feature="DES_RES_SCALE">
-              <span class="opt-text"><label class="opt-label" for="res-scale"><span data-i18n="settings.resScaleShort">Resolução</span> <span class="pill warn" data-i18n="ui.experimental">experimental</span></label><span class="hint" data-i18n="settings.resScaleHint"></span></span>
+              <span class="opt-text"><label class="opt-label" for="res-scale"><span data-i18n="settings.resScaleShort">Resolution</span> <span class="pill warn" data-i18n="ui.experimental">experimental</span></label><span class="hint" data-i18n="settings.resScaleHint"></span></span>
               <select id="res-scale">
                 <option value="0.5" data-os="windows linux">360p</option>
                 <option value="0.6667" data-os="windows linux">480p</option>
-                <option value="" data-i18n="settings.resScaleNative">720p (nativa)</option>
+                <option value="" data-i18n="settings.resScaleNative">720p (native)</option>
                 <option value="1.25" data-os="windows">900p (1,25×)</option>
                 <option value="1.5">1080p (1,5×)</option>
                 <option value="2">1440p (2×)</option>
@@ -184,39 +184,39 @@
               </select>
             </div>
             <div class="opt" data-feature="PS3_WINDOW_MODE">
-              <span class="opt-text"><label class="opt-label" for="window-mode" data-i18n="settings.windowModeShort">Exibição</label><span class="hint" data-i18n="settings.windowModeHint"></span></span>
+              <span class="opt-text"><label class="opt-label" for="window-mode" data-i18n="settings.windowModeShort">Display</label><span class="hint" data-i18n="settings.windowModeHint"></span></span>
               <select id="window-mode">
-                <option value="windowed" data-i18n="settings.windowed">Janela</option>
-                <option value="fullscreen" data-os="macos" data-i18n="settings.fullscreenMac">Tela cheia (macOS)</option>
-                <option value="borderless" data-i18n="settings.borderless">Tela cheia sem bordas</option>
+                <option value="windowed" data-i18n="settings.windowed">Window</option>
+                <option value="fullscreen" data-os="macos" data-i18n="settings.fullscreenMac">Fullscreen (macOS)</option>
+                <option value="borderless" data-i18n="settings.borderless">Borderless fullscreen</option>
               </select>
             </div>
             <div class="opt">
-              <span class="opt-text"><label class="opt-label" for="window-size" data-i18n="settings.windowSize">Tamanho da janela</label><span class="hint" data-i18n="settings.windowSizeHint"></span></span>
+              <span class="opt-text"><label class="opt-label" for="window-size" data-i18n="settings.windowSize">Window size</label><span class="hint" data-i18n="settings.windowSizeHint"></span></span>
               <select id="window-size" class="size-select"></select>
             </div>
             <div class="opt" data-os="windows linux">
-              <span class="opt-text"><label class="opt-label" for="aspect" data-i18n="settings.aspect">Formato da imagem</label><span class="hint" data-i18n="settings.aspectHint"></span></span>
+              <span class="opt-text"><label class="opt-label" for="aspect" data-i18n="settings.aspect">Picture shape</label><span class="hint" data-i18n="settings.aspectHint"></span></span>
               <select id="aspect">
-                <option value="" data-i18n="settings.aspectLetterbox">Barras pretas</option>
-                <option value="stretch" data-i18n="settings.aspectStretch">Esticar</option>
-                <option value="crop" data-i18n="settings.aspectCrop">Cortar</option>
+                <option value="" data-i18n="settings.aspectLetterbox">Letterbox</option>
+                <option value="stretch" data-i18n="settings.aspectStretch">Stretch</option>
+                <option value="crop" data-i18n="settings.aspectCrop">Crop</option>
               </select>
             </div>
             <!-- Linux, US disc: the game itself draws the world for the shape (DES_SCREEN, NOTES fixes 248, 250) -->
             <div class="opt" id="screen-shape-row" data-os="linux windows" data-feature="DES_SCREEN">
-              <span class="opt-text"><label class="opt-label" for="screen-shape"><span data-i18n="settings.screenShape">Proporção real</span> <span class="pill warn" data-i18n="ui.experimental">experimental</span></label><span class="hint" data-i18n="settings.screenShapeHint"></span></span>
+              <span class="opt-text"><label class="opt-label" for="screen-shape"><span data-i18n="settings.screenShape">True aspect ratio</span> <span class="pill warn" data-i18n="ui.experimental">experimental</span></label><span class="hint" data-i18n="settings.screenShapeHint"></span></span>
               <select id="screen-shape">
                 <option value="" data-i18n="settings.screenShapeOff">16:9 (original)</option>
                 <option value="4:3">4:3</option>
                 <option value="5:4">5:4</option>
                 <option value="16:10">16:10</option>
                 <option value="21:9">21:9</option>
-                <option value="window" data-i18n="settings.screenShapeWindow">Formato da janela</option>
+                <option value="window" data-i18n="settings.screenShapeWindow">Shape of the window</option>
               </select>
             </div>
             <div class="opt" data-feature="PS3_DISPLAY" data-os="macos linux">
-              <span class="opt-text"><label class="opt-label" for="display" data-i18n="settings.screen">Tela</label><span class="hint" data-i18n="settings.screenHint"></span></span>
+              <span class="opt-text"><label class="opt-label" for="display" data-i18n="settings.screen">Screen</label><span class="hint" data-i18n="settings.screenHint"></span></span>
               <select id="display"></select>
             </div>
             <label class="opt" data-feature="PS3_VSYNC" data-os="macos linux">
@@ -224,12 +224,35 @@
               <span class="switch"><input id="vsync" type="checkbox" /><i></i></span>
             </label>
             <div class="opt">
-              <span class="opt-text"><label class="opt-label" for="preset" data-i18n="settings.presetShort">Qualidade</label><span class="hint" data-i18n="settings.presetHint"></span></span>
+              <span class="opt-text"><label class="opt-label" for="preset" data-i18n="settings.presetShort">Quality</label><span class="hint" data-i18n="settings.presetHint"></span></span>
               <select id="preset">
-                <option value="custom" data-i18n="settings.presetCustom">Personalizado</option>
+                <option value="custom" data-i18n="settings.presetCustom">Custom</option>
                 <option value="native" data-i18n="settings.presetNative">Original (PS3)</option>
-                <option value="balanced" data-i18n="settings.presetBalanced">Equilibrado</option>
-                <option value="quality" data-i18n="settings.presetQuality">Qualidade</option>
+                <option value="balanced" data-i18n="settings.presetBalanced">Balanced</option>
+                <option value="quality" data-i18n="settings.presetQuality">Quality</option>
+              </select>
+            </div>
+            <!-- shown with Custom only: the profile's three options (the same settings as in More picture options) -->
+            <div class="opt sub custom-quality hidden" data-feature="PS3_AA">
+              <span class="opt-text"><label class="opt-label" for="q-aa" data-i18n="settings.aa"></label><span class="hint" data-i18n="settings.aaHint"></span></span>
+              <select id="q-aa">
+                <option value="" data-i18n="settings.off"></option>
+                <option value="fxaa">FXAA</option>
+                <option value="smaa" data-feature="smaa">SMAA</option>
+              </select>
+            </div>
+            <div class="opt sub custom-quality hidden" data-feature="PS3_SHARPEN">
+              <span class="opt-text"><label class="opt-label" for="q-sharpen" data-i18n="settings.sharpen"></label><span class="hint" data-i18n="settings.sharpenHint"></span></span>
+              <span class="slider"><input id="q-sharpen" type="range" min="0" max="1" step="0.05" /><output id="q-sharpen-out"></output></span>
+            </div>
+            <div class="opt sub custom-quality hidden" data-feature="PS3_ANISO">
+              <span class="opt-text"><label class="opt-label" for="q-aniso" data-i18n="settings.aniso"></label><span class="hint" data-i18n="settings.anisoHint"></span></span>
+              <select id="q-aniso">
+                <option value="0" data-i18n="settings.anisoOff"></option>
+                <option value="2">2×</option>
+                <option value="4">4×</option>
+                <option value="8">8×</option>
+                <option value="16">16×</option>
               </select>
             </div>
             <label class="opt" data-feature="PS3RECOMP_METAL_FPS" data-os="macos linux">
@@ -239,7 +262,7 @@
           </div>
 
           <div class="card set-card" id="sec-world">
-            <h3 class="card-title" data-i18n="sec.world">Mundo</h3>
+            <h3 class="card-title" data-i18n="sec.world">World</h3>
             <div class="opt">
               <span class="opt-text"><label class="opt-label" for="game-copy" data-i18n="settings.gameCopy">Game</label><span class="hint" data-i18n="settings.gameCopyHint"></span></span>
               <select id="game-copy">
@@ -265,11 +288,11 @@
               <select id="random-hp"><option value="" data-i18n="settings.randomHp.matched">Matched</option><option value="own" data-i18n="settings.randomHp.own">Their own</option></select>
             </div>
             <div class="opt" data-feature="PS3_LANG">
-              <span class="opt-text"><label class="opt-label" for="game-lang" data-i18n="settings.gameLangShort">Idioma</label><span class="hint" data-i18n="settings.gameLangHint"></span></span>
+              <span class="opt-text"><label class="opt-label" for="game-lang" data-i18n="settings.gameLangShort">Language</label><span class="hint" data-i18n="settings.gameLangHint"></span></span>
               <select id="game-lang"></select>
             </div>
             <div class="opt" data-feature="OSK_TEXT">
-              <span class="opt-text"><label class="opt-label" for="char-name" data-i18n="settings.charNameShort">Nome</label><span class="hint" data-i18n="settings.charNameHint"></span></span>
+              <span class="opt-text"><label class="opt-label" for="char-name" data-i18n="settings.charNameShort">Name</label><span class="hint" data-i18n="settings.charNameHint"></span></span>
               <input id="char-name" type="text" spellcheck="false" maxlength="16" placeholder="Slayer" />
             </div>
             <label class="opt">
@@ -279,19 +302,19 @@
             <!-- no FFmpeg (the movies are skipped): said on the card, not only in the tooltip -->
             <p id="ffmpeg-warn" class="small warn-text card-warn hidden"></p>
             <label class="opt" data-feature="DES_SKIP_INTRO">
-              <span class="opt-text"><span class="opt-label"><span data-i18n="settings.skipIntro"></span> <span class="pill warn" data-os="macos" data-i18n="ui.untested">não testado no Mac</span></span><span class="hint" data-i18n="settings.skipIntroHint"></span></span>
+              <span class="opt-text"><span class="opt-label"><span data-i18n="settings.skipIntro"></span> <span class="pill warn" data-os="macos" data-i18n="ui.untested">not tested on the Mac</span></span><span class="hint" data-i18n="settings.skipIntroHint"></span></span>
               <span class="switch"><input id="skip-intro" type="checkbox" /><i></i></span>
             </label>
           </div>
 
           <div class="card set-card" id="sec-options">
-            <h3 class="card-title" data-i18n="sec.options">Opções</h3>
+            <h3 class="card-title" data-i18n="sec.options">Options</h3>
             <label class="opt">
               <span class="opt-text"><span class="opt-label" data-i18n="settings.god">God mode</span><span class="hint" data-i18n="settings.godHint"></span></span>
               <span class="switch"><input id="god-mode" type="checkbox" /><i></i></span>
             </label>
             <div class="qol-group">
-              <p class="qol-cap" data-i18n="sec.qol">Ajustes de QoL</p>
+              <p class="qol-cap" data-i18n="sec.qol">QoL fixes</p>
               <label class="opt">
                 <span class="opt-text"><span class="opt-label" data-i18n="settings.easy">Easy mode</span><span class="hint" data-i18n="settings.easyHint"></span></span>
                 <span class="switch"><input id="easy-mode" type="checkbox" /><i></i></span>
@@ -307,7 +330,7 @@
             </div>
             <!-- Linux, the Mac and Windows, US disc: the in-game mod menu (DES_MODMENU, NOTES fixes 251-256, 310, 321) -->
             <label class="opt" id="mod-menu-row" data-os="linux macos windows" data-feature="DES_MODMENU">
-              <span class="opt-text"><span class="opt-label"><span data-i18n="settings.modMenu">Menu de mods</span> <span class="pill warn" data-i18n="ui.experimental">experimental</span></span><span class="hint" data-i18n="settings.modMenuHint"></span></span>
+              <span class="opt-text"><span class="opt-label"><span data-i18n="settings.modMenu">Mod menu</span> <span class="pill warn" data-i18n="ui.experimental">experimental</span></span><span class="hint" data-i18n="settings.modMenuHint"></span></span>
               <span class="switch"><input id="mod-menu" type="checkbox" /><i></i></span>
             </label>
             <!-- Windows: the classic launcher's Options (launcher.ini vrr, power_save) -->
@@ -330,7 +353,7 @@
           </div>
 
           <div class="card set-card" id="sec-coop">
-            <h3 class="card-title" data-i18n="sec.coop">Cooperativo</h3>
+            <h3 class="card-title" data-i18n="sec.coop">Co-op</h3>
             <div class="opt">
               <span class="opt-text"><label class="opt-label" for="coop" data-i18n="settings.coop">Co-op</label><span class="hint" data-i18n="settings.coopHint"></span></span>
               <select id="coop">
@@ -352,38 +375,38 @@
              remembered open or closed (settings.uiOpen) -->
         <div class="more-list">
           <details class="card more" id="more-picture">
-            <summary><svg class="ico chev"><use href="#i-chev" /></svg><span class="more-title" data-i18n="more.picture">Mais opções de imagem</span><span class="more-desc" data-i18n="more.pictureDesc"></span></summary>
+            <summary><svg class="ico chev"><use href="#i-chev" /></svg><span class="more-title" data-i18n="more.picture">More picture options</span><span class="more-desc" data-i18n="more.pictureDesc"></span></summary>
             <div class="more-body cols">
               <div class="opt" data-feature="PS3_UPSCALE" data-os="macos linux">
-                <span class="opt-text"><label class="opt-label" for="upscale" data-i18n="settings.upscale">Ampliação</label><span class="hint" data-i18n="settings.upscaleHint"></span></span>
+                <span class="opt-text"><label class="opt-label" for="upscale" data-i18n="settings.upscale">Upscaling</label><span class="hint" data-i18n="settings.upscaleHint"></span></span>
                 <select id="upscale">
-                  <option value="" data-i18n="settings.upscaleOff">Simples</option>
+                  <option value="" data-i18n="settings.upscaleOff">Plain scaling</option>
                   <option value="metalfx">MetalFX</option>
                 </select>
               </div>
               <div class="opt" data-os="windows linux">
-                <span class="opt-text"><label class="opt-label" for="scale-filter" data-i18n="settings.scaleFilter">Filtro de ampliação</label><span class="hint" data-i18n="settings.scaleFilterHint"></span></span>
+                <span class="opt-text"><label class="opt-label" for="scale-filter" data-i18n="settings.scaleFilter">Upscale filter</label><span class="hint" data-i18n="settings.scaleFilterHint"></span></span>
                 <select id="scale-filter">
-                  <option value="" data-i18n="settings.scaleSmooth">Suave</option>
-                  <option value="nearest" data-i18n="settings.scaleNearest">Pixels nítidos</option>
+                  <option value="" data-i18n="settings.scaleSmooth">Smooth</option>
+                  <option value="nearest" data-i18n="settings.scaleNearest">Nearest</option>
                 </select>
               </div>
               <div class="opt" data-feature="PS3_AA">
-                <span class="opt-text"><label class="opt-label" for="aa" data-i18n="settings.aa">Antisserrilhamento</label><span class="hint" data-i18n="settings.aaHint"></span></span>
+                <span class="opt-text"><label class="opt-label" for="aa" data-i18n="settings.aa">Anti-aliasing</label><span class="hint" data-i18n="settings.aaHint"></span></span>
                 <select id="aa">
-                  <option value="" data-i18n="settings.off">Desligado</option>
+                  <option value="" data-i18n="settings.off">Off</option>
                   <option value="fxaa">FXAA</option>
                   <option value="smaa" data-feature="smaa">SMAA</option>
                 </select>
               </div>
               <div class="opt" data-feature="PS3_SHARPEN">
-                <span class="opt-text"><label class="opt-label" for="sharpen" data-i18n="settings.sharpen">Nitidez</label><span class="hint" data-i18n="settings.sharpenHint"></span></span>
+                <span class="opt-text"><label class="opt-label" for="sharpen" data-i18n="settings.sharpen">Sharpening</label><span class="hint" data-i18n="settings.sharpenHint"></span></span>
                 <span class="slider"><input id="sharpen" type="range" min="0" max="1" step="0.05" /><output id="sharpen-out"></output></span>
               </div>
               <div class="opt" data-feature="PS3_ANISO">
-                <span class="opt-text"><label class="opt-label" for="aniso" data-i18n="settings.aniso">Filtragem anisotrópica</label><span class="hint" data-i18n="settings.anisoHint"></span></span>
+                <span class="opt-text"><label class="opt-label" for="aniso" data-i18n="settings.aniso">Anisotropic filtering</label><span class="hint" data-i18n="settings.anisoHint"></span></span>
                 <select id="aniso">
-                  <option value="0" data-i18n="settings.anisoOff">Desligada (padrão)</option>
+                  <option value="0" data-i18n="settings.anisoOff">Off (default)</option>
                   <option value="2">2×</option>
                   <option value="4">4×</option>
                   <option value="8">8×</option>
@@ -395,7 +418,7 @@
                 <span class="switch"><input id="gamma-on" type="checkbox" /><i></i></span>
               </label>
               <div class="opt sub" data-feature="PS3_DISPLAY_GAMMA">
-                <span class="opt-text"><label class="opt-label" for="gamma" data-i18n="settings.gammaValue">Gama</label></span>
+                <span class="opt-text"><label class="opt-label" for="gamma" data-i18n="settings.gammaValue">Gamma</label></span>
                 <span class="slider"><input id="gamma" type="range" min="0.7" max="1.3" step="0.01" /><output id="gamma-out"></output></span>
               </div>
               <div class="opt" data-feature="PS3_VIBRANCE">
@@ -403,50 +426,50 @@
                 <span class="slider"><input id="vibrance" type="range" min="-1" max="1" step="0.05" /><output id="vibrance-out"></output></span>
               </div>
               <div class="opt" data-feature="PS3_CONTRAST">
-                <span class="opt-text"><label class="opt-label" for="contrast" data-i18n="settings.contrast">Contraste</label><span class="hint" data-i18n="settings.contrastHint"></span></span>
+                <span class="opt-text"><label class="opt-label" for="contrast" data-i18n="settings.contrast">Contrast</label><span class="hint" data-i18n="settings.contrastHint"></span></span>
                 <span class="slider"><input id="contrast" type="range" min="0.5" max="1.5" step="0.05" /><output id="contrast-out"></output></span>
               </div>
               <div class="opt" data-feature="PS3_VIGNETTE">
-                <span class="opt-text"><label class="opt-label" for="vignette" data-i18n="settings.vignette">Vinheta</label><span class="hint" data-i18n="settings.vignetteHint"></span></span>
+                <span class="opt-text"><label class="opt-label" for="vignette" data-i18n="settings.vignette">Vignette</label><span class="hint" data-i18n="settings.vignetteHint"></span></span>
                 <span class="slider"><input id="vignette" type="range" min="0" max="1" step="0.05" /><output id="vignette-out"></output></span>
               </div>
               <div class="opt" data-feature="PS3_GRAIN">
-                <span class="opt-text"><label class="opt-label" for="grain" data-i18n="settings.grain">Granulado</label><span class="hint" data-i18n="settings.grainHint"></span></span>
+                <span class="opt-text"><label class="opt-label" for="grain" data-i18n="settings.grain">Film grain</label><span class="hint" data-i18n="settings.grainHint"></span></span>
                 <span class="slider"><input id="grain" type="range" min="0" max="1" step="0.05" /><output id="grain-out"></output></span>
               </div>
               <div class="opt" data-feature="PS3_LUT">
-                <span class="opt-text"><span class="opt-label" data-i18n="settings.lut">LUT de cor</span><span class="hint" data-i18n="settings.lutHint"></span><span id="lut-file" class="small muted"></span></span>
-                <span class="row"><button id="lut-pick" data-i18n="settings.lutPick">Escolher…</button><button id="lut-clear" class="link" data-i18n="settings.lutClear">Tirar</button></span>
+                <span class="opt-text"><span class="opt-label" data-i18n="settings.lut">Colour LUT</span><span class="hint" data-i18n="settings.lutHint"></span><span id="lut-file" class="small muted"></span></span>
+                <span class="row"><button id="lut-pick" data-i18n="settings.lutPick">Choose…</button><button id="lut-clear" class="link" data-i18n="settings.lutClear">Remove</button></span>
               </div>
               <div class="opt" data-feature="PS3_LUT_PRESET">
-                <span class="opt-text"><label class="opt-label" for="lut-preset" data-i18n="settings.lutPreset">Predefinição de cor</label><span class="hint" data-i18n="settings.lutPresetHint"></span></span>
+                <span class="opt-text"><label class="opt-label" for="lut-preset" data-i18n="settings.lutPreset">Colour preset</label><span class="hint" data-i18n="settings.lutPresetHint"></span></span>
                 <select id="lut-preset">
-                  <option value="" data-i18n="settings.off">Desligado</option>
-                  <option value="warm" data-i18n="settings.lutPresetWarm">Quente</option>
-                  <option value="cool" data-i18n="settings.lutPresetCool">Frio</option>
-                  <option value="film" data-i18n="settings.lutPresetFilm">Filme</option>
-                  <option value="vivid" data-i18n="settings.lutPresetVivid">Vívido</option>
+                  <option value="" data-i18n="settings.off">Off</option>
+                  <option value="warm" data-i18n="settings.lutPresetWarm">Warm</option>
+                  <option value="cool" data-i18n="settings.lutPresetCool">Cool</option>
+                  <option value="film" data-i18n="settings.lutPresetFilm">Film</option>
+                  <option value="vivid" data-i18n="settings.lutPresetVivid">Vivid</option>
                 </select>
               </div>
               <div class="opt sub" data-feature="PS3_LUT_STRENGTH">
-                <span class="opt-text"><label class="opt-label" for="lut-strength" data-i18n="settings.lutStrength">Força do LUT</label></span>
+                <span class="opt-text"><label class="opt-label" for="lut-strength" data-i18n="settings.lutStrength">LUT strength</label></span>
                 <span class="slider"><input id="lut-strength" type="range" min="0" max="1" step="0.05" /><output id="lut-strength-out"></output></span>
               </div>
               <!-- Windows: the classic's HDR output (launcher.ini pic_hdr, DES_HDR) -->
               <div class="opt" data-os="windows">
-                <span class="opt-text"><label class="opt-label" for="hdr" data-i18n="settings.hdr">Saída HDR</label><span class="hint" data-i18n="settings.hdrHint"></span></span>
+                <span class="opt-text"><label class="opt-label" for="hdr" data-i18n="settings.hdr">HDR output</label><span class="hint" data-i18n="settings.hdrHint"></span></span>
                 <select id="hdr">
-                  <option value="" data-i18n="settings.off">Desligado</option>
-                  <option value="200" data-i18n="settings.hdrOn">Ligado</option>
-                  <option value="300" data-i18n="settings.hdrBright">Ligado (mais claro)</option>
-                  <option value="120" data-i18n="settings.hdrDim">Ligado (mais escuro)</option>
+                  <option value="" data-i18n="settings.off">Off</option>
+                  <option value="200" data-i18n="settings.hdrOn">On</option>
+                  <option value="300" data-i18n="settings.hdrBright">On (brighter)</option>
+                  <option value="120" data-i18n="settings.hdrDim">On (dimmer)</option>
                 </select>
               </div>
             </div>
           </details>
 
           <details class="card more" id="more-window">
-            <summary><svg class="ico chev"><use href="#i-chev" /></svg><span class="more-title" data-i18n="more.window">Janela e sistema</span><span class="more-desc" data-os="macos linux" data-i18n="more.windowDesc"></span><span class="more-desc" data-os="windows" data-i18n="more.windowDescWin"></span></summary>
+            <summary><svg class="ico chev"><use href="#i-chev" /></svg><span class="more-title" data-i18n="more.window">Window &amp; system</span><span class="more-desc" data-os="macos linux" data-i18n="more.windowDesc"></span><span class="more-desc" data-os="windows" data-i18n="more.windowDescWin"></span></summary>
             <div class="more-body">
               <label class="opt" data-feature="PS3_WINDOW_ICON" data-os="macos linux">
                 <span class="opt-text"><span class="opt-label" data-i18n="settings.gameWindowIcon"></span><span class="hint" data-i18n="settings.gameWindowIconHint"></span></span>
@@ -459,7 +482,7 @@
               <div id="finder-icon-row" class="row sub-row hidden"><button id="finder-icon"></button><span id="finder-icon-msg" class="small muted"></span></div>
               <!-- Windows: the classic launcher's Advanced (launcher.ini) -->
               <section class="section" data-os="windows" id="win-advanced">
-                <h2 data-i18n="sec.pcOptions">Opções deste PC</h2>
+                <h2 data-i18n="sec.pcOptions">This PC</h2>
                 <div class="win-opts">
                   <label class="opt">
                     <span class="opt-text"><span class="opt-label" data-i18n="settings.shadowScale"></span><span class="hint" data-i18n="settings.shadowScaleHint"></span></span>
@@ -494,57 +517,61 @@
               <section class="section" data-os="macos linux">
                 <h2 data-i18n="sec.shaders">Shaders</h2>
                 <p class="hint" data-i18n="sc.hint"></p>
-                <div class="row sub-row"><span id="sc-info" class="grow small muted"></span><button id="sc-clear" data-i18n="sc.clear">Limpar</button></div>
+                <div class="row sub-row"><span id="sc-info" class="grow small muted"></span><button id="sc-clear" data-i18n="sc.clear">Clear</button></div>
               </section>
               <div class="row links more-links">
-                <button id="make-shortcut" class="link hidden" data-i18n="home.shortcut" data-i18n-title="home.shortcutHint">Atalho Jogar na Mesa</button>
-                <button id="steam-add" class="link hidden" data-i18n="steam.add" data-i18n-title="steam.hint">Adicionar à Steam</button>
-                <button id="steam-remove" class="link hidden" data-i18n="steam.remove" data-i18n-title="steam.removeHint">Remover da Steam</button>
+                <button id="make-shortcut" class="link hidden" data-i18n="home.shortcut" data-i18n-title="home.shortcutHint">Play shortcut on the Desktop</button>
+                <button id="steam-add" class="link hidden" data-i18n="steam.add" data-i18n-title="steam.hint">Add to Steam</button>
+                <button id="steam-remove" class="link hidden" data-i18n="steam.remove" data-i18n-title="steam.removeHint">Remove from Steam</button>
               </div>
             </div>
           </details>
 
           <details class="card more" id="more-media" data-hide-if-off data-os="macos linux">
-            <summary><svg class="ico chev"><use href="#i-chev" /></svg><span class="more-title" data-i18n="more.media">Arquivos de vídeo e áudio</span><span class="more-desc" data-i18n="more.mediaDesc"></span></summary>
+            <summary><svg class="ico chev"><use href="#i-chev" /></svg><span class="more-title" data-i18n="more.media">Movies (FFmpeg)</span><span class="more-desc" data-i18n="more.mediaDesc"></span></summary>
             <div class="more-body">
               <div data-feature="PS3RECOMP_FFMPEG_AVCODEC">
                 <label class="field-label" for="ffmpeg-avcodec">libavcodec</label>
-                <div class="field"><input id="ffmpeg-avcodec" type="text" spellcheck="false" data-i18n-placeholder="settings.ffmpegAuto" /><div class="buttons"><button id="pick-avcodec" data-i18n="ui.pick">Escolher…</button></div></div>
+                <div class="field"><input id="ffmpeg-avcodec" type="text" spellcheck="false" data-i18n-placeholder="settings.ffmpegAuto" /><div class="buttons"><button id="pick-avcodec" data-i18n="ui.pick">Choose…</button></div></div>
                 <label class="field-label" for="ffmpeg-avutil">libavutil</label>
-                <div class="field"><input id="ffmpeg-avutil" type="text" spellcheck="false" data-i18n-placeholder="settings.ffmpegAuto" /><div class="buttons"><button id="pick-avutil" data-i18n="ui.pick">Escolher…</button></div></div>
+                <div class="field"><input id="ffmpeg-avutil" type="text" spellcheck="false" data-i18n-placeholder="settings.ffmpegAuto" /><div class="buttons"><button id="pick-avutil" data-i18n="ui.pick">Choose…</button></div></div>
                 <p class="hint" data-i18n="settings.ffmpegHint"></p>
               </div>
             </div>
           </details>
 
           <details class="card more" id="more-mods">
-            <summary><svg class="ico chev"><use href="#i-chev" /></svg><span class="more-title" data-i18n="sec.mods">Mods / pacotes de texturas</span><span class="more-desc" data-i18n="more.modsDesc"></span></summary>
+            <summary><svg class="ico chev"><use href="#i-chev" /></svg><span class="more-title" data-i18n="sec.mods">Mods / texture packs</span><span class="more-desc" data-i18n="more.modsDesc"></span></summary>
             <div class="more-body">
-              <div data-os="windows">
-                <p class="hint" data-i18n="mods.leadWin"></p>
-                <div class="row sub-row"><button id="mods-open-win" data-i18n="mods.open">Abrir pasta de mods</button><button id="textures-open-win" class="link" data-i18n="mods.texturesWin"></button></div>
+              <!-- mod archives (tools/make_mods.py builds game_mods from them), on every system -->
+              <div id="mod-archives">
+                <p class="hint" data-i18n="mods.archives"></p>
+                <div class="row sub-row"><button id="mods-open-win" data-i18n="mods.open">Open mods folder</button><button id="textures-open-win" class="link" data-os="windows" data-i18n="mods.texturesWin"></button></div>
                 <p id="mods-win-msg" class="small warn-text"></p>
+                <p id="mods-archive-count" class="small"></p>
+                <ul id="mods-archive-list" class="list mods-list"></ul>
+                <p class="hint" data-os="windows" data-i18n="mods.leadWin"></p>
               </div>
               <div id="mods-section" data-feature="PS3_MODS_DIR" data-os="macos linux">
                 <div class="section-head more-tools">
                   <p class="hint grow" data-i18n="mods.lead"></p>
-                  <span class="row"><button id="mods-refresh" class="link" data-i18n="mods.refresh">Atualizar</button><button id="mods-open" class="link" data-i18n="mods.open">Abrir pasta de mods</button></span>
+                  <span class="row"><button id="mods-refresh" class="link" data-i18n="mods.refresh">Refresh</button><button id="mods-open" class="link" data-i18n="mods.open">Open mods folder</button></span>
                 </div>
                 <ul id="mods-list" class="list mods-list"></ul>
                 <label class="opt" data-feature="PS3_MODS_DUMP">
                   <span class="opt-text"><span class="opt-label" data-i18n="mods.dump"></span><span class="hint" data-i18n="mods.dumpHint"></span></span>
                   <span class="switch"><input id="mods-dump" type="checkbox" /><i></i></span>
                 </label>
-                <div class="row sub-row"><button id="mods-dump-open" class="link" data-i18n="mods.dumpOpen">Abrir pasta do dump</button></div>
+                <div class="row sub-row"><button id="mods-dump-open" class="link" data-i18n="mods.dumpOpen">Open dump folder</button></div>
               </div>
             </div>
           </details>
 
           <details class="card more" id="more-status">
-            <summary><svg class="ico chev"><use href="#i-chev" /></svg><span class="more-title" data-i18n="more.status">Arquivos do jogo e status</span><span class="more-desc" data-i18n="more.statusDesc"></span></summary>
+            <summary><svg class="ico chev"><use href="#i-chev" /></svg><span class="more-title" data-i18n="more.status">Game files &amp; status</span><span class="more-desc" data-i18n="more.statusDesc"></span></summary>
             <div class="more-body status-cols">
               <section class="section" id="disc-section">
-                <h2 data-i18n="sec.disc">Arquivos do jogo</h2>
+                <h2 data-i18n="sec.disc">Game files</h2>
                 <p class="hint" data-i18n="disc.lead"></p>
                 <div class="disc-row" style="margin-top: 10px">
                   <code id="disc-path" class="path"></code>
@@ -552,19 +579,19 @@
                 </div>
                 <p id="disc-image" class="small muted" style="margin-top: 6px"></p>
                 <div class="row toolbar">
-                  <button id="disc-open" class="link" data-i18n="disc.open">Mostrar no Finder</button>
+                  <button id="disc-open" class="link" data-i18n="disc.open">Show in Finder</button>
                 </div>
               </section>
               <section class="section">
                 <h2 data-i18n="home.status">Status</h2>
                 <dl id="status-list" class="status-list"></dl>
-                <div class="row links"><button id="open-log" class="link" data-i18n="home.openLog">Abrir log do jogo</button></div>
+                <div class="row links"><button id="open-log" class="link" data-i18n="home.openLog">Open the log file</button></div>
               </section>
             </div>
           </details>
 
           <details class="card more" id="more-trouble">
-            <summary><svg class="ico chev"><use href="#i-chev" /></svg><span class="more-title" data-i18n="more.trouble">Solução de problemas</span><span class="more-desc" data-i18n="more.troubleDesc"></span></summary>
+            <summary><svg class="ico chev"><use href="#i-chev" /></svg><span class="more-title" data-i18n="more.trouble">Troubleshooting</span><span class="more-desc" data-i18n="more.troubleDesc"></span></summary>
             <div class="more-body">
               <div class="card" data-os="windows">
                 <h3 class="card-title" data-i18n="repair.title"></h3>
@@ -579,56 +606,56 @@
                 <p id="report-win-msg" class="small warn-text"></p>
               </div>
               <div class="card" id="report-card" data-os="macos linux">
-                <h3 class="card-title" data-i18n="report.title">Modo de depuração</h3>
+                <h3 class="card-title" data-i18n="report.title">Debug mode</h3>
                 <p class="hint" id="report-hint"></p>
                 <div class="row">
-                  <button id="report-play" class="primary" data-i18n="report.play">Jogar em modo de depuração</button>
-                  <button id="report-capture" class="primary hidden" data-i18n="report.capture">Capturar este quadro</button>
+                  <button id="report-play" class="primary" data-i18n="report.play">Play in debug mode</button>
+                  <button id="report-capture" class="primary hidden" data-i18n="report.capture">Capture this frame</button>
                 </div>
                 <p id="report-state" class="small muted"></p>
                 <p id="report-msg" class="small"></p>
               </div>
               <section class="section" data-os="macos linux">
                 <div class="section-head">
-                  <h2 data-i18n="report.sessions">Sessões de depuração</h2>
-                  <button id="report-refresh" class="link" data-i18n="report.refresh">Atualizar</button>
+                  <h2 data-i18n="report.sessions">Debug sessions</h2>
+                  <button id="report-refresh" class="link" data-i18n="report.refresh">Refresh</button>
                 </div>
                 <p class="hint" data-i18n="report.sessionsLead"></p>
-                <label class="field-label" for="report-notes" data-i18n="report.notes">O que deu errado (opcional)</label>
+                <label class="field-label" for="report-notes" data-i18n="report.notes">What went wrong (optional, goes into the next .zip)</label>
                 <textarea id="report-notes" rows="2"></textarea>
                 <ul id="report-sessions" class="sessions"></ul>
                 <p id="report-none" class="small muted hidden" data-i18n="report.noSessions"></p>
                 <p class="hint" data-i18n="report.privacy"></p>
               </section>
               <section class="section" id="trouble-log">
-                <h2 data-i18n="tab.log">Log do jogo</h2>
+                <h2 data-i18n="tab.log">Game log</h2>
                 <p class="hint" data-i18n="log.lead"></p>
                 <div class="row toolbar">
-                  <button id="glog-refresh" data-i18n="log.refresh">Atualizar</button>
-                  <label class="check inline"><span class="switch"><input id="glog-follow" type="checkbox" checked /><i></i></span><span data-i18n="log.follow">Acompanhar</span></label>
+                  <button id="glog-refresh" data-i18n="log.refresh">Refresh</button>
+                  <label class="check inline"><span class="switch"><input id="glog-follow" type="checkbox" checked /><i></i></span><span data-i18n="log.follow">Follow</span></label>
                   <input id="glog-filter" type="search" class="grow" spellcheck="false" data-i18n-placeholder="log.filter" />
-                  <label class="check inline"><input id="glog-errors" type="checkbox" /> <span data-i18n="log.errorsOnly">Só avisos e erros</span></label>
+                  <label class="check inline"><input id="glog-errors" type="checkbox" /> <span data-i18n="log.errorsOnly">Warnings and errors only</span></label>
                 </div>
                 <div class="row log-meta">
                   <code id="glog-path" class="path grow"></code>
-                  <button id="glog-copy" class="link" data-i18n="log.copy">Copiar</button>
-                  <button id="glog-open" class="link" data-i18n="log.open">Mostrar no Finder</button>
-                  <button id="glog-sessions" class="link" data-os="macos linux" data-i18n="log.sessions">Sessões anteriores</button>
+                  <button id="glog-copy" class="link" data-i18n="log.copy">Copy</button>
+                  <button id="glog-open" class="link" data-i18n="log.open">Show in Finder</button>
+                  <button id="glog-sessions" class="link" data-os="macos linux" data-i18n="log.sessions">Earlier sessions</button>
                 </div>
                 <pre id="glog" class="log tall"></pre>
                 <p id="glog-state" class="small muted"></p>
               </section>
               <section class="section">
-                <h2 data-i18n="sec.log">O log do jogo</h2>
+                <h2 data-i18n="sec.log">The game's log</h2>
                 <p class="hint" data-i18n="logopt.lead"></p>
                 <label class="opt" data-feature="PS3_PAD_LOG">
                   <span class="opt-text"><span class="opt-label" data-i18n="logopt.padLog"></span><span class="hint" data-i18n="logopt.padLogHint"></span></span>
                   <span class="switch"><input id="pad-log" type="checkbox" /><i></i></span>
                 </label>
                 <div class="opt" data-feature="PS3_STALL_SAMPLE" data-os="macos linux">
-                  <span class="opt-text"><label class="opt-label" for="stall-sample" data-i18n="logopt.stall">Relatório de travadas</label><span class="hint" data-i18n="logopt.stallHint"></span></span>
+                  <span class="opt-text"><label class="opt-label" for="stall-sample" data-i18n="logopt.stall">Stall report</label><span class="hint" data-i18n="logopt.stallHint"></span></span>
                   <select id="stall-sample">
-                    <option value="0" data-i18n="settings.off">Desligado</option>
+                    <option value="0" data-i18n="settings.off">Off</option>
                     <option value="150">150 ms</option>
                     <option value="300">300 ms</option>
                     <option value="1000">1 s</option>
@@ -640,18 +667,18 @@
                 </label>
               </section>
               <section class="section" id="trouble-env">
-                <h2 data-i18n="settings.extraEnv">Variáveis extras</h2>
+                <h2 data-i18n="settings.extraEnv">Extra variables</h2>
                 <textarea id="extra-env" rows="5" spellcheck="false"></textarea>
                 <p class="hint" data-i18n="settings.extraEnvHint"></p>
               </section>
               <section class="section">
-                <h2 data-i18n="settings.preview">Comando equivalente</h2>
+                <h2 data-i18n="settings.preview">Equivalent command</h2>
                 <code id="preview" class="preview"></code>
               </section>
               <section class="section">
-                <h2 data-i18n="settings.resetTitle">Restaurar</h2>
+                <h2 data-i18n="settings.resetTitle">Restore</h2>
                 <p class="hint" data-i18n="settings.resetHint"></p>
-                <div class="row"><button id="reset" class="danger-outline" data-i18n="settings.reset">Restaurar padrões</button></div>
+                <div class="row"><button id="reset" class="danger-outline" data-i18n="settings.reset">Restore defaults</button></div>
               </section>
             </div>
           </details>
@@ -662,14 +689,14 @@
       <section id="view-saves" class="view">
         <header class="page-head">
           <div>
-            <h1 data-i18n="nav.saves">Saves e troféus</h1>
+            <h1 data-i18n="nav.saves">Saves &amp; trophies</h1>
             <p class="lead" data-i18n="page.saves"></p>
           </div>
         </header>
         <section class="section" id="saves-section">
           <div class="section-head">
             <h2 data-i18n="saves.title">Saves</h2>
-            <button id="saves-refresh" class="link" data-i18n="saves.refresh">Atualizar</button>
+            <button id="saves-refresh" class="link" data-i18n="saves.refresh">Refresh</button>
           </div>
           <p class="hint" data-i18n="saves.lead"></p>
           <p id="saves-run" class="small hidden"></p>
@@ -678,24 +705,24 @@
             <p data-i18n="saves.busyBody"></p>
           </div>
           <div class="row toolbar">
-            <button id="saves-backup-all" class="primary" data-i18n="saves.backupAll">Fazer backup de tudo</button>
-            <button id="saves-export-zip" data-i18n="saves.exportZip">Exportar .zip…</button>
-            <button id="saves-import-zip" data-i18n="saves.importZip">Importar .zip…</button>
+            <button id="saves-backup-all" class="primary" data-i18n="saves.backupAll">Back up all saves</button>
+            <button id="saves-export-zip" data-i18n="saves.exportZip">Export .zip…</button>
+            <button id="saves-import-zip" data-i18n="saves.importZip">Import .zip…</button>
           </div>
           <p id="saves-msg" class="small"></p>
           <div class="columns saves-cols">
             <div>
               <div class="row col-head">
-                <h3 data-i18n="saves.port">Este port</h3>
-                <button id="saves-open-port" class="link small" data-i18n="saves.openFolder">Abrir pasta</button>
+                <h3 data-i18n="saves.port">This port</h3>
+                <button id="saves-open-port" class="link small" data-i18n="saves.openFolder">Open folder</button>
               </div>
               <div id="saves-port" class="slots"></div>
             </div>
             <div>
               <div class="row col-head">
-                <h3 data-i18n="saves.rpcs3Title">RPCS3 (só leitura)</h3>
-                <span id="saves-user-wrap" class="row hidden"><span class="small muted" data-i18n="saves.user">Usuário</span><select id="saves-user" class="small-select"></select></span>
-                <button id="saves-open-rpcs3" class="link small" data-i18n="saves.openFolder">Abrir pasta</button>
+                <h3 data-i18n="saves.rpcs3Title">RPCS3 (read-only)</h3>
+                <span id="saves-user-wrap" class="row hidden"><span class="small muted" data-i18n="saves.user">User</span><select id="saves-user" class="small-select"></select></span>
+                <button id="saves-open-rpcs3" class="link small" data-i18n="saves.openFolder">Open folder</button>
               </div>
               <div id="saves-rpcs3" class="slots"></div>
             </div>
@@ -705,18 +732,18 @@
         <section class="section">
           <div class="section-head">
             <h2 data-i18n="saves.backups">Backups</h2>
-            <button id="saves-open-backups" class="link" data-i18n="saves.openFolder">Abrir pasta</button>
+            <button id="saves-open-backups" class="link" data-i18n="saves.openFolder">Open folder</button>
           </div>
           <div class="opt">
-            <span class="opt-text"><label class="opt-label" for="saves-keep" data-i18n="saves.keep">Backups automáticos antes de Jogar a manter</label><span class="hint" data-i18n="saves.keepHint"></span></span>
+            <span class="opt-text"><label class="opt-label" for="saves-keep" data-i18n="saves.keep">Automatic backups before Play to keep</label><span class="hint" data-i18n="saves.keepHint"></span></span>
             <input id="saves-keep" type="number" min="0" max="100" step="1" class="num" />
           </div>
           <ul id="saves-backups" class="list backups"></ul>
         </section>
         <section class="section">
           <div class="section-head">
-            <h2 data-i18n="sec.trophies">Troféus</h2>
-            <button id="trophy-refresh" class="link" data-i18n="trophies.refresh">Atualizar</button>
+            <h2 data-i18n="sec.trophies">Trophies</h2>
+            <button id="trophy-refresh" class="link" data-i18n="trophies.refresh">Refresh</button>
           </div>
           <p class="hint" data-i18n="trophies.lead"></p>
           <p id="trophy-run" class="small hidden"></p>
@@ -729,35 +756,36 @@
       <section id="view-controls" class="view">
         <header class="page-head">
           <div>
-            <h1 data-i18n="controls.title">Controles</h1>
+            <h1 data-i18n="controls.title">Controls</h1>
             <p class="lead" data-i18n="controls.lead"></p>
           </div>
-          <span class="autosave-chip" data-i18n="ui.appliesNext">Vale no próximo Jogar</span>
+          <span class="autosave-chip" data-i18n="ui.appliesNext">Applies on the next Play</span>
         </header>
 
         <section class="section" data-os="windows">
           <div class="section-head">
-            <h2 data-i18n="controls.bindings">Botões</h2>
-            <button id="win-keys-reset" class="link" data-i18n="controls.reset">Restaurar padrões</button>
+            <h2 data-i18n="controls.bindings">Buttons</h2>
+            <button id="win-keys-reset" class="link" data-i18n="controls.reset">Restore defaults</button>
           </div>
           <p class="hint" data-i18n="controls.winHint"></p>
+          <p class="hint" data-i18n="controls.winMouse"></p>
           <p id="win-keys-msg" class="small warn-text" aria-live="polite"></p>
           <div id="win-keys" class="key-grid"></div>
         </section>
 
         <section class="section" id="controls-test" data-feature="PS3_INPUT_MAP" data-os="macos linux">
           <div class="section-head">
-            <h2 data-i18n="controls.bindings">Botões</h2>
-            <button id="controls-reset" class="link" data-i18n="controls.reset">Restaurar padrões</button>
+            <h2 data-i18n="controls.bindings">Buttons</h2>
+            <button id="controls-reset" class="link" data-i18n="controls.reset">Restore defaults</button>
           </div>
           <p class="hint" data-i18n="controls.testHint"></p>
           <table class="bindings">
             <thead>
               <tr>
                 <th>PS3</th>
-                <th data-i18n="controls.keyboard">Teclado</th>
+                <th data-i18n="controls.keyboard">Keyboard</th>
                 <th data-i18n="controls.mouseCol">Mouse</th>
-                <th data-i18n="controls.controller">Controle</th>
+                <th data-i18n="controls.controller">Controller</th>
               </tr>
             </thead>
             <tbody id="controls-body"></tbody>
@@ -767,28 +795,28 @@
           <div class="row path-row">
             <code id="controls-path" class="path"></code>
             <span id="controls-default" class="small muted"></span>
-            <button id="controls-open" class="link" data-i18n="controls.open">Mostrar o arquivo</button>
+            <button id="controls-open" class="link" data-i18n="controls.open">Show the file</button>
           </div>
         </section>
 
         <section class="section">
-          <h2 data-i18n="controls.test">Testar o controle</h2>
+          <h2 data-i18n="controls.test">Test the controller</h2>
           <p class="hint" data-i18n="controls.padTestHint"></p>
           <p id="pad-name" class="pad-name small"></p>
           <div class="pad-axes">
-            <div class="stick-wrap"><div class="stick" id="stick-l"><i></i></div><span data-i18n="controls.leftStick">Analógico esquerdo</span></div>
-            <div class="stick-wrap"><div class="stick" id="stick-r"><i></i></div><span data-i18n="controls.rightStick">Analógico direito</span></div>
+            <div class="stick-wrap"><div class="stick" id="stick-l"><i></i></div><span data-i18n="controls.leftStick">Left stick</span></div>
+            <div class="stick-wrap"><div class="stick" id="stick-r"><i></i></div><span data-i18n="controls.rightStick">Right stick</span></div>
           </div>
         </section>
 
         <section class="section" data-feature="PS3_INPUT_MODE" data-os="macos linux">
-          <h2 data-i18n="sec.input">Entrada</h2>
+          <h2 data-i18n="sec.input">Input</h2>
           <div class="opt">
-            <span class="opt-text"><label class="opt-label" for="input-mode" data-i18n="settings.inputMode">O que controla o jogo</label><span class="hint" data-i18n="settings.inputModeHint"></span></span>
+            <span class="opt-text"><label class="opt-label" for="input-mode" data-i18n="settings.inputMode">What drives the game</label><span class="hint" data-i18n="settings.inputModeHint"></span></span>
             <select id="input-mode">
-              <option value="both" data-i18n="settings.inputBoth">Teclado, mouse e controle</option>
-              <option value="controller" data-i18n="settings.inputController">Só o controle</option>
-              <option value="keyboard" data-i18n="settings.inputKeyboard">Só teclado e mouse</option>
+              <option value="both" data-i18n="settings.inputBoth">Keyboard, mouse and controller</option>
+              <option value="controller" data-i18n="settings.inputController">Controller only</option>
+              <option value="keyboard" data-i18n="settings.inputKeyboard">Keyboard and mouse only</option>
             </select>
           </div>
         </section>
@@ -800,7 +828,7 @@
             <span class="switch"><input id="mouse-on" type="checkbox" /><i></i></span>
           </label>
           <div class="opt sub">
-            <span class="opt-text"><label class="opt-label" for="mouse-sens" data-i18n="settings.mouseSens">Sensibilidade</label></span>
+            <span class="opt-text"><label class="opt-label" for="mouse-sens" data-i18n="settings.mouseSens">Sensitivity</label></span>
             <span class="slider"><input id="mouse-sens" type="range" min="0.25" max="4" step="0.05" /><output id="mouse-sens-out"></output></span>
           </div>
           <label class="opt sub">
@@ -812,7 +840,7 @@
             <span class="switch"><input id="mouse-invert-x" type="checkbox" /><i></i></span>
           </label>
           <div class="opt sub">
-            <span class="opt-text"><label class="opt-label" for="mouse-dz" data-i18n="settings.mouseDeadzone">Zona morta</label><span class="hint" data-i18n="settings.mouseDeadzoneHint"></span></span>
+            <span class="opt-text"><label class="opt-label" for="mouse-dz" data-i18n="settings.mouseDeadzone">Dead zone</label><span class="hint" data-i18n="settings.mouseDeadzoneHint"></span></span>
             <span class="slider"><input id="mouse-dz" type="range" min="0" max="120" step="1" /><output id="mouse-dz-out"></output></span>
           </div>
           <label class="opt sub">
@@ -822,20 +850,20 @@
         </section>
 
         <section class="section" data-feature="PS3_RUMBLE">
-          <h2 data-i18n="settings.rumbleTitle">Vibração</h2>
+          <h2 data-i18n="settings.rumbleTitle">Vibration</h2>
           <label class="opt">
             <span class="opt-text"><span class="opt-label" data-i18n="settings.rumble"></span><span class="hint" data-i18n="settings.rumbleHint"></span></span>
             <span class="switch"><input id="rumble-on" type="checkbox" /><i></i></span>
           </label>
           <div class="opt sub">
-            <span class="opt-text"><label class="opt-label" for="rumble-strength" data-i18n="settings.rumbleStrength">Intensidade</label></span>
+            <span class="opt-text"><label class="opt-label" for="rumble-strength" data-i18n="settings.rumbleStrength">Strength</label></span>
             <span class="slider"><input id="rumble-strength" type="range" min="0" max="200" step="10" /><output id="rumble-strength-out"></output></span>
           </div>
-          <div class="row sub-row"><button id="rumble-test" data-i18n="settings.rumbleTest">Testar</button><span id="rumble-test-msg" class="small muted"></span></div>
+          <div class="row sub-row"><button id="rumble-test" data-i18n="settings.rumbleTest">Test</button><span id="rumble-test-msg" class="small muted"></span></div>
         </section>
 
         <section class="section" data-os="macos">
-          <h2 data-i18n="controls.notesTitle">No Mac</h2>
+          <h2 data-i18n="controls.notesTitle">On the Mac</h2>
           <p class="hint" data-i18n="controls.pairing"></p>
         </section>
       </section>
@@ -844,16 +872,16 @@
       <section id="view-credits" class="view">
         <header class="page-head">
           <div>
-            <h1 data-i18n="nav.credits">Créditos</h1>
+            <h1 data-i18n="nav.credits">Credits</h1>
             <p class="lead" data-i18n="page.credits"></p>
           </div>
         </header>
         <div class="row actions">
-          <button data-url="https://github.com/timboat/demons-souls-recomp" data-i18n="credits.project">Página do projeto</button>
+          <button data-url="https://github.com/timboat/demons-souls-recomp" data-i18n="credits.project">Project page</button>
           <button data-url="https://github.com/timboat/demons-souls-recomp#readme">README</button>
-          <button data-url="https://github.com/timboat/demons-souls-recomp/tree/main/docs" data-i18n="credits.guides">Guias</button>
-          <button data-url="https://github.com/timboat/demons-souls-recomp/blob/main/docs/NOTES.md" data-i18n="credits.notes">Diário de desenvolvimento</button>
-          <button data-url="https://github.com/timboat/demons-souls-recomp/issues" data-i18n="credits.issues">Problemas (GitHub)</button>
+          <button data-url="https://github.com/timboat/demons-souls-recomp/tree/main/docs" data-i18n="credits.guides">Guides</button>
+          <button data-url="https://github.com/timboat/demons-souls-recomp/blob/main/docs/NOTES.md" data-i18n="credits.notes">Development log</button>
+          <button data-url="https://github.com/timboat/demons-souls-recomp/issues" data-i18n="credits.issues">Issues (GitHub)</button>
         </div>
         <div id="credits-body" class="credits"></div>
       </section>
@@ -879,31 +907,31 @@
       <section id="view-updates" class="view">
         <header class="page-head">
           <div>
-            <h1 data-i18n="update.title">Atualizações</h1>
+            <h1 data-i18n="update.title">Updates</h1>
             <p class="lead" data-i18n="page.updates"></p>
           </div>
         </header>
         <div class="card" data-os="macos linux">
-          <h3 class="card-title" data-i18n="update.sources">Fontes do port</h3>
+          <h3 class="card-title" data-i18n="update.sources">Port sources</h3>
           <div id="src-info" class="update-info"></div>
           <div class="row">
-            <button id="src-pull" class="primary hidden" data-i18n="update.pull">Baixar as fontes novas</button>
-            <button id="src-rebuild" class="primary hidden" data-i18n="update.rebuild">Recompilar o jogo</button>
-            <button id="update-check" data-i18n="update.check">Procurar de novo</button>
+            <button id="src-pull" class="primary hidden" data-i18n="update.pull">Get the new sources</button>
+            <button id="src-rebuild" class="primary hidden" data-i18n="update.rebuild">Rebuild the game</button>
+            <button id="update-check" data-i18n="update.check">Check again</button>
           </div>
         </div>
         <div class="card" style="margin-top: 16px" data-os="macos linux">
-          <h3 class="card-title" data-i18n="update.app">Este app</h3>
+          <h3 class="card-title" data-i18n="update.app">This app</h3>
           <div id="app-info" class="update-info"></div>
-          <div class="row"><button id="app-open" class="primary hidden" data-i18n="update.open">Ver a versão nova</button></div>
+          <div class="row"><button id="app-open" class="primary hidden" data-i18n="update.open">See the new version</button></div>
           <label id="update-auto-row" class="opt" style="margin-top: 10px">
-            <span class="opt-text"><span class="opt-label" data-i18n="update.auto">Procurar atualizações ao abrir</span><span class="hint" data-i18n="update.autoHint"></span></span>
+            <span class="opt-text"><span class="opt-label" data-i18n="update.auto">Check for updates when the app opens</span><span class="hint" data-i18n="update.autoHint"></span></span>
             <span class="switch"><input id="update-auto" type="checkbox" /><i></i></span>
           </label>
         </div>
 
         <section class="section" id="upd-install">
-          <h2 data-i18n="tab.install">Instalar / recompilar</h2>
+          <h2 data-i18n="tab.install">Install / rebuild</h2>
           <div id="rebuild-result" class="card rebuild-result hidden" aria-live="polite"></div>
           <div id="win-setup-card" class="card hidden">
             <div class="row"><div class="grow"><strong id="win-setup-title"></strong><p id="win-setup-text" class="hint"></p></div><button id="win-setup-go" class="primary"></button></div>
@@ -920,16 +948,16 @@
           <div id="card-prereqs" class="card step" data-os="macos linux">
             <div class="row step-head">
               <span class="step-no">1</span>
-              <h2 data-i18n="prereq.title">Requisitos deste computador</h2>
+              <h2 data-i18n="prereq.title">What this computer needs</h2>
               <span id="prereq-summary" class="pill"></span>
             </div>
             <p class="hint" data-i18n="prereq.lead"></p>
             <ul id="prereqs" class="prereqs"></ul>
             <div class="row actions">
-              <button id="prereq-fix" class="primary hidden" data-i18n="prereq.installClt">Instalar as Command Line Tools</button>
-              <button id="prereq-brew" class="primary hidden" data-i18n="prereq.brewInstall">Instalar o que falta (Homebrew)</button>
-              <button id="setup-cancel" class="danger hidden" data-i18n="install.cancel">Cancelar</button>
-              <button id="prereq-recheck" data-i18n="prereq.recheck">Verificar de novo</button>
+              <button id="prereq-fix" class="primary hidden" data-i18n="prereq.installClt">Install the Command Line Tools</button>
+              <button id="prereq-brew" class="primary hidden" data-i18n="prereq.brewInstall">Install what is missing (Homebrew)</button>
+              <button id="setup-cancel" class="danger hidden" data-i18n="install.cancel">Cancel</button>
+              <button id="prereq-recheck" data-i18n="prereq.recheck">Check again</button>
             </div>
             <p id="prereq-msg" class="small"></p>
             <pre id="setup-log" class="log short hidden"></pre>
@@ -938,13 +966,13 @@
           <div id="card-port" class="card step">
             <div class="row step-head">
               <span class="step-no">2</span>
-              <h2 data-i18n="port.title">A pasta do port</h2>
+              <h2 data-i18n="port.title">The port folder</h2>
               <span id="port-summary" class="pill"></span>
             </div>
             <p class="hint" data-i18n="port.lead"></p>
             <div class="field" style="margin-top: 10px">
               <input id="port-dir" type="text" spellcheck="false" data-i18n-placeholder="port.auto" />
-              <div class="buttons"><button id="pick-port-dir" data-i18n="ui.pick">Escolher…</button><button id="find-port-dirs" data-i18n="port.find">Procurar</button></div>
+              <div class="buttons"><button id="pick-port-dir" data-i18n="ui.pick">Choose…</button><button id="find-port-dirs" data-i18n="port.find">Search</button></div>
             </div>
             <div id="port-builds" class="summary hidden"></div>
             <ul id="port-list" class="port-list"></ul>
@@ -953,25 +981,25 @@
           <div id="card-run" class="card step">
             <div class="row step-head">
               <span class="step-no">3</span>
-              <h2 data-i18n="run.title">Recompilar</h2>
+              <h2 data-i18n="run.title">Rebuild</h2>
             </div>
             <p class="hint" data-i18n="run.lead"></p>
             <div class="steps-pick" id="steps-pick"></div>
             <div class="opt">
-              <span class="opt-text"><label class="opt-label" for="jobs" data-i18n="run.jobs">Tarefas em paralelo</label><span class="hint" data-i18n="run.jobsHint"></span></span>
+              <span class="opt-text"><label class="opt-label" for="jobs" data-i18n="run.jobs">Parallel compile jobs</label><span class="hint" data-i18n="run.jobsHint"></span></span>
               <input id="jobs" type="number" min="0" max="64" step="1" class="num" />
             </div>
             <div class="row actions">
-              <button id="start" class="primary big" data-i18n="run.start">Recompilar</button>
-              <button id="cancel" class="danger hidden" data-i18n="install.cancel">Cancelar</button>
-              <button id="copy-log" class="link" data-i18n="install.copyLog">Copiar log</button>
+              <button id="start" class="primary big" data-i18n="run.start">Rebuild</button>
+              <button id="cancel" class="danger hidden" data-i18n="install.cancel">Cancel</button>
+              <button id="copy-log" class="link" data-i18n="install.copyLog">Copy log</button>
             </div>
             <div class="progress-wrap">
               <div class="progress"><div id="bar"></div></div>
               <div id="progress-text" class="small muted"></div>
               <div id="install-msg"></div>
             </div>
-            <h3 data-i18n="install.steps">Etapas</h3>
+            <h3 data-i18n="install.steps">Steps</h3>
             <ol id="steps" class="list"></ol>
             <h3 data-i18n="install.log">Log</h3>
             <pre id="log" class="log"></pre>

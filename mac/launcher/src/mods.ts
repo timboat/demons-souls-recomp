@@ -24,6 +24,8 @@ interface Host {
 
 let info: ModsInfo | null = null;
 let host: Host | null = null;
+/** The mod archives in the game folder's mods/ (tools/make_mods.py plays them); null = no game folder. */
+let archives: string[] | null = null;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -38,7 +40,16 @@ function enabledOnDisk(): string[] {
   return (host?.enabled() ?? []).filter((n) => names.has(n));
 }
 
+function renderArchives() {
+  const list = document.getElementById("mods-archive-list");
+  const count = document.getElementById("mods-archive-count");
+  if (!list || !count) return;
+  count.textContent = !archives ? "" : archives.length ? t("mods.archiveList", { n: archives.length }) : t("mods.noArchives");
+  list.replaceChildren(...(archives ?? []).map((n) => el("li", undefined, n)));
+}
+
 export function renderMods() {
+  renderArchives();
   const list = document.getElementById("mods-list");
   if (!list || !host) return;
   list.replaceChildren();
@@ -98,6 +109,7 @@ export async function refreshMods() {
   } catch {
     info = null;
   }
+  archives = await invoke<string[]>("list_mod_archives").catch(() => null);
   renderMods();
 }
 

@@ -52,6 +52,10 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: 
 p { margin: 0; }
 code { font-family: var(--mono); }
 .hidden { display: none !important; }
+/* index.html starts with this class: nothing shows before main.ts has put the words in the chosen language
+   (boot.ts takes it off; after 4 s the page shows even if that never happened) */
+.booting body > * { visibility: hidden; animation: boot-show 0s 4s forwards; }
+@keyframes boot-show { to { visibility: visible; } }
 /* a row for the US disc only, with another release installed */
 .region-off { display: none !important; }
 .muted { color: var(--muted); }
@@ -681,6 +685,11 @@ select.pad-pick { min-width: 0; width: auto; margin-left: 6px; padding: 3px 28px
 /* compact rows: the name at the left (on two lines when it must, the hint in its tooltip and, for screen
    readers, in the page), the control at the right; the control gives up width before the name does */
 .set-card .opt { min-height: 34px; padding: 3px 0; gap: 10px; border-bottom: 1px solid rgba(38, 42, 49, 0.6); }
+/* (the row's own padding would put the name under .opt.sub's elbow line) */
+.set-card .opt.sub { padding-left: 26px; }
+.set-card .slider { width: 158px; min-width: 112px; flex: 0 3 158px; gap: 6px; }
+.set-card .slider input { min-width: 0; }
+.set-card .slider output { min-width: 34px; font-size: 13px; }
 .set-card .opt:last-child, .set-card .qol-group:last-child .opt:last-child { border-bottom: 0; }
 .set-card .opt:hover { background: linear-gradient(90deg, rgba(201, 164, 98, 0.05), transparent 80%); }
 .set-card .opt-text { display: flex; align-items: center; flex: 1 1 auto; min-width: 64px; gap: 6px; }

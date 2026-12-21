@@ -3,7 +3,10 @@
 export type Lang = "pt-BR" | "en";
 
 const en = {
-  "mods.leadWin": "Put mod archives (.zip, .7z or .rar, as downloaded) in the mods folder: they are applied at the next Play, to the normal game only (not boss rush, the Randomiser, co-op or the other copies). Take an archive out and its change is gone. Replacement textures go in textures\\replace (README.txt there).",
+  "mods.archives": "To install a mod, put its archive (.zip, .7z or .rar, as downloaded from Nexus Mods) in the mods folder and press Play. Do not unpack it. Nothing else is needed: if the mod's page says to replace or copy files, skip that. An archive with a program in it (a randomiser, for example) is not used. To remove a mod, take its archive out. Mods are used with the normal game only (not boss rush, the Randomiser, co-op or the other copies).",
+  "mods.archiveList": "Archives in the mods folder: {n}",
+  "mods.noArchives": "No archives in the mods folder.",
+  "mods.leadWin": "Replacement textures go in textures\\replace (README.txt there).",
   "mods.texturesWin": "Open textures folder",
   "repair.title": "Game files",
   "repair.hint": "Checks the game files against your disc and replaces only missing or damaged ones. Saves and mods stay. Close the game first. It opens in its own window.",
@@ -15,6 +18,8 @@ const en = {
   "controls.slotTitle": "{action}, key {n} (right-click clears)",
   "controls.listen": "Press the key or mouse button for {action} (Esc cancels).",
   "controls.cancelled": "Cancelled.",
+  "controls.keyUnknown": "The game cannot use that key ({key}). Pick another one.",
+  "controls.winMouse": "Mice: Windows gives programs five mouse buttons (left, right, middle, 4 and 5). For button 6 and up, open the mouse's own software, set the button to a key the game does not use yet (F13 to F24, for example), then click a slot here and press the button.",
   "controls.keyTaken": "That key is taken (F1, F7, F8, F9, F11, F12, Windows). Pick another one.",
   "controls.keySet": "{key} is now {action}.",
   "controls.keyMoved": "{key} is now {action} (taken off {from}).",
@@ -46,6 +51,8 @@ const en = {
   "key.END": "End",
   "key.PGUP": "Page Up",
   "key.PGDN": "Page Down",
+  "key.BBACK": "Browser back",
+  "key.BFWD": "Browser forward",
   "home.preparing": "Getting ready…",
   "home.noCopy": "That copy of the game is not there yet. Choose another under Game, or make it first (README).",
   "winkey.move_forward": "Move forward",
@@ -233,7 +240,7 @@ const en = {
   "settings.finderIconDone": "Done. Finder can take a moment to show it.",
   "settings.finderIconFailed": "Could not change the icon: {e}",
   "settings.preset": "Profile",
-  "settings.presetHint": "Sets anti-aliasing, sharpening and anisotropic filtering together.",
+  "settings.presetHint": "Sets anti-aliasing, sharpening and anisotropic filtering together. Custom: choose each one below.",
   "settings.presetCustom": "Custom",
   "settings.presetNative": "Original (PS3)",
   "settings.presetBalanced": "Balanced",
@@ -327,7 +334,7 @@ const en = {
   "controls.title": "Controls",
   "controls.lead": "A controller (DualSense, DualShock 4 or Xbox, through SDL2), keyboard and mouse, or both at once. The layout is the port's mac/input.toml, the same keys as the Windows build; the functions shown are Demon's Souls'.",
   "controls.bindings": "Buttons",
-  "controls.testHint": "Click a cell, then press the key, mouse button or controller button to bind (Esc cancels). Press anything here to test: the PS3 controls it drives light up.",
+  "controls.testHint": "Click a cell, then press the key, mouse button or controller button to bind (Esc cancels). A mouse button that is not noticed can be picked from the list. Press anything here to test: the PS3 controls it drives light up.",
   "controls.keyboard": "Keyboard",
   "controls.mouseCol": "Mouse",
   "controls.controller": "Controller",
@@ -879,7 +886,10 @@ const en = {
 export type Key = keyof typeof en;
 
 const ptBR: Partial<Record<Key, string>> = {
-  "mods.leadWin": "Coloque os arquivos de mods (.zip, .7z ou .rar, como baixados) na pasta mods: eles valem no próximo Jogar, só no jogo normal (não no boss rush, no randomizer, no co-op nem nas outras cópias). Tire o arquivo e a mudança some. Texturas substitutas vão em textures\\replace (há um README.txt lá).",
+  "mods.archives": "Para instalar um mod, coloque o arquivo dele (.zip, .7z ou .rar, como baixado do Nexus Mods) na pasta mods e clique em Jogar. Não descompacte. Nada mais é preciso: se a página do mod manda substituir ou copiar arquivos, pule isso. Um arquivo com um programa dentro (um randomizer, por exemplo) não é usado. Para remover um mod, tire o arquivo da pasta. Os mods valem só no jogo normal (não no boss rush, no randomizer, no co-op nem nas outras cópias).",
+  "mods.archiveList": "Arquivos na pasta mods: {n}",
+  "mods.noArchives": "Nenhum arquivo na pasta mods.",
+  "mods.leadWin": "Texturas substitutas vão em textures\\replace (há um README.txt lá).",
   "mods.texturesWin": "Abrir pasta de texturas",
   "repair.title": "Arquivos do jogo",
   "repair.hint": "Compara os arquivos do jogo com o seu disco e troca só os que faltam ou estão danificados. Saves e mods ficam. Feche o jogo antes. Abre em uma janela própria.",
@@ -891,6 +901,8 @@ const ptBR: Partial<Record<Key, string>> = {
   "controls.slotTitle": "{action}, tecla {n} (botão direito limpa)",
   "controls.listen": "Aperte a tecla ou o botão do mouse para {action} (Esc cancela).",
   "controls.cancelled": "Cancelado.",
+  "controls.keyUnknown": "O jogo não pode usar essa tecla ({key}). Escolha outra.",
+  "controls.winMouse": "Mouses: o Windows dá aos programas cinco botões (esquerdo, direito, meio, 4 e 5). Para o botão 6 em diante, abra o programa do próprio mouse, atribua ao botão uma tecla que o jogo ainda não usa (F13 a F24, por exemplo), depois clique num campo aqui e aperte o botão.",
   "controls.keyTaken": "Essa tecla já tem função (F1, F7, F8, F9, F11, F12, Windows). Escolha outra.",
   "controls.keySet": "{key} agora é {action}.",
   "controls.keyMoved": "{key} agora é {action} (saiu de {from}).",
@@ -922,6 +934,8 @@ const ptBR: Partial<Record<Key, string>> = {
   "key.END": "End",
   "key.PGUP": "Page Up",
   "key.PGDN": "Page Down",
+  "key.BBACK": "Voltar (navegador)",
+  "key.BFWD": "Avançar (navegador)",
   "home.preparing": "Preparando…",
   "home.noCopy": "Essa cópia do jogo ainda não existe. Escolha outra em Jogo, ou crie-a primeiro (README).",
   "winkey.move_forward": "Andar para frente",
@@ -1109,7 +1123,7 @@ const ptBR: Partial<Record<Key, string>> = {
   "settings.finderIconDone": "Pronto. O Finder pode levar um instante para mostrar.",
   "settings.finderIconFailed": "Não deu para mudar o ícone: {e}",
   "settings.preset": "Perfil",
-  "settings.presetHint": "Ajusta antisserrilhamento, nitidez e filtragem anisotrópica de uma vez.",
+  "settings.presetHint": "Ajusta antisserrilhamento, nitidez e filtragem anisotrópica de uma vez. Personalizado: escolha cada um abaixo.",
   "settings.presetCustom": "Personalizado",
   "settings.presetNative": "Original (PS3)",
   "settings.presetBalanced": "Equilibrado",
@@ -1203,7 +1217,7 @@ const ptBR: Partial<Record<Key, string>> = {
   "controls.title": "Controles",
   "controls.lead": "Um controle (DualSense, DualShock 4 ou Xbox, pelo SDL2), teclado e mouse, ou os dois juntos. O layout é o mac/input.toml do port, as mesmas teclas da build do Windows; as funções mostradas são as do Demon's Souls.",
   "controls.bindings": "Botões",
-  "controls.testHint": "Clique numa célula e aperte a tecla, o botão do mouse ou o botão do controle para associar (Esc cancela). Aperte qualquer coisa aqui para testar: os controles do PS3 que ela aciona acendem.",
+  "controls.testHint": "Clique numa célula e aperte a tecla, o botão do mouse ou o botão do controle para associar (Esc cancela). Um botão do mouse que não é notado pode ser escolhido na lista. Aperte qualquer coisa aqui para testar: os controles do PS3 que ela aciona acendem.",
   "controls.keyboard": "Teclado",
   "controls.mouseCol": "Mouse",
   "controls.controller": "Controle",
@@ -1760,6 +1774,17 @@ let current: Lang = "en";
 export function setLang(l: Lang) {
   current = l === "pt-BR" ? "pt-BR" : "en";
   document.documentElement.lang = current;
+}
+
+/** The launcher's language: the saved choice, else the first of the system's languages it has, else English. */
+export function pickLang(saved: string | undefined | null, system: readonly string[] = navigator.languages ?? [navigator.language]): Lang {
+  const known = (l: string): Lang | null => (/^pt\b/i.test(l) ? "pt-BR" : /^en\b/i.test(l) ? "en" : null);
+  if (saved) return known(saved) ?? "en";
+  for (const l of system) {
+    const k = known(l ?? "");
+    if (k) return k;
+  }
+  return "en";
 }
 
 export function lang(): Lang {

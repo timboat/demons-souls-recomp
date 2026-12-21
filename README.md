@@ -310,10 +310,11 @@ Pictures with text (NOW LOADING, YOU DIED, area titles) are still English.
 
 ## Mods
 
-- **Mods folder:** put mods as you download them from Nexus Mods (`.zip`, `.7z` or `.rar`) in `mods\` and play
-  the normal game; no unpacking. They are played through `game_mods\`, a hard-link copy of `game\` (your game
-  files are never changed): take an archive out to undo it. Archives load in name order, and the later one wins
-  a file both change. Archives with programs in them (randomisers), RPCS3 patches and ReShade presets are not
+- **Mods folder:** to install a mod, put its archive as downloaded from Nexus Mods (`.zip`, `.7z` or `.rar`) in
+  `mods\` and play the normal game. Nothing else is needed: do not unpack it, and if the mod's page says to
+  "replace the files", skip that. The launcher lists the archives in the folder under *Mods / texture packs*.
+  Mods are played through `game_mods\`, a hard-link copy of `game\` (your game files are never changed): take an
+  archive out to undo it. Archives load in name order, and the later one wins a file both change. Archives with programs in them (randomisers), RPCS3 patches and ReShade presets are not
   used, and the start-up messages say why. `DES_MODS=0` plays without mods. See `mods\README.txt`.
   Your saves are copied to `gamedata\mod_backups\` whenever the set of mods changes.
 

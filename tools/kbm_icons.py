@@ -38,7 +38,7 @@ DEFAULT_KEYS = {'attack': ['LMB'], 'strong_attack': ['SHIFT'], 'block': ['RMB'],
                 'dpad_left': ['LEFT'], 'dpad_right': ['RIGHT'], 'start': ['ENTER'], 'select': ['BACK']}
 KEY_TEXT = {'CTRL': 'Ctrl', 'RCTRL': 'Ctrl', 'ALT': 'Alt', 'RALT': 'Alt', 'TAB': 'Tab', 'CAPS': 'Caps',
             'INS': 'Ins', 'DEL': 'Del', 'HOME': 'Home', 'END': 'End', 'PGUP': 'PgUp', 'PGDN': 'PgDn',
-            'MB4': 'M4', 'MB5': 'M5', 'MINUS': '-', 'EQUALS': '=', 'LBRACKET': '[', 'RBRACKET': ']',
+            'MB4': 'M4', 'MB5': 'M5', 'BBACK': 'Back', 'BFWD': 'Fwd', 'MINUS': '-', 'EQUALS': '=', 'LBRACKET': '[', 'RBRACKET': ']',
             'BACKSLASH': '\\', 'SEMICOLON': ';', 'QUOTE': "'", 'COMMA': ',', 'PERIOD': '.', 'SLASH': '/',
             'GRAVE': '`', 'ENTER': 'Enter', 'BACK': 'Backspace', 'SPACE': 'Space', 'SHIFT': 'Shift',
             'RSHIFT': 'Shift', 'LMB': 'LMB', 'RMB': 'RMB', 'MMB': 'MMB'}

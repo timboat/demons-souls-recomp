@@ -77,7 +77,7 @@ export async function refreshTrophies() {
   const mine = ++seq;
   const run = chosen();
   try {
-    const next = await invoke<TrophyList>("list_trophies", { run });
+    const next = await invoke<TrophyList>("list_trophies", { run, uiLang: lang() });
     if (mine !== seq) return;
     last = next;
     shown = next.run;

@@ -2,6 +2,7 @@
 // The launcher as a whole (main.ts on index.html, the backend stubbed), and REPORT.bat's end.
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import html from "../index.html?raw";
+import { pickLang } from "./i18n";
 import { createSaver } from "./saver";
 import { numberSteps } from "./steps";
 
@@ -14,12 +15,13 @@ const status = {
   version: "1", features: [], ffmpeg: null,
 };
 const settings = {
-  uiLang: "en", gameCopy: "random", coop: "off", coopJoin: "", randomHp: "", fps: "auto", extraEnv: "", portDir: "", display: "",
+  uiLang: "", gameCopy: "random", coop: "off", coopJoin: "", randomHp: "", fps: "auto", extraEnv: "", portDir: "", display: "",
   lutPath: "", mods: [], uiOpen: [], rebuildSteps: [], install: {}, aniso: 0, aa: "", sharpen: 0, gamma: 1, vibrance: 0, contrast: 1,
   vignette: 0, grain: 0, lutStrength: 1, mouseSens: 1, mouseDeadzone: 0, rumbleStrength: 100, saveBackupsKeep: 10, jobs: 0,
 };
 const answers: Record<string, unknown> = {
   get_settings: settings,
+  list_mod_archives: ["A mod.zip", "b.7z"],
   get_status: status,
   random_runs: { runs: [{ number: 1, mode: "items", hp: "" }, { number: 2, mode: "items", hp: "" }], last: 1 },
   win_keys: { actions: [["roll", ["SPACE", ""]]], byLetter: false, moved: null, editable: true },
@@ -46,6 +48,8 @@ const change = (id: string, value: string) => {
 };
 const argsOf = (cmd: string) => calls.filter((c) => c[0] === cmd).slice(-1)[0]?.[1];
 
+let first: unknown[] = [];
+
 describe("the launcher", () => {
   beforeAll(async () => {
     document.body.innerHTML = html.slice(html.indexOf("<body"), html.indexOf("</body>")).replace(/^<body[^>]*>|<script [^>]*><\/script>/g, "");
@@ -53,7 +57,14 @@ describe("the launcher", () => {
     vi.stubGlobal("Option", function (text = "", value = text) {
       return Object.assign(document.createElement("option"), { textContent: text, value });
     });
-    await import("./main");
+    // lib.rs start_script, with no language chosen yet and an English system
+    document.documentElement.classList.add("booting");
+    Object.assign(window, { __dsStart: { lang: "", os: "windows" } });
+    vi.stubGlobal("navigator", Object.create(navigator, { languages: { value: ["en-GB"] }, language: { value: "en-GB" } }));
+    const main = import("./main");
+    await import("./boot");
+    first = [document.documentElement.classList.contains("booting"), document.querySelector('[data-i18n="nav.saves"]')!.textContent];
+    await main;
     await wait(200);
   });
 
@@ -66,6 +77,68 @@ describe("the launcher", () => {
     expect(calls.map((c) => c[0])).toEqual(expect.arrayContaining(["save_settings", "get_status"]));
     change("game-copy", "random");
     await wait(400);
+  });
+
+  it("has its words in before it shows, and takes the system's language when none was chosen", () => {
+    expect(first).toEqual([false, "Saves & trophies"]);
+    expect(byId("ui-lang").value).toBe("en");
+  });
+
+  it("opens the three image options under Quality: Custom, and keeps them open", async () => {
+    const open = () => Array.from(document.querySelectorAll(".custom-quality")).map((r) => !r.classList.contains("hidden"));
+    expect([byId("preset").value, open()]).toEqual(["native", [false, false, false]]);
+    change("preset", "custom");
+    expect([byId("preset").value, open()]).toEqual(["custom", [true, true, true]]);
+    calls.length = 0;
+    change("q-aa", "fxaa");
+    expect(byId("aa").value).toBe("fxaa");
+    change("q-aa", ""); // the PS3 profile's values again: still Custom
+    expect([byId("preset").value, open()]).toEqual(["custom", [true, true, true]]);
+    byId("q-sharpen").setAttribute("value", "0.5");
+    (byId("q-sharpen") as unknown as HTMLInputElement).value = "0.5";
+    byId("q-sharpen").dispatchEvent(new Event("input"));
+    byId("q-sharpen").dispatchEvent(new Event("change"));
+    expect((byId("sharpen") as unknown as HTMLInputElement).value).toBe("0.5");
+    await wait(400);
+    expect((argsOf("save_settings")!.settings as Record<string, unknown>).sharpen).toBe(0.5);
+    change("preset", "quality");
+    expect([byId("preset").value, byId("q-aniso").value, open()]).toEqual(["quality", "16", [false, false, false]]);
+    change("preset", "native");
+    await wait(400);
+  });
+
+  it("lists the mod archives", async () => {
+    window.dispatchEvent(new Event("focus"));
+    await wait();
+    expect(byId("mods-archive-count").textContent).toContain("2");
+    expect(Array.from(byId("mods-archive-list").children).map((l) => l.textContent)).toEqual(["A mod.zip", "b.7z"]);
+  });
+
+  it("binds the side buttons, the keys mouse software sends, and names a key it cannot use", async () => {
+    const slot = () => byId("win-keys").querySelector<HTMLButtonElement>("button.bind")!;
+    const bound = () => argsOf("win_set_key")?.key;
+    const key = (code: string, keyCode: number) => window.dispatchEvent(new KeyboardEvent("keydown", { code, key: code, keyCode, cancelable: true } as KeyboardEventInit));
+    slot().click();
+    const down = new MouseEvent("mousedown", { button: 3, bubbles: true, cancelable: true });
+    document.body.dispatchEvent(down);
+    const up = new MouseEvent("mouseup", { button: 3, bubbles: true, cancelable: true });
+    document.body.dispatchEvent(up);
+    expect([bound(), down.defaultPrevented, up.defaultPrevented]).toEqual(["MB4", true, true]);
+    await wait(600);
+    slot().click();
+    key("F13", 124);
+    expect(bound()).toBe("F13");
+    await wait();
+    slot().click();
+    key("BrowserBack", 166);
+    expect(bound()).toBe("BBACK");
+    await wait();
+    calls.length = 0;
+    slot().click();
+    key("AudioVolumeUp", 175);
+    expect(byId("win-keys-msg").textContent).toContain("AudioVolumeUp");
+    key("Escape", 27);
+    expect(bound()).toBeUndefined();
   });
 
   it("numbers the Updates cards from 1 on Windows", () => {
@@ -89,12 +162,23 @@ describe("the launcher", () => {
     document.querySelector<HTMLElement>('.nav[data-view="saves"]')!.click();
     await wait();
     expect(argsOf("saves_overview")).toMatchObject({ run: 2 });
-    expect(argsOf("list_trophies")).toEqual({ run: 2 });
+    expect(argsOf("list_trophies")).toEqual({ run: 2, uiLang: "en" });
     expect(byId("saves-run").textContent).toContain("run 2");
     expect(byId("trophy-run").textContent).toContain("run 2");
     byId("saves-backup-all").click();
     await wait();
     expect(argsOf("saves_backup")).toMatchObject({ run: 2 });
+  });
+});
+
+describe("pickLang", () => {
+  it("keeps the saved choice, else the first system language it has, else English", () => {
+    expect(pickLang("pt-BR", ["en-US"])).toBe("pt-BR");
+    expect(pickLang("en", ["pt-BR"])).toBe("en");
+    expect(pickLang("", ["pt-PT", "en-US"])).toBe("pt-BR");
+    expect(pickLang("", ["es-ES", "pt-BR"])).toBe("pt-BR");
+    expect(pickLang("", ["es-ES"])).toBe("en");
+    expect(pickLang(undefined, [])).toBe("en");
   });
 });
 

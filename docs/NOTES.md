@@ -6400,6 +6400,27 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       libs/input/tests/test_menu_mouse.c in the runtime patch. The real step functions were run in a small interpreter on the US EBOOT:
       every System row from every row, with and without a save; every tab from every tab.
     - To confirm in the game: all of the above (DES_POINT_LOG=1 prints hits and moves).
+339. **Launcher: extra mouse buttons, Quality "Custom", first-frame language, the Custom rate line, mods help (branch launcher-fixes, 2026-12-21).**
+    - Mouse buttons 4 and 5: no fault found in the Windows Controls page. In Edge (headless, simulated back / forward buttons) they bind as MB4 / MB5
+      and the page does not navigate. What did fail: Windows has only five mouse buttons (VK_XBUTTON2 is the last), so a mouse's own software sends the
+      others as keys, and the page dropped keys it did not know without a word. Now F13-F24 and the browser back / forward keys (BBACK, BFWD) can be
+      bound in both launchers and in cellPad.c (PAD_KEYS), an unusable key is named, and a line says how to set up button 6 and up.
+    - macOS / Linux: the game takes Button4 to Button8, but the web view may not report them (WebKit, not checked on a device), so the mouse
+      column has a list to pick from while it waits, as the controller column had.
+    - Quality "Custom" did nothing: its handler returned, because Custom only named "the values match no profile". It now opens anti-aliasing, sharpening and
+      anisotropic filtering under it (the same settings as in the folded picture section) and stays open while they are changed.
+    - Language: index.html's fallback words were Portuguese and stood until get_settings answered. They are English now (onepage.test.ts compares them with
+      i18n.ts), the page stays hidden (class "booting") until boot.ts has translated it, and lib.rs start_script hands it the saved language before it
+      loads. With no saved choice (ui_lang empty, now the default) the first system language the launcher has is used, else English. Existing installs
+      have "en" saved and keep it.
+    - The line over the "u" of Custom rate: .set-card .opt's padding overrode .opt.sub's indent, so the elbow line ran through the name.
+    - Mods: the section says an archive in the mods folder is all it takes and lists the archives there (list_mod_archives, the same rule as
+      make_mods.mod_archives), on every system. Same words in mods/README.txt and README.md.
+    - Review: with no saved language the trophy names stayed English on a Portuguese system (list_trophies now gets the page's language);
+      list_mod_archives ran on the main thread at every focus, where a search for the port folder can hold the window (now off it); the
+      mods text says an archive with a program in it is not used.
+    - Checks: tsc, vitest, cargo test, selftest_patches.py, and the built page in headless Edge with a stubbed backend. Not run: the launcher itself (WebView2),
+      a real mouse, the game, macOS, Linux.
 340. **Auto-save notice can be skipped; Shift / Ctrl beside the menu tabs are beige; button icons with menu art mods such as Royal HUD (branch notice-icons, 2026-12-21; read and unit-tested, not run in the game).**
     - **DES_SKIP_NOTICE=1 (off by default; US lift only).** The notice (menu FMG entry 78, id 45000) is opened by state 2 of the title step (func_0018C8C8; state at +0x8, handler table at
       0x018D1AE4 = state 0). State 3 (func_0018CAC8) sets a byte, waits for the box (menu job 0x11) to be answered, resets the answer (func_007216D0(-1, -1)) and goes on; state 4 only counts;

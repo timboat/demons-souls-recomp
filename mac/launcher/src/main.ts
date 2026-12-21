@@ -2,6 +2,7 @@ import { sizeOptionText } from "./shape";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask, open } from "@tauri-apps/plugin-dialog";
+import { booted, loadSettings } from "./boot";
 import { CONSOLE_LANGS, Key, Lang, currentOs, lang, setLang, setOs, t, translateDom } from "./i18n";
 import { initControls, renderControls, showControls } from "./controls";
 import { PICK_IDS, RebuildProgress } from "./progress";
@@ -502,6 +503,7 @@ function bindRange(id: string, key: NumKey, fmt: (v: number) => string) {
     syncPreset();
     persist();
   });
+  el.addEventListener("change", syncAll); // let go: the setting's other slider follows
 }
 
 type NumSelectKey = "aniso" | "stallSampleMs";
@@ -547,8 +549,12 @@ function currentPreset(): string {
   }
   return "custom";
 }
+/** Custom was picked or its rows were used: it stays, even where the values match a profile. */
+let customQuality = false;
 function syncPreset() {
-  $<HTMLSelectElement>("preset").value = currentPreset();
+  const now = customQuality ? "custom" : currentPreset();
+  $<HTMLSelectElement>("preset").value = now;
+  document.querySelectorAll<HTMLElement>(".custom-quality").forEach((row) => show(row, now === "custom"));
 }
 
 // ---- screens (PS3_DISPLAY) --------------------------------------------------------
@@ -685,10 +691,14 @@ function bindSettings() {
   bindSelect("input-mode", "inputMode");
   bindSelect("window-size", "windowSize");
   bindSelect("game-lang", "gameLang");
+  // the profile's three options are also under Quality: Custom (this before their own listeners, which update the list)
+  for (const id of ["q-aa", "q-sharpen", "q-aniso"]) for (const ev of ["input", "change"]) $(id).addEventListener(ev, () => (customQuality = true));
   bindSelect("aa", "aa");
   bindSelect("aniso", "aniso");
+  bindSelect("q-aa", "aa");
+  bindSelect("q-aniso", "aniso");
   bindSelect("stall-sample", "stallSampleMs");
-  bindRange("sharpen", "sharpen", (v) => (v > 0 ? `${Math.round(v * 100)}%` : t("settings.off")));
+  for (const id of ["sharpen", "q-sharpen"]) bindRange(id, "sharpen", (v) => (v > 0 ? `${Math.round(v * 100)}%` : t("settings.off")));
   bindRange("gamma", "gamma", (v) => v.toFixed(2));
   bindRange("vibrance", "vibrance", (v) => (Math.abs(v) < 0.005 ? t("settings.off") : `${v > 0 ? "+" : ""}${Math.round(v * 100)}%`));
   bindRange("contrast", "contrast", (v) => (Math.abs(v - 1) < 0.005 ? t("settings.off") : `${Math.round(v * 100)}%`));
@@ -725,7 +735,8 @@ function bindSettings() {
   syncPreset();
   $("preset").addEventListener("change", () => {
     const p = PRESETS[$<HTMLSelectElement>("preset").value];
-    if (!p) return;
+    customQuality = !p;
+    if (!p) return syncAll(); // Custom: the values stay, its rows open
     Object.assign(settings, p);
     // SMAA only where the build has it
     if (settings.aa === "smaa" && status?.builds?.eboot && !(status.features ?? []).includes("smaa")) settings.aa = "fxaa";
@@ -753,6 +764,7 @@ function bindSettings() {
   ui.value = settings.uiLang;
   ui.addEventListener("change", () => {
     settings.uiLang = ui.value;
+    sessionStorage.setItem("uiLang", ui.value); // for a reload (Restore defaults): boot.ts
     applyLang(ui.value as Lang);
     persist();
   });
@@ -1090,7 +1102,7 @@ function applyOs(s: Status) {
 /** Windows keeps these in launcher.ini, which has the classic launcher's steps (launcher_ini.rs PICS):
  *  the sliders offer the same ones, and the Character name has no "Slayer" (a text box opens). */
 function windowsSteps() {
-  for (const [id, min, max, step] of [["sharpen", 0, 1, 0.25], ["vibrance", -0.5, 0.5, 0.25], ["contrast", 0.9, 1.2, 0.1], ["vignette", 0, 0.75, 0.25], ["grain", 0, 0.75, 0.25]] as const) {
+  for (const [id, min, max, step] of [["sharpen", 0, 1, 0.25], ["q-sharpen", 0, 1, 0.25], ["vibrance", -0.5, 0.5, 0.25], ["contrast", 0.9, 1.2, 0.1], ["vignette", 0, 0.75, 0.25], ["grain", 0, 0.75, 0.25]] as const) {
     const r = $<HTMLInputElement>(id);
     // step before value: the control snaps what it holds
     Object.assign(r, { min: String(min), step: String(step), max: String(max) });
@@ -2209,7 +2221,7 @@ listen<number>("rebuild-exit", (ev) => {
     if (installOutcome === "done") {
       invoke("install_finished")
         .then(async () => {
-          settings = await invoke<Settings>("get_settings");
+          settings = await loadSettings<Settings>();
           renderPort();
           refreshStatus();
         })
@@ -2242,9 +2254,10 @@ window.addEventListener("error", (e) => reportError(e.error ?? e.message));
 window.addEventListener("unhandledrejection", (e) => reportError(e.reason));
 
 async function main() {
-  settings = await invoke<Settings>("get_settings");
+  settings = await loadSettings<Settings>();
   setLang(settings.uiLang as Lang);
   translateDom();
+  booted();
   bindSettings();
   renderStepsPick();
   initControls();
