@@ -1,20 +1,20 @@
 import { describe, expect, it } from "vitest";
-import cpp from "../../../project/launcher/launcher.cpp?raw";
+import rs from "../src-tauri/src/launcher_ini.rs?raw";
 import { MOUSE, keyNameOf } from "./winkeys";
 
 const ev = (code: string, keyCode: number) => ({ code, keyCode });
 
-describe("the Controls page's key names (launcher.cpp key_name_of_vk)", () => {
-  it("are all the classic's KEYDEFS names", () => {
-    const table = cpp.slice(cpp.indexOf("static const KeyDef KEYDEFS[]"));
-    const names = new Set(Array.from(table.slice(0, table.indexOf("};")).matchAll(/\{L"(\w+)"/g), (m) => m[1]));
+describe("the Controls page's key names (cellPad.c's PAD_KEYS names)", () => {
+  it("are the names launcher_ini.rs takes", () => {
+    const table = rs.slice(rs.indexOf("const NAMED: &str"));
+    const names = new Set(table.slice(table.indexOf('"') + 1, table.indexOf('";')).split(/[\s\\]+/));
     const made = new Set<string>(MOUSE);
     for (let vk = 8; vk < 256; vk++) for (const code of ["", "ShiftRight", "ControlRight", "AltRight"]) {
       const n = keyNameOf(ev(code, vk), true);
       if (n && n.length > 1) made.add(n);
     }
     expect([...made].filter((n) => !names.has(n))).toEqual([]);
-    expect([...names].filter((n) => !made.has(n))).toEqual(["F7"]); // Easy mode's key
+    expect([...names].filter((n) => !made.has(n))).toEqual([]);
   });
 
   it("stores letters by their place unless keys by letter", () => {

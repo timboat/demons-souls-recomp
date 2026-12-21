@@ -90,7 +90,7 @@ const en = {
   "err.system_packages": "System packages are missing",
   "err.system_packages.do": "Run this command, then press Try again: {command}",
   "err.locked": "Another setup or build is running",
-  "err.locked.do": "Process {pid} ({op}) is working on this folder: a SETUP.bat window or the classic launcher. Wait for it, then press Refresh.",
+  "err.locked.do": "Process {pid} ({op}) is working on this folder: a SETUP.bat or BUILD.bat window. Wait for it, then press Refresh.",
   "err.game_running": "The game is running",
   "err.game_running.do": "Close the game first: an update or a build cannot replace files it uses.",
   "err.cancelled": "Stopped",
@@ -248,9 +248,6 @@ const en = {
   "adv.deepText": "Deletes the compiler (several GB). The game and saves stay; the next update downloads it again.",
   "adv.deepGo": "Delete compiler…",
   "adv.deepAsk": "Delete the compiler and the build objects? The game and your saves stay. The next update downloads the compiler again (about 1.3 GB).",
-  "adv.classic": "More settings (classic window)",
-  "adv.classicGo": "Open",
-  "adv.classicText": "Every option the classic launcher has.",
 };
 
 export type SKey = keyof typeof en;
@@ -324,7 +321,7 @@ const ptBR: Record<SKey, string> = {
   "err.system_packages": "Faltam pacotes do sistema",
   "err.system_packages.do": "Rode este comando e tente de novo: {command}",
   "err.locked": "Outra instalação ou compilação está rodando",
-  "err.locked.do": "O processo {pid} ({op}) está usando esta pasta: uma janela do SETUP.bat ou o launcher clássico. Espere terminar e clique em Atualizar.",
+  "err.locked.do": "O processo {pid} ({op}) está usando esta pasta: uma janela do SETUP.bat ou do BUILD.bat. Espere terminar e clique em Atualizar.",
   "err.game_running": "O jogo está aberto",
   "err.game_running.do": "Feche o jogo primeiro: uma atualização ou compilação não pode substituir arquivos em uso.",
   "err.cancelled": "Parado",
@@ -479,9 +476,6 @@ const ptBR: Record<SKey, string> = {
   "adv.deepText": "Apaga o compilador (vários GB). O jogo e os saves ficam; a próxima atualização baixa de novo.",
   "adv.deepGo": "Apagar o compilador…",
   "adv.deepAsk": "Apagar o compilador e os objetos da compilação? O jogo e seus saves ficam. A próxima atualização baixa o compilador de novo (cerca de 1,3 GB).",
-  "adv.classic": "Mais opções (janela clássica)",
-  "adv.classicGo": "Abrir",
-  "adv.classicText": "Todas as opções do launcher clássico.",
 };
 
 export const DICTS: Record<string, Record<string, string>> = { en, "pt-BR": ptBR };

@@ -1,6 +1,6 @@
 # DemonsSoulsLauncher.app
 
-The launcher window for the macOS build: the counterpart of `project/launcher/` (DemonsSoulsLauncher.exe).
+The plain AppKit launcher window for the macOS build (once the counterpart of the classic Windows launcher).
 One file of plain AppKit (`launcher.m`), plus the game's `project/ds_upnp.cpp` for the router's address and
 `project/ds_joincode.cpp` for the join codes; nothing to install.
 

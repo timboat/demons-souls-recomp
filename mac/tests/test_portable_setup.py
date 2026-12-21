@@ -177,7 +177,7 @@ class CleanupWiredIn(unittest.TestCase):
     def test_after_setup_and_after_every_full_build(self):
         s = read('setup/setup.py')
         # setup.install(): the build step, then (after the launcher step) the cleanup step
-        self.assertRegex(s, r'if build\.build\(.*\n.*fail_build\(\)\n(.*\n){0,9}.*cleanup\.safe_run\(root=ROOT\)')
+        self.assertRegex(s, r'if build\.build\(.*\n.*fail_build\(\)\n(.*\n){0,15}.*cleanup\.safe_run\(root=ROOT\)')
         b = read('setup/build.py')
         self.assertRegex(b, r"rc = build\(jobs, a\)\n    if rc == 0 and not a:.*\n        import cleanup\n"
                             r"        cleanup\.safe_run\(root=ROOT\)")

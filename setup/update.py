@@ -18,6 +18,7 @@ import hashlib, json, os, re, sys, time, urllib.request, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import netcert                                                   # noqa: E402
 import progress                                                  # noqa: E402
+import runstate                                                  # noqa: E402
 netcert.install()   # HTTPS on a fresh Windows: let Windows fetch missing root certificates (netcert.py)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -26,6 +27,7 @@ API = f'https://api.github.com/repos/{REPO}/releases/latest'
 VERSION = os.path.join(ROOT, 'VERSION')
 LAUNCHER_ASSET = 'DemonsSoulsLauncher-Windows.exe'   # the Tauri launcher, built by CI (release.yml)
 LAUNCHER = 'DemonsSoulsLauncher.exe'
+CLASSIC = 'DemonsSoulsLauncher-classic.exe'          # the Win32 launcher of releases before NOTES fix 347
 # never written, even if a ZIP had them: what SETUP makes on this PC and what the player keeps
 KEEP = {'game', 'game_remaster', 'game_mod', 'game_bossrush', 'game_coop', 'updates', 'bossrush', 'port', 'deps', '.venv', '.git', 'hdd0',
         'hdd1', 'gamedata', 'logs', 'perf', 'captures', 'launcher.ini', 'update_pending.txt',
@@ -221,12 +223,80 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+def _still(root):
+    """What the player has when the launcher was not downloaded."""
+    if os.path.isfile(os.path.join(root, LAUNCHER)):
+        return 'keeping this one'
+    return 'this folder has no launcher yet. PLAY.bat starts the game, and the next BUILD.bat tries again'
+
+
+def webview2_present():
+    """The Edge WebView2 Runtime, which the Tauri launcher's window needs (win.rs webview2_present reads the same)."""
+    import winreg
+    key = r'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+    for hive, view in ((winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_32KEY),
+                       (winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_64KEY), (winreg.HKEY_CURRENT_USER, 0)):
+        try:
+            with winreg.OpenKey(hive, key, 0, winreg.KEY_READ | view) as k:
+                if winreg.QueryValueEx(k, 'pv')[0] not in ('', '0.0.0.0'):
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+def remove_classic(root=None):
+    """Delete the classic launcher that older releases and builds left here, once this folder has the Tauri one and
+    this PC can show it (without WebView2 the classic is the only launcher that opens: it stays until then).
+    Windows does not delete a program that is running: it stays then, and the next update or build tries again.
+    Returns True when it was deleted."""
+    root = root or ROOT
+    old = os.path.join(root, CLASSIC)
+    if not os.path.isfile(old) or not runstate.is_tauri_launcher(os.path.join(root, LAUNCHER)):
+        return False
+    if not webview2_present():
+        text = (f'{LAUNCHER} needs the Microsoft Edge WebView2 Runtime, which this PC does not have. Install it from '
+                f'https://developer.microsoft.com/microsoft-edge/webview2. Until then the old launcher {CLASSIC} stays, '
+                'but it is no longer updated.')
+        progress.msg(text, 'warn')
+        say('  ' + text)
+        return False
+    try:
+        os.remove(old)
+    except OSError as e:
+        text = (f'The old launcher {CLASSIC} could not be removed ({e.strerror or e}). It is no longer updated: '
+                f'close it and use {LAUNCHER}.')
+        progress.msg(text, 'warn')
+        say('  ' + text)
+        return False
+    text = (f'The old launcher {CLASSIC} was removed. {LAUNCHER} has your settings. A shortcut to the old one no longer '
+            f'works: make a new one to {LAUNCHER}.')
+    progress.msg(text)
+    say('  ' + text)
+    return True
+
+
+def ensure_launcher(root=None):
+    """After a build: the game build makes no launcher, so a folder without the Tauri one (a git clone, or an update
+    started by a classic launcher) gets the newest release's. Nothing here fails the build."""
+    if os.name != 'nt':
+        return
+    root = root or ROOT
+    try:
+        if not runstate.is_tauri_launcher(os.path.join(root, LAUNCHER)):
+            update_launcher(root=root)
+        remove_classic(root)
+    except Exception as e:   # noqa: BLE001 -- the game is built: a launcher problem is only a warning
+        progress.msg(f'The launcher could not be updated ({e}); {_still(root)}.', 'warn')
+        say(f'  launcher: not updated ({e}); {_still(root)}')
+
+
 def update_launcher(rel=None, root=None):
     """The protocol's 'launcher' step (after an install's build, and after update --install): the newest release's
     DemonsSoulsLauncher-Windows.exe (checked against its digest) as this folder's DemonsSoulsLauncher.exe, through
-    put() (it copes with the running launcher). Release ZIPs carry it already; this is for git clones, whose
-    DemonsSoulsLauncher.exe is otherwise the classic one the game build copies. Offline, or no such asset: skipped
-    with a message, never an error. Returns None when it is current or was written, else why it was skipped."""
+    put() (it copes with the running launcher). Release ZIPs carry it already; this is for git clones, which have no
+    launcher otherwise. A classic launcher beside it goes (remove_classic). Offline, or no such asset: skipped with a
+    message, never an error. Returns None when it is current or was written, else why it was skipped."""
     root = root or ROOT
     if os.name != 'nt':
         return 'the launcher download is for Windows'
@@ -236,15 +306,16 @@ def update_launcher(rel=None, root=None):
         rel = rel or release()
         a = next((a for a in rel.get('assets', []) if a.get('name') == LAUNCHER_ASSET), None)
     except Exception as e:   # noqa: BLE001 -- offline is fine here
-        progress.msg(f'Could not check for a newer launcher ({e}); keeping this one.', 'warn')
-        say(f'  launcher: not checked ({e})')
+        progress.msg(f'Could not check for a newer launcher ({e}); {_still(root)}.', 'warn')
+        say(f'  launcher: not checked ({e}); {_still(root)}')
         return 'offline'
     if not a or not digest(a):
-        say(f'  launcher: the newest release has no {LAUNCHER_ASSET}; keeping this one')
+        say(f'  launcher: the newest release has no {LAUNCHER_ASSET}; {_still(root)}')
         return f'the newest release has no {LAUNCHER_ASSET}'
     dest = os.path.join(root, LAUNCHER)
     if sha256_file(dest) == digest(a):
         say('  launcher: up to date')
+        remove_classic(root)
         return None
     import dl
     tmp = os.path.join(root, 'deps', LAUNCHER_ASSET)
@@ -255,8 +326,8 @@ def update_launcher(rel=None, root=None):
             data = f.read()
     except progress.Failure as e:
         if e.code in ('network', 'tls'):
-            progress.msg(f'Could not download the newer launcher ({e}); keeping this one.', 'warn')
-            say(f'  launcher: not downloaded ({e})')
+            progress.msg(f'Could not download the newer launcher ({e}); {_still(root)}.', 'warn')
+            say(f'  launcher: not downloaded ({e}); {_still(root)}')
             return 'offline'
         raise
     finally:
@@ -267,6 +338,7 @@ def update_launcher(rel=None, root=None):
     put(dest, data)
     progress.check_written(dest, LAUNCHER)
     say(f'  launcher: {LAUNCHER} is now the one of {rel.get("tag_name", "the newest release")}')
+    remove_classic(root)
     return None
 
 

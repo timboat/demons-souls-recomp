@@ -91,8 +91,6 @@ pub struct SetupInfo {
     cores: usize,
     running: Option<String>,
     launcher_version: String,
-    /// DemonsSoulsLauncher-classic.exe is next to the launcher.
-    classic: Option<String>,
     /// The kit has setup\run.py (the launcher's backend; a kit from before it rebuilds through
     /// BUILD.bat in Updates > Install / rebuild instead). Always true with the fake backend.
     run_py: bool,
@@ -114,18 +112,6 @@ pub fn launcher_version() -> String {
 
 fn supported() -> bool {
     cfg!(windows) || (cfg!(debug_assertions) && std::env::var_os("DS_BACKEND_CMD").is_some())
-}
-
-/// The classic Win32 launcher next to this one (or in the kit).
-pub fn classic_exe(root: Option<&Path>) -> Option<PathBuf> {
-    let mut c: Vec<PathBuf> = Vec::new();
-    if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
-        c.push(d.join("DemonsSoulsLauncher-classic.exe"));
-    }
-    if let Some(r) = root {
-        c.push(r.join("DemonsSoulsLauncher-classic.exe"));
-    }
-    c.into_iter().find(|p| p.is_file())
 }
 
 pub fn read_state(root: &Path) -> Option<Value> {
@@ -171,7 +157,6 @@ pub async fn setup_info(state: State<'_, AppState>) -> Result<SetupInfo, String>
             cores: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4),
             running,
             launcher_version: launcher_version(),
-            classic: classic_exe(kit.as_deref()).map(|p| crate::s(&p)),
             run_py: kit.as_deref().is_some_and(has_run_py) || (cfg!(debug_assertions) && std::env::var_os("DS_BACKEND_CMD").is_some()),
             kit: kit.map(|p| crate::s(&p)),
         }
@@ -674,19 +659,6 @@ pub fn setup_remember_key(key: String, folder: Option<String>) -> Result<String,
     let p = dir.join("game.dkey");
     std::fs::write(&p, format!("{}\n", k.to_ascii_uppercase())).map_err(|e| format!("{}: {e}", p.display()))?;
     Ok(crate::s(&p))
-}
-
-/// Start the classic launcher (Updates > Install / rebuild > More settings), hidden from nothing: it is a window.
-#[tauri::command]
-pub fn open_classic() -> Result<(), String> {
-    let st = crate::load_settings_file();
-    let root = kit_root(&st);
-    let exe = classic_exe(root.as_deref()).ok_or("DemonsSoulsLauncher-classic.exe is not here")?;
-    let mut cmd = std::process::Command::new(&exe);
-    if let Some(r) = &root {
-        cmd.current_dir(r);
-    }
-    cmd.spawn().map(|_| ()).map_err(|e| format!("{}: {e}", exe.display()))
 }
 
 /// At start: a launcher renamed aside by an update (update.py put(): `.old`) is deleted.

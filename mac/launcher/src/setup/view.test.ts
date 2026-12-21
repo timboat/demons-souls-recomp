@@ -136,7 +136,7 @@ class FakeApi implements Api {
   info: SetupInfo = {
     supported: true, kit: "D:\\Games\\DemonsSouls", defaultFolder: "D:\\Games\\DemonsSouls", needGb: 14, needGbAfterGame: 7,
     bootMissing: [], deps: [{ id: "llvm", name: "LLVM 23.1.4", sizeMb: 280, host: "github.com", present: false }, { id: "xwin", name: "xwin 0.10.0", sizeMb: 3, host: "github.com", present: false }],
-    state: null, hasBuild: false, extracted: false, cores: 8, running: null, launcherVersion: "dev", classic: null,
+    state: null, hasBuild: false, extracted: false, cores: 8, running: null, launcherVersion: "dev",
   };
   t = 0;
   now() {

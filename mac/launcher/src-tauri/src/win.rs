@@ -4,6 +4,7 @@
 //! message box for before the webview exists. Nothing here changes a system setting.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(windows)]
 fn wide(s: &str) -> Vec<u16> {
@@ -254,24 +255,80 @@ pub fn parse_proxy_server(v: &str) -> Option<String> {
     http.filter(|s| !s.is_empty())
 }
 
-/// A message box before (or without) the webview. Returns true for Yes/OK.
+/// A message box before (or without) the webview.
 #[cfg(windows)]
-pub fn message_box(title: &str, text: &str, yes_no: bool) -> bool {
+pub fn message_box(title: &str, text: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     let (t, c) = (wide(text), wide(title));
-    let style = if yes_no { MB_YESNO | MB_ICONWARNING } else { MB_OK | MB_ICONWARNING };
-    let r = unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), style) };
-    r == IDYES || r == IDOK
+    unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), MB_OK | MB_ICONWARNING) };
 }
 #[cfg(not(windows))]
-pub fn message_box(_title: &str, text: &str, _yes_no: bool) -> bool {
+pub fn message_box(_title: &str, text: &str) {
     eprintln!("{text}");
-    false
+}
+
+/// What the message box says when there is no window to say it in. `error`: the runtime is there, but the
+/// window failed with this.
+pub fn no_window_text(error: Option<&str>) -> String {
+    let what = match error {
+        None => "The launcher cannot open: this PC does not have the Microsoft Edge WebView2 Runtime, which draws its window.\n\n\
+                 Install it from Microsoft, then start the launcher again:"
+            .to_string(),
+        Some(e) => format!(
+            "The launcher's window could not open. Usually the Microsoft Edge WebView2 Runtime, which draws it, is damaged.\n\n\
+             Error: {}\n\nInstall or repair it from Microsoft, then start the launcher again:",
+            e.chars().take(400).collect::<String>()
+        ),
+    };
+    format!(
+        "{what}\nhttps://developer.microsoft.com/microsoft-edge/webview2\n\n\
+         PLAY.bat in the game's folder still starts the game without the launcher (with the default settings). If the \
+         game is not installed yet, run SETUP.bat there."
+    )
+}
+
+static WINDOW_UP: AtomicBool = AtomicBool::new(false);
+
+/// The window was made: a later panic is not a failed start.
+pub fn window_is_up() {
+    WINDOW_UP.store(true, Ordering::SeqCst);
+}
+
+/// Windows: Tauri panics when it cannot make the window (a damaged WebView2), and a release build has no
+/// console to print that to. Until window_is_up(), a panic of this (the main) thread shows a message box.
+pub fn report_failed_start() {
+    if !cfg!(windows) {
+        return;
+    }
+    let main = std::thread::current().id();
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        before(info);
+        if std::thread::current().id() != main || WINDOW_UP.load(Ordering::SeqCst) {
+            return;
+        }
+        let p = info.payload();
+        let why = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()));
+        let text = no_window_text(Some(&why.unwrap_or_else(|| "unknown".into())));
+        // on a thread of its own: a box pumps its thread's messages, and this one is inside the window code
+        let _ = std::thread::spawn(move || message_box("Demon's Souls", &text)).join();
+    }));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_box_names_the_runtime_and_play_bat() {
+        for t in [no_window_text(None), no_window_text(Some("HRESULT(0x80070002)"))] {
+            for want in ["Microsoft Edge WebView2 Runtime", "https://developer.microsoft.com/", "PLAY.bat", "SETUP.bat"] {
+                assert!(t.contains(want), "{want}: {t}");
+            }
+            assert!(!t.contains("classic") && !t.contains('!'), "{t}");
+        }
+        assert!(no_window_text(Some("HRESULT(0x80070002)")).contains("0x80070002"));
+    }
 
     #[test]
     fn proxy_server_forms() {

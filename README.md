@@ -101,7 +101,8 @@ Each release has one download per system: `-Windows.zip`, `-Linux.zip` (plus the
    `C:\Games\DemonsSouls`.
 2. Start **`DemonsSoulsLauncher.exe`**. The first time, Windows may say "Windows protected your PC" (the launcher
    is not code-signed): press **More info**, then **Run anyway**. It needs Microsoft Edge WebView2, which Windows 11
-   and most Windows 10 PCs have; without it the launcher offers `DemonsSoulsLauncher-classic.exe` instead.
+   and most Windows 10 PCs have; without it the launcher says where to get it, and `PLAY.bat` still starts
+   the game.
 3. The launcher opens its **Install** screen: keep the folder (or choose another one; the port is copied there),
    then pick your disc image (`.iso`, Redump `.zip` or a dumped folder) or drop it on the window. If the image
    needs its disc key, type the 32 characters from its Redump page (or pick the `.dkey` file).
@@ -118,7 +119,9 @@ Each release has one download per system: `-Windows.zip`, `-Linux.zip` (plus the
 If something fails, the window says what and offers **Try again** (finished steps are skipped) and **Copy report**.
 Closing the window mid-setup asks first; the next start offers **Continue**. **Updating:** the launcher checks
 for updates at start; **Update now** downloads the new version, shows what has to be recompiled and builds it in
-the window. Game files, saves and settings (`launcher.ini`, shared with the classic launcher) are kept.
+the window. Game files, saves and settings (`launcher.ini`) are kept.
+The older `DemonsSoulsLauncher-classic.exe` is gone: an update removes it (on a PC without WebView2 it stays,
+but is no longer updated), so point a shortcut to it at `DemonsSoulsLauncher.exe` instead.
 `SETUP.bat` and `BUILD.bat` still work from a console for those who prefer it, with the same steps.
 
 <details><summary>What SETUP does</summary>
@@ -380,8 +383,8 @@ game folder with that record and reads only the missing or damaged files back fr
 Running SETUP again only warns when files are missing or have the wrong size. The one exception: if `EBOOT.BIN` is
 missing, SETUP repairs the bad files itself without asking.
 
-- **Windows:** close the game, then press **Check and repair game files** in the launcher, under Troubleshooting (the
-  classic launcher has it under **Folders**), or run **`REPAIR.bat`**. You can drag your disc image onto `REPAIR.bat`.
+- **Windows:** close the game, then press **Check and repair game files** in the launcher, under Troubleshooting, or
+  run **`REPAIR.bat`**. You can drag your disc image onto `REPAIR.bat`.
 - **Linux and Mac:** `.venv/bin/python setup/repair.py` in the port's folder. Add `--image PATH` if the image moved.
 - **AppImage (Steam Deck / Proton):** run the AppImage with `repair`. Give `--image` a full path.
 
@@ -441,7 +444,6 @@ Windows user name is removed. Recording costs nothing visible (`DES_RECORD=0` tu
 ```
 SETUP.bat / BUILD.bat        one-time setup / rebuild
 DemonsSoulsLauncher.exe      launcher and setup window (source in mac/launcher/)
-DemonsSoulsLauncher-classic.exe  the earlier settings window (source in project/launcher/)
 PLAY.bat / REPORT.bat        start the game / pack a bug report
 REPAIR.bat                   check the game files and repair them from your disc image
 setup/                       setup pipeline, disc detection (region.py), toolchain finder

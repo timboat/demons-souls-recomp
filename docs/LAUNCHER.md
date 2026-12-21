@@ -129,8 +129,10 @@ something the player can do.
   `DES_BUILD_CHECKED=1`: PLAY.bat then skips its own stale test and never opens the rebuild window.
 - **Launcher step:** `install` and `update --install` put the newest release's `DemonsSoulsLauncher-Windows.exe`
   in the kit as `DemonsSoulsLauncher.exe` (digest-checked) when it differs; `DES_KEEP_LAUNCHER=1` turns that off.
-  The game build copies the classic launcher as `DemonsSoulsLauncher-classic.exe`, and over
-  `DemonsSoulsLauncher.exe` only when that is missing or a classic too.
+  The game build makes no launcher. When a `build` ends and the folder has no Tauri launcher (a git clone, or an
+  update started by a classic launcher), it fetches the same file; offline it says that PLAY.bat starts the game.
+- **The classic launcher** (`DemonsSoulsLauncher-classic.exe`, gone since NOTES fix 347) is deleted by these steps once
+  the Tauri one is there. While it is running, or on a PC without WebView2, it stays, with a message.
 
 ## The launcher side (mac/launcher, NOTES fix 246)
 

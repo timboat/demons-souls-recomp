@@ -633,8 +633,10 @@ def op_build(a, root):
             S.fail_build()
     if a.plan_only or a.rest:
         return 0, {}
-    runstate.set_update_pending(root, False)   # the update's build is done (both launchers read it)
+    runstate.set_update_pending(root, False)   # the update's build is done
     S.refresh_item_catalog()   # the mod menu's item list, for a setup from before it (never fails the build)
+    import update
+    update.ensure_launcher(root)   # a folder with no launcher, or still the classic one (never fails the build)
     import cleanup
     with progress.stage('cleanup'):
         cleanup.safe_run(root=root)

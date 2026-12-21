@@ -34,6 +34,7 @@
 /.venv/
 /setup/local_config.json
 /DemonsSoulsLauncher.exe
+# the Windows launcher from before fix 347: an update removes it
 /DemonsSoulsLauncher-classic.exe
 /DemonsSoulsLauncher.exe.old
 /DemonsSoulsLauncher.app/

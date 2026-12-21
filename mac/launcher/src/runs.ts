@@ -1,5 +1,5 @@
-// The Randomiser's Run choice, by the classic launcher's rules (project/launcher/launcher.cpp:
-// fill_runs, restore_run). Nothing here is stored: the chosen number only goes to Play.
+// The Randomiser's Run choice, by the old classic launcher's rules
+// (fill_runs, restore_run). Nothing here is stored: the chosen number only goes to Play.
 
 export interface Run {
   number: number;
