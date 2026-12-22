@@ -6251,3 +6251,16 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       against these rules.
     - To confirm in the game: the creation screen and a new character show the new equipment, attacks and spells work, the roll is as
       before; Asia / Japan / Europe discs (only the US files were read).
+
+360. **Randomiser (enemies): at least six enemy types in every block (user: "I swear I see the same ones"; branch randomizer-ai).**
+    - Measured over 100 seeds: the draw was fair (33 models, 2.6 to 3.5% of all enemies each), but a block got only max(3, its own type count)
+      models, at most 4 new: 3 types for the 116 enemies of m02_00. And four of the 33 are Giant Bearbugs, three Skeletons: 12% bearbugs.
+    - pick_types(): MIN_TYPES 6 (or the block's own count if more), NEW_TYPES 6, and models that look alike (LOOKS) share one chance. Each type
+      picked is placed at least once. 100 seeds after: 6 to 7 types in every block, the most common one about 23% of a block (was 24 to 52%),
+      bearbugs 4%. Two worlds now share a type in a block about 80% of the time (was 25 to 65%): with more types drawn that must rise.
+    - Memory: the original blocks list up to 103 MB of character files, six new types add 20 to 56 MB, loaded when the player comes near. Tested in
+      the game (Windows, US disc, 60 fps) with a world of only the heaviest models (c2100 c3050 c3030 c3133 c2020 c4020 c2080 c4030) in every
+      block: 14 teleports from enemy to enemy in each of m02_00, m03_02, m04_01, m05_01, m06_01 (190 s each). All loaded, drew and
+      attacked; no crash, no missing models, 60 fps. A few stops landed outside the map. Not tested: a long play session, other platforms.
+    - The enemies of an existing run change with this (same seed, another draw); its items do not.
+    - Test: tools/tests/test_make_random_enemies.py.

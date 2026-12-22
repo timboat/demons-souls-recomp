@@ -505,7 +505,11 @@ def start_lines(nm, classes):
 
 ENEMY_MAPS = ('m02', 'm03', 'm04', 'm05', 'm06', 'm08')   # the worlds and the tutorial (not m01 Nexus / m07 / m99)
 KEEP_MODELS = ('c0000', 'c3110')   # human-model characters (NPCs, phantoms) and crystal lizards stay
-NEW_TYPES = 4                      # enemy models a map block may gain (each is loaded with the block: memory)
+MIN_TYPES = 6                      # enemy types a map block gets, or as many as it had if that is more
+NEW_TYPES = 6                      # enemy models a map block may gain (each is loaded with the block: memory)
+# models that look alike share one chance to be picked: Depraved Ones, Giant Slugs, Giant Bearbugs, Skeletons, Chimera Hordes
+LOOKS = {'c2101': 'c2100', 'c3071': 'c3070', 'c3131': 'c3130', 'c3132': 'c3130', 'c3133': 'c3130', 'c4021': 'c4020',
+         'c4022': 'c4020', 'c5071': 'c5070'}
 PART_ENEMY, MODEL_CHR = 2, 2
 
 
@@ -600,6 +604,16 @@ def param_add_rows(b, rows, size):
         b''.join(d for _, d, _ in rows) + b[data_end:] + new_names
 
 
+def pick_types(pool, count, have, rng):
+    """<count> enemy models of the pool, no two that look alike, at most NEW_TYPES of them not in <have>."""
+    looks = {}
+    for x in sorted(pool):
+        looks.setdefault(LOOKS.get(x, x), []).append(x)
+    pick = [rng.choice(looks[k]) for k in rng.sample(sorted(looks), min(count, len(looks)))]
+    extra = [x for x in pick if x not in have][NEW_TYPES:]
+    return [x for x in pick if x not in extra]
+
+
 def enemy_plan(usr, bnd, defs, seed, hp_match):
     """-> ({msb file: new bytes}, NpcParam rows to add, spoiler lines, NpcParam, its row size, {world: think ids of
     the enemies now there}). Every ordinary enemy of the worlds becomes a random enemy type from anywhere in the game; a
@@ -651,11 +665,7 @@ def enemy_plan(usr, bnd, defs, seed, hp_match):
         rng = random.Random('des-random/enemies/%s/%s' % (seed, m))
         mods = msb_section(L, 'MODEL_PARAM_ST')[2]
         have = [ent_name(e) for e in mods]
-        n_types = max(3, len({t[1] for t in targets}))
-        pick = rng.sample(pool, min(n_types, len(pool)))
-        new = [x for x in pick if x not in have]
-        for x in new[NEW_TYPES:]:            # too many new models for one block: keep the first NEW_TYPES
-            pick.remove(x)
+        pick = pick_types(pool, max(MIN_TYPES, len({t[1] for t in targets})), have, rng)
         if not pick:
             continue
         for x in pick:
@@ -665,8 +675,11 @@ def enemy_plan(usr, bnd, defs, seed, hp_match):
                 mods.append(bytes(e))
                 have.append(x)
         parts = msb_section(L, 'PARTS_PARAM_ST')[2]
-        for i, model, nid in targets:
-            nm_ = rng.choice(pick)
+        deal = [rng.choice(pick) for _ in targets]
+        sure = rng.sample(range(len(targets)), min(len(pick), len(targets)))
+        for k, x in zip(sure, rng.sample(pick, len(pick))):       # each type at least once where there is room
+            deal[k] = x
+        for (i, model, nid), nm_ in zip(targets, deal):
             nn = rng.choice(sorted(types[nm_]))
             e = bytearray(parts[i])
             struct.pack_into('>i', e, 0xC, have.index(nm_))
