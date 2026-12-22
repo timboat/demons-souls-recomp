@@ -6831,3 +6831,16 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       of the picture. A longer way forward leaves it behind the player (to -5, 6 it looked at the rows). Look at a picture before measuring.
     - The user's way in, a copy of his PLAY_TEST_LEVEL.bat run by cmd (muted, saves copied, god mode off): DES_TEST_LEVEL=go brought him to the start point by itself; both rows by fire bomb; out to 1-1 and
       in again: 305 whole; a deadly fall: YOU DIED, back at the level's start with 305 whole. The Fireball spell sets off a row too. The saved pipeline list was on: 1132 of 1132.
+371. **A timeline of the frames with many breaking objects, and stack samples on Windows (user's wish: explosions and broken things must not touch the frame rate; branch break-opt, 2026-12-22; built and run on Windows, off by default).**
+    - `PS3_FTRACE_DETAIL=1` beside `PS3_FTRACE=<start s>:<seconds>:<file>` also records who woke whom (syscalls that signal, events put into a queue, the store that ended an SPU's reservation), when a task was
+      handed to a host thread, waits for Havok's SPU ticket lock, the game step, and the begin and end calls of the game's own profiler (func_00046AA8 and func_00046AB0, empty in the release build but still
+      called; hooks in units 011 and 012 of lifted-code.patch, US disc only). Every line has three more numbers: the object, the CPU time (Windows only) and the host thread. The D3D12 backend records Present and
+      the render thread's waits round it. Without PS3_FTRACE each hook is a load and a branch. tools/ftrace_report.py of the runtime reads old and new files.
+    - `PS3_TPROF=<file>`, `PS3_TPROF_AT=<s>:<s>[,...]`, `PS3_TPROF_INTERVAL_US` (500), `PS3_TPROF_WHO=<PPU thread>` now work on Windows x64: a sampler thread stops each thread that used CPU, copies the top of its stack
+      and walks it with the exe's unwind tables. PS3_FTRACE has to record too (its clock and thread names). The names come from a linker map (CMAKE_EXE_LINKER_FLAGS=/MAP).
+    - tools/ftrace_frames.py: what the worst frames were made of, walked backwards from Present along the wake-ups; `--totals` also gives waits by kind and SPU time by image. tools/tprof_samples.py: ms of CPU by
+      function and thread. Both know the test level's events (b1 b2 b3 chain all). tools/tests/test_ftrace_frames.py runs them on a made-up trace.
+    - What it showed at 120 fps on the test level without rest poses (one run each, so rough): with 150 objects broken main waits 43 ms a frame for physics; there the one Havok PPU thread works 15 ms and polls the job
+      queue's mutex for 14 ms, and the collide threads have an empty queue for more than half of their time. That led to fixes 375 and 376. In the chain of barrels it is the particles (fix 377).
+    - A switch of this branch that made the mutex wait in turn (PS3_TRYLOCK_TICKET) is gone again: fix 375 does it with checks.
+    - Not known: how much a recording itself slows a run. 60 fps was not recorded. Not tried on Linux, macOS or Android, where the CPU column stays 0 and the sampler keeps its old form or does not exist.
