@@ -5,10 +5,12 @@ explode. It is a **developer tool**: it is not part of the game, no launcher ins
 (BLUS-30443). `tools/make_test_level.py` makes it from your own game folder; nothing from the disc is in this repository.
 Background and evidence: NOTES.md fix 366.
 
-**State, 2026-12-22.** Seen in the game: it loads, you stand on the ground facing the field, all 305 objects are there and
-breakable, explosions show fire and leave loose pieces. **Not seen yet:** barrels that set each other off or react to a
-fire bomb. In the first run the level's script did not start; the script bundle that should cure it is made and built, but not
-run. Also not tested: the sounds, leaving for another world, and dying in the level.
+**State, 2026-12-22.** Works in the game (US disc, Windows): it loads, you stand on the ground facing the field, all 305
+objects are there and breakable. A fire bomb thrown at a powder barrel sets off the whole row, with fire, loose pieces and
+the bang. Going back to 1-1 works, and so does walking from one floor tile to the next. The Fireball spell
+works like the bomb. Leave and come back, or die, and everything is whole again; death puts you back at the start point.
+**Not tested:** other sizes than medium, and the
+fallback `--block 60`.
 
 **Saves.** The game saves where you stand, and a normal game folder has no such map. Play the level only with a save
 folder of its own, as below, and never copy a save made there into your normal game. Without `PS3_GAMEDATA_ROOT` the
@@ -63,8 +65,10 @@ You arrive at x 0, z -45 and look along +z; a lane 8 m wide or more stays free. 
 Together 305 objects, 31 of them explode, 8,534 pieces. A finished level of the disc has at most 634 breakable objects
 and 12,047 pieces, so the tool refuses more than 600 and 12,000. Behind the section is one empty tile.
 
-The powder barrels work like Boletaria's: fire touches one (a fire bomb, a fire spell, another barrel), half a second later
-it explodes. A plain hit only breaks it. Leave the level and come back and everything is whole again.
+The powder barrels work like Boletaria's: fire touches one (a fire bomb, a fire spell, another barrel) and it explodes at
+once. The next one follows 0.03 s later, so a row of ten is gone in about 0.3 s. To set off a row, stand 8 to 10 m before its end
+at the lane (x -5; z 6 for the small barrels, z 17 for the big ones), look along +z and throw. A plain hit only breaks
+that one barrel. Leave the level and come back, or die, and everything is whole again.
 
 Fire, smoke and sounds are Boletaria's: area 99 has none of its own. Pottery, metal and stone (o4211, o4215, o4217, o6750,
 o6751, o6752) break in silence, their sounds belong to areas 4 and 6, so they stand only in the sample row.

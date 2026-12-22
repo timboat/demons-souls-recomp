@@ -6785,7 +6785,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       info.txt too; SHARE RECORDING makes the zip again when it was deleted and shows the name Android gave it; des.ini lines with spaces around "=" turn the rows on in the app as they do in the game;
       pull_perf.sh takes only a run's name. Checked: the same tests, javac, -fsyntax-only for arm64 Android of the two android/ files, the ring with 4 writers and 1 reader on Windows. No build, no device.
 
-366. **Our own test level: a field of things that break and explode (user's wish; branch test-level, 2026-12-22; it loads and plays, its script has not been seen running).**
+366. **Our own test level: a field of things that break and explode (user's wish; branch test-level, 2026-12-22; works in the game: a fire bomb sets off a row of barrels, with sound).**
     - `tools/make_test_level.py` makes the map m99_70_00_00 from the player's game folder: docs/TEST_LEVEL.md. Section 1 at medium size: 305 breakable objects of 16 models, 31 explode, 8,534
       loose pieces, two floor tiles. The layout is the list SECTIONS. Output: a second game folder of hard links (or only the 12 files). No mod zip: a mod would run on the player's own saves.
     - Why area 99: the disc has loadable developer maps there (m99_60_00_00 and others) with loose files and no bundles, block 70 is free, and no player gets there. Floor, collision, navmesh, mcg
@@ -6796,7 +6796,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       script, character script or map event of the disc holds a number in 13086-13499.
     - Effects: SFX/ds_sfxbnd_mNN.ffxbnd is loaded per area by func_00515728(area), and 99 has none, so explosions would be invisible. The lifted function now asks ds_test_level_sfx_area (99 -> 2,
       Boletaria's); every other area is unchanged. US patch only, as for the other US-only test parts.
-    - Sounds (not heard or measured yet): the same hook in func_003DDF38(area), which loads ds_se_mNN and ds_bgm_mNN. Both explosion effects (f0096108, f0092001) play sound 96108: the record 4B .. 3E <number> in the .ffx (230 of the
+    - Sounds (measured, see the second session below): the same hook in func_003DDF38(area), which loads ds_se_mNN and ds_bgm_mNN. Both explosion effects (f0096108, f0092001) play sound 96108: the record 4B .. 3E <number> in the .ffx (230 of the
       disc's 243 such numbers are names in its sound banks). s000096108 is only in ds_se_m02 and ds_se_m06; ds_se_m99 holds two names. The unloader func_003DDD28 uses the number stored at +0x10, so it
       unloads what was loaded. o4211, o4215, o4217, o6750, o6751 and o6752 have their sounds in areas 4 and 6: silent here, so they stand only in the sample row.
     - Which way a start looks: along -(sin yaw, cos yaw). Seen in old recordings with the stick held forward: 1-1's start (yaw 175) walks along +z, the Nexus start (yaw 0) along -z. So the
@@ -6818,5 +6818,16 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       (compare with 0x63 before 0x0034E494). No loose .lua is ever read for events. (The same for area 7: a run of Northern Limit 2 without the mod opens no event script, so what fix 344 says about the
       loose m07_01_00_00.lua is wrong.)
     - Fix: make_test_level.py writes SCRIPT/m99.luabnd.dcx.sdat (shared scripts, the level's two, the AI library and the owner's AI scripts; script_bundle of make_nl2_enemies.py, whose m07 bundle is
-      known to work), and the lifted function asks for it when the file is there (ds_test_level_bundle). Without the file the disc's area 99 maps stay as they were. **Built, not run in the game yet**: the
-      user was at the PC. Also not run: sound, going back to another world, breaking in groups, PLAY_TEST_LEVEL.bat, the floor's seam at z 50, a real fire bomb.
+      known to work), and the lifted function asks for it when the file is there (ds_test_level_bundle). Without the file the disc's area 99 maps stay as they were.
+    - Second session, same day (program of ae98172, 60 fps, muted, every run exit code 0). **The script bundle cures it**: "Initialize m99_70_00_00 end", "31 objects explode". DES_BOOM_AT at 2001 and
+      at 2011 broke 20 of 305: both rows to the end. A barrel follows the one before by 0.03 s (perf log), a row of ten takes 0.3 s; there is no half-second fuse.
+    - A real fire bomb (Square, no DES_BOOM_AT) from x -5, z 6: 0 -> 10 broken, the whole small row; from z 17: the whole big row, 10 -> 20. The bomb needs 1.8 s from the button to the barrel.
+    - Sound, from AUDIO_WAV with loud.py: the bang alone at the already broken barrel 2001 has 85% of its energy below 200 Hz, ten breaking objects 42%; the row of ten is one burst of 4 s. Ten bangs in
+      0.3 s reach the limit of the mix for 0.7 s (8% of the samples at 1.0): rough for a moment. Whether the PS3 did the same was not looked at.
+    - Back to 1-1 by warp: map 2,0 at its start, its script runs. The floor's seam: walked from z 46 to 83, y 1.50 all the way.
+    - Breaking in groups (120 fps): 10 of 10 (220 pieces), 50 of 50 (1,100), 150 of 150 (3,870) in one step, both rows, the nine barrels among the crates, then the last 26: all 305 gone, no crash. That was
+      a look, not a speed test. A weapon hit (R2) on a powder barrel only breaks it, the row stays.
+    - For the speed test of fix 363 on this level: a short DES_TELEPORT_AT to the side turns the camera. From the start to -12, -45 it ends up looking along -x with the field only at the right edge
+      of the picture. A longer way forward leaves it behind the player (to -5, 6 it looked at the rows). Look at a picture before measuring.
+    - The user's way in, a copy of his PLAY_TEST_LEVEL.bat run by cmd (muted, saves copied, god mode off): DES_TEST_LEVEL=go brought him to the start point by itself; both rows by fire bomb; out to 1-1 and
+      in again: 305 whole; a deadly fall: YOU DIED, back at the level's start with 305 whole. The Fireball spell sets off a row too. The saved pipeline list was on: 1132 of 1132.
