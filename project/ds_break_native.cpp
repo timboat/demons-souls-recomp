@@ -7,7 +7,8 @@
  *                           does the work, the native code works out the same on the side, and every difference is counted
  *  DES_BREAK_BATCHADD=<n>   func_01242970: a batch of at most 64 new bodies goes into the broadphase (Havok's 3-axis sweep and
  *                           prune, hkp3AxisSweep). It sorts the new end points in on three axes and walks the x axis for new pairs.
- *  DES_BREAK_PAIRS=<n>      func_015C1CD0: which of the new pairs may collide, by the game's own filter (Class01858CF0)
+ *  DES_BREAK_PAIRS=<n>      func_015C1CD0: which of the new pairs may collide, by the game's own filter (Class01858CF0),
+ *                           alone or in a list with Havok's filter for bodies that a constraint joins (as in every map)
  *  DES_BREAK_CLONE=<n>      func_001E19F8: collision layer, friction and damping steps of the pieces of a fresh clone
  *  DES_BREAK_SPREAD=<n>     func_001E80F8, the queue that puts pieces into the physics at the start of a step: when more than 600
  *                           wait, only about <n> go in, whole objects, the rest one step later in the same order. NOT the same
@@ -475,6 +476,59 @@ bool may_collide(uint32_t f, uint32_t a, uint32_t b)
 }
 const uint32_t kFilterVtable = 0x01858CF0 + 0x34, kFilterSlot = 0x001CAD70;
 
+/* Havok's hkpConstrainedSystemFilter, func_0131A590: two bodies joined by a constraint (other than a contact) do not collide. It walks
+ * the constraints of the body that has fewer. 1 = may collide; -1 = a constraint joins the two, its kind is a virtual call away. */
+const uint32_t kJoinVtable = 0x018B8C98, kJoinSlot = 0x0131A590;
+int joined(uint32_t a, uint32_t b)
+{
+    const auto entity = [](uint32_t c) { return vm_read8(c + 0x18) == 1 ? c + (uint32_t)(int32_t)(int8_t)vm_read8(c + 0x10) : 0u; };
+    const auto count = [](uint32_t e) { return (int32_t)(vm_read32(e + 0xA4) + vm_read16(e + 0x9C)); };   /* func_011A6D00 */
+    const uint32_t ea = entity(a), eb = entity(b);
+    if (!ea || !eb) return 1;
+    const int na = count(ea), nb = count(eb), n = na > nb ? nb : na;
+    const uint32_t mine = na > nb ? eb : ea, other = na > nb ? ea : eb;
+    const int own = vm_read16(mine + 0x9C);
+    for (int i = 0; i < n; i++) {                                 /* func_011A6C50: its own ones, 0x30 bytes each, then the others */
+        const uint32_t k = i < own ? vm_read32(vm_read32(mine + 0x98) + 0x30 * (uint32_t)i) : vm_read32(vm_read32(mine + 0xA0) + 4 * (uint32_t)(i - own));
+        if (k && (vm_read32(k + 0x14) == other || vm_read32(k + 0x18) == other)) return -1;
+    }
+    return 1;
+}
+
+/* The filter of a world: the game's own, or a list (hkpCollisionFilterList, func_0102F480) of it and the one above. The list asks from
+ * the last to the first until one says no; none of them changes anything. */
+const uint32_t kListVtable = 0x01886C88 + 0x30, kListSlot = 0x0102F478;
+struct Filters { int n; uint32_t f[4]; bool join[4]; };
+uint32_t slot_of(uint32_t vtable, uint32_t at) { return vm_read32(vm_read32(vtable + at)); }
+bool known(uint32_t filter, Filters& r)
+{
+    r.n = 0;
+    const uint32_t cls = filter ? vm_read32(filter) : 0;
+    if (cls == kFilterVtable) { r.f[r.n] = filter - 8; r.join[r.n++] = false; return slot_of(cls, 8) == kFilterSlot; }
+    if (cls != kListVtable || slot_of(cls, 8) != kListSlot) return false;
+    const uint32_t list = vm_read32(filter - 8 + 0x30);
+    const int n = (int32_t)vm_read32(filter - 8 + 0x34);
+    if (n < 1 || n > 4) return false;
+    for (int i = n - 1; i >= 0; i--) {
+        const uint32_t f = vm_read32(list + 4 * (uint32_t)i), c = f ? vm_read32(f) : 0;
+        const bool game = c == kFilterVtable - 0x34 && slot_of(c, 0x10) == kFilterSlot + 8;
+        if (!game && !(c == kJoinVtable && slot_of(c, 0x10) == kJoinSlot && !vm_read32(f + 0x34))) return false;
+        r.f[r.n] = f; r.join[r.n++] = !game;
+    }
+    return true;
+}
+/* 1 yes, 0 no, -1 ask the program */
+int allowed(const Filters& r, uint32_t a, uint32_t b)
+{
+    for (int i = 0; i < r.n; i++) {
+        const int yes = r.join[i] ? joined(a, b) : (int)may_collide(r.f[i], a, b);
+        if (yes != 1) return yes;
+    }
+    return 1;
+}
+
+std::atomic<unsigned long long> g_asked{0};                       /* pairs that the program was asked about */
+
 uint32_t collidable(uint32_t handle) { return handle + (uint32_t)(int32_t)(int8_t)vm_read8(handle + 5); }
 
 /* the program's own answer, on its own frame */
@@ -632,13 +686,21 @@ extern "C" int ds_brk_pairs(ppu_context* ctx)
     const uint32_t table = (uint32_t)ctx->gpr[3], pairs = (uint32_t)ctx->gpr[4], filter = (uint32_t)ctx->gpr[6];
     const int n = (int32_t)ctx->gpr[5];
     if (n <= 0) return 1;
-    if (!filter || vm_read32(filter) != kFilterVtable || vm_read32(vm_read32(kFilterVtable + 8)) != kFilterSlot) {
-        static std::atomic<int> told{0};
-        if (told < 10 && told++ < 10) fprintf(stderr, "[break] pair filter: filter %08X, class table %08X, slot %08X, called from %08X, %d pairs\n", filter,
-                filter ? vm_read32(filter) : 0, filter ? vm_read32(vm_read32(vm_read32(filter) + 8)) : 0, (uint32_t)ctx->lr, n);
+    Filters fs;
+    if (!known(filter, fs)) {
+        /* each class and caller once */
+        static std::atomic<uint64_t> seen[16];
+        const uint32_t cls = filter ? vm_read32(filter) : 0, lr = (uint32_t)ctx->lr;
+        const uint64_t me = (uint64_t)cls << 32 | lr;
+        for (std::atomic<uint64_t>& i : seen) {
+            uint64_t v = i;
+            if (v == me) break;
+            if (v || !i.compare_exchange_strong(v, me)) continue;
+            fprintf(stderr, "[break] pair filter: filter %08X, class table %08X, called from %08X, %d pairs\n", filter, cls, lr, n);
+            break;
+        }
         return leave(PAIRS);
     }
-    const uint32_t f = filter - 8;
     int differ = 0;
     /* The frame of the lifted function, for the listener: a listener may add and remove pairs of its own further down. */
     const uint64_t r1 = ctx->gpr[1], r2 = ctx->gpr[2], lr = ctx->lr;
@@ -647,10 +709,13 @@ extern "C" int ds_brk_pairs(ppu_context* ctx)
     for (int i = 0; i < n; i++) {
         const uint32_t p = pairs + 8 * (uint32_t)i, ha = vm_read32(p), hb = vm_read32(p + 4);
         const uint32_t ca = collidable(ha), cb = collidable(hb);
-        bool yes = may_collide(f, ca, cb);
-        if (mode == 2) {
+        const int mine = allowed(fs, ca, cb);
+        bool yes = mine > 0;
+        if (mine < 0 || mode == 2) {
             const bool his = ask_filter(ctx, filter, ca, cb);
-            if (his != yes) {
+            if (mine < 0) {
+                if (!g_asked++) fprintf(stderr, "[break] pair filter: two bodies joined by a constraint, the program is asked about such pairs\n");
+            } else if (his != yes) {
                 differ++;
                 if (say(PAIRS))
                     fprintf(stderr, "[break] compare pair filter: %08X %08X (filter words %08X %08X): native %d, the program %d\n",

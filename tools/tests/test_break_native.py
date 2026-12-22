@@ -18,7 +18,8 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 # the functions under test and what they call; the test itself has stand-ins for the rest
-LIFTED = ('01242970', '01238160', '015C1CD0', '001CAD70', '001CAD78', '001DCE40', '001E19F8', '001DCFD0')
+LIFTED = ('01242970', '01238160', '015C1CD0', '001CAD70', '001CAD78', '001DCE40', '001E19F8', '001DCFD0',
+          '0102F478', '0102F480', '0131A590', '011A6D00', '011A6C50')
 
 
 def compiler():

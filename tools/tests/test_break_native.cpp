@@ -94,11 +94,13 @@ extern "C" void ps3_indirect_call(ppu_context* c)
     if (f == 0x01099730) grow_one((uint32_t)c->gpr[3], (uint32_t)c->gpr[4]);
     else if (f == 0x01099810) grow((uint32_t)c->gpr[3], (uint32_t)c->gpr[4], (uint32_t)c->gpr[5]);
 #if !QUEUE_ONLY
-    else if (f == 0x001CAD70) {
+    else if (f == 0x0131A590) { func_0131A590(c); while (g_trampoline_fn) { void (*tf)(void*) = g_trampoline_fn; g_trampoline_fn = 0; tf(c); } }
+    else if (f == 0x7800) c->gpr[3] = vm_read32((uint32_t)c->gpr[3] + 4);                               /* the kind of a constraint */
+    else if (f == 0x001CAD70 || f == 0x001CAD78 || f == 0x0102F478) {
         const uint32_t out = (uint32_t)c->gpr[3];
-        func_001CAD70(c);
+        if (f == 0x0102F478) func_0102F478(c); else if (f == 0x001CAD70) func_001CAD70(c); else func_001CAD78(c);
         while (g_trampoline_fn) { void (*tf)(void*) = g_trampoline_fn; g_trampoline_fn = 0; tf(c); }
-        if (g_wrong_answer && !--g_wrong_answer) vm_write8(out, !vm_read8(out));
+        if (f != 0x001CAD78 && g_wrong_answer && !--g_wrong_answer) vm_write8(out, !vm_read8(out));
     }
 #endif
     else if (f >= 0x7700 && f < 0x7800) {                          /* a pair listener: may use every volatile register */
@@ -350,6 +352,7 @@ static void compare_batches()
 }
 
 /* ------------------------------------------------------------------------------------------------ the pair filter */
+static bool g_joints; static uint32_t g_filter = 0x01400008;        /* the game's filter, or the list */
 static void pair_world(int npairs)
 {
     fresh();
@@ -369,16 +372,33 @@ static void pair_world(int npairs)
         if (rnd(4)) vm_write32(ud, ud + 0x10);
         vm_write32(ud + 0x18, (uint32_t)rnd(3));
     }
-    for (int i = 0; i < npairs; i++) for (uint32_t k = 0; k < 2; k++) vm_write32(0x01430000 + 8 * (uint32_t)i + 4 * k, 0x01410000 + 0x200 * (uint32_t)rnd(40) + 0x30);
+    /* the list of a map: the filter for joined bodies, then the game's */
+    const uint32_t l = 0x01400A00, j = 0x01400A80, op = 0x01400B00;
+    vm_write32(l + 8, kListVtable); vm_write32(kListVtable + 8, op); vm_write32(op, kListSlot); vm_write32(op + 4, TOC);
+    vm_write32(j, kJoinVtable); vm_write32(kJoinVtable + 0x10, op + 8); vm_write32(op + 8, kJoinSlot); vm_write32(op + 12, TOC);
+    vm_write32(f, kFilterVtable - 0x34); vm_write32(kFilterVtable - 0x34 + 0x10, op + 16); vm_write32(op + 16, kFilterSlot + 8); vm_write32(op + 20, TOC);
+    vm_write32(l + 0x30, l + 0x40); vm_write32(l + 0x34, 2); vm_write32(l + 0x40, j); vm_write32(l + 0x44, f);
+    if (g_joints) for (uint32_t i = 0; i < 40; i++) {              /* constraints: some gone, some contacts (kind 11) */
+        const uint32_t k = 0x01440000 + 0x40 * i, a = 0x01410000 + 0x200 * (uint32_t)rnd(12), b = 0x01410000 + 0x200 * (uint32_t)rnd(12), vt = 0x01445000;
+        vm_write32(vt + 0x14, vt + 0x20); vm_write32(vt + 0x20, 0x7800); vm_write32(vt + 0x24, TOC);
+        vm_write32(k + 0xC, k + 0x20); vm_write32(k + 0x20, vt); vm_write32(k + 0x24, rnd(3) ? (uint32_t)rnd(11) : 11u);
+        vm_write32(k + 0x14, a); vm_write32(k + 0x18, b); vm_write8(a + 0x28, 1);
+        const uint32_t own = 0x01450000 + ((a - 0x01410000) << 2), refs = 0x01460000 + (b - 0x01410000);
+        vm_write32(a + 0x98, own); vm_write32(own + 0x30 * vm_read16(a + 0x9C), rnd(8) ? k : 0); vm_write16(a + 0x9C, (uint16_t)(vm_read16(a + 0x9C) + 1));
+        vm_write32(b + 0xA0, refs); vm_write32(refs + 4 * vm_read32(b + 0xA4), k); vm_write32(b + 0xA4, vm_read32(b + 0xA4) + 1);
+    }
+    for (int i = 0; i < npairs; i++) for (uint32_t k = 0; k < 2; k++) vm_write32(0x01430000 + 8 * (uint32_t)i + 4 * k, 0x01410000 + 0x200 * (uint32_t)rnd(g_joints && i & 1 ? 12 : 40) + 0x30);
 }
 static ppu_context pair_ctx(int n)
 {
     ppu_context c = fresh_ctx();
-    c.gpr[3] = 0x01400C00; c.gpr[4] = 0x01430000; c.gpr[5] = (uint64_t)(int64_t)n; c.gpr[6] = 0x01400008;
+    c.gpr[3] = 0x01400C00; c.gpr[4] = 0x01430000; c.gpr[5] = (uint64_t)(int64_t)n; c.gpr[6] = g_filter;
     return c;
 }
-static void test_pairs()
+static void test_pairs(bool list)
 {
+    g_filter = list ? 0x01400A08 : 0x01400008; g_joints = list;
+    const unsigned long long asked = g_asked;
     size_t yes = 0; int all = 0; double us[2] = { 0, 0 };
     for (int k = 0; k < 60; k++) {
         const int n = k == 0 ? 0 : 1 + rnd(400);
@@ -396,18 +416,26 @@ static void test_pairs()
         yes += g_heard[0].size() / 4; all += n;
     }
     CHECK(yes > 1000 && (int)yes < all - 1000, "pair filter: %d of %d is no test", (int)yes, all);
-    printf("pair filter: %d pairs, %d may collide, %s; %.3f us lifted, %.3f us native each\n", all, (int)yes, g_bad ? "DIFFERENT" : "all the same", us[0] / all, us[1] / all);
+    if (list) CHECK(g_asked > asked + 100, "pair filter: %d joined pairs is no test", (int)(g_asked - asked)); else CHECK(g_asked == asked, "pair filter: asked");
+    printf("pair filter%s: %d pairs, %d may collide, %s; %.3f us lifted, %.3f us native each\n", list ? " in a list" : "", all, (int)yes, g_bad ? "DIFFERENT" : "all the same", us[0] / all, us[1] / all);
     /* another filter class: the lifted code does it */
-    pair_world(5); vm_write32(0x01400008, 0x01400900);
+    pair_world(5); vm_write32(list ? 0x01400A80 : 0x01400008, 0x01400900);
     ppu_context c = pair_ctx(5);
     CHECK(ds_brk_pairs(&c) == 0, "pair filter: an unknown filter was taken");
+    if (!list) return;
+    pair_world(5); vm_write32(0x01400A80 + 0x34, 0x01400000); c = pair_ctx(5);
+    CHECK(ds_brk_pairs(&c) == 0, "pair filter: a filter behind the one for joined bodies was taken");
+    pair_world(5); vm_write32(0x01400A00 + 0x34, 5); c = pair_ctx(5);
+    CHECK(ds_brk_pairs(&c) == 0, "pair filter: a long list was taken");
 }
-static void compare_pairs()
+static void compare_pairs(bool list)
 {
+    g_filter = list ? 0x01400A08 : 0x01400008; g_joints = list;
+    const unsigned long long calls = g_count[PAIRS].calls, bad = g_count[PAIRS].bad;
     for (int k = 0; k < 20; k++) { pair_world(300); ppu_context c = pair_ctx(300); g_heard[0].clear(); CHECK(ds_brk_pairs(&c) == 1, "compare pairs"); }
-    CHECK(g_count[PAIRS].bad == 0 && g_count[PAIRS].calls == 20, "compare pairs: %llu differ", g_count[PAIRS].bad.load());
+    CHECK(g_count[PAIRS].bad == bad && g_count[PAIRS].calls == calls + 20, "compare pairs: %llu differ", g_count[PAIRS].bad.load());
     g_wrong_answer = 77; pair_world(300); ppu_context c = pair_ctx(300);
-    CHECK(ds_brk_pairs(&c) == 1 && g_count[PAIRS].bad == 1, "compare pairs: a made fault not found");
+    CHECK(ds_brk_pairs(&c) == 1 && g_count[PAIRS].bad == bad + 1, "compare pairs: a made fault not found");
     printf("compare mode, pair filter: 21 runs, the made fault found and no other\n");
 }
 
@@ -546,8 +574,8 @@ int main(int argc, char** argv)
 #endif
     if (what == 3) test_queue();
 #if !QUEUE_ONLY
-    if (what == 1) { test_batches(); test_wrong_boxes(); test_pairs(); test_clone(); }
-    if (what == 2) { compare_batches(); compare_pairs(); compare_clone(); }
+    if (what == 1) { test_batches(); test_wrong_boxes(); test_pairs(false); test_pairs(true); test_clone(); }
+    if (what == 2) { compare_batches(); compare_pairs(false); compare_pairs(true); compare_clone(); }
     if (what == 1 && !g_bad) {                                     /* a line an SPU holds: hands off */
         std::vector<unsigned char> held(0x08000000u >> 10);
         world_start(0);
