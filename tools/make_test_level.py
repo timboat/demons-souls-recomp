@@ -32,12 +32,14 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import make_random as mr     # noqa: E402  (MSB and PARAM readers, link_tree through br)
 import souls_formats as sf   # noqa: E402
+import make_nl2_enemies as nl2   # noqa: E402  (script_bundle: makes a world's script bundle)
 
 BLOCK = 'm99_70_00_00'
 MAP_ID = 0x63460000
 FLOOR = 'm99_99_98_10'                     # a flat 100 x 100 m floor, y = 0
 TILE = 100.0
 STAMP = 'TEST_LEVEL.txt'
+BUNDLE = 'SCRIPT/m99.luabnd.dcx.sdat'      # the name the game opens; a plain DCX there is fine (fix 335)
 
 # ------------------------------------------------------------------------------------------------- the level as data
 
@@ -318,6 +320,13 @@ def build(usr, count=SIZES['medium'], tiles=None):
     return files, objects, tiles
 
 
+def bundle(usr, files):
+    """SCRIPT/m99.luabnd: the shared scripts, the level's two and the AI scripts of the owner. The game takes event scripts
+    from such a bundle only, never from the loose files (NOTES fix 366)."""
+    events = [(f.split('/')[1], d) for f, d in files.items() if f.startswith('SCRIPT/') and f.endswith('.lua')]
+    return nl2.script_bundle(nl2.world_bundles(usr), events, mr.ai_needs(nl2.params(usr)[1], {OWNER_THINK}))[0]
+
+
 def describe(objects, tiles):
     """TEST_LEVEL.txt: what stands where."""
     pieces = lambda os_: sum(MODELS[o['model']][0] for o in os_)
@@ -501,6 +510,12 @@ def check(game, out):
         return bad, [], []
     b, models, parts = check_msb(msb)
     bad += b + check_lua(lua, parts, models)
+    packed = mine(*BUNDLE.split('/'))
+    if packed:
+        inside = {mr.script_name(e): e['data'] for e in sf.Bnd3(sf.dcx_decompress(packed)[0]).entries}
+        say(inside.get(BLOCK + '.lua') == lua and inside.get(BLOCK + '_eventboss.lua') == boss, 'the script bundle has other level scripts')
+        for n in ('global_event.lua', 'event_define.lua', 'goal_list.lua', '%06d_battle.lua' % 211001, '%06d_logic.lua' % 211001):
+            say(n in inside, 'the script bundle has no ' + n)
     say(b'function EventBoss_Initialize_%s(proxy)' % BLOCK.encode() in boss and b'function BossInit' in boss, 'the eventboss script')
     lines = listed.decode().split('\r\n')
     say(len(lines) == 5 and not lines[4], 'the load list is not four CRLF lines')
@@ -595,6 +610,7 @@ def main():
         sys.exit('%s is not a game folder (no %s in it)' % (a.game, mr.USR))
     if not a.check:
         files, objects, tiles = build(usr, a.objects, a.tiles)
+        files[BUNDLE] = bundle(usr, files)
         text = describe(objects, tiles)
         write(a.game, a.out, files, text, a.files_only)
         print(text.decode().replace('\r\n', '\n'))

@@ -18,7 +18,7 @@
  *    powder barrel), <owner> the character that owns it (default 400, the test level's). Its fire sets off a powder
  *    barrel's own event, so one id is enough to start a chain.
  *
- * And always there: ds_test_level_sfx_area, for the lifted code (fix 366, docs/TEST_LEVEL.md).
+ * And always there: ds_test_level_sfx_area and ds_test_level_bundle, for the lifted code (fix 366, docs/TEST_LEVEL.md).
  *
  * Object manager = *(*(*(TOC[-0x788C]) - 0x7E64)): +0x188 number of objects, +0x18C their pointers, +0x26C pieces
  * moving in the last step, +0x270 level, +0x274 list of broken objects still updated (+0x10 next, +0x14 object).
@@ -263,6 +263,21 @@ void step(ppu_context* ctx)
  * powder barrels. So an explosion there would be invisible and silent: our test level (docs/TEST_LEVEL.md) borrows
  * Boletaria's. No level a player can reach in the normal game is in area 99. */
 extern "C" uint64_t ds_test_level_sfx_area(uint64_t area) { return (uint32_t)area == 99 ? 2 : area; }
+
+/* From func_0034E338, which loads script:/mNN.luabnd for every area but 99. The game finds a map's event script only among the
+ * files such a bundle brought in (func_00493E48 looks the name up and does nothing when it is not there), so a map of area 99
+ * had no script at all. Our test level brings SCRIPT/m99.luabnd.dcx.sdat. Without that file it stays as it was: the AI scripts
+ * are then read one by one, and a request for a missing bundle would stop that. */
+extern "C" const char* ppu_vfs_root;
+extern "C" int ds_test_level_bundle(void)
+{
+    if (!ppu_vfs_root) return 0;
+    char f[1024];
+    snprintf(f, sizeof f, "%s/PS3_GAME/USRDIR/SCRIPT/m99.luabnd.dcx.sdat", ppu_vfs_root);
+    FILE* h = fopen(f, "rb");
+    if (h) fclose(h);
+    return h != NULL;
+}
 
 /* from br_step (ds_boss_rush.cpp): the top of every game step, on the game thread */
 extern "C" void ds_break_step_here(void)
