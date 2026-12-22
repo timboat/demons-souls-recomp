@@ -6561,7 +6561,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - In the game (USA disc, next-batch e4512c8, 2026-12-22, reached by teleport): without the mod all 20 characters are inactive. With it the 18 that
       have a floor are active and none fell (322 saw falls with parts 104-107 and 122-124, which include floors now used: h0000, h0018, h0019). All 16
       Shadow Men notice and chase a player in front of them; hits seen from all groups but 762 (it chased, then stayed 3.5 m away for 24 s). They can be
-      killed (310 HP, souls 3068 to 3494). c1030 (812) and c2130 stand but never act: the disc gives them no parameters. c4040 / c7050 / c7090 stay
+      killed (310 HP each; tried on groups 737, 757 and 750-752, the player's souls went from 3068 to 3494). c1030 (812) and c2130 stand but never act: the disc gives them no parameters. c4040 / c7050 / c7090 stay
       inactive, as meant. Northern Limit 1 and Boletaria still load with the mod.
     - The game's own data, not a fault: they do not react to a player behind them (parameter 212000: hearing 0.1 m, sight 20 m, 120 degrees in all).
     - Not tested: Asia / Japan / Europe, breaking a candelabra, boss events, Northern Limit 3 with the mod, a full walk through the level.
