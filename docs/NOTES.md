@@ -6674,6 +6674,8 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Sound: the switch and its func_0072D970(0) run in the step in which the key was answered (all six lists that call the tab switch
       func_007413E8 do so in the lifted code; seen in the game's log for the inventory and the vendor). des_pt_sound now returns 1 for sound 0 in such a step
       once this click has had its sound, and func_0072D970 returns at its entry. Other sounds, and the d-pad's own tab switches, are not touched.
+    - Limits: the move still takes 2 steps for each tab, so from the first tab to the seventh item clicks are ignored for about 0.2 s at 60 fps and
+      0.4 s at 30 fps. A second click on the same tab while it is on its way plays its own sound.
     - Not done: a jump straight to the tab (writing the menu parameter). The game first saves the list position under the parameter's old
       value and tells the tab bar by message, so a parameter changed from outside would save it under the wrong tab.
     - Asia / Japan 1.00: pointing is off there, not changed.
