@@ -67,18 +67,39 @@ def heavy(gear):
 class Gear(unittest.TestCase):
     def test_every_loadout_keeps_the_rules(self):
         start = old(1, 30, 20)
-        seen = set()
-        for seed in range(100):
+        where = set()
+        for seed in range(400):
             new = dict(start, **mr.class_gear(start, [12, 10, 10, 10], WEAPONS, ARMOUR, random.Random(seed)))
-            self.assertIn(new['equip_Wep_Right'], (1, 2, 3))
-            self.assertIn(new['equip_Subwep_Right'], (30, 31))
-            self.assertIn(new['equip_Wep_Left'], (20, 21))
+            hands = [new[f] for f in mr.WEAPON_SLOTS[:3]]
+            kinds = [mr.roles(WEAPONS[i]) for i in hands]
+            self.assertIn({'melee'}, kinds)                                # something to hit with
+            self.assertIn(31, hands)                                       # and to cast with
+            self.assertFalse({1, 30, 20} & set(hands), hands)              # nothing of its own
             self.assertEqual(new['equip_Subwep_Left'], -1)
             for f, _, none in mr.ARMOUR_SLOTS:
                 self.assertTrue(new[f] == none or ARMOUR[new[f]][2] and ARMOUR[new[f]][3], new[f])
             self.assertLessEqual(heavy(new), heavy(start) + 0.001)
-            seen.add(new['equip_Wep_Right'])
-        self.assertEqual(seen, {1, 2, 3})
+            where |= {(n, k) for n, ks in enumerate(kinds) for k in ks}
+        self.assertEqual(where, {(n, k) for n in range(3) for k in ('melee', 'ranged', 'shield', 'catalyst')})
+
+    def test_endurance_gives_a_light_class_more_to_choose_from(self):
+        start = old(3, 3, 21, armour=(101700, 201700, 301500, 401500))
+        for seed in range(50):
+            new = dict(start, **mr.class_gear(start, [15, 9, 11, 8], WEAPONS, ARMOUR, random.Random(seed), 12))
+            self.assertLessEqual(heavy(new), mr.LOAD_PER_END * 12 + 0.001)
+            self.assertTrue(all(new[f] != none for f, _, none in mr.ARMOUR_SLOTS))
+
+    def test_the_right_hand_may_need_both_hands(self):
+        w = {**WEAPONS, 7: weapon(1, 1.0, (18, 0, 0, 0))}
+        got = [mr.class_gear(old(1, 3, 20), [12, 10, 10, 10], w, ARMOUR, random.Random(s), 20) for s in range(100)]
+        self.assertTrue(any(g['equip_Wep_Right'] == 7 for g in got))
+        self.assertFalse(any(7 == g['equip_Wep_Left'] for g in got))
+
+    def test_what_others_got_is_less_likely(self):
+        def count(used):
+            return sum(mr.class_gear(old(1), [12, 10, 10, 10], WEAPONS, ARMOUR, random.Random(s), 20, dict(used))
+                       ['equip_Wep_Right'] == 2 for s in range(300))
+        self.assertLess(count({2: 2}) * 3, count({}))
 
     def test_a_class_with_no_armour_stays_light(self):
         start = old(3, 3, 21, armour=(101700, 201700, 301500, 401500))
@@ -97,24 +118,27 @@ class Gear(unittest.TestCase):
         self.assertTrue(mr.usable(WEAPONS[10], (9, 14, 10, 8)))
         self.assertFalse(mr.usable(WEAPONS[10], (7, 14, 10, 8)))
         self.assertFalse(mr.usable(WEAPONS[11], (9, 14, 10, 8)))
-        start = old(3, left=10, arrow=50, arrows=20)
+        start = old(1, 10, 20, arrow=50, arrows=20)
         kinds = set()
-        for seed in range(100):
+        for seed in range(200):
             rng = random.Random(seed)
-            new = dict(start, **mr.class_gear(start, [12, 12, 10, 8], WEAPONS, ARMOUR, rng))
+            new = dict(start, **mr.class_gear(start, [12, 12, 10, 8], WEAPONS, ARMOUR, rng, 20))
             new.update(mr.class_ammo(start, new, WEAPONS, rng))
-            kinds.add((new['equip_Wep_Left'], new['equip_Arrow'], new['arrowNum'], new['equip_Bolt'], new['boltNum']))
-        self.assertEqual(kinds, {(10, 50, 20, -1, 0), (11, -1, 0, 60, 20)})
+            hands = [new[f] for f in mr.WEAPON_SLOTS]
+            self.assertNotIn(10, hands)                                    # its own
+            kinds.add((11 in hands, new['equip_Arrow'], new['arrowNum'], new['equip_Bolt'], new['boltNum']))
+        self.assertEqual(kinds, {(True, -1, 0, 60, 20), (False, -1, 0, -1, 0)})   # no arrows without a bow
 
     def test_spells(self):
-        for seed in range(50):
+        sorc, mir = set(), set()
+        for seed in range(100):
             got = mr.class_spells(old(3, spells=(1001, 1002)), 6, SPELLS, random.Random(seed))
-            pick = sorted(got.values())
-            self.assertEqual(len(set(pick)), 2)
-            self.assertLessEqual(sum(SPELLS[i][0] for i in pick), 2)
-            self.assertTrue(all(i < 2000 for i in pick) and set(pick) & set(mr.ATTACK_SPELLS), pick)
-            miracles = mr.class_spells(old(3, spells=(2010, 2011)), 13, SPELLS, random.Random(seed)).values()
-            self.assertTrue(set(miracles) <= {2010, 2011, 2004} and len(set(miracles)) == 2, miracles)
+            self.assertEqual(len(got), 2)                       # both slots written, the second perhaps emptied
+            sorc.add(tuple(sorted(i for i in got.values() if i > 0)))
+            mir.add(tuple(sorted(mr.class_spells(old(3, spells=(2010, 2011)), 13, SPELLS,
+                                                 random.Random(seed)).values())))
+        self.assertEqual(sorc, {(1008,)})                       # two slots, an attack, not its own
+        self.assertEqual(mir, {(2004, 2010), (2004, 2011)})     # its own again: no pair without them
 
     def test_pool_leaves_out_online_spells_and_fragile_weapons(self):
         class Table:
@@ -143,14 +167,14 @@ class Gear(unittest.TestCase):
 
     def test_random_start_is_seeded_and_changes_only_the_classes(self):
         def run(seed):
-            chara = Chara({r: dict(old(1, left=20), baseStr=12, baseDex=10, baseMag=10, baseFai=10)
+            chara = Chara({r: dict(old(1, left=20), baseStr=12, baseDex=10, baseMag=10, baseFai=10, baseEnd=10)
                            for r in (1000, 1001, 3000)})
             mr.random_start(chara, WEAPONS, ARMOUR, SPELLS, seed)
             self.assertTrue(chara.saved)
             return chara.rows
         a, b = run('a'), run('a')
         self.assertEqual(a, b)
-        self.assertEqual(a[3000], dict(old(1, left=20), baseStr=12, baseDex=10, baseMag=10, baseFai=10))
+        self.assertEqual(a[3000], dict(old(1, left=20), baseStr=12, baseDex=10, baseMag=10, baseFai=10, baseEnd=10))
         self.assertTrue(any(run(s)[1000] != a[1000] for s in ('b', 'c', 'd')))
 
     def test_spoiler(self):

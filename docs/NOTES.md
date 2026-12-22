@@ -6231,14 +6231,20 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - The classes are CharaInitParam rows 1000-1009 (Soldier, Knight, Hunter, Priest, Magician, Wanderer, Barbarian, Thief, Temple Knight,
       Royalty): their Japanese row names and loadouts are the retail classes, and EBOOT.elf holds the list 1000..1009. No separate rows
       for women (2003-2008 are black phantoms, 0-4 the tutorial's demo characters, 9000+ debug players).
-    - random_start() (modes items and both; its own stream 'des-random/start/<seed>/<row>', so items and enemies for a seed are unchanged):
-      right / left weapons and spares get one of the same role (melee, shield, catalyst, talisman, bow or crossbow), with that ammunition;
-      armour is unisex only (equipModelGender 3); total weight of weapons + armour never above the class's own, so no heavier roll class.
-      Requirements are met one-handed; a bow counts str x 1.5 (the Thief's own Short Bow needs that). Spells: same school and count, no
-      more slots, faithForGet within the class's Faith, an attack sorcery kept where there was one. Stats, rings, goods unchanged.
+    - random_start() (modes items and both; its own stream 'des-random/start/<seed>/...', so items and enemies for a seed are unchanged).
+      Second version (2026-12-22, the user tried the first in the game: it worked, but classes stayed close to their own): no matching of
+      types. Each hand the class uses (right, right spare, left) gets a weapon, bow, crossbow or shield; certain are one melee weapon and, for
+      a class with spells, one catalyst or talisman of the right kind, each in any hand. Armour in all four places, also for classes with
+      none; unisex only (equipModelGender 3). Nothing of the class's own unless nothing else fits (only the Talisman of God of Priest and
+      Temple Knight). What another class got is 4 times less likely for the next; the order of the classes is random.
+    - Weight: up to the class's own or 2.0 per point of endurance (LOAD_PER_END), whichever is more. Priest, Soldier, Knight and Temple
+      Knight start with 2.6 to 3.3 a point, so a light class carries less for its endurance than those. The game's own formula was not read.
+    - Requirements: one-handed; a bow, and a melee weapon in a right hand slot, count str x 1.5 (both hands). Ammunition for what is held,
+      none without. Spells: same school, exactly the slots the class had (one bigger spell may replace two), faithForGet within its Faith,
+      an attack sorcery kept where there was one. Stats, rings, goods unchanged.
     - Pool: weapons and armour in map treasures, GetRateItem rewards, drops of placed characters and ShopLineupParam; no upgraded ids.
       Left out: spells with Magic.param disableOffline (Resurrection, Banish) and weapons with durabilityMax below 30 (Storm
-      Ruler 10, Broken Sword 11). A class's own weapons stay allowed.
+      Ruler 10, Broken Sword 11). A class's own are left out too (above).
     - --start own / DES_RANDOM_START=own keeps the original loadouts; "start" is in RANDOM_BUILT.txt and the run's settings.txt.
       RANDOM_SPOILER.txt has a section per class.
     - Test: tools/tests/test_make_random_start.py (made-up data). On the US disc, several seeds, the written params re-read and checked

@@ -16,10 +16,13 @@ landed in its lot, and its demon's soul lies somewhere in the world. Stays where
 the unused test map (m99). Enemy drops, shops and other NPC gifts are not changed.
 
 Modes "items" and "both" also give the ten starting classes random equipment (--start own / DES_RANDOM_START=own keeps
-theirs): weapons, shields, catalysts, talismans and spares, armour, ammunition for the bow or crossbow, and the spells
-of the classes that have them. Picked from what a player can get in the game, usable with the class's stats, unisex
-armour only, never heavier in total than the class's own loadout, never more attunement slots. Stats, rings, goods and
-keys stay. A class's equipment is taken when the character is created.
+theirs): any kind of thing in any hand they use -- weapon, bow or crossbow (with ammunition), shield -- armour in all
+four places, and other spells for the classes that have them. Only two things are certain: one melee weapon, and for a
+class with spells one catalyst or talisman that casts them, each in any hand. Nothing a class starts with in the normal game comes back to it if anything else
+fits, and what one class got is less likely for the next. Picked from what a player can get in the game, usable with
+the class's stats (a weapon in the right hand perhaps only with both hands), unisex armour only, never too heavy for the
+class's endurance (LOAD_PER_END), never more attunement slots. Stats, rings, goods and keys stay. A class's equipment
+is taken when the character is created.
 
 game_random/ = hard links to game/ (no extra space) + the shuffled gameparam bundle (loose and .dcx); with enemies
 also the maps and the world script bundles, which get the AI scripts of the enemies moved in. game/ is never
@@ -34,6 +37,7 @@ The one random/seed.txt and random/gamedata of older versions are moved (never c
 """
 import argparse
 import hashlib
+import itertools
 import os
 import random
 import re
@@ -269,6 +273,10 @@ UNISEX = 3                               # equipModelGender: 1 men only, 2 women
 FIRST_MIRACLE = 2000                     # Magic.param: sorceries from 1000, miracles from 2000
 ATTACK_SPELLS = (1000, 1001, 1008, 1010, 1011, 1017, 1021)    # sorceries that hurt on their own
 TRIES = 4000
+# What a class may carry: its own loadout's weight, or this much for each point of endurance if that is more. The
+# Priest, Soldier, Knight and Temple Knight start with 2.6 to 3.3 a point, so this stays below what the game itself gives.
+LOAD_PER_END = 2.0
+KINDS = {'melee': 2, 'ranged': 1, 'shield': 1}      # how likely each is in a hand that may hold anything
 MIN_DURABILITY = 30    # a starting weapon below this is left out (Storm Ruler 10, Broken Sword 11)
 
 
@@ -335,38 +343,59 @@ def roles(w):
     return {{SHIELD: 'shield', ARROW: 'arrow', BOLT: 'bolt'}.get(w['cat'], 'melee')}
 
 
-def usable(w, stats):
-    """One-handed with (str, dex, int, faith) -- a bow is always held in both hands, which counts str x 1.5."""
-    st = (stats[0] * 3 // 2 if w['cat'] == BOW else stats[0],) + tuple(stats[1:])
+def usable(w, stats, both_hands=False):
+    """With (str, dex, int, faith), in one hand -- or in both, which counts str x 1.5, as a bow always is."""
+    st = (stats[0] * 3 // 2 if both_hands or w['cat'] == BOW else stats[0],) + tuple(stats[1:])
     return all(have >= need for have, need in zip(st, w['need']))
 
 
-def class_gear(old, stats, weapons, armour, rng):
-    """old = {field: value} of a class -> its new weapon and armour fields. Never heavier than the old ones together;
-    an empty hand stays empty."""
+def class_gear(old, stats, weapons, armour, rng, endurance=0, used=None):
+    """old = {field: value} of a class -> its new weapon and armour fields; an empty hand stays empty. used counts what
+    the other classes got (and is added to): the more often, the less likely here."""
+    used = {} if used is None else used
     held = [f for f in WEAPON_SLOTS if old[f] in weapons and old[f] != FIST]
+    own = {old[f] for f in held} | {old[a[0]] for a in ARMOUR_SLOTS}
+    tool = set().union(*[roles(weapons[old[f]]) for f in held]) & {'catalyst', 'talisman'}
+
+    def pool(kind, f):
+        return sorted(i for i, w in weapons.items() if w['got'] and kind & roles(w)
+                      and usable(w, stats, 'melee' in kind and f.endswith('Right')))
+
+    # one melee weapon, what the class casts its spells with, and anything in the other hands
+    kinds = ([{'melee'}] + ([tool] if tool else []))[:len(held)]
+    while len(kinds) < len(held):       # only kinds that still have something else than the class's own to give
+        left = [k for k in KINDS if len(set(pool({k}, 'equip_Wep_Left')) - own) > kinds.count({k})] or ['melee']
+        kinds.append({rng.choices(left, [KINDS[k] for k in left])[0]})
+    rng.shuffle(kinds)
     choices = {}
-    for f in held:
-        role = roles(weapons[old[f]])
-        # the class's own one is always there: it is obtainable, and it is what fits when nothing else does
-        choices[f] = sorted({i for i, w in weapons.items()
-                             if w['got'] and roles(w) & role and usable(w, stats)} | {old[f]})
+    for f, kind in zip(held, kinds):
+        have = pool(kind, f) or pool({'melee'}, f)
+        choices[f] = [i for i in have if i not in own] or have or [old[f]]
     worn = [(f, none) for f, _, none in ARMOUR_SLOTS if old[f] in armour]
     for f, none in worn:
-        choices[f] = sorted(i for i, a in armour.items() if a[0] == f and a[2] and a[3]) or [old[f]]
+        have = sorted(i for i, a in armour.items() if a[0] == f and a[2] and a[3])
+        choices[f] = [i for i in have if i not in own] or have or [old[f]]
+
+    def pick(have):
+        return rng.choices(have, [4.0 ** -used.get(i, 0) for i in have])[0]
+
+    def done(new):
+        for i in new.values():
+            used[i] = used.get(i, 0) + 1
+        return new
 
     def weight(new):
         return sum(weapons[new[f]]['weight'] for f in held) + sum(armour[new[f]][1] for f, _ in worn)
 
-    limit = weight(old) + 1e-3
-    for _ in range(TRIES):              # first a whole loadout at once, with something in every armour slot worn
-        new = {f: rng.choice(choices[f]) for f in choices}
+    limit = max(weight(old), LOAD_PER_END * endurance) + 1e-3
+    for _ in range(TRIES):              # first a whole loadout at once, with something in every armour slot
+        new = {f: pick(choices[f]) for f in choices}
         if len({new[f] for f in held}) == len(held) and weight(new) <= limit:
-            return new
-    # the light classes: slot by slot in a random order, always leaving enough weight for the slots still to fill
-    weighs = {f: {i: weapons[i]['weight'] for i in choices[f]} for f in held}
+            return done(new)
+    # nothing that light: slot by slot in a random order, always leaving enough weight for the slots still to fill
+    weighs = {f: {i: weapons[i]['weight'] for i in choices[f] + [old[f]]} for f in held}
     for f, none in worn:
-        weighs[f] = {i: armour[i][1] for i in choices[f]}
+        weighs[f] = {i: armour[i][1] for i in choices[f] + [old[f]]}
         if none in armour:
             weighs[f][none] = armour[none][1]
     todo, new, left = rng.sample(list(weighs), len(weighs)), {}, limit
@@ -377,20 +406,19 @@ def class_gear(old, stats, weapons, armour, rng):
             fit = [i for i in fit if i not in [new.get(g) for g in held]] or fit
         else:
             fit = [i for i in fit if weighs[f][i] > 0] or fit
-        new[f] = rng.choice(fit)
+        new[f] = pick([i for i in fit if i not in own] or fit)
         left -= weighs[f][new[f]]
-    return new
+    return done(new)
 
 
 def class_ammo(old, new, weapons, rng):
-    """The ammunition fields that go with the class's new bow or crossbow (as many as it had)."""
+    """The ammunition fields that go with the class's new bow or crossbow (as many as it had, else 30); none without
+    one."""
     def kinds(gear):
         return [weapons[gear[f]]['cat'] for f in WEAPON_SLOTS
                 if gear.get(f, old[f]) in weapons and weapons[gear.get(f, old[f])]['cat'] in (BOW, CROSSBOW)]
     was, now = kinds(old), kinds(new)
     out = {}
-    if not now:
-        return out
     fields = {BOW: ('equip_Arrow', 'arrowNum', ARROW), CROSSBOW: ('equip_Bolt', 'boltNum', BOLT)}
     count = max([old[fields[k][1]] for k in was] + [0]) or 30
     for k in (BOW, CROSSBOW):
@@ -399,15 +427,17 @@ def class_ammo(old, new, weapons, rng):
             have = sorted(i for i, w in weapons.items() if w['cat'] == cat and w['got'])
             if have:
                 out[ammo], out[num] = rng.choice(have), count
-        elif k in was:
+        elif old[num] > 0:
             out[ammo], out[num] = -1, 0
     return out
 
 
 def class_spells(old, faith, spells, rng):
-    """New spells for the filled spell slots: sorceries for sorceries, miracles for miracles, no more attunement slots
-    than before, no miracle that needs more faith, and an attack sorcery where there was one."""
+    """New spells: sorceries for sorceries, miracles for miracles (the game counts their attunement slots apart), as
+    many slots as before in all (so perhaps one bigger spell for two), no miracle that needs more faith, an attack
+    sorcery where there was one, and as few of the class's own as fit."""
     out = {}
+    own = {old[f] for f in SPELL_SLOTS}
     for miracle in (False, True):
         fields = [f for f in SPELL_SLOTS if old[f] in spells and (old[f] >= FIRST_MIRACLE) == miracle]
         if not fields:
@@ -415,11 +445,12 @@ def class_spells(old, faith, spells, rng):
         room = sum(spells[old[f]][0] for f in fields)
         attack = any(old[f] in ATTACK_SPELLS for f in fields)
         have = sorted(i for i, (_, need) in spells.items() if (i >= FIRST_MIRACLE) == miracle and need <= faith)
-        for _ in range(TRIES):
-            pick = rng.sample(have, len(fields)) if len(have) >= len(fields) else []
-            if pick and sum(spells[i][0] for i in pick) <= room and (not attack or set(pick) & set(ATTACK_SPELLS)):
-                out.update(zip(fields, pick))
-                break
+        sets = [c for n in range(1, len(fields) + 1) for c in itertools.combinations(have, n)
+                if sum(spells[i][0] for i in c) == room and (not attack or set(c) & set(ATTACK_SPELLS))]
+        if sets:
+            fewest = min(len(own & set(c)) for c in sets)
+            chosen = rng.choice([c for c in sets if len(own & set(c)) == fewest])
+            out.update({f: chosen[k] if k < len(chosen) else -1 for k, f in enumerate(fields)})
     return out
 
 
@@ -427,15 +458,16 @@ def random_start(chara, weapons, armour, spells, seed):
     """Changes the class rows of CharaInitParam in place -> [(row, {field: old}, {field: new})]."""
     out = []
     ammo = ('equip_Arrow', 'arrowNum', 'equip_Bolt', 'boltNum')
-    for row in sorted(CLASSES):
-        if row not in chara.rows:
-            continue
+    used = {}
+    rows = [r for r in sorted(CLASSES) if r in chara.rows]
+    random.Random('des-random/start/%s' % seed).shuffle(rows)          # who picks first
+    for row in rows:
         rng = random.Random('des-random/start/%s/%d' % (seed, row))     # its own: nothing else moves with it
         old = {f: chara.get(row, f) for f in
                WEAPON_SLOTS + tuple(a[0] for a in ARMOUR_SLOTS) + ammo + SPELL_SLOTS}
         stats = [chara.get(row, 'base' + s) for s in ('Str', 'Dex', 'Mag', 'Fai')]
         new = dict(old)
-        new.update(class_gear(old, stats, weapons, armour, rng))
+        new.update(class_gear(old, stats, weapons, armour, rng, chara.get(row, 'baseEnd'), used))
         new.update(class_ammo(old, new, weapons, rng))
         new.update(class_spells(old, stats[3], spells, rng))
         for f, v in new.items():
@@ -443,7 +475,7 @@ def random_start(chara, weapons, armour, spells, seed):
                 chara.put(row, f, v)
         out.append((row, old, new))
     chara.save()
-    return out
+    return sorted(out, key=lambda c: c[0])
 
 
 def start_lines(nm, classes):

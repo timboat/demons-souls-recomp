@@ -270,9 +270,9 @@ all -- is swapped with another one: a boss gives whatever landed in its place, a
 world. Keys stay where they are, so nothing needed to get through is moved. Enemy drops, shops and NPC gifts are as
 in the normal game.
 
-- **Starting equipment** is random too: each of the ten classes gets other weapons, shields, catalysts, armour and
-  spells, chosen so that the class can use them with its stats and carries no more weight than before. Stats, rings
-  and supplies stay. It takes effect when you create a character. `DES_RANDOM_START=own` keeps the normal equipment.
+- **Starting equipment** is random too: each of the ten classes gets any weapons, bows or shields in its hands,
+  random armour, and other spells if it has them. The class can always use them with its stats (some weapons only with
+  both hands), has at least one melee weapon, and is not overloaded. Stats, rings and supplies stay. It takes effect when you create a character. `DES_RANDOM_START=own` keeps the normal equipment.
 
 - **Runs:** each playthrough is a run with its own world and saves. Under *Run* in the launcher, pick one to go on
   with it (its mode and enemy HP come back with it) or *New run* for a fresh world. Without the launcher:
