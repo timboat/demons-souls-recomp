@@ -15,10 +15,12 @@
  *
  * Object manager = *(*(*(TOC[-0x788C]) - 0x7E64)): +0x188 number of objects, +0x18C their pointers, +0x26C pieces
  * moving in the last step, +0x270 level, +0x274 list of broken objects still updated (+0x10 next, +0x14 object).
- * Object: +0x2E hit points (s16), +0x30 flags (bit 50 broken, bit 52 must not break), +0x34 its
- * level (s8), +0x60 a 3x4 matrix (the position is the last column), +0x94 the physics of its pieces.
+ * Object: +0x2E hit points (s16), +0x30 flags (bit 50 broken; a hit counts only with bit 53 set and bit 52 clear,
+ * 0x0024B174), +0x34 its level (s8), +0x60 a 3x4 matrix (the position is the last column), +0x94 the physics of its
+ * pieces.
  * All of it runs on the game thread at the top of a step (br_step), where the mod menu creates characters too. US disc
- * only: the addresses are the US ones, and any other TOC turns this off. */
+ * only: the addresses are the US ones, and any other TOC turns this off. With DES_PERF=1 this runs in every recorded
+ * session, so it reads only through the one TOC whose entries are known to lead to the object manager. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -126,7 +128,7 @@ bool run_event(ppu_context* ctx, uint32_t mgr, const Event& ev)
         const uint64_t fl = vm_read64(o + 0x30);
         const int hp = (int16_t)vm_read16(o + 0x2E);
         if (fl & (1ull << 50)) { broken++; continue; }
-        if (hp <= 0 || (fl & (1ull << 52))) { whole++; continue; }   /* cannot break */
+        if (hp <= 0 || (fl & (1ull << 52)) || !(fl & (1ull << 53))) { whole++; continue; }   /* a hit does nothing either */
         if (hp > g_hp) { strong++; continue; }
         c.push_back(k);
     }
@@ -170,9 +172,11 @@ void init(ppu_context* ctx)
     std::stable_sort(g_events.begin(), g_events.end(), [](const Event& a, const Event& b) { return a.at_us < b.at_us; });
     if (!g_perf && !g_lod && g_events.empty()) return;
     const uint32_t r2 = (uint32_t)ctx->gpr[2];
-    if (!(r2 == 0x019B5040u || r2 == 0x019D3BACu || r2 == 0x019C448Cu)) {
+    /* The US program has two more TOCs (0x019D3BAC, 0x019C448C), but the entries read here exist in this one only. The
+     * step function (0x0001B8D0) runs with it. */
+    if (r2 != 0x019B5040u) {
         if (g_lod || !g_events.empty())
-            fprintf(stderr, "[break] DES_DEBRIS_LOD / DES_BREAK_AT ignored: not the US disc (TOC 0x%08X)\n", r2);
+            fprintf(stderr, "[break] DES_DEBRIS_LOD / DES_BREAK_AT ignored: not the US disc's step function (TOC 0x%08X)\n", r2);
         return;
     }
     if (g_lod) fprintf(stderr, "[break] debris reduction: one level per %d pieces, at most 4 (DES_DEBRIS_LOD; the game: 200)\n", g_lod);
