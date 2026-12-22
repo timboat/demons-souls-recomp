@@ -4675,6 +4675,30 @@ diff -ruN a/recompiled/ppu_recomp_103.cpp b/recompiled/ppu_recomp_103.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -41691,6 +41693,7 @@
+         { g_trampoline_fn = (void(*)(void*))func_011DE908; return; }
+ }
+ 
++extern "C" int ds_phys_sort(ppu_context* ctx, uint32_t data, int n, uint32_t cmp);   /* ds_phys_native.cpp */
+ void func_011DE908(ppu_context* ctx) {
+     PPU_MM_SNAP
+         uint64_t _cs_14 = ctx->gpr[14];
+@@ -41955,6 +41958,7 @@
+         ctx->gpr[11] = vm_read64(ctx->gpr[1] + 0xD78);
+         ctx->gpr[9] = vm_read32(ctx->gpr[11] + 0x4);
+         ctx->gpr[25] = vm_read32(ctx->gpr[11] + 0x0);
++        if (ds_phys_sort(ctx, (uint32_t)ctx->gpr[25], (int32_t)ctx->gpr[9], vm_read32(ctx->gpr[2] + -0xA90))) ctx->gpr[9] = 1;   /* PORT PATCH, NOTES fix 376: sorted natively, which leaves nothing to do here; off by default */
+         { int64_t a = (int32_t)ctx->gpr[9]; int64_t b = (int64_t)1; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
+         if ((!((ctx->cr >> 2) & 1))) goto loc_011DF228;
+         ctx->gpr[9] = ctx->gpr[9] + (int64_t)(-1);
+@@ -42414,6 +42418,7 @@
+         ctx->gpr[11] = vm_read64(ctx->gpr[1] + 0xD70);
+         ctx->gpr[9] = vm_read32(ctx->gpr[11] + 0x4);
+         ctx->gpr[25] = vm_read32(ctx->gpr[11] + 0x0);
++        if (ds_phys_sort(ctx, (uint32_t)ctx->gpr[25], (int32_t)ctx->gpr[9], vm_read32(ctx->gpr[2] + -0xA90))) ctx->gpr[9] = 1;   /* PORT PATCH, NOTES fix 376: sorted natively, which leaves nothing to do here; off by default */
+         { int64_t a = (int32_t)ctx->gpr[9]; int64_t b = (int64_t)1; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
+         if ((!((ctx->cr >> 2) & 1))) goto loc_011DF3FC;
+         ctx->gpr[26] = ctx->gpr[9] + (int64_t)(-1);
 diff -ruN a/recompiled/ppu_recomp_104.cpp b/recompiled/ppu_recomp_104.cpp
 --- a/recompiled/ppu_recomp_104.cpp	2026-10-31 08:09:14.277427300 -0700
 +++ b/recompiled/ppu_recomp_104.cpp	2026-10-31 08:09:20.459219600 -0700
@@ -4711,7 +4735,23 @@ diff -ruN a/recompiled/ppu_recomp_105.cpp b/recompiled/ppu_recomp_105.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
-@@ -37164,6 +37166,7 @@
+@@ -31587,6 +31589,7 @@
+         goto loc_0123D91C;
+ }
+ 
++extern "C" int ds_phys_sweep(ppu_context* ctx, void (*self)(ppu_context*));   /* ds_phys_native.cpp */
+ void func_0123DB40(ppu_context* ctx) {
+     PPU_MM_SNAP
+         uint64_t _cs_14 = ctx->gpr[14];
+@@ -31607,6 +31610,7 @@
+         uint64_t _cs_29 = ctx->gpr[29];
+         uint64_t _cs_30 = ctx->gpr[30];
+         uint64_t _cs_31 = ctx->gpr[31];
++        if (ds_phys_sweep(ctx, func_0123DB40)) return;   /* PORT PATCH, NOTES fix 376: moved bodies in the broadphase, native; off by default */
+         ctx->gpr[6] = ppc_rlw64(ctx->gpr[6], 2, 0, 29, 0, 0);
+         ctx->gpr[0] = ctx->lr;
+         vm_write64(ctx->gpr[1] + -0x130, ctx->gpr[1]); ctx->gpr[1] += -0x130;
+@@ -37164,6 +37168,7 @@
          goto loc_01241EB0;
  }
  
@@ -4719,7 +4759,7 @@ diff -ruN a/recompiled/ppu_recomp_105.cpp b/recompiled/ppu_recomp_105.cpp
  void func_01242970(ppu_context* ctx) {
      PPU_MM_SNAP
          uint64_t _cs_14 = ctx->gpr[14];
-@@ -37184,6 +37187,7 @@
+@@ -37184,6 +37189,7 @@
          uint64_t _cs_29 = ctx->gpr[29];
          uint64_t _cs_30 = ctx->gpr[30];
          uint64_t _cs_31 = ctx->gpr[31];
