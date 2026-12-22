@@ -1,4 +1,4 @@
-/* Demon's Souls: breakable objects (docs/NOTES.md fix 363). Three things, all off unless asked for:
+/* Demon's Souls: breakable objects (docs/NOTES.md fix 363). Four things, all off unless asked for:
  *
  *  - DES_PERF=1 (a recording): "# <us> debris <pieces> <level>" in the perf log whenever the number of loose debris
  *    pieces the physics is moving, or the game's own reduction level, changes. A recording made by a player then
@@ -12,6 +12,13 @@
  *    <max> (default 64) nearest breakable objects within <radius> of the player, all in one step, through
  *    func_00248AC8 -- the function the game calls when a co-op partner has broken an object. <max> 0 only lists them.
  *    DES_BREAK_HP=<n> (default 1): only objects with at most that many hit points, so no gate or lift falls.
+ *  - DES_BOOM_AT=<sec>:<first>[-<last>][:<behaviour>[:<owner>]][,...] (test, up to 64; fix 366): an explosion at every
+ *    object with entity id <first>..<last>, all in one step, through func_00446260 = the script function
+ *    CastPointSpell(owner, object, behaviour, 0, 0, 0). <behaviour> is a BehaviorParam row (default 10190, a small
+ *    powder barrel), <owner> the character that owns it (default 400, the test level's). Its fire sets off a powder
+ *    barrel's own event, so one id is enough to start a chain.
+ *
+ * And always there: ds_test_level_sfx_area, for the lifted code (fix 366, docs/TEST_LEVEL.md).
  *
  * Object manager = *(*(*(TOC[-0x788C]) - 0x7E64)): +0x188 number of objects, +0x18C their pointers, +0x26C pieces
  * moving in the last step, +0x270 level, +0x274 list of broken objects still updated (+0x10 next, +0x14 object).
@@ -41,12 +48,15 @@ void ps3_perf_note(const char* fmt, ...);
 namespace {
 
 struct Event { unsigned long long at_us; float radius; int max; };
+struct Boom { unsigned long long at_us; int first, last, behaviour, owner; };
 
 int g_state = -1;                 /* -1 not read yet, 0 off, 1 on */
 bool g_perf = false;
 int g_lod = 0, g_hp = 1;
 std::vector<Event> g_events;
 size_t g_next = 0;
+std::vector<Boom> g_booms;
+size_t g_next_boom = 0;
 int g_last_n = -1, g_last_level = -1;
 
 bool plausible(uint32_t p) { return p >= 0x00010000u && p < 0xC0000000u && !(p & 3); }
@@ -152,6 +162,27 @@ bool run_event(ppu_context* ctx, uint32_t mgr, const Event& ev)
     return true;
 }
 
+/* false = not possible right now (loading, no player): the event waits */
+bool run_boom(ppu_context* ctx, const Boom& b)
+{
+    if (!local_player(ctx) || !stage_idle(ctx)) return false;
+    ps3_perf_note("boom %d-%d behaviour %d", b.first, b.last, b.behaviour);        /* before the work: it lands in this frame */
+    int done = 0;
+    for (int id = b.first; id <= b.last; id++) {
+        ppu_context save = *ctx;
+        ctx->gpr[1] = (save.gpr[1] - 0x400) & ~0xFull;
+        ctx->gpr[3] = 0; ctx->gpr[4] = (uint32_t)b.owner; ctx->gpr[5] = (uint32_t)id; ctx->gpr[6] = (uint32_t)b.behaviour;
+        ctx->gpr[7] = ctx->gpr[8] = ctx->gpr[9] = 0;
+        ctx->ctr = 0x00446260; ctx->lr = 0x0001B8D0;
+        ps3_indirect_call(ctx);
+        drain(ctx);
+        if ((uint32_t)ctx->gpr[3] == 1) done++;                    /* 0 = no such owner or object */
+        *ctx = save;
+    }
+    fprintf(stderr, "[break] explosion %d at objects %d-%d (owner %d): %d of %d\n", b.behaviour, b.first, b.last, b.owner, done, b.last - b.first + 1);
+    return true;
+}
+
 void init(ppu_context* ctx)
 {
     g_state = 0;
@@ -169,18 +200,34 @@ void init(ppu_context* ctx)
         g_events.push_back({ t0 + (unsigned long long)(sec * 1e6), r, mx });
         e += strcspn(e, ",;"); if (*e) e++;
     }
+    for (e = getenv("DES_BOOM_AT"); e && *e && g_booms.size() < 64; ) {
+        double sec; int len = 0; Boom b = { 0, 0, 0, 10190, 400 };
+        const bool ok = sscanf(e, "%lf:%d%n", &sec, &b.first, &len) == 2 && sec >= 0 && b.first > 0;
+        const char* q = e + len;
+        b.last = b.first;
+        if (ok && *q == '-') { b.last = atoi(q + 1); q += 1 + strspn(q + 1, "0123456789"); }
+        if (!ok || b.last < b.first || b.last - b.first >= 1000 || (*q == ':' && sscanf(q, ":%d:%d", &b.behaviour, &b.owner) < 1)) {
+            fprintf(stderr, "[break] DES_BOOM_AT: cannot read \"%s\"\n", e);
+            break;
+        }
+        b.at_us = t0 + (unsigned long long)(sec * 1e6);
+        g_booms.push_back(b);
+        e += strcspn(e, ",;"); if (*e) e++;
+    }
+    std::stable_sort(g_booms.begin(), g_booms.end(), [](const Boom& a, const Boom& b) { return a.at_us < b.at_us; });
     std::stable_sort(g_events.begin(), g_events.end(), [](const Event& a, const Event& b) { return a.at_us < b.at_us; });
-    if (!g_perf && !g_lod && g_events.empty()) return;
+    if (!g_perf && !g_lod && g_events.empty() && g_booms.empty()) return;
     const uint32_t r2 = (uint32_t)ctx->gpr[2];
     /* The US program has two more TOCs (0x019D3BAC, 0x019C448C), but the entries read here exist in this one only. The
      * step function (0x0001B8D0) runs with it. */
     if (r2 != 0x019B5040u) {
-        if (g_lod || !g_events.empty())
-            fprintf(stderr, "[break] DES_DEBRIS_LOD / DES_BREAK_AT ignored: not the US disc's step function (TOC 0x%08X)\n", r2);
+        if (g_lod || !g_events.empty() || !g_booms.empty())
+            fprintf(stderr, "[break] DES_DEBRIS_LOD / DES_BREAK_AT / DES_BOOM_AT ignored: not the US disc's step function (TOC 0x%08X)\n", r2);
         return;
     }
     if (g_lod) fprintf(stderr, "[break] debris reduction: one level per %d pieces, at most 4 (DES_DEBRIS_LOD; the game: 200)\n", g_lod);
     if (!g_events.empty()) fprintf(stderr, "[break] %d event(s) (DES_BREAK_AT)\n", (int)g_events.size());
+    if (!g_booms.empty()) fprintf(stderr, "[break] %d explosion event(s) (DES_BOOM_AT)\n", (int)g_booms.size());
     g_state = 1;
 }
 
@@ -205,9 +252,17 @@ void step(ppu_context* ctx)
             }
     }
     if (g_next < g_events.size() && ps3_qpc_us() >= g_events[g_next].at_us && run_event(ctx, mgr, g_events[g_next])) g_next++;
+    if (g_next_boom < g_booms.size() && ps3_qpc_us() >= g_booms[g_next_boom].at_us && run_boom(ctx, g_booms[g_next_boom])) g_next_boom++;
 }
 
 }   // namespace
+
+/* From two lifted functions (patches/lifted-code.patch), r3 = area. func_00515728 loads an area's visual effects,
+ * SFX/ds_sfxbnd_mNN.ffxbnd: the game knows no such bundle for the developers' test area 99, and the disc has none. func_003DDF38
+ * loads its sounds, SOUND/ds_se_mNN and ds_bgm_mNN: those of area 99 hold two names, and not s000096108, the bang of both
+ * powder barrels. So an explosion there would be invisible and silent: our test level (docs/TEST_LEVEL.md) borrows
+ * Boletaria's. No level a player can reach in the normal game is in area 99. */
+extern "C" uint64_t ds_test_level_sfx_area(uint64_t area) { return (uint32_t)area == 99 ? 2 : area; }
 
 /* from br_step (ds_boss_rush.cpp): the top of every game step, on the game thread */
 extern "C" void ds_break_step_here(void)
