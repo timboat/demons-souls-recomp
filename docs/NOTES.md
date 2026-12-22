@@ -6847,7 +6847,9 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       The saved spots refuse the level, so no spot can lead a normal game into a map it does not have.
     - `DES_BOOM_AT=<sec>:<id>[-<last>][:<behaviour>[:<owner>]],...` (ds_break_test.cpp): func_00446260, the script function above, at the given objects, with a "boom" line in the perf log.
     - Saves: arriving makes an autosave with this map's id. The level needs a PS3_GAMEDATA_ROOT of its own; without one DES_TEST_LEVEL does nothing (the
-      program would use ./gamedata, the normal saves). DES_WARP_AT has no guard.
+      program would use ./gamedata, the normal saves). DES_WARP_AT has no guard. On Android the app itself always
+      sets PS3_GAMEDATA_ROOT, to the normal saves, so this check passed there: android_main.cpp now drops DES_TEST_LEVEL unless des.ini names the folder (from reading; the level has
+      not been tried on Android).
     - `--block 60` writes the same level in place of the disc's m99_60_00_00: the fallback if only the new block does not load.
     - Tests: tools/tests/test_make_test_level.py (18, no game data: sizes, chains reach the next barrel, the way is clear, what breaks is in view, the check finds 18 made faults, a second section, the source stays as it is),
       mac/tests/test_modmenu_world.cpp. A run on the US disc's files with `--check` at four sizes, twice the same bytes. The lifted patch applied to a clean copy of its file, the two project files checked
