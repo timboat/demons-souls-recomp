@@ -385,10 +385,10 @@ index 0000000..6b18214
 +#endif /* PS3EMU_TIMER_SLACK_H */
 diff --git a/libs/audio/audio_hold.h b/libs/audio/audio_hold.h
 new file mode 100644
-index 0000000..ca88c5a
+index 0000000..c510359
 --- /dev/null
 +++ b/libs/audio/audio_hold.h
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,118 @@
 +/* How much sound the mixing thread keeps queued in front of the device (cellAudio.c; Demon's Souls NOTES
 + * fix 345). Plain functions, so tests/test_audio_hold.c checks them without a device.
 + *
@@ -482,16 +482,24 @@ index 0000000..ca88c5a
 +}
 +
 +/* When to mix the next block (Demon's Souls NOTES fix 378). *due is the schedule on real time, moved on by a step
-+ * here; the return value is the time to wait for. The game is woken once for every block and writes
-+ * the next one then. A thread that came late used to mix the missed blocks at once: the game had filled only the
-+ * first of them, so a stall of 10 to 48 ms added silence of about its own length. Now two blocks are never less
-+ * than three quarters of a period apart: the missed ones follow a third faster than normal, the game fills each
-+ * of them, and the schedule is back on real time after about three times the stall. full: the queue is over its
-+ * level (audio_hold_steer = 1). What is still missing then was lost while the device ran dry, and making it up
-+ * would only put more sound in front of the device: the schedule starts again from here. */
-+static inline double audio_next_mix(double* due, double now, double step, double period, int full)
++ * here; mark is the time this block was waited for, now the time it is mixed; the return value is the time to wait
++ * for next. The game is woken once for every block and writes the next one then. A thread that came late used to mix
++ * the missed blocks at once: the game had filled only the first of them, so a stall of 10 to 48 ms added silence of
++ * about its own length. Now two blocks are three quarters of a period apart at least: the missed ones follow a third
++ * faster than normal, the game fills each of them, and the schedule is back on real time after about three times the
++ * stall.
++ * A busy PC can wake the thread a millisecond or two late for every block. Counted from now, the three quarters would
++ * add that to each block, the sound would run slow and the device dry. So a thread that is more than a period behind,
++ * but less than half a period late for this block, counts them from the mark, and keeps half a period from now.
++ * full: the queue is over its level (audio_hold_steer = 1). What is still missing then was lost while the device ran
++ * dry, and making it up would only put more sound in front of the device: the schedule starts again from here. */
++static inline double audio_next_mix(double* due, double mark, double now, double step, double period, int full)
 +{
-+    const double soonest = now + 0.75 * period;
++    double soonest = now + 0.75 * period;
++    if (now - *due > period && now - mark < 0.5 * period) {
++        soonest = mark + 0.75 * period;
++        if (soonest < now + 0.5 * period) soonest = now + 0.5 * period;
++    }
 +    *due += step;
 +    if (*due >= soonest) return *due;
 +    if (full) return *due = now + step;
@@ -644,7 +652,7 @@ index 0000000..7a9213a
 +
 +#endif
 diff --git a/libs/audio/cellAudio.c b/libs/audio/cellAudio.c
-index 02b751b..24db1d1 100644
+index 02b751b..e58421e 100644
 --- a/libs/audio/cellAudio.c
 +++ b/libs/audio/cellAudio.c
 @@ -31,6 +31,9 @@ extern int      sys_event_queue_push_by_id(uint32_t queue_id,
@@ -1269,7 +1277,7 @@ index 02b751b..24db1d1 100644
 +            }
 +#endif
 +            /* A shorter hitch: the missed blocks one after the other, not at once (audio_hold.h). */
-+            mark = burst ? (due += step) : audio_next_mix(&due, (double)now.QuadPart, step, period, full);
++            mark = burst ? (due += step) : audio_next_mix(&due, mark, (double)now.QuadPart, step, period, full);
          }
          blocks++;
          /* Mix and submit one block */
@@ -1466,7 +1474,7 @@ index 02b751b..24db1d1 100644
 +            full = steer > 0;
 +            q_sum += queued; q_n++; if (queued < q_min) q_min = queued;
 +        }
-+        mark = burst ? (due += step) : audio_next_mix(&due, now, step, period, full);   /* audio_hold.h */
++        mark = burst ? (due += step) : audio_next_mix(&due, mark, now, step, period, full);   /* audio_hold.h */
 +        if (last_mix > 0 && now - last_mix > worst_gap) worst_gap = now - last_mix;
 +        last_mix = now;
 +        blocks++; n_log++;
@@ -1581,10 +1589,10 @@ index 02b751b..24db1d1 100644
      uint32_t tag_ea = (uint32_t)(uintptr_t)tag;
 diff --git a/libs/audio/tests/test_audio_hold.c b/libs/audio/tests/test_audio_hold.c
 new file mode 100644
-index 0000000..c074315
+index 0000000..147fd0d
 --- /dev/null
 +++ b/libs/audio/tests/test_audio_hold.c
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,195 @@
 +/* The level the mixing thread holds in front of the device (audio_hold.h; Demon's Souls NOTES fixes 345, 378), on a
 + * model of the loop in cellAudio.c: one block every 5.33 ms, a device that takes `bite` frames at a time, a
 + * hitch of the mixing thread. The old rule (raise on every block mixed while the queue is low,
@@ -1631,7 +1639,7 @@ index 0000000..c074315
 +            else if (q < BLOCK / 2 && h.target + BLOCK <= h.max) h.target += BLOCK;   /* the old rule */
 +        }
 +        step += PERIOD / 16 * audio_hold_steer(&h, (uint32_t)q);
-+        mark = fixed && !g_burst ? audio_next_mix(&due, now, step, PERIOD, audio_hold_steer(&h, (uint32_t)q) > 0) : (due += step);
++        mark = fixed && !g_burst ? audio_next_mix(&due, mark, now, step, PERIOD, audio_hold_steer(&h, (uint32_t)q) > 0) : (due += step);
 +        if (now - last < GAME_MS) empty++;
 +        last = now;
 +        q += BLOCK;
@@ -1724,10 +1732,33 @@ index 0000000..c074315
 +      while (now < 60000) {
 +          r = r * 1103515245u + 12345u;
 +          now = (mark > now ? mark : now) + (r >> 16 & 1023) / 256.0 * ((r >> 27 & 7) == 0);
-+          mark = audio_next_mix(&due, now, PERIOD, PERIOD, 0); n++;
++          mark = audio_next_mix(&due, mark, now, PERIOD, PERIOD, 0); n++;
 +      }
 +      printf("jitter up to 4 ms on one block in eight, no device: %.2f ms off after a minute\n", n * PERIOD - now);
 +      assert(n * PERIOD - now > -6 && n * PERIOD - now < 6); }
++
++    /* A thread that is late for every block (a busy PC), with a 15 ms queue in front of a device that takes 10 ms at a time:
++     * by the same time each, and by a changing one. The blocks keep the device's pace, none is empty. */
++    { const double late[] = { 0.5, 1.0, 1.6, 2.0, 2.5, -0.5, -1.0, -1.4 };   /* < 0: the mean of a changing lateness */
++      for (int i = 0; i < 8; i++) {
++          AudioHold h; audio_hold_init(&h, 720, 1440, BLOCK, 0);
++          double due = 0, mark = 0, now = 0, q = 720, dev_next = 10, dry = 0, last = -1000; long n = 0, empty = 0; unsigned r = 1;
++          while (now < 60000) {
++              double l = late[i];
++              if (l < 0) { r = r * 1103515245u + 12345u; const double u = (r >> 16 & 4095) / 4096.0; l = -l * 3 * u * u; }
++              now = (mark > now ? mark : now) + l;
++              for (; dev_next <= now; dev_next += 10) { if (q < 480) { dry += (480 - q) / 48; q = 0; } else q -= 480; }
++              const int dropped = now - due > 50; if (dropped) due = now;
++              if (n > 64) audio_hold_update(&h, (uint64_t)now, (uint32_t)q, dropped);
++              const int s = audio_hold_steer(&h, (uint32_t)q);
++              mark = audio_next_mix(&due, mark, now, PERIOD + PERIOD / 16 * s, PERIOD, s > 0);
++              if (now - last < GAME_MS) empty++;
++              last = now; q += BLOCK; n++;
++          }
++          printf("late by %s%.1f ms on every block: %.1f blocks/s, %ld empty, dry %.1f ms in a minute\n",
++                 late[i] < 0 ? "about " : "", late[i] < 0 ? -late[i] : late[i], n * 1000.0 / now, empty, dry);
++          assert(empty == 0 && dry < 11 && n * 1000.0 / now > 187.0);
++      } }
 +
 +    /* Linux, macOS, Android (SDL): 20 ms held, 60 ms at most, bites of 256 frames. */
 +    both("sdl, one 60 ms hitch, 60 s", 960, 2880, 256, 48, 60, one, 1, 60, &o, &f);
@@ -7276,7 +7307,7 @@ index 00000000..d9edd4de
 +
 +#endif /* PS3RECOMP_VDEC_MF_H */
 diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
-index afdd93d..f39522a 100644
+index afdd93d..1f1d7f4 100644
 --- a/libs/input/cellPad.c
 +++ b/libs/input/cellPad.c
 @@ -9,6 +9,23 @@
@@ -7679,7 +7710,7 @@ index afdd93d..f39522a 100644
      HWND fg = GetForegroundWindow();
      if (!fg) return 0;
      DWORD pid = 0;
-@@ -277,23 +537,778 @@ static int pad_host_window_focused(void)
+@@ -277,23 +537,779 @@ static int pad_host_window_focused(void)
      return pid == GetCurrentProcessId();
  }
  
@@ -8043,9 +8074,10 @@ index afdd93d..f39522a 100644
 +unsigned ps3_host_tab_clicks(void) { return (unsigned)s_tab_clicks; }
 +/* Which arrow position that state was found for (NOTES fix 379): the game asks for the position in one step and
 + * publishes the state in the next, so a click right after a move used to be judged by what the arrow had left. Polls
-+ * number the positions; the state carries the first one the game took in its step. */
++ * number the positions; the state carries the first one the game took in its step. A state found without a look at the
++ * arrow (a menu still opening) holds for any place. */
 +#define PAD_HIT_NEAR 20                              /* layout units * 10: the same place */
-+#define PAD_HIT_WAIT 8                               /* fresh reports to wait for the state of a click's own position */
++#define PAD_HIT_WAIT 12                              /* fresh reports to wait for the state of a click's own position */
 +static volatile LONG s_ptr_polls;                    /* positions published */
 +static int s_read_set; static LONG s_read_poll; static LONG64 s_read_pos;   /* game thread: this step's first look */
 +static volatile LONG s_hit_poll; static volatile LONG64 s_hit_pos;
@@ -8054,7 +8086,7 @@ index afdd93d..f39522a 100644
 +void ps3_host_point_hit(int state)
 +{
 +    InterlockedExchange(&s_hit_state, state);   /* before its position: a poll in between waits once more */
-+    if (!s_read_set) return;
++    if (!s_read_set) { InterlockedExchange(&s_hit_poll, s_ptr_polls); return; }
 +    InterlockedExchange64(&s_hit_pos, s_read_pos); InterlockedExchange(&s_hit_poll, s_read_poll);
 +    s_read_set = 0;
 +}
@@ -8283,7 +8315,7 @@ index afdd93d..f39522a 100644
 +            const int st = (int)s_hit_state;
 +            if (lmb && !lmb_prev) { click_poll = s_ptr_polls + 1; click_pos = inside ? pos10 : s_ptr_pos; }
 +            /* the state is for the click's own place, or was found after it (fix 379) */
-+            const int settled = st <= 0 || (LONG)(hit_poll - click_poll) >= 0 || pad_pos_near(hit_pos, click_pos);
++            const int settled = st < 0 || (LONG)(hit_poll - click_poll) >= 0 || pad_pos_near(hit_pos, click_pos);
 +            if (lmb && !lmb_prev) {
 +                static int lg = -1;
 +                if (lg < 0) { const char* e = getenv("DES_POINT_LOG"); lg = (e && *e && *e != '0') ? 1 : 0; }
@@ -8296,7 +8328,7 @@ index afdd93d..f39522a 100644
 +                else mode = 1;
 +            }
 +            lmb_prev = lmb;
-+            if (mode == 4) {   /* no item under the click yet: look again for up to 3 fresh reports */
++            if (mode == 4) {   /* the state is not for this place yet, or no item: look again for up to 3 fresh reports */
 +                if (!settled) { if ((unsigned)(s_pad_reports - decide_mark) >= PAD_HIT_WAIT) mode = lmb ? 2 : 0; }
 +                else if (st == 2) { InterlockedIncrement(&s_ptr_seq); InterlockedExchange(&s_ptr_auth, 1); mode = 3; wait = 30; }
 +                else if (st == 4) { InterlockedIncrement(&s_tab_clicks); mode = lmb ? 2 : 0; }
@@ -8471,7 +8503,7 @@ index afdd93d..f39522a 100644
      static const struct { int vk; u16 btn; } map[] = {
          { VK_UP,     CELL_PAD_CTRL_UP },      { VK_DOWN,  CELL_PAD_CTRL_DOWN },
          { VK_LEFT,   CELL_PAD_CTRL_LEFT },    { VK_RIGHT, CELL_PAD_CTRL_RIGHT },
-@@ -306,7 +1321,7 @@ static void pad_poll_keyboard(void)
+@@ -306,7 +1322,7 @@ static void pad_poll_keyboard(void)
  
      u16 btns = 0;
      for (unsigned i = 0; i < sizeof map / sizeof map[0]; i++)
@@ -8480,7 +8512,7 @@ index afdd93d..f39522a 100644
  
      hs->buttons   = btns;
      hs->connected = 1;
-@@ -317,10 +1332,100 @@ static void pad_poll_keyboard(void)
+@@ -317,10 +1333,100 @@ static void pad_poll_keyboard(void)
      hs->analog_rx = hs->analog_ry = 128;
      hs->trigger_l2 = (u8)((btns & CELL_PAD_CTRL_L2) ? 255 : 0);
      hs->trigger_r2 = (u8)((btns & CELL_PAD_CTRL_R2) ? 255 : 0);
@@ -8583,7 +8615,7 @@ index afdd93d..f39522a 100644
            fflush(stdout); } }
  }
  #endif
-@@ -334,28 +1439,120 @@ static void pad_poll_keyboard(void)
+@@ -334,28 +1440,120 @@ static void pad_poll_keyboard(void)
  #define PAD_EMPTY_RECHECK_MS 1000
  static unsigned long long s_pad_empty_until[PAD_MAX_HOST_PORTS];
  
@@ -8710,7 +8742,7 @@ index afdd93d..f39522a 100644
          XINPUT_GAMEPAD* gp = &state.Gamepad;
  
          /* Map XInput buttons to PS3 CELL_PAD_CTRL_* */
-@@ -377,44 +1574,68 @@ static void pad_poll_xinput(void)
+@@ -377,44 +1575,68 @@ static void pad_poll_xinput(void)
          if (gp->wButtons & XINPUT_GAMEPAD_A)              btns |= CELL_PAD_CTRL_CROSS;
          if (gp->wButtons & XINPUT_GAMEPAD_X)              btns |= CELL_PAD_CTRL_SQUARE;
  
@@ -8802,7 +8834,7 @@ index afdd93d..f39522a 100644
  }
  
  #endif /* PAD_BACKEND_XINPUT */
-@@ -443,14 +1664,37 @@ static u8 pad_sdl_trigger_to_u8(int raw)
+@@ -443,14 +1665,37 @@ static u8 pad_sdl_trigger_to_u8(int raw)
      return (u8)val;
  }
  
@@ -8843,7 +8875,7 @@ index afdd93d..f39522a 100644
      r->sent_ms = on ? pad_now_ms() : 0;
  }
  
-@@ -500,6 +1744,32 @@ static void pad_sdl_close(int p, int gone)
+@@ -500,6 +1745,32 @@ static void pad_sdl_close(int p, int gone)
      pad_host_release(&s_host_state[p]);
  }
  
@@ -8876,7 +8908,7 @@ index afdd93d..f39522a 100644
  /* Open every game controller SDL lists that no port has yet. */
  static void pad_sdl_scan(void)
  {
-@@ -507,29 +1777,39 @@ static void pad_sdl_scan(void)
+@@ -507,29 +1778,39 @@ static void pad_sdl_scan(void)
      for (int idx = 0; idx < n; idx++) {
          if (!SDL_IsGameController(idx)) continue;
          const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(idx);
@@ -8924,7 +8956,7 @@ index afdd93d..f39522a 100644
      }
  }
  
-@@ -541,6 +1821,14 @@ static void pad_sdl_hotplug(int force)
+@@ -541,6 +1822,14 @@ static void pad_sdl_hotplug(int force)
      int got;
      /* SDL_JOYAXISMOTION (0x600) up to the touch events (0x700): every
       * joystick and game controller event, which only this file uses. */
@@ -8939,7 +8971,7 @@ index afdd93d..f39522a 100644
      while ((got = SDL_PeepEvents(ev, 32, SDL_GETEVENT, SDL_JOYAXISMOTION, SDL_JOYAXISMOTION + 0xFF)) > 0)
          for (int i = 0; i < got; i++)
              if (ev[i].type == SDL_JOYDEVICEADDED || ev[i].type == SDL_JOYDEVICEREMOVED ||
-@@ -560,11 +1848,54 @@ static void pad_sdl_hotplug(int force)
+@@ -560,11 +1849,54 @@ static void pad_sdl_hotplug(int force)
      pad_sdl_scan();
  }
  
@@ -8994,7 +9026,7 @@ index afdd93d..f39522a 100644
      for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) {
          SDL_GameController* gc = s_sdl_controllers[i];
          if (!gc) {
-@@ -575,43 +1906,65 @@ static void pad_poll_sdl2(void)
+@@ -575,43 +1907,65 @@ static void pad_poll_sdl2(void)
  
          s_host_state[i].connected = 1;
  
@@ -9089,7 +9121,7 @@ index afdd93d..f39522a 100644
  
          /* Pressure: SDL has digital buttons, so 0 or 255 */
          s_host_state[i].press_up       = (btns & CELL_PAD_CTRL_UP)       ? 255 : 0;
-@@ -625,10 +1978,12 @@ static void pad_poll_sdl2(void)
+@@ -625,10 +1979,12 @@ static void pad_poll_sdl2(void)
          s_host_state[i].press_l1       = (btns & CELL_PAD_CTRL_L1)       ? 255 : 0;
          s_host_state[i].press_r1       = (btns & CELL_PAD_CTRL_R1)       ? 255 : 0;
      }
@@ -9102,7 +9134,7 @@ index afdd93d..f39522a 100644
      if (!s_sdl_inited) {
          if (SDL_WasInit(SDL_INIT_GAMECONTROLLER) == 0) {
              /* The game is not always the focused app: on macOS its window
-@@ -643,13 +1998,30 @@ static void pad_init_backend(void)
+@@ -643,13 +1999,30 @@ static void pad_init_backend(void)
               * cared. SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=0 in the
               * environment still wins over this. */
              SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -9133,7 +9165,7 @@ index afdd93d..f39522a 100644
      /* Open any controllers already connected */
      pad_sdl_hotplug(1);
  }
-@@ -684,7 +2056,13 @@ static void pad_shutdown_backend(void)
+@@ -684,7 +2057,13 @@ static void pad_shutdown_backend(void)
  static unsigned long long pad_now_ms(void)
  {
  #ifdef _WIN32
@@ -9148,7 +9180,7 @@ index afdd93d..f39522a 100644
  #else
      struct timespec ts;
      clock_gettime(CLOCK_MONOTONIC, &ts);
-@@ -693,6 +2071,565 @@ static unsigned long long pad_now_ms(void)
+@@ -693,6 +2072,566 @@ static unsigned long long pad_now_ms(void)
  #endif
  }
  
@@ -9317,9 +9349,10 @@ index afdd93d..f39522a 100644
 +                (mask & PAD_MENU_GATE) ? "  (menu open: mouse = menu controls)" : "");
 +}
 +/* Which arrow position that state was found for (NOTES fix 379), as on Windows: the game asks for the position in one
-+ * step and publishes the state in the next, so a click right after a move used to be judged by what the arrow had left. */
++ * step and publishes the state in the next, so a click right after a move used to be judged by what the arrow had left.
++ * A state found without a look at the arrow (a menu still opening) holds for any place. */
 +#define PAD_HIT_NEAR 20                      /* layout units * 10: the same place */
-+#define PAD_HIT_WAIT 8                       /* fresh reports to wait for the state of a click's own position */
++#define PAD_HIT_WAIT 12                      /* fresh reports to wait for the state of a click's own position */
 +static _Atomic unsigned  s_ptr_polls;        /* positions published */
 +static int s_read_set; static unsigned s_read_poll; static long long s_read_pos;   /* game thread: this step's first look */
 +static _Atomic unsigned  s_hit_poll;
@@ -9329,7 +9362,7 @@ index afdd93d..f39522a 100644
 +void ps3_host_point_hit(int state)
 +{
 +    atomic_store(&s_hit_state, state);       /* before its position: a poll in between waits once more */
-+    if (!s_read_set) return;
++    if (!s_read_set) { atomic_store(&s_hit_poll, atomic_load(&s_ptr_polls)); return; }
 +    atomic_store(&s_hit_pos, s_read_pos); atomic_store(&s_hit_poll, s_read_poll);
 +    s_read_set = 0;
 +}
@@ -9463,7 +9496,7 @@ index afdd93d..f39522a 100644
 +            click_pos = valid ? ((long long)px << 32) | (long long)(unsigned)py : atomic_load(&s_ptr_pos);
 +        }
 +        /* the state is for the click's own place, or was found after it (fix 379) */
-+        const int settled = st <= 0 || (int)(hit_poll - click_poll) >= 0 || pad_pos_near(hit_pos, click_pos);
++        const int settled = st < 0 || (int)(hit_poll - click_poll) >= 0 || pad_pos_near(hit_pos, click_pos);
 +        if (lmb && !lmb_prev) {
 +            static int lg = -1;
 +            if (lg < 0) { const char* e = getenv("DES_POINT_LOG"); lg = (e && *e && *e != '0') ? 1 : 0; }
@@ -9714,7 +9747,7 @@ index afdd93d..f39522a 100644
  static void pad_poll_backend(void)
  {
      static unsigned long long s_last_ms = 0;
-@@ -706,17 +2643,68 @@ static void pad_poll_backend(void)
+@@ -706,17 +2645,68 @@ static void pad_poll_backend(void)
      for (int _i = 0; _i < PAD_MAX_HOST_PORTS; _i++) s_data_fresh[_i] = 1;
  
  #if PAD_BACKEND_XINPUT
@@ -9785,7 +9818,7 @@ index afdd93d..f39522a 100644
  /* ---------------------------------------------------------------------------
   * API implementations
   * -----------------------------------------------------------------------*/
-@@ -735,6 +2723,7 @@ s32 cellPadInit(u32 max_connect)
+@@ -735,6 +2725,7 @@ s32 cellPadInit(u32 max_connect)
      if (max_connect == 0 || max_connect > 127)
          return CELL_PAD_ERROR_INVALID_PARAMETER;
  
@@ -9793,7 +9826,7 @@ index afdd93d..f39522a 100644
      s_pad_initialized = 1;
      s_max_connect = max_connect > CELL_PAD_MAX_PORT_NUM ? CELL_PAD_MAX_PORT_NUM : max_connect;
      memset(s_port_setting, 0, sizeof(s_port_setting));
-@@ -742,7 +2731,9 @@ s32 cellPadInit(u32 max_connect)
+@@ -742,7 +2733,9 @@ s32 cellPadInit(u32 max_connect)
          pad_host_release(&s_host_state[i]);
  
      pad_lock();
@@ -9803,7 +9836,7 @@ index afdd93d..f39522a 100644
      pad_unlock();
  
      /* Do an initial poll to detect connected controllers */
-@@ -765,7 +2756,9 @@ s32 cellPadEnd(void)
+@@ -765,7 +2758,9 @@ s32 cellPadEnd(void)
          return CELL_PAD_ERROR_NOT_OPENED;
  
      pad_lock();
@@ -9813,7 +9846,7 @@ index afdd93d..f39522a 100644
      pad_unlock();
  
      s_pad_initialized = 0;
-@@ -786,6 +2779,86 @@ void cellPad_poll(void)
+@@ -786,6 +2781,86 @@ void cellPad_poll(void)
   * were fixed.) These used to be redeclared here with a 64-bit address
   * parameter, which conflicts with the header now that it is included. */
  
@@ -9900,7 +9933,7 @@ index afdd93d..f39522a 100644
  s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
  {
      { static int _once = 0;
-@@ -865,6 +2938,7 @@ skip_inject: ;
+@@ -865,6 +2940,7 @@ skip_inject: ;
          len = CELL_PAD_LEN_CHANGE_PRESS_ON;
  
      data->len = len;
@@ -9908,7 +9941,7 @@ index afdd93d..f39522a 100644
      /* Finalize this call's packet freshness before any injected hold budget
       * advances. len=0 drain reads still build the ordinary payload, but do
       * not consume a PAD_FILE report. See the emission contract below. */
-@@ -875,6 +2949,20 @@ skip_inject: ;
+@@ -875,6 +2951,20 @@ skip_inject: ;
              if (!s_data_fresh[port_no]) data->len = 0;   /* nothing new: end the drain */
              else                        s_data_fresh[port_no] = 0;
          }
@@ -9929,7 +9962,7 @@ index afdd93d..f39522a 100644
      }
      /* button[0] is reserved and 0 on hardware; button[1] carries the pad mode
       * in its high nibble (0x7) and len/2 in its low one. GH3 drops any packet
-@@ -947,13 +3035,33 @@ skip_inject: ;
+@@ -947,13 +3037,33 @@ skip_inject: ;
                    held[i]--;
                    data->button[CELL_PAD_BTN_OFFSET_DIGITAL1] |= (u16)(ev[i].mask & 0xFF);
                    data->button[CELL_PAD_BTN_OFFSET_DIGITAL2] |= (u16)((ev[i].mask >> 8) & 0xFF);
@@ -9965,7 +9998,7 @@ index afdd93d..f39522a 100644
      /* PAD_FILE=<path> -- closed-loop input. Each poll, if the file holds a
       * button mask (same encoding as PAD_SCRIPT), press it for a fixed number
       * of positive guest reports and empty the file on admission. A driver
-@@ -967,6 +3075,7 @@ skip_inject: ;
+@@ -967,6 +3077,7 @@ skip_inject: ;
       *   echo 0x0040 4 > pad.txt  # DOWN for 4 reports (menus auto-repeat a
       *                            # long hold; the default is 40)
       */
@@ -9973,7 +10006,7 @@ index afdd93d..f39522a 100644
      { static int s_pf = -1; static char pf_path[512];
        static unsigned held_mask = 0; static int held_n = 0;
        if (s_pf < 0) { const char* e = getenv("PAD_FILE");
-@@ -978,11 +3087,25 @@ skip_inject: ;
+@@ -978,11 +3089,25 @@ skip_inject: ;
                if (f) {
                    char buf[64]; buf[0] = 0;
                    if (fgets(buf, sizeof buf, f)) {
@@ -10004,7 +10037,7 @@ index afdd93d..f39522a 100644
                    }
                    fclose(f);
                    if (held_n > 0) { FILE* w = fopen(pf_path, "wb"); if (w) fclose(w); }
-@@ -1015,6 +3138,30 @@ skip_inject: ;
+@@ -1015,6 +3140,30 @@ skip_inject: ;
        if (s_st && pad_clock(s_t0) >= s_from && pad_clock(s_t0) < s_until) { hs->analog_lx = s_v[0]; hs->analog_ly = s_v[1];
                    hs->analog_rx = s_v[2]; hs->analog_ry = s_v[3];
                    hs->connected = 1; }
@@ -10035,7 +10068,7 @@ index afdd93d..f39522a 100644
        /* PAD_SWEEP=<seconds per step>: walk the sticks through a fixed set of
         * deflections instead of holding one. Guessing a single stick position and
         * re-running costs ~5 minutes a try; a sweep answers "can input move the
-@@ -1042,8 +3189,16 @@ skip_inject: ;
+@@ -1042,8 +3191,16 @@ skip_inject: ;
                  fprintf(stderr, "[PADSWEEP] step %d: l=(%u,%u) r=(%u,%u)%c", k,
                          steps[k][0], steps[k][1], steps[k][2], steps[k][3], 10); } }
          } } }
@@ -10054,7 +10087,7 @@ index afdd93d..f39522a 100644
      data->button[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_X]  = hs->analog_lx;
      data->button[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_Y]  = hs->analog_ly;
  
-@@ -1092,6 +3247,8 @@ skip_inject: ;
+@@ -1092,6 +3249,8 @@ skip_inject: ;
          data->button[CELL_PAD_BTN_OFFSET_SENSOR_Z] = 512;
          data->button[CELL_PAD_BTN_OFFSET_SENSOR_G] = 512;
      }
@@ -10063,7 +10096,7 @@ index afdd93d..f39522a 100644
      }  /* end connected block */
  
  emit:
-@@ -1122,6 +3279,21 @@ emit:
+@@ -1122,6 +3281,21 @@ emit:
       * PAD_ALWAYS_CHANGE=1 restores the old always-a-packet behaviour. */
      {
          unsigned int ea = (unsigned int)(uintptr_t)data_guest;
@@ -10085,7 +10118,7 @@ index afdd93d..f39522a 100644
          vm_write32((unsigned long long)ea + 0, (unsigned int)data->len);   /* len (s32) */
          for (int _i = 0; _i < CELL_PAD_MAX_CODES; _i++)                    /* button[] u16 */
              vm_write16((unsigned long long)ea + 4 + (unsigned int)_i * 2, data->button[_i]);
-@@ -1395,31 +3567,40 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
+@@ -1395,31 +3569,40 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
  
      param = GUEST_PTR(param, CellPadActParam*);
  
@@ -11923,10 +11956,10 @@ index 00000000..10aed4ce
 +#endif
 diff --git a/libs/input/tests/test_menu_mouse.c b/libs/input/tests/test_menu_mouse.c
 new file mode 100644
-index 0000000..d7b4d45
+index 0000000..7ee828d
 --- /dev/null
 +++ b/libs/input/tests/test_menu_mouse.c
-@@ -0,0 +1,197 @@
+@@ -0,0 +1,228 @@
 +/* The mouse in the game's menus (Demon's Souls NOTES fixes 89, 93, 338, 379): what a left click becomes for each hit
 + * state the game publishes, and when the arrow may move the selection again after keys or the wheel.
 + *
@@ -12061,7 +12094,7 @@ index 0000000..d7b4d45
 +static int g_found, g_sel, g_on_way;
 +static int g_opened;          /* the confirms the game saw begin, as 100 + the item selected then */
 +static unsigned g_was, g_seq;
-+static int g_polls = 1;      /* pad reports in one step of the game: 1, or 2 when it runs at half the pad's rate */
++static int g_polls = 1;      /* pad reports in one step of the game: 1, or more when it runs slower than the pad is read */
 +static unsigned step(void)
 +{
 +    const unsigned b = polls(g_polls);
@@ -12086,7 +12119,7 @@ index 0000000..d7b4d45
 +}
 +static void test_fast_clicks(void)
 +{
-+    for (g_polls = 1; g_polls < 3; g_polls++) for (int between = 0; between < 4; between++) for (int held = 1; held < 7; held += 2) {
++    for (g_polls = 1; g_polls < 4; g_polls++) for (int between = 0; between < 4; between++) for (int held = 1; held < 7; held += 2) {
 +        leave(); ps3_host_menu_state(0x40); g_found = 0; g_sel = 0; g_on_way = 0; g_was = 0;
 +        at(300, 150); steps(5);                                   /* on a tab, no click */
 +        unsigned t0 = ps3_host_tab_clicks();
@@ -12104,6 +12137,10 @@ index 0000000..d7b4d45
 +        assert(g_opened == 101);
 +        g_opened = 0; click_at(900, 100, between, held);          /* beside everything */
 +        assert(ps3_host_tab_clicks() == t0 + 2 && !g_opened);
++        g_opened = 0; click_at(400, 460, between, held);          /* from there to an item, and to a tab */
++        assert(ps3_host_tab_clicks() == t0 + 2 && g_opened == 103);
++        click_at(900, 100, between, held); click_at(200, 100, between, held);
++        assert(ps3_host_tab_clicks() == t0 + 3);
 +    }
 +    g_polls = 1;
 +    /* an arrow that keeps moving while the button goes down still clicks */
@@ -12114,6 +12151,32 @@ index 0000000..d7b4d45
 +    steps(12);
 +    assert(ps3_host_tab_clicks() == t0 && g_opened == 101);
 +}
++/* Any place after any other, the move and the button at any moment of the game's step. */
++static void test_any_clicks(void)
++{
++    unsigned r = 7;
++#define R(n) (int)(((r = r * 1103515245u + 12345u) >> 16) % (unsigned)(n))
++    for (g_polls = 1; g_polls < 4; g_polls++) for (int k = 0; k < 5000; k++) {
++        if (k % 50 == 0) { leave(); ps3_host_menu_state(0x40); g_found = g_sel = g_on_way = 0; g_was = 0; at(300, 150); steps(5); }
++        const int x = 60 + R(1200), y = 20 + R(600), item = y < 150 ? 0 : 100 + (y - 150) / 100, tab = y < 150 && x < 700;
++        const unsigned t0 = ps3_host_tab_clicks();
++        g_opened = 0;
++        at(x * 3 / 2, y * 3 / 2); polls(R(g_polls + 1)); steps(R(4));
++        s_down[VK_LBUTTON] = 1; const unsigned b = polls(1 + R(g_polls));
++        if ((b & CELL_PAD_CTRL_CROSS) && !(g_was & CELL_PAD_CTRL_CROSS)) { g_opened = 100 + g_sel; g_was = b; }
++        steps(R(5)); s_down[VK_LBUTTON] = 0; steps(14);
++        assert(g_opened == item && ps3_host_tab_clicks() == t0 + (unsigned)tab);
++    }
++#undef R
++    g_polls = 1;
++    /* a menu that is still opening (the game does not look at the arrow): the click is dropped after 3 reports as before,
++     * it does not open what comes up under it */
++    leave(); ps3_host_menu_state(0x40); at(450, 390); g_found = g_sel = 0; g_was = 0; g_opened = 0;
++    for (int i = 0; i < 4; i++) { ps3_host_point_hit(0); poll(); }
++    s_down[VK_LBUTTON] = 1; ps3_host_point_hit(0); poll(); s_down[VK_LBUTTON] = 0;
++    for (int i = 0; i < 4; i++) { ps3_host_point_hit(0); assert(poll() == 0); }
++    steps(12); assert(!g_opened);
++}
 +int main(void)
 +{
 +    _putenv("PAD_KEY_SCRIPT="); _putenv("DES_POINT="); _putenv("PAD_MENU_MOUSE=");
@@ -12121,6 +12184,7 @@ index 0000000..d7b4d45
 +    test_items();
 +    test_authority();
 +    test_fast_clicks();
++    test_any_clicks();
 +    printf("test_menu_mouse: ok\n");
 +    return 0;
 +}
