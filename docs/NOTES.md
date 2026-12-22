@@ -6971,3 +6971,9 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - How to measure: build, DES_FX_SPU=2 and DES_FX_NATIVE=2 over the barrel rows and an ordinary area with fires: "[fx]" lines must appear for each part, without DIFFERENCE. Then 0 against 1, each switch alone and both, three rounds in
       turn (`break_ab.ps1 -Spot testlevel`), HighGraphics' ms a frame and its wait in the barrel rows. No gain above the spread: they stay off or go.
     - Not checked: any build or run of the game, the picture, real ARM hardware (both files compile for arm64). The EU, Asian and Japanese patches have no hooks, so the switches do nothing there.
+    - Second reading (2026-12-22): no wrong result found. The made-up emitters are harder now (any bits, the smallest and largest exponents, curve times equal, one bit apart or out of order, some hundred particles, other
+      seeds through SEED0): still 0 differences. The numbers and the curve functions' TOC, which the PPU test makes up, are the ones in the US EBOOT. No caller of func_01458358 or of the four SPU functions reads a register that the lifted form leaves
+      changed and the native form does not (followed by a script through the lifted text). The patch goes onto unpatched files and gives the tested ones, also after the merge with fixes 375 and 376. Corrected: compare mode without memory
+      for its copies did no work at all for that call (now the lifted code does it), and its difference line showed r4 from after the call.
+    - Known only from the game: how many real emitters stay with the lifted code ("left to the lifted code"). The checks refuse lists that touch each other, more than 32 curve values, places and speeds in one mixed list, and on the PPU a line of
+      memory that an SPU holds a reservation on; if the real ones are often like that, there is no gain.

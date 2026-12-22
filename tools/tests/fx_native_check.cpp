@@ -1,7 +1,7 @@
 // Check of project/ds_fx_native.cpp (NOTES fix 377) against the lifted function it stands in for, on made-up data and
 // without the game. test_fx_native.py takes the lifted functions out of port/recompiled, builds and runs this.
 //
-// Every case is an emitter with up to 60 particles: curves of all twelve known classes and of one unknown class, plain
+// Every case is an emitter with up to 60 particles, now and then 250: curves of all twelve known classes and of one unknown class, plain
 // and sorted order, the vector unit's NJ bit on and off, and now and then odd numbers (zeros of both signs, denormals,
 // infinities, NaNs), times before the first one, division by 0. It starts from the same memory three times: the lifted
 // code, the native code, the compare mode. Afterwards the memory and the registers a caller may rely on must be equal.
@@ -55,6 +55,8 @@ static uint32_t rf(float lo, float hi, bool endless = true)
     if ((int)rn(256) < wild_now) {
         static const uint32_t S[] = { 0, 0x80000000, 1, 0x80000001, 0x007FFFFF, 0x00800000, 0x80800000, 0x20000000, 0x9F000000, 0x7FC00000, 0xFFC12345, 0x7F800001,
                                       0x7F800000, 0xFF800000, 0x7F7FFFFF, 0xFF7FFFFF, 0x4F000000, 0xCF000000, 0x5F000000 };
+        if (endless && one_in(4)) return (uint32_t)rnd();
+        if (one_in(4)) return rn(2) << 31 | rn(40) << 23 | rn(1 << 23);
         return S[rn(endless ? sizeof S / 4 : 12)];
     }
     return bits(lo + (hi - lo) * unit());
@@ -132,7 +134,7 @@ static ppu_context make(bool simple, uint32_t count)
 #endif
     wild_now = simple ? 0 : one_in(3) ? 1 + (int)rn(6) : 0;
     const bool tiny = !simple && one_in(20);               // sums that are denormals
-    const uint32_t n = count ? count : one_in(20) ? 0 : 1 + rn(60), first = one_in(3) ? rn(40) : 0, total = first + n + 40;
+    const uint32_t n = count ? count : one_in(20) ? 0 : 1 + rn(one_in(6) ? 250 : 60), first = one_in(3) ? rn(40) : 0, total = first + n + 40;
     for (uint32_t i = 0; i < 0x140; i += 4) wr(SELF + i, (uint32_t)rnd());
     for (uint32_t i = 0; i < 16; i++) { wr(MA + 4 * i, rf(-1, 1)); wr(MB + 4 * i, rf(-1, 1)); }
     heap = CURVES;

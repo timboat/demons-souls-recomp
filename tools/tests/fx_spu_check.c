@@ -1,8 +1,10 @@
 /* project/ds_fx_spu.cpp against the lifted SPU functions it stands in for (NOTES fix 377), without the game. It includes
  * one image's spu_recomp.c and gives the lifted and the native function the same made-up emitter: number of particles,
- * ages, sizes, colours, curves of every kind and length, extreme and special floats now and then. The whole local store
+ * ages, sizes, colours, curves of every kind and length, extreme and special floats now and then (one emitter in four:
+ * any bits, the smallest and the largest exponents, curve times that are equal, one bit apart or out of order), and one
+ * emitter in three with up to some hundred particles, so that many groups of 32 follow each other. The whole local store
  * (without the function's dead stack), r3 and the registers a function must keep have to be the same afterwards.
- * test_fx_native.py builds and runs it. usage: fx_spu_check <the image's .elf> [seeds=2000] [time]
+ * test_fx_native.py builds and runs it. usage: fx_spu_check <the image's .elf> [seeds=2000] [time]; SEED0=<n>: other emitters
  * The .elf is the player's own (port/spu/images): the code needs its tables and constants. Exit code 1 = a difference. */
 #include <stdint.h>
 /* the hook at the top of the lifted functions comes here first, so that the lifted side is the lifted code */
@@ -70,6 +72,11 @@ static uint32_t fl(float a, float b)
 {
     if (s_odd && !rnd(12)) {
         static const uint32_t sp[] = { 0, 0x80000000u, 1, 0x807FFFFFu, 0x00800000u, 0x7F7FFFFFu, 0x7F800000u, 0xFF800000u, 0x7FFFFFFFu, 0xFFC12345u, 0x4B000000u, 0xCB000001u };
+        switch (rnd(8)) {
+        case 0: case 1: return rnd(0xFFFFFFFFu);
+        case 2: return rnd(2) << 31 | rnd(40) << 23 | rnd(1 << 23);
+        case 3: return rnd(2) << 31 | (200 + rnd(56)) << 23 | rnd(1 << 23);
+        }
         return sp[rnd(12)];
     }
     return bits(rf(a, b));
@@ -84,14 +91,17 @@ static uint32_t room(uint32_t n, uint32_t align) { s_top = (s_top + align - 1) &
 static uint32_t curve(int wide, int ints, float lo, float hi, uint32_t at)
 {
     const uint32_t c = at ? at : room(16, 4), n = 1 + rnd(5), t = room(n * 4, 4), v = room(n * (wide ? 16 : 4), wide ? 16 : 4);
-    float x = 0;
+    float x = 0, end = 0;
     for (uint32_t i = 0; i < n; i++) {
-        w32(t + 4 * i, bits(x));
-        x += rf(0.05f, 1.2f);
+        w32(t + 4 * i, bits(end = x));
+        if (!s_odd || rnd(5)) x += rf(0.05f, 1.2f);
+        else if (rnd(2)) { uint32_t u = bits(x) + rnd(3); memcpy(&x, &u, 4); }
+        else x -= 0.3f;
         if (wide) for (int k = 0; k < 4; k++) w32(v + 16 * i + 4 * k, fl(lo, hi));
         else w32(v + 4 * i, ints ? rnd((uint32_t)hi) : fl(lo, hi));
     }
-    if (n < 2 || x < 0.01f) { w32(c, rnd(2)); } else w32(c, rnd(4));
+    const int modulo = n > 1 && (end >= 0.01f || end <= -0.01f);     /* the SPU stops on a modulo by 0 */
+    w32(c, rnd(modulo ? 4 : 2));
     w32(c + 4, t); w32(c + 8, v); w32(c + 12, n);
     return c;
 }
@@ -115,7 +125,7 @@ static void vec(uint32_t a, float lo, float hi) { for (int k = 0; k < 4; k++) w3
 static int make(spu_context* c, uint64_t seed, int plain_data)
 {
     base(c, seed, plain_data);
-    const uint32_t cap = 8 + rnd(plain_data ? 24 : 40), first = rnd(4), last = first + (plain_data ? cap - 5 : rnd(cap - 4));
+    const uint32_t cap = 8 + rnd(plain_data ? 24 : rnd(3) ? 40 : 280), first = rnd(4), last = first + (plain_data || !rnd(3) ? cap - 5 : rnd(cap - 4));
     const uint32_t e = room(320, 16), v = room(cap * 0xE0 + 64, 16) + (plain_data ? 0 : 4 * rnd(4)), ma = room(64, 16), mb = room(64, 16);
     const int sorted = !plain_data && !rnd(5);
     for (int k = 0; k < 4; k++) { vec(ma + 16 * k, -1, 1); vec(mb + 16 * k, -1, 1); }
@@ -160,7 +170,7 @@ static int make(spu_context* c, uint64_t seed, int plain_data)
 static int make(spu_context* c, uint64_t seed, int plain_data)
 {
     base(c, seed, plain_data);
-    const uint32_t n = plain_data ? 40 : 1 + rnd(60), first = plain_data ? 0 : rnd(n), e = room(320, 16), pos = room(n * 16, 16), vel = room(n * 16, 16);
+    const uint32_t n = plain_data ? 40 : 1 + rnd(rnd(3) ? 60 : 500), first = plain_data ? 0 : rnd(n), e = room(320, 16), pos = room(n * 16, 16), vel = room(n * 16, 16);
     const uint32_t t = room(16, 16), m = room(64, 16), hi = room(16, 16), lo = room(16, 16);
     const float now = rf(3, 6);
     for (int k = 0; k < 4; k++) vec(m + 16 * k, -1, 1);
@@ -241,15 +251,16 @@ int main(int argc, char** argv)
     for (const spu_func_entry* e = spu_function_table; e->func; ++e) s_fn[e->addr >> 2] = e->func;
     mode();
     const int seeds = argc > 2 ? atoi(argv[2]) : 2000;
+    const uint64_t seed0 = getenv("SEED0") ? strtoull(getenv("SEED0"), 0, 0) : 0;
     spu_context *a = (spu_context*)calloc(1, sizeof *a), *b = (spu_context*)calloc(1, sizeof *b);
     long parts = 0; int bad = 0; unsigned long plain_left = 0;
     for (int s = 0; s < seeds && bad < 5; s++) {
-        parts += make(a, (uint64_t)s + 1, 0);
+        parts += make(a, seed0 + (uint64_t)s + 1, 0);
         memcpy(b, a, sizeof *b); b->ls = b->ls_store;
         const unsigned long before = s_left;
         run(a, 0); run(b, 1);
         if (!s_odd) plain_left += s_left - before;
-        bad += first_difference(a, b, (uint64_t)s + 1);
+        bad += first_difference(a, b, seed0 + (uint64_t)s + 1);
     }
     /* ordinary emitters must not be left to the lifted code */
     if (plain_left || !s_native) bad++;

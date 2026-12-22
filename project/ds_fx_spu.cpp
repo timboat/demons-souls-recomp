@@ -18,9 +18,10 @@
  * same bits with its rounding set to "toward zero" and denormals off (as the build option of fix 374), except when a
  * number leaves the ordinary range. The CPU notes that in its sticky flags (overflow, invalid), and an infinity or NaN
  * that was in the data stays one down to the result, or to the next compare, where it is looked for: then nothing of
- * the native work is kept and the lifted function does it all. The same for everything the lifted code would assert on, for odd addresses and unknown curves. Compares are done on the bits, the
- * SPU's way. A zero may get another sign on the way here than there; every stored result is therefore made +0, which is
- * what the SPU always stores. The doubles of the rotation round to nearest there, so also here.
+ * the native work is kept (the moves: nothing of that group of 32) and the lifted function does it, or the rest of it.
+ * The same for everything the lifted code would assert on, for odd addresses and unknown curves. Compares are done on
+ * the bits, the SPU's way. A zero may get another sign on the way here than there; every stored result is therefore made
+ * +0, which is what the SPU always stores. The doubles of the rotation round to nearest there, so also here.
  *
  * Needs FMA on x86 (all CPUs with AVX2 have it); without it, and with PPU_VMX_FAST=0, the lifted code stays. NEON on
  * arm64. Only the US disc has the hooks (patches/lifted-code.patch). */
@@ -498,7 +499,7 @@ template<bool SPACE> FX_FN uint32_t cluster_corners(Cluster& k, uint32_t from, u
 FX_FN int cluster_run(spu_context* ctx, int space)
 {
     Cluster k;
-    k.ls.p = ctx->ls; k.undo_n = 0;
+    k.ls.p = ctx->ls; k.undo_n = 0; k.n = 0;             /* cluster_read may refuse before it knows n */
     const uint32_t host = fx_mode_get();
     fx_mode_set(FX_RZ); fx_flags_clear();
     uint32_t bad = !cluster_read(k, ctx);
@@ -672,12 +673,13 @@ uint32_t be32(const uint8_t* p) { uint32_t v; memcpy(&v, p, 4); return __builtin
 struct Kept { uint8_t before[SPU_LS_SIZE], native[SPU_LS_SIZE]; };
 int run(spu_context* ctx, int part, int space) { return part == CLUSTER ? cluster_run(ctx, space) : move_run(ctx); }
 
-void compare(spu_context* ctx, int part, fx_lifted lifted, int space)
+/* false = no memory for the copies: nothing has run */
+bool compare(spu_context* ctx, int part, fx_lifted lifted, int space)
 {
     static SPU_THREAD_LOCAL Kept* k;                  /* one per thread, only in compare mode */
-    if (!k && !(k = (Kept*)malloc(sizeof *k))) return;
+    if (!k && !(k = (Kept*)malloc(sizeof *k))) return false;
     const u128 r3 = ctx->gpr[3], r8 = ctx->gpr[8];
-    const uint32_t ret = ctx->gpr[0]._u32[0], sp = ctx->gpr[1]._u32[0] & SPU_LS_MASK;
+    const uint32_t ret = ctx->gpr[0]._u32[0], sp = ctx->gpr[1]._u32[0] & SPU_LS_MASK, r4 = ctx->gpr[4]._u32[0];
     memcpy(k->before, ctx->ls, SPU_LS_SIZE);
     const int did = run(ctx, part, space);
     const u128 n3 = ctx->gpr[3];
@@ -689,7 +691,7 @@ void compare(spu_context* ctx, int part, fx_lifted lifted, int space)
     spu_drain_call(ctx, ret);
     t_lifted = 0;
     g_count[part].calls++;
-    if (did != 1) { g_count[part].left++; return; }
+    if (did != 1) { g_count[part].left++; return true; }
     int bad = part == CLUSTER && memcmp(&n3, &ctx->gpr[3], 4);
     uint32_t a = 0;
     if (memcmp(k->native, ctx->ls, SPU_LS_SIZE))
@@ -698,13 +700,14 @@ void compare(spu_context* ctx, int part, fx_lifted lifted, int space)
             if (a >= sp + 0x10 && a < sp + 0x20) continue;                       /* its link register, as well */
             if (k->native[a] != ctx->ls[a]) { bad = 1; break; }
         }
-    if (!bad) return;
+    if (!bad) return true;
     g_count[part].differ++;
     if (g_shown.fetch_add(1) < 10) {
         a &= ~3u;
         fprintf(stderr, "[fx] DIFFERENCE %s, image %d, local store %05X: native %08X, lifted %08X, before %08X (r3 %05X r4 %05X)\n", PART_NAME[part],
-                (int)ctx->image_id, a, be32(k->native + a), be32(ctx->ls + a), be32(k->before + a), r3._u32[0], ctx->gpr[4]._u32[0]);
+                (int)ctx->image_id, a, be32(k->native + a), be32(ctx->ls + a), be32(k->before + a), r3._u32[0], r4);
     }
+    return true;
 }
 
 int hook(spu_context* ctx, int part, fx_lifted lifted, int space)
@@ -713,7 +716,7 @@ int hook(spu_context* ctx, int part, fx_lifted lifted, int space)
     if (__builtin_expect(m == 0, 1)) return 0;
     if (m < 0) m = mode_init();
     if (!m || t_lifted || !(g_parts >> part & 1)) return 0;
-    if (m == 2) { compare(ctx, part, lifted, space); lines(); }
+    if (m == 2) { if (!compare(ctx, part, lifted, space)) return 0; lines(); }
     else if (run(ctx, part, space) != 1) return 0;
     ctx->pc = ctx->gpr[0]._u32[0];                    /* SPU_RET */
     if (ctx->host_depth == 0) g_spu_trampoline_fn = spu_indirect_branch;
