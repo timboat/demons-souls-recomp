@@ -278,9 +278,9 @@ all -- is swapped with another one: a boss gives whatever landed in its place, a
 world. Keys stay where they are, so nothing needed to get through is moved. Enemy drops, shops and NPC gifts are as
 in the normal game.
 
-- **Starting equipment** is random too: each of the ten classes gets other weapons, shields, catalysts, armour and
-  spells, chosen so that the class can use them with its stats and carries no more weight than before. Stats, rings
-  and supplies stay. It takes effect when you create a character. `DES_RANDOM_START=own` keeps the normal equipment.
+- **Starting equipment** is random too: each of the ten classes gets any weapons, bows or shields in its hands,
+  random armour, and other spells if it has them. The class can always use them with its stats (some weapons only with
+  both hands), has at least one melee weapon, and is not overloaded. Stats, rings and supplies stay. It takes effect when you create a character. `DES_RANDOM_START=own` keeps the normal equipment.
 
 - **Runs:** each playthrough is a run with its own world and saves. Under *Run* in the launcher, pick one to go on
   with it (its mode and enemy HP come back with it) or *New run* for a fresh world. Without the launcher:
@@ -294,8 +294,9 @@ in the normal game.
 **Randomiser (enemies)** (`DES_RANDOM=enemies`; *items + enemies* is `both`): every ordinary enemy in the worlds and
 the tutorial becomes a random enemy type from anywhere in the game -- a Plague Rat where a Dregling stood, a Skeleton
 on the Boletarian walls. Bosses, Phalanx's blobs, the dragons, crystal lizards and human characters (NPCs, phantoms)
-stay. Each area gets at most four types it did not have, to keep its memory use near the original. The AI scripts of
-the enemies moved in are copied into each world, so they can act there.
+stay. Each area gets at least six types (or as many as it had), and look-alikes such as the four kinds of Giant Bearbug
+count as one, so they do not turn up more often than others. The AI scripts of the
+enemies moved in are copied into each world, so they can act there.
 
 - **Enemy HP** (*Matched* by default): a new enemy has the HP of the one it replaced, so an area stays about as hard
   as before. *Their own* (`DES_RANDOM_HP=own`) keeps each enemy's own HP. Souls and drops are the new enemy's own.
