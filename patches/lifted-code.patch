@@ -5000,6 +5000,17 @@ diff -ruN a/recompiled/ppu_recomp_115.cpp b/recompiled/ppu_recomp_115.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -54971,8 +54973,10 @@
+         { g_trampoline_fn = (void(*)(void*))func_01458358; return; }
+ }
+ 
++extern "C" int ds_fx_billboards(ppu_context* ctx);   /* project/ds_fx_native.cpp */
+ void func_01458358(ppu_context* ctx) {
+     PPU_MM_SNAP
++        if (ds_fx_billboards(ctx)) return;   /* PORT PATCH: the vertices of particles, DES_FX_NATIVE (fix 377) */
+         uint64_t _cs_14 = ctx->gpr[14];
+         uint64_t _cs_15 = ctx->gpr[15];
+         uint64_t _cs_16 = ctx->gpr[16];
 diff -ruN a/recompiled/ppu_recomp_116.cpp b/recompiled/ppu_recomp_116.cpp
 --- a/recompiled/ppu_recomp_116.cpp	2026-10-31 08:09:14.837044000 -0700
 +++ b/recompiled/ppu_recomp_116.cpp	2026-10-31 08:09:21.029538300 -0700
@@ -5865,6 +5876,50 @@ diff -ruN a/spu/spu_0001_at_0176C200/spu_recomp.c b/spu/spu_0001_at_0176C200/spu
 +    ctx->pc = 0x4808; g_spu_trampoline_fn = spu_0001_at_0176C200_spu_func_00004808;
 +    return 1;
 +}
+diff -ruN a/spu/spu_0002_at_0177CF00/spu_recomp.c b/spu/spu_0002_at_0177CF00/spu_recomp.c
+--- a/spu/spu_0002_at_0177CF00/spu_recomp.c
++++ b/spu/spu_0002_at_0177CF00/spu_recomp.c
+@@ -106,6 +106,7 @@
+ }
+ 
+ void spu_0002_at_0177CF00_spu_func_00003328(spu_context* ctx) {
++        { extern int ds_fx_spu_move(spu_context*, void (*)(spu_context*)); if (ds_fx_spu_move(ctx, spu_0002_at_0177CF00_spu_func_00003328)) return; }   /* NOTES fix 377 */
+         ctx->gpr[16] = spu_il(-928);
+         ctx->gpr[12] = spu_ls_read128(ctx, 0xA5E0);
+         /* nop */;
+diff -ruN a/spu/spu_0003_at_01784E00/spu_recomp.c b/spu/spu_0003_at_01784E00/spu_recomp.c
+--- a/spu/spu_0003_at_01784E00/spu_recomp.c
++++ b/spu/spu_0003_at_01784E00/spu_recomp.c
+@@ -106,6 +106,7 @@
+ }
+ 
+ void spu_0003_at_01784E00_spu_func_00003328(spu_context* ctx) {
++        { extern int ds_fx_spu_move(spu_context*, void (*)(spu_context*)); if (ds_fx_spu_move(ctx, spu_0003_at_01784E00_spu_func_00003328)) return; }   /* NOTES fix 377 */
+         ctx->gpr[16] = spu_il(-928);
+         ctx->gpr[12] = spu_ls_read128(ctx, 0xA4E0);
+         /* nop */;
+diff -ruN a/spu/spu_0004_at_0178CC00/spu_recomp.c b/spu/spu_0004_at_0178CC00/spu_recomp.c
+--- a/spu/spu_0004_at_0178CC00/spu_recomp.c
++++ b/spu/spu_0004_at_0178CC00/spu_recomp.c
+@@ -5852,6 +5852,7 @@
+ }
+ 
+ void spu_0004_at_0178CC00_spu_func_00007DF8(spu_context* ctx) {
++        { extern int ds_fx_spu_cluster(spu_context*, void (*)(spu_context*), int); if (ds_fx_spu_cluster(ctx, spu_0004_at_0178CC00_spu_func_00007DF8, 0)) return; }   /* NOTES fix 377 */
+         ctx->gpr[13] = spu_il(-1936);
+         ctx->gpr[12] = spu_ls_read128(ctx, 0x34300);
+         /* nop */;
+diff -ruN a/spu/spu_0005_at_0179CD00/spu_recomp.c b/spu/spu_0005_at_0179CD00/spu_recomp.c
+--- a/spu/spu_0005_at_0179CD00/spu_recomp.c
++++ b/spu/spu_0005_at_0179CD00/spu_recomp.c
+@@ -7211,6 +7211,7 @@
+ }
+ 
+ void spu_0005_at_0179CD00_spu_func_00008E48(spu_context* ctx) {
++        { extern int ds_fx_spu_cluster(spu_context*, void (*)(spu_context*), int); if (ds_fx_spu_cluster(ctx, spu_0005_at_0179CD00_spu_func_00008E48, 1)) return; }   /* NOTES fix 377 */
+         ctx->gpr[79] = spu_il(-2448);
+         ctx->gpr[12] = spu_ls_read128(ctx, 0x357A0);
+         ctx->gpr[13] = spu_ori(ctx->gpr[1], 0);
 diff -ruN a/spu/spu_0006_at_017AE200/spu_recomp.c b/spu/spu_0006_at_017AE200/spu_recomp.c
 --- a/spu/spu_0006_at_017AE200/spu_recomp.c	2026-11-12 00:00:00.000000000 -0700
 +++ b/spu/spu_0006_at_017AE200/spu_recomp.c	2026-11-12 00:00:00.000000000 -0700
