@@ -6758,3 +6758,24 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       handler (vb and vbh lines); the last lines before a stop could be lost; a file that cannot be opened now ends the recording with a message; PS3_RIF_KEY, PS3_OPEN_PSID and OSK_BOX_AUTO are left out of
       info.txt too; SHARE RECORDING makes the zip again when it was deleted and shows the name Android gave it; des.ini lines with spaces around "=" turn the rows on in the app as they do in the game;
       pull_perf.sh takes only a run's name. Checked: the same tests, javac, -fsyntax-only for arm64 Android of the two android/ files, the ring with 4 writers and 1 reader on Windows. No build, no device.
+
+366. **Our own test level: a field of things that break and explode (user's wish; branch test-level, 2026-12-22; the files are made and checked, nothing built or run in the game yet).**
+    - `tools/make_test_level.py` makes the map m99_70_00_00 from the player's game folder: docs/TEST_LEVEL.md. Section 1 at medium size: 305 breakable objects of 16 models, 31 explode, 8,486
+      loose pieces, two floor tiles. The layout is the list SECTIONS. Output: a second game folder of hard links (or only the 12 files). No mod zip: a mod would run on the player's own saves.
+    - Why area 99: the disc has loadable developer maps there (m99_60_00_00 and others) with loose files and no bundles, block 70 is free, and no player gets there. Floor, collision, navmesh, mcg
+      and mcp are m99_99_98_10's (a flat 100 x 100 m square). Changed in them: the map id at 0x10 of the mcp (63460000), its box, and the map name inside the nvmbnd.
+    - The MSB is new: floor and collision once per tile, the objects, the player starts (999, -1, 101-103), one hidden character (c2110, NpcParam 211099, entity 400) and one tree node. Every field that
+      is not a position, name or id equals a part on the disc (m99_99_98_10; the hidden one m06_00_00_00 c2110_0042), compared byte by byte, but for the objects' draw group 1.
+    - Explosions as in Boletaria's script (m02_00_00_00.lua): OnFireDamage on the barrel -> CastPointSpell(400, barrel, 10190 or 10200, 0, 0, 0). Entity ids 2001 on, event flags 13101 on: no script, talk
+      script, character script or map event of the disc holds a number in 13086-13499.
+    - Effects: SFX/ds_sfxbnd_mNN.ffxbnd is loaded per area by func_00515728(area), and 99 has none, so explosions would be invisible. The lifted function now asks ds_test_level_sfx_area (99 -> 2,
+      Boletaria's); every other area is unchanged. US patch only, as for the other US-only test parts.
+    - A way in: `DES_TEST_LEVEL=1` = row "Test level" in the mod menu's Worlds list when the folder has the level; `go` = also there by itself once the save is loaded. DES_WARP_AT=<sec>:99,70,999 works too.
+      The saved spots refuse the level, so no spot can lead a normal game into a map it does not have.
+    - `DES_BOOM_AT=<sec>:<id>[-<last>][:<behaviour>[:<owner>]],...` (ds_break_test.cpp): func_00446260, the script function above, at the given objects, with a "boom" line in the perf log.
+    - Saves: arriving makes an autosave with this map's id. The level needs a PS3_GAMEDATA_ROOT of its own; there is no second guard in the program.
+    - Tests: tools/tests/test_make_test_level.py (14, no game data: sizes, chains reach the next barrel, the way is clear, the check finds 17 made faults, a second section, the source stays as it is),
+      mac/tests/test_modmenu_world.cpp. A run on the US disc's files with `--check` at four sizes, twice the same bytes. The lifted patch applied to a clean copy of its file, the two project files checked
+      for syntax on Windows.
+    - Not known until it runs: that area 99 starts its script (the map's lua is loaded by the common path), that one collision model may stand in two places, that effect memory has room for Boletaria's bundle
+      in area 99, and that the effect hook is all that was missing.

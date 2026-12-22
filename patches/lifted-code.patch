@@ -2106,7 +2106,23 @@ diff -ruN a/recompiled/ppu_recomp_036.cpp b/recompiled/ppu_recomp_036.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
-@@ -32352,6 +32354,7 @@
+@@ -10522,6 +10524,7 @@
+         { g_trampoline_fn = (void(*)(void*))func_00515728; return; }
+ }
+ 
++extern "C" uint64_t ds_test_level_sfx_area(uint64_t area);   /* ds_break_test.cpp */
+ void func_00515728(ppu_context* ctx) {
+     PPU_MM_SNAP
+         uint64_t _cs_25 = ctx->gpr[25];
+@@ -10531,6 +10534,7 @@
+         uint64_t _cs_29 = ctx->gpr[29];
+         uint64_t _cs_30 = ctx->gpr[30];
+         uint64_t _cs_31 = ctx->gpr[31];
++        ctx->gpr[3] = ds_test_level_sfx_area(ctx->gpr[3]);   /* the developers' test area 99 has no effect bundle of its own (PORT PATCH, NOTES fix 366) */
+         vm_write64(ctx->gpr[1] + -0xE0, ctx->gpr[1]); ctx->gpr[1] += -0xE0;
+         ctx->gpr[0] = ctx->lr;
+         vm_write64(ctx->gpr[1] + 0xD0, ctx->gpr[30]);
+@@ -32352,6 +32356,7 @@
          { g_trampoline_fn = (void(*)(void*))func_00527650; return; }
  }
  
@@ -2114,7 +2130,7 @@ diff -ruN a/recompiled/ppu_recomp_036.cpp b/recompiled/ppu_recomp_036.cpp
  void func_005277C0(ppu_context* ctx) {
      PPU_MM_SNAP
          uint64_t _cs_15 = ctx->gpr[15];
-@@ -32601,6 +32604,22 @@
+@@ -32601,6 +32606,22 @@
          ctx->gpr[0] = (int64_t)(int32_t)(0);
          ctx->gpr[29] = ctx->gpr[29] + ctx->gpr[9];
          vm_write16(ctx->gpr[29] + 0x8, ctx->gpr[0]);

@@ -46,6 +46,7 @@ void func_0043FC58(ppu_context* ctx) __attribute__((weak));   /* lua_GetItem: th
 void func_004449F8(ppu_context* ctx) __attribute__((weak));   /* lua_SetMagicGameDataStateForEvent: learn a spell */
 #endif
 extern "C" unsigned long long ps3_qpc_us(void);
+extern "C" const char* ppu_vfs_root;          /* the folder with PS3_GAME (main.cpp) */
 
 namespace modworld {
 namespace {
@@ -123,6 +124,8 @@ int g_save_pending = -1;
 std::vector<std::pair<std::string, bool>> g_msgs;
 bool g_changed = false;
 bool g_use_fn = true;
+bool g_test_level = false;          /* our own test level is installed */
+bool g_test_go = false;             /* and the player goes there once, by himself, as soon as he may */
 struct TestCmd { double sec; std::string cmd; bool done; };
 std::vector<TestCmd> g_test;
 
@@ -325,8 +328,21 @@ PageState world_page_state(bool player_known)
     s.gate = g_gate; s.busy = g_m.busy();
     s.have_last = g_have_last; s.last_area = g_last_area; s.last_block = g_last_block;
     s.cur_area = g_x.where_ok ? g_x.area : -1; s.cur_block = g_x.where_ok ? g_x.block : -1;
+    s.test_level = g_test_level;
     s.spots = &g_spots;
     return s;
+}
+/* Our own test level (docs/TEST_LEVEL.md): offered only when its launcher asks for it (DES_TEST_LEVEL=1: it uses save
+ * folders of its own) and the game folder has it. DES_TEST_LEVEL=go also warps there once the save is loaded. */
+static bool test_level_installed()
+{
+    const char* e = getenv("DES_TEST_LEVEL");
+    if (!e || (*e != '1' && strcmp(e, "go")) || !ppu_vfs_root) return false;
+    const std::string f = std::string(ppu_vfs_root) + "/PS3_GAME/USRDIR/MAP/M99_70_00_00/m99_70_00_00.arealoadlist";
+    FILE* h = fopen(f.c_str(), "rb");
+    if (h) fclose(h);
+    fprintf(stderr, "[modmenu] teleport: the test level is %s\n", h ? "installed" : "not in this game folder");
+    return h != nullptr;
 }
 bool world_activate(int id, int dir)
 {
@@ -352,7 +368,8 @@ bool world_activate(int id, int dir)
     if (!cross) return true;          /* left / right / square / triangle mean nothing on the other rows */
     if (id >= W_WORLD0 && id < W_WORLD0 + 16) {
         int n; const WorldDef* w = worlds(&n);
-        if (id - W_WORLD0 < n) { const WorldDef& d = w[id - W_WORLD0];
+        const bool test = id - W_WORLD0 == n && g_test_level;       /* the row after the worlds */
+        if (id - W_WORLD0 < n || test) { const WorldDef& d = test ? *test_level() : w[id - W_WORLD0];
             Action a; a.kind = Action::WARP; a.area = d.area; a.block = d.block; a.point = d.point; a.what = std::string("Warped to ") + d.name; queue(a); }
         return true;
     }
@@ -423,6 +440,8 @@ void world_init(ppu_context* ctx, int log)
     (void)ctx;
     g_log = log; g_on = 1;
     g_use_fn = warp_mode_fn();
+    g_test_level = test_level_installed();
+    g_test_go = g_test_level && !strcmp(getenv("DES_TEST_LEVEL"), "go");
     g_t_first = ps3_qpc_us();
     spots_load();
     if (const char* e = getenv("DES_MODMENU_HOLD_MS")) { long v = atol(e); if (v >= 0 && v <= 10000) g_cfg.hold_us = (uint64_t)v * 1000ull; }
@@ -473,6 +492,11 @@ void world_tick(ppu_context* ctx, uint64_t now)
     if (g_gate != g_gate_logged) {
         if (g_log) fprintf(stderr, "[modmenu] world: gate %s (chr %08X req %d busy %d match %d mask %08X map %d,%d)\n", gate_text(g_gate), g_x.chr_ptr, g_x.stage_req, g_x.stage_busy, g_x.chr_match, g_x.menu_mask, g_x.area, g_x.block);
         g_gate_logged = g_gate; g_changed = true;
+    }
+    if (g_test_go && g_gate == G_OK && g_x.where_ok) {
+        g_test_go = false;
+        int n; worlds(&n);
+        if (g_x.area != kTestArea) world_activate(W_WORLD0 + n, 0);         /* the Test level row */
     }
     /* Save here: a fresh read, needs a player in a known map */
     if (g_save_pending >= 0) {
