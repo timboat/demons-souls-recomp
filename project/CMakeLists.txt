@@ -371,6 +371,7 @@ set(DS_SOURCES
     ds_break_test.cpp   # fixes 363, 366: breakable objects: debris lines in the perf log, DES_DEBRIS_LOD, DES_BREAK_AT and DES_BOOM_AT (tests); effects in the test area 99
     ds_break_native.cpp   # fix 373: native code for the costly parts of a big break (DES_BREAK_NATIVE, DES_BREAK_SPREAD), off by default
     ds_draw_native.cpp   # fix 372: HighGraphics' bone palette, pose and constant upload natively (DES_DRAW_NATIVE, off)
+    ds_lock_native.cpp   # fix 375: the lock of Havok's job queue in turn, waking its SPU threads (DES_LOCK_TICKET, DES_JOBS_WAKE, DES_JOBS_ORDER, off)
     ds_coop.cpp   # co-op step 1: summon between two copies through a key file (DES_COOP)
     ds_coop_server.cpp   # co-op Host / Join: the host's built-in server, the guest's line to it
     ds_upnp.cpp   # co-op Host / Join: ask the host's router to forward the co-op ports (UPnP IGD / NAT-PMP)
@@ -638,6 +639,9 @@ if(MSVC)
 else()
     set_source_files_properties(ds_break_native.cpp PROPERTIES COMPILE_OPTIONS "-O2;-ffp-contract=off")
 endif()
+
+# Fix 375: a handler asked at every cellSyncMutexTryLock.
+set_source_files_properties(ds_lock_native.cpp PROPERTIES COMPILE_OPTIONS "-O2")
 
 # ---------------------------------------------------------------------------
 # Install
