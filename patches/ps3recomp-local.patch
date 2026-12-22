@@ -43290,10 +43290,10 @@ index 33e10b3c..6dfa3b28 100644
      if (!ldh_local || !ldh_main) return -1;
 diff --git a/libs/video/tests/test_blob_cache.c b/libs/video/tests/test_blob_cache.c
 new file mode 100644
-index 0000000..cd4d5a6
+index 0000000..e062007
 --- /dev/null
 +++ b/libs/video/tests/test_blob_cache.c
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,195 @@
 +/* The shader bytecode cache under several threads (rsx_blob_cache.h, Demon's Souls NOTES fix 361).
 + * No GPU, no window, no game files.
 + *   clang-cl /O2 /W3 test_blob_cache.c d3dcompiler.lib
@@ -43313,7 +43313,7 @@ index 0000000..cd4d5a6
 +
 +static shader_blob_cache_t g_vs, g_ps;
 +static HANDLE g_start, g_end;       /* semaphores: one count a thread and round */
-+static volatile LONG g_next, g_failures, g_owned, g_quit;
++static volatile LONG g_next, g_failures, g_owned, g_late, g_quit;
 +
 +static uint64_t fnv(const void* data, size_t n)
 +{
@@ -43361,7 +43361,11 @@ index 0000000..cd4d5a6
 +    *hash = fnv(src, len);
 +    *own = NULL;
 +    ID3DBlob* b = rsx_blob_cache_find(cache, src, len, *hash, NULL, NULL);
-+    return b ? b : rsx_blob_cache_adopt(cache, src, len, *hash, make_blob(*hash), own, NULL, NULL);
++    if (b) return b;
++    shader_blob_insert_result r;
++    b = rsx_blob_cache_adopt(cache, src, len, *hash, make_blob(*hash), own, &r, NULL);
++    if (r == SHADER_BLOB_INSERT_SKIPPED && !*own) InterlockedIncrement(&g_late);   /* another thread was first */
++    return b;
 +}
 +
 +static void build(uint32_t i)
@@ -43479,8 +43483,9 @@ index 0000000..cd4d5a6
 +    ReleaseSemaphore(g_start, threads + 1, NULL);
 +    WaitForMultipleObjects((DWORD)threads + 1u, t, TRUE, INFINITE);
 +    if (!g_owned) fail("the full cache was never reached");
++    if (!g_late && threads > 1 && rounds >= 100) fail("no two threads ever made the same blob: the race was not tried");
 +    if (!HeapValidate(GetProcessHeap(), 0, NULL)) fail("the heap is damaged");
-+    printf("%d threads, %d rounds, %ld blobs turned away by a full cache\n", threads, rounds, g_owned);
++    printf("%d threads, %d rounds, %ld blobs made twice, %ld turned away by a full cache\n", threads, rounds, g_late, g_owned);
 +    printf(g_failures ? "test_blob_cache: %ld failures\n" : "test_blob_cache: all passed\n", g_failures);
 +    return g_failures != 0;
 +}
