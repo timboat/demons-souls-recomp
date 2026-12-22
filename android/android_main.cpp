@@ -10,6 +10,7 @@
 //                                          else /sdcard/DemonsSoulsRecomp/game (android/termux_build.sh)
 //   files/hdd0 hdd1 gamedata no_flash      the console's drives and the saves (made here when missing)
 //   files/logs/last_run_out.txt, last_run_err.txt   stdout / stderr of the run (the previous run: *_prev.txt)
+//   files/logs/perf/<date>-<time>/         the performance recorder's run (DES_PERF_REC=1; perf_recorder.cpp)
 //   files/launcher.ini                     the first screen's choices (LauncherActivity), KEY=VALUE lines
 //   files/game_bossrush, files/bossrush    boss rush's changed files and its timer font and saves
 //                                          (android/push_bossrush.sh; DES_BOSS_RUSH=1)
@@ -38,17 +39,23 @@
 
 #include <string>
 
-int ds_boot_main(int argc, char** argv);
+#include "perf_recorder.h"
+
+int ds_boot_main(int argc, char** argv);   // boot_main.cpp's main (C++ linkage: main=ds_boot_main)
 extern "C" unsigned ppu_boot_frames_presented(void);   // boot_main.cpp: frames shown at a guest flip
 extern "C" void ps3_timer_slack_init(void);   // runtime/diag/timer_slack.c: once; the runner's main calls it too
 extern "C" void ps3_pad_touch_set(uint32_t buttons, uint32_t sticks);   // cellPad.c: port 0's touch source
+extern "C" void dsmod_touch_ui(int shown);   // ds_modmenu.cpp: the mod menu's panel goes to the middle, clear of the touch controls
 
 // The on-screen controls (TouchControls.java) hand their state over here on every change: the PS3 button
 // mask (CELL_PAD_CTRL_*) and the two sticks packed lx | ly << 8 | rx << 16 | ry << 24 (128 = centre).
 extern "C" __attribute__((visibility("default"))) JNIEXPORT void JNICALL
 Java_io_github_timboat_desrecomp_TouchControls_nativeTouchPad(JNIEnv*, jclass, jint buttons, jint sticks) {
     ps3_pad_touch_set((uint32_t)buttons, (uint32_t)sticks);
-}   // boot_main.cpp's main (C++ linkage: main=ds_boot_main)
+}
+// The on-screen controls came up (no controller) or went away.
+extern "C" __attribute__((visibility("default"))) JNIEXPORT void JNICALL
+Java_io_github_timboat_desrecomp_TouchControls_nativeTouchShown(JNIEnv*, jclass, jboolean shown) { dsmod_touch_ui(shown); }
 
 #define TAG "DeS"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
@@ -258,6 +265,7 @@ void* hint_thread(void*) {
         clock_gettime(CLOCK_MONOTONIC, &t);
         const int64_t dt = (t.tv_sec - t0.tv_sec) * 1000000000ll + (t.tv_nsec - t0.tv_nsec);
         if (session && frames != frames0 && dt > 0) report(session, dt / (int64_t)(frames - frames0));
+        if (frames != frames0 && dt > 0) perfrec::adpf(target_ns, dt / (int64_t)(frames - frames0));
         frames0 = frames;
         t0 = t;
     }
@@ -380,6 +388,7 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
     def("PS3_NO_SAIL", "1");
     def("DES_FPS", "30");
     def("DES_SKIP_INTRO", "1");
+    def("DES_MODMENU_SCALE", "135");   // the mod menu (off unless DES_MODMENU=1): readable on a 6-7 inch screen
     def("PS3_VERBOSE", "0");
     clear_unset_markers();
     // DES_FPS: 30 (the console's), 60 (the 60 fps patch), unlimited, or a whole number 31-240 -- as PLAY.bat's
@@ -419,11 +428,20 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
     if (pthread_create(&th, nullptr, hint_thread, nullptr) == 0) pthread_detach(th);
     if (pthread_create(&th, nullptr, pin_thread, nullptr) == 0) pthread_detach(th);
 
+    // DES_PERF_REC=1 (the first screen's "Performance recording"): files/logs/perf/<run>/, perf_recorder.cpp.
+    if (const char* pr = getenv("DES_PERF_REC"); pr && *pr == '1') {
+        const char* fps = getenv("DES_FPS");
+        int hz = fps ? atoi(fps) : 30;
+        if (fps && !strcmp(fps, "unlimited")) hz = 120;
+        if (!perfrec::start(F, hz)) fprintf(stderr, "[android] performance recorder: could not make its folder under %s/logs/perf\n", F.c_str());
+    }
+
     char arg0[] = "DemonsSoulsRecomp";
     std::string a1 = eboot;
     char* argv[] = {arg0, a1.data(), nullptr};
     const int rc = ds_boot_main(2, argv);
 
+    perfrec::stop("game ended", 500);
     long hwm, rss;
     rss_kb(&hwm, &rss);
     fprintf(stderr, "[mem] at exit: VmHWM %ld MB, VmRSS %ld MB\n", hwm / 1024, rss / 1024);

@@ -25,11 +25,17 @@ import java.util.List;
  */
 public class TouchControls extends View implements InputManager.InputDeviceListener {
     static native void nativeTouchPad(int buttons, int sticks);
+    static native void nativeTouchShown(boolean shown);
 
     // CELL_PAD_CTRL_* (libs/input/cellPad.h)
     static final int SELECT = 1, L3 = 1 << 1, R3 = 1 << 2, START = 1 << 3, UP = 1 << 4, RIGHT = 1 << 5,
             DOWN = 1 << 6, LEFT = 1 << 7, L2 = 1 << 8, R2 = 1 << 9, L1 = 1 << 10, R1 = 1 << 11,
             TRIANGLE = 1 << 12, CIRCLE = 1 << 13, CROSS = 1 << 14, SQUARE = 1 << 15;
+    /** Not a pad button: the performance recorder's mark (shown only while "Performance recording" is on). */
+    static final int MARK = 1 << 30;
+    /** Not a pad button either: opens and closes the mod menu (SELECT + L3 for a moment; there is no L3 here). */
+    static final int MENU = 1 << 29;
+    private static final int MENU_MS = 300;   // modmenu_input.h wants the chord held for 150 ms
 
     static final class Btn {
         final int mask; final String label; final boolean round;
@@ -73,6 +79,8 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         btns.add(new Btn(SELECT, "SELECT", false));
         btns.add(new Btn(START, "START", false));
         btns.add(new Btn(R3, "R3", true));
+        if (DeSActivity.sPerfRec) btns.add(new Btn(MARK, "MARK", false));
+        if (DeSActivity.sModMenu) btns.add(new Btn(MENU, "MENU", false));
         line.setStyle(Paint.Style.STROKE);
         text.setTextAlign(Paint.Align.CENTER);
         text.setColor(0xFFFFFFFF);
@@ -108,6 +116,8 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         place(RIGHT, dx + db, dy, dr, dr);
         place(SELECT, w / 2f - 1.1f * u, 0.55f * u, 1.7f * u, 0.65f * u);
         place(START, w / 2f + 1.1f * u, 0.55f * u, 1.7f * u, 0.65f * u);
+        place(MARK, w / 2f + 3.3f * u, 0.55f * u, 1.7f * u, 0.65f * u);
+        place(MENU, w / 2f - 3.3f * u, 0.55f * u, 1.7f * u, 0.65f * u);
         ls.homeX = 3.4f * u; ls.homeY = h - 2.4f * u;
         rs.homeX = w - 5.6f * u; rs.homeY = h - 4.6f * u;
         text.setTextSize(0.38f * u);
@@ -132,7 +142,12 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                 int id = e.getPointerId(idx);
                 float x = e.getX(idx), y = e.getY(idx);
                 Btn b = hit(x, y);
-                if (b != null && b.pointer < 0) { b.pointer = id; break; }
+                if (b != null && b.pointer < 0) {
+                    b.pointer = id;
+                    if (b.mask == MARK) { DeSActivity.perfMark(2); DeSActivity.perfHold(true); }
+                    if (b.mask == MENU) { menuTap = true; removeCallbacks(menuUp); postDelayed(menuUp, MENU_MS); }
+                    break;
+                }
                 if (x < getWidth() * 0.45f && y > getHeight() * 0.45f && ls.pointer < 0) grab(ls, id, x, y);
                 else if (x >= getWidth() * 0.45f && rs.pointer < 0) grab(rs, id, x, y);
                 break;
@@ -149,7 +164,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                 release(e.getPointerId(idx));
                 break;
             case MotionEvent.ACTION_CANCEL:
-                for (Btn b : btns) b.pointer = -1;
+                freeButtons();
                 letGo(ls); letGo(rs);
                 break;
             default:
@@ -176,15 +191,29 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
 
     private void letGo(Stick s) { s.pointer = -1; s.ax = s.ay = 128; }
 
+    private void freeButtons() {
+        for (Btn b : btns) { if (b.mask == MARK && b.pointer >= 0) DeSActivity.perfHold(false); b.pointer = -1; }
+    }
+
+    /** The recording was stopped: no MARK button any more. */
+    void removeMark() {
+        for (int i = btns.size() - 1; i >= 0; i--) if (btns.get(i).mask == MARK) btns.remove(i);
+        invalidate();
+    }
+
+    private boolean menuTap;      // a short tap still holds the chord for MENU_MS
+    private final Runnable menuUp = new Runnable() { @Override public void run() { menuTap = false; send(); } };
+
     private void release(int id) {
-        for (Btn b : btns) if (b.pointer == id) b.pointer = -1;
+        for (Btn b : btns) if (b.pointer == id) { b.pointer = -1; if (b.mask == MARK) DeSActivity.perfHold(false); }
         if (ls.pointer == id) letGo(ls);
         if (rs.pointer == id) letGo(rs);
     }
 
     private void send() {
         int m = 0;
-        for (Btn b : btns) if (b.pointer >= 0) m |= b.mask;
+        for (Btn b : btns) if (b.pointer >= 0 && b.mask != MARK && b.mask != MENU) m |= b.mask;
+        if (menuTap) m |= SELECT | L3;
         int sticks = ls.ax | ls.ay << 8 | rs.ax << 16 | rs.ay << 24;
         if (m == sentButtons && sticks == sentSticks) return;
         sentButtons = m; sentSticks = sticks;
@@ -231,11 +260,12 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         boolean pad = false;
         for (int id : InputDevice.getDeviceIds()) if (isGamepad(InputDevice.getDevice(id))) pad = true;
         if (pad) {
-            for (Btn b : btns) b.pointer = -1;
+            freeButtons();
             letGo(ls); letGo(rs);
             send();
         }
         setVisibility(pad ? GONE : VISIBLE);
+        try { nativeTouchShown(!pad); } catch (UnsatisfiedLinkError ignored) { }
     }
 
     @Override public void onInputDeviceAdded(int id) { updateVisibility(); }

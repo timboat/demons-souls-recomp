@@ -367,10 +367,10 @@ word differently stay as they are. What to look at, on the European disc for exa
 
 Packs and models are the game's art; share them only where that is allowed.
 
-## Experimental: mod menu and true aspect ratio (USA disc; the mod menu on Linux, macOS and Windows)
+## Experimental: mod menu and true aspect ratio (USA disc; the mod menu on Linux, macOS, Windows and Android)
 
 Set as environment variables for `linux/native/play.sh` (the mod menu also for `mac/play.sh`, or the Mod menu switch
-of the Mac's launcher app; on Windows the **Mod menu** box in the launcher, or `DES_MODMENU=1` in Extra settings):
+of the Mac's launcher app; on Windows the **Mod menu** box in the launcher, or `DES_MODMENU=1` in Extra settings; on Android the **Mod menu** row of the app's first screen):
 
 - `DES_MODMENU=1`: an in-game menu, opened with **F10** or **Select + L3** (on a keyboard: Backspace + C). Not with
   boss rush or co-op. On Windows F9 / F7 (god / easy mode) then switch the menu's own rows.

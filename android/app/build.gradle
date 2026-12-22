@@ -49,6 +49,8 @@ android {
         sourceSets.debug.manifest.srcFile 'src/shell/AndroidManifest.xml'
         sourceSets.release.manifest.srcFile 'src/shell/AndroidManifest.xml'
     }
+    // The mod menu's font (OFL, its licence beside it); DeSActivity puts it where the game looks.
+    sourceSets.main.assets.srcDirs += ['../../fonts']
     // The launcher icon made from the disc's art by android/make_icon.py (build_apk.sh); a build type's
     // resources win over main's, so it replaces SDL's icon there. Empty (SDL's icon) when not made.
     sourceSets.debug.res.srcDirs += ['build/game-res']

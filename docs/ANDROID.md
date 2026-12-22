@@ -2,7 +2,7 @@
 
 The game built as an arm64-v8a Android shared library (`libmain.so`) and run by SDL2's `SDLActivity`,
 drawn by the same Vulkan backend as the native Linux build ([LINUX_NATIVE.md](LINUX_NATIVE.md)). Built
-on a Linux PC or a Mac with the NDK; the APK is made from your own disc and stays on your machines, debug-signed.
+on a Linux PC, a Mac or a Windows PC with the NDK; the APK is made from your own disc and stays on your machines, debug-signed.
 (You can also build the game on the Android device itself, with no computer: see below.)
 **Never publish the APK**: it contains the game's lifted code.
 
@@ -148,8 +148,8 @@ image (`.iso` or Redump `.zip`, with its `.dkey` beside it if it is encrypted) o
    picker. Nothing is copied.
 4. **Get Termux.** If [Termux](https://termux.dev) is missing, the button opens its F-Droid page: tap
    "Download APK", open the file to install it, and come back.
-5. **Build the game.** The button copies one command and opens Termux. In Termux press and hold on the screen,
-   tap Paste, press Enter. Allow Termux file access and the battery question if it asks. The build takes about
+5. **Build the game.** The button copies one command and opens Termux. The first time, Termux sets itself up for a
+   moment: wait for the `$` sign. Then press and hold on the screen, tap Paste, press Enter. Allow Termux file access and the battery question if it asks. The build takes about
    20 minutes; keep it on the charger. The app shows the step and the time left. It downloads the Termux
    packages, the key file that decrypts the game, and the 1.04 update, and asks nothing else. If it stops,
    press the button and paste again: it goes on where it was.
@@ -161,9 +161,21 @@ again. The script finds them there and checks them before use.
 When `libmain.so` appears in `/sdcard/DemonsSoulsRecomp/lib` the app shows the usual first screen with PLAY, and
 the script brings the app to the front by itself.
 
-The command is `DES_GUIDED=1 bash <(curl -fsSL https://github.com/timboat/demons-souls-recomp/releases/latest/download/termux_build.sh)`.
-Without the app, run the script yourself: `bash termux_build.sh` finds the disc image on its own, or give it the
-path: `bash termux_build.sh /sdcard/Download/yourdisc.iso`.
+The command is one line (the app adds `DES_APP_ID=<its own id>`, the app to bring back at the end):
+
+```sh
+DES_GUIDED=1 bash <(curl -fsSL https://github.com/timboat/demons-souls-recomp/releases/latest/download/termux_build.sh)
+```
+
+Without the app's guide, get the script first and run it. It finds the disc image on its own, or takes its path:
+
+```sh
+curl -fLO https://github.com/timboat/demons-souls-recomp/releases/latest/download/termux_build.sh
+bash termux_build.sh                                    # or: bash termux_build.sh /sdcard/Download/yourdisc.iso
+```
+
+`termux_build.sh` is a file of each release from 2026-12-17 on, so these lines get the newest release's script and
+that release's source.
 
 Why the clipboard and not a button that runs it: Termux accepts a command from another app only after
 `allow-external-apps=true` is written to `~/.termux/termux.properties` and the app is granted Termux's
@@ -179,10 +191,9 @@ Windows PC's byte for byte, and the library ran at 30 fps in Boletaria. On 2026-
 run on the same device in a Termux with the build packages removed first, through a PC proxy (the device's Wi-Fi
 would not connect): the script from `raw.githubusercontent.com`, the Termux packages, the key file, the ps3recomp
 clone, and the SDL2 and glslang sources all downloaded, and the script ended with exit 0 and a `libmain.so` in
-15 minutes. Two things to know: until a release holds this script, `releases/latest` still answers with the
-December 5 release, and the script then stops with "has no on-device build" (set `DES_SRC_ARCHIVE` to a source
-`.tar.gz` of the branch); and the question before the key download needs a terminal (`DS_ASSUME_YES=1` answers it
-when the script runs in the background). The app reading the library and the game from `/sdcard/DemonsSoulsRecomp` with "All files access" on was run
+15 minutes. To try code that is in no release yet, set `DES_SRC_ARCHIVE` to a source `.tar.gz` of the branch. Without
+the app's guide the script asks before the key download, which needs a terminal (`DS_ASSUME_YES=1` answers it when the
+script runs in the background). The app reading the library and the game from `/sdcard/DemonsSoulsRecomp` with "All files access" on was run
 too (2026-12-17: it copied the library, loaded the game files and reached the title screen at about 31 fps).
 **Not tested yet:** the release workflow with a real signing key, a `.zip`, European, Asian or Japanese disc, and
 devices with less memory.
@@ -206,6 +217,8 @@ row; touch works on every choice.
 | Sharpen | Off, Light, Strong | `PS3_SHARPEN` 0.3 / 0.6 |
 | Texture filtering | Game's, 4x, 16x | `PS3_ANISO` |
 | Screen | 120 Hz, System | `DES_DISPLAY_HZ=0` for System |
+| Mod menu | Off, On | `DES_MODMENU=1` (below) |
+| Performance recording | Off, On | `DES_PERF_REC=1` ("Recording a performance run") |
 
 The choices are kept in `files/launcher.ini` (KEY=VALUE lines; a default writes no line). `android_main.cpp`
 applies it first and `files/des.ini` after it, so a des.ini still decides everything it names; the screen says
@@ -217,6 +230,19 @@ starts the game without the screen, with the choices last saved.
 Not on it: an internal resolution below the screen's (the Vulkan renderer has no such scale yet), the colour
 grades and film effects of the desktop launchers (they work when set in des.ini: `PS3_VIBRANCE`, `PS3_LUT_PRESET`,
 ...), co-op.
+
+### Mod menu (USA disc)
+
+With **Mod menu** on, hold SELECT and L3 for a moment to open it in the game; the same again, or Circle, closes it. The
+touch controls have no L3, so they get a MENU button beside SELECT. The D-pad moves, left and right change a value,
+Cross runs a row, L1 / R1 change the page. The game does not pause while it is open. It does nothing with another
+region's disc or in boss rush.
+
+The panel is drawn a third larger than on a desktop (`DES_MODMENU_SCALE=135`, a percentage; put another number in
+des.ini). It is cut to the size of the picture, so no value runs off the screen. While the touch controls show, it sits
+in the middle; on a 16:9 screen its edges reach under the two stick circles and R3. With a controller it is at the left as
+on the desktop. Not seen on a device yet. Its font comes with the app
+(`files/fonts/modmenu`).
 
 ### Boss rush
 
@@ -283,6 +309,85 @@ Standing in Boletaria 1-1 at `DES_FPS=60`: ~42 fps on main before, ~52 after. Wh
 What the frame waits on now (scheduler trace, `atrace sched`): the SPU command dispatcher and the game's own main /
 character / Havok threads in turn; the render thread is mostly off that chain. Pinning threads to cores and
 spinning short sleeps did not help.
+
+## Recording a performance run
+
+For a stutter or a slow area that someone has to look at, the app can write a timing log of a run. It is off
+for normal play.
+
+1. On the app's first screen, set **Performance recording** to **On**, then PLAY. The game says "Recording" for a
+   few seconds. (It is the `DES_PERF_REC=1` line of `files/launcher.ini`; a `des.ini` line wins as for the other rows.)
+2. Play the part that stutters. When it happens, **hold L3 + R3 together for half a second**: "MARK n" shows at the
+   top of the screen for a second. With the touch controls there is a MARK button beside START. A few marks (one per
+   stutter, not one per frame) are the most useful thing in the log. (SELECT + L3 is the mod menu.)
+3. To stop, keep holding L3 + R3 or MARK for **3 seconds**: "Recording stopped". A recording also ends after 60
+   minutes (`DES_PERF_REC_MINUTES`) and when the app is closed. While the app is in the background nothing is
+   recorded, and that time does not count as a stutter.
+4. Close the app from the recent-apps list and open it again. The first screen shows the last recording with a
+   **SHARE RECORDING** button. It makes `DemonsSouls-perf-<date>-<time>.zip` in the Download folder and opens
+   Android's share menu. No permission is needed. The file stays in Download, so it can also be attached later.
+5. Say which frame rate (30 / 40 / 60) and which area you were in.
+
+The zip holds the files below and the game's log of that run. Look before you post it in public: `info.txt` lists the
+device's model, Android's version, the installed app and all its settings. Values of settings that name a co-op
+address, an online name, a console id, a typed name, a password, a key or a token are left out of it; the game's log is as it is.
+
+On the device a run is in `files/logs/perf/<date>-<time>/`, about 0.5 MB a minute. The newest eight are kept; older
+ones are deleted when a new recording starts. Turn the row off again when you are done: it stays on for every run.
+
+With a computer: connect the device over USB (USB debugging on) and run **`PULL_ANDROID_PERF.bat`** (Windows) or
+`android/pull_perf.sh` (anywhere with bash). It pulls the newest run into `perf_runs/<run>/`, writes `report.md` there
+and makes `perf_runs/<run>.zip`. `android/pull_perf.sh all` pulls every run on the device. `DES_APP_SUFFIX=.name` picks
+a test app.
+
+What is in the folder:
+
+| File | What |
+|---|---|
+| `frames.csv` | one line per presented frame: time, frame number, frame time, draws, guest steps, guest vblanks, flips, pipeline builds / shader translations / texture uploads and creations (count, ms) counted in that frame, GPU fence waits, SPU dispatcher wait, the presenting thread's CPU time, area, block and position |
+| `system.jsonl` | every second: each busy thread's CPU time, time waiting for a core, state and core (and the share of its run time on the little / mid / prime cores), every core's clock and its cap, the GPU clock, busy percent and power level, the CPU / GPU temperature sensors, battery temperature, thermal status and headroom, memory (resident, peak, available, pressure), the performance hint's target and measured time |
+| `hitches.jsonl` | every frame over 1.5x the target time: what each busy thread did in that window, from a 20 Hz ring of thread samples |
+| `marks.jsonl` | each mark: the same for the 2 s before it, with the position |
+| `events.csv` | the game's own notes (step lines, position, slow file reads), thermal status changes and marks |
+| `info.txt` | app, device, Android, display modes, the settings in force, which clusters and sensors the app could read |
+
+`tools/android_perf_report.py <run folder or zip>` turns it into text: the frame rate and percentiles per area, the stalls
+and what was counted in each, the worst hitches with the thread that ran, and a ranked list of likely causes
+(CPU-bound and which thread, GPU-bound, thermal, memory, pipeline builds) with the numbers behind each.
+`tools/tests/test_android_perf_report.py` tests it on made-up runs.
+
+Where it hooks in (`android/perf_recorder.cpp`, NOTES fix 364): the game's present, its perf notes and a few waits and
+builds in the Vulkan backend look at one pointer, `g_ps3_perf_hooks` (`include/ps3emu/perf_hooks.h` in the ps3recomp
+patch). It is null unless a recording runs, so with the row off each place costs one load and one branch, no clock is
+read and no thread runs. During a recording a hook takes a clock reading and a slot in a bounded ring and returns. A writer
+thread and a sampler thread, both on the little cores at low priority, do the files, /proc and /sys. A full ring
+drops the entry and counts it (`dropped` in `system.jsonl`); no game thread ever waits for the disk. If a file cannot be
+opened, the recording ends and the game says so.
+
+### The test route (to compare runs by hand or by script)
+
+Runs only compare when the route is the same. This one never walks far, so it cannot leave the map: it stands at the
+wooden scaffolding of Boletarian Palace 1-1 (`-88.37, 59.50, -62.08`; 330-770 draws, a heavy spot of the PC notes) and turns
+slowly on the spot, and it is put back on the spot every 15 s. The player is alive and controllable, with god mode on.
+
+By hand: warp to Boletarian Palace 1-1, stand on the scaffolding, and for 2-3 minutes turn the camera one full
+circle slowly (8 s), rest 7 s, repeat. Run it at 60 and at 30.
+
+By script (a test copy of the app; its `des.ini`):
+
+```
+DES_GOD=1
+DES_WARP_AT=85:2,0,999
+DES_TELEPORT_AT=105:-88.37,59.50,-62.08;120:-88.37,59.50,-62.08;...        (13 entries, every 15 s; up to 16 are allowed)
+PAD_STICK_SEQ=107:115:128,128,200,128;122:130:128,128,200,128;...         (the slow turn, 2 s after each teleport)
+```
+
+The warp needs a profile that is already in the world (a fresh one is made by pad presses; the tutorial is where it
+starts). `PAD_SCRIPT` presses START twice and then Cross every 4 s until the world is up.
+
+What this route measured, with the recorder on and off (its first version, 2026-12-17; Thor, 60 / 30 fps, runs of 4.5 minutes, 53 [fps] lines each):
+60: 58.84 vs 58.85 fps, 3.87 vs 3.91 cores; 30: 29.92 vs 29.94 fps, 2.32 vs 2.28 cores. It holds 58-59 at 60 and 30.0 at
+30 there, so it does not reach the user's 31-46 fps places (the stairs and the fire): those are not on this route.
 
 ## Build
 

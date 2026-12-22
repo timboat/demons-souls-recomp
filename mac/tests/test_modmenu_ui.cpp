@@ -3,6 +3,7 @@
  * 5x7 fallback, a full render, and the save backup against a temp directory (never a real save). */
 #undef NDEBUG
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -74,6 +75,26 @@ static void test_layout()
     Layout E = make_layout(m, 0, 0, 0);
     assert(E.shown == 0 && !E.has_bar);
     assert(L.row_x1 < L.bar_x && L.bar_x + m.bar_w <= m.W);                     /* the bar does not overlap the rows */
+}
+
+/* where the panel goes (DES_MODMENU_SCALE, 4:3, the Android touch controls) */
+static void test_place()
+{
+    const Metrics m; const Layout L = make_layout(m, 3, 0, 0);
+    const float wide = 16.0f / 9.0f, eps = 1e-4f;
+    auto width = [&](const Place& p, float a) { return p.height * (float)L.W / (float)L.H / a; };
+    Place p = panel_place(L.W, L.H, wide, 100, false);              /* the desktop default: 1 texel = 1 px at 720p */
+    assert(fabsf(p.height - L.H / 720.0f) < eps && fabsf(p.left - 0.03f) < eps && fabsf(p.top - 0.07f) < eps);
+    assert(fabsf(width(p, wide) - L.W / 1280.0f) < eps);
+    const Place f = panel_place(L.W, L.H, 4.0f / 3.0f, 100, false); /* 4:3: the same fraction of the width */
+    assert(fabsf(width(f, 4.0f / 3.0f) - width(p, wide)) < eps && fabsf(f.height - p.height * 0.75f) < eps);
+    const Place b = panel_place(L.W, L.H, wide, 135, false);
+    assert(fabsf(b.height - 1.35f * p.height) < eps);
+    for (float a : { 4.0f / 3.0f, wide, 20.0f / 9.0f }) for (int s : { -5, 0, 50, 100, 135, 200, 1000 }) for (int t = 0; t < 2; t++) {
+        const Place q = panel_place(L.W, L.H, a, s, t != 0);
+        assert(q.height > 0 && q.left >= 0.029f && q.top > 0 && q.top + q.height < 0.9701f && q.left + width(q, a) < 0.9701f);
+        if (t) assert(fabsf(q.left + width(q, a) * 0.5f - 0.5f) < eps && q.top > 0.09f);
+    }
 }
 
 static void test_text(const char* font_path)
@@ -226,6 +247,7 @@ int main(int argc, char** argv)
 {
     test_navigation();
     test_layout();
+    test_place();
     test_text(argc > 1 ? argv[1] : MODMENU_FONT_PATH);
     test_backup();
     puts("test_modmenu_ui: ok");

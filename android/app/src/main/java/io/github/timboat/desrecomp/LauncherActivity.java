@@ -140,7 +140,11 @@ public class LauncherActivity extends Activity {
         private final Typeface sans = Typeface.create("sans-serif-medium", Typeface.NORMAL);
         private final RectF playBtn = new RectF();
         private Bitmap art;
-        private int focus;            // a row of opts, or opts.size() = Play
+        private int focus;            // a row of opts, then SHARE RECORDING when there is one, then Play
+        private final PerfShare.Run rec;   // the newest performance recording, null when there is none
+        private final RectF shareBtn = new RectF();
+        private int playAt() { return opts.size() + (rec != null ? 1 : 0); }
+        private boolean onShare() { return rec != null && focus == opts.size(); }
         private float u = 40;         // a twentieth of the height, in pixels
 
         Screen(Context ctx) {
@@ -188,6 +192,16 @@ public class LauncherActivity extends Activity {
                     new String[] { "120 Hz", "System" }, new String[] { "", "0" },
                     new String[] { "Asks for the screen's 120 Hz mode when it has one: a late frame is shown sooner.",
                             "Leaves the screen at the rate the system picks." }));
+            opts.add(new Opt("Mod menu", "DES_MODMENU",
+                    new String[] { "Off", "On" }, new String[] { "", "1" },
+                    new String[] { "The game without it.",
+                            "SELECT + L3 opens it in the game, or the MENU button with the touch controls. US disc only, not in boss rush." }));
+            opts.add(new Opt("Performance recording", "DES_PERF_REC",
+                    new String[] { "Off", "On" }, new String[] { "", "1" },
+                    new String[] { "Nothing is recorded.",
+                            "Records frame times to report a stutter. L3 + R3 or MARK marks one; held for 3 seconds it stops. "
+                                    + "Close and reopen the app to share it." }));
+            rec = PerfShare.newest(dir);
 
             Map<String, String> ini = readIni(new File(dir, "launcher.ini"));
             for (Opt o : opts) {
@@ -206,7 +220,8 @@ public class LauncherActivity extends Activity {
                     art = BitmapFactory.decodeFile(pic.getPath(), bo);
                 }
             } catch (Throwable t) { art = null; }
-            focus = needAccess || (haveGame && haveLib) ? opts.size() : 0;
+            focus = needAccess || (haveGame && haveLib) ? playAt() : 0;
+            PerfShare.onChange = this::postInvalidate;
         }
 
         private void save() {
@@ -242,10 +257,10 @@ public class LauncherActivity extends Activity {
 
         @Override
         public boolean onKeyDown(int code, KeyEvent e) {
-            final int n = opts.size();
+            final int n = opts.size(), last = playAt();
             switch (code) {
                 case KeyEvent.KEYCODE_DPAD_UP:    focus = Math.max(0, focus - 1); invalidate(); return true;
-                case KeyEvent.KEYCODE_DPAD_DOWN:  focus = Math.min(n, focus + 1); invalidate(); return true;
+                case KeyEvent.KEYCODE_DPAD_DOWN:  focus = Math.min(last, focus + 1); invalidate(); return true;
                 case KeyEvent.KEYCODE_DPAD_LEFT:  if (focus < n) step(opts.get(focus), -1); return true;
                 case KeyEvent.KEYCODE_DPAD_RIGHT: if (focus < n) step(opts.get(focus), 1); return true;
                 case KeyEvent.KEYCODE_BUTTON_START: go(); return true;
@@ -255,7 +270,8 @@ public class LauncherActivity extends Activity {
                 case KeyEvent.KEYCODE_NUMPAD_ENTER:
                 case KeyEvent.KEYCODE_SPACE:
                     if (e.getRepeatCount() > 0) return true;
-                    if (focus == n) go();
+                    if (focus == last) go();
+                    else if (onShare()) PerfShare.share(LauncherActivity.this, rec);
                     else { Opt o = opts.get(focus); int i = o.sel; do { i = (i + 1) % o.labels.length; } while (o.off[i] && i != o.sel); choose(o, i); }
                     return true;
                 default: return super.onKeyDown(code, e);
@@ -266,7 +282,12 @@ public class LauncherActivity extends Activity {
         public boolean onTouchEvent(MotionEvent e) {
             if (e.getActionMasked() != MotionEvent.ACTION_UP) return true;
             final float x = e.getX(), y = e.getY();
-            if (playBtn.contains(x, y)) { focus = opts.size(); go(); return true; }
+            if (playBtn.contains(x, y)) { focus = playAt(); go(); return true; }
+            if (rec != null && shareBtn.contains(x, y)) {
+                focus = opts.size(); invalidate();
+                PerfShare.share(LauncherActivity.this, rec);
+                return true;
+            }
             for (int r = 0; r < opts.size(); r++) {
                 Opt o = opts.get(r);
                 for (int i = 0; i < o.chip.length; i++)
@@ -337,7 +358,7 @@ public class LauncherActivity extends Activity {
                 para(c, "des.ini on this device sets " + String.join(", ", overridden)
                         + " itself: its values win over the choices here.", lx, y, colW, 0.6f * u, WARN);
 
-            final boolean pf = focus == opts.size();
+            final boolean pf = focus == playAt();
             final boolean can = needAccess || (haveGame && haveLib);
             playBtn.set(lx, H - 5.0f * u, lx + 7.4f * u, H - 2.6f * u);
             p.setStyle(Paint.Style.FILL); p.setColor(!can ? 0xFF1A1A1C : pf ? GOLD : 0xFF1D1B17);
@@ -349,20 +370,44 @@ public class LauncherActivity extends Activity {
             if (needAccess) p.setTextSize(0.72f * u);
             c.drawText(needAccess ? "ALLOW ACCESS" : "PLAY", playBtn.centerX(), playBtn.centerY() + 0.36f * u, p);
             text(c, "Start plays from anywhere", lx, H - 1.5f * u, 0.52f * u, DIM, sans, 0.02f);
+            if (rec != null) {
+                final boolean sf = onShare();
+                shareBtn.set(lx, H - 7.4f * u, lx + 7.4f * u, H - 5.8f * u);
+                final String last = "Last recording: " + rec.label;
+                float ls = 0.52f * u;
+                p.setTypeface(sans); p.setTextSize(ls); p.setLetterSpacing(0.02f);
+                final float lw = p.measureText(last);
+                if (lw > colW) ls *= colW / lw;
+                text(c, last, lx, H - 7.8f * u, ls, DIM, sans, 0.02f);
+                p.setStyle(Paint.Style.FILL); p.setColor(sf ? GOLD : 0xFF1D1B17);
+                c.drawRoundRect(shareBtn, 0.18f * u, 0.18f * u, p);
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(Math.max(1.5f, u * 0.035f)); p.setColor(sf ? GOLD : LINE);
+                c.drawRoundRect(shareBtn, 0.18f * u, 0.18f * u, p);
+                p.setStyle(Paint.Style.FILL); p.setTypeface(sans); p.setTextSize(0.62f * u); p.setLetterSpacing(0.06f);
+                p.setTextAlign(Paint.Align.CENTER); p.setColor(sf ? BG : INK);
+                c.drawText(PerfShare.busy ? "PACKING" : "SHARE RECORDING", shareBtn.centerX(), shareBtn.centerY() + 0.22f * u, p);
+            }
 
             // Right: the settings, one row each; the focused one is marked and explained underneath.
             final float rx = W * 0.44f, rw = W - rx - 1.6f * u;
-            final float rowH = 2.05f * u, top = 2.2f * u, labelW = 6.3f * u;
+            final float top = 1.7f * u, labelW = 6.3f * u;
+            // Every row fits above the explanation; with few of them they keep their distance.
+            final float rowH = Math.min(2.05f * u, (H - 4.2f * u - top) / opts.size());
+            final float chipH = Math.min(1.4f * u, rowH - 0.3f * u);
             for (int r = 0; r < opts.size(); r++) {
                 Opt o = opts.get(r);
                 final float ry = top + r * rowH;
                 final boolean f = focus == r;
-                if (f) { p.setStyle(Paint.Style.FILL); p.setColor(GOLD); c.drawRect(rx - 0.5f * u, ry + 0.2f * u, rx - 0.38f * u, ry + 1.5f * u, p); }
-                text(c, o.title, rx, ry + 1.1f * u, 0.74f * u, f ? INK : DIM, sans, 0.02f);
+                if (f) { p.setStyle(Paint.Style.FILL); p.setColor(GOLD); c.drawRect(rx - 0.5f * u, ry + 0.2f * u, rx - 0.38f * u, ry + 0.1f * u + chipH, p); }
+                float tsz = 0.74f * u;   // a long title shrinks to the label column
+                p.setTypeface(sans); p.setTextSize(tsz); p.setLetterSpacing(0.02f);
+                final float tww = p.measureText(o.title);
+                if (tww > labelW - 0.3f * u) tsz *= (labelW - 0.3f * u) / tww;
+                text(c, o.title, rx, ry + 0.15f * u + chipH / 2 + 0.26f * u, tsz, f ? INK : DIM, sans, 0.02f);
                 final float cw = (rw - labelW) / 3f - 0.3f * u;
                 for (int i = 0; i < o.labels.length; i++) {
                     RectF b = o.chip[i];
-                    b.set(rx + labelW + i * (cw + 0.3f * u), ry + 0.15f * u, rx + labelW + i * (cw + 0.3f * u) + cw, ry + 1.55f * u);
+                    b.set(rx + labelW + i * (cw + 0.3f * u), ry + 0.15f * u, rx + labelW + i * (cw + 0.3f * u) + cw, ry + 0.15f * u + chipH);
                     final boolean on = o.sel == i;
                     p.setStyle(Paint.Style.FILL); p.setColor(on ? (f ? GOLD : 0xFF4A4334) : 0x66101012);
                     c.drawRoundRect(b, 0.14f * u, 0.14f * u, p);
@@ -380,6 +425,10 @@ public class LauncherActivity extends Activity {
             if (focus < opts.size()) {
                 Opt o = opts.get(focus);
                 para(c, o.hints[o.sel], rx, hy + 0.5f * u, rw, 0.62f * u, INK);
+            } else if (onShare()) {
+                para(c, PerfShare.message != null ? PerfShare.message
+                        : "Makes a zip in the Download folder and opens the share menu. It holds frame times, the device's model, the app's "
+                        + "settings and the game's log.", rx, hy + 0.5f * u, rw, 0.62f * u, INK);
             } else {
                 StringBuilder s = new StringBuilder();
                 for (Opt o : opts) { if (s.length() > 0) s.append("  ·  "); s.append(o.title).append(": ").append(o.labels[o.sel]); }
