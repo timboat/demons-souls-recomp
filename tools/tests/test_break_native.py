@@ -3,7 +3,8 @@
   python3 tools/tests/test_break_native.py
 
 Needs a C++ compiler (clang++, clang-cl or g++, or $CXX) and a build folder: the lifted functions the native code must match are
-taken from port/recompiled, or from the folder in DES_TEST_PORT. Without either it is skipped.
+taken from port/recompiled, or from the folder in DES_TEST_PORT. Without either it is skipped. Everything runs twice: with the
+lifter's own text, and with what tools/lift_opt.py makes of it, which is what Windows, Mac and Android build (another ppu_recomp.h).
 """
 import glob
 import os
@@ -63,28 +64,41 @@ CXX, PORT = compiler(), port()
 
 @unittest.skipUnless(CXX and PORT, 'needs a C++ compiler and a build folder (DES_TEST_PORT=<port/recompiled>)')
 class BreakNative(unittest.TestCase):
+    PASSES = None
+
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.exe = os.path.join(cls.tmp.name, 'test_break.exe')
-        unit = os.path.join(cls.tmp.name, 'lifted.cpp')
-        with open(unit, 'w', encoding='utf-8') as f:
+        src = os.path.join(cls.tmp.name, 'src')
+        os.mkdir(src)
+        shutil.copy(os.path.join(PORT, 'ppu_recomp.h'), src)
+        with open(os.path.join(src, 'ppu_recomp_900.cpp'), 'w', encoding='utf-8') as f:
             f.write(lifted(PORT))
+        define = []
+        if cls.PASSES:
+            opt = os.path.join(cls.tmp.name, 'opt')
+            r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'lift_opt.py'), src, opt, '--passes', cls.PASSES, '-j', '1'],
+                               capture_output=True, text=True, errors='replace')
+            if r.returncode:
+                raise AssertionError((r.stdout + r.stderr)[-4000:])
+            src, define = opt, ['-DLIFT_OPT']
+        unit, test = os.path.join(src, 'ppu_recomp_900.cpp'), os.path.join(HERE, 'test_break_native.cpp')
         deps = os.environ.get('DES_TEST_DEPS') or next(
             d for d in (os.path.join(ROOT, 'deps', 'ps3recomp'), os.path.join(PORT, '..', '..', 'deps', 'ps3recomp')) if os.path.isdir(d))
-        inc = ['-I' + PORT] + ['-I' + os.path.join(deps, *p) for p in (('include',), ('runtime', 'ppu'), ('runtime', 'spu'), ('runtime', 'memory'))]
+        inc = ['-I' + src] + ['-I' + os.path.join(deps, *p) for p in (('include',), ('runtime', 'ppu'), ('runtime', 'spu'), ('runtime', 'memory'))]
         x86 = sys.platform == 'win32' or os.uname().machine in ('x86_64', 'i686')
         simd = ['-msse4.1', '-mavx2', '-mfma'] if x86 else []
         if 'clang-cl' in os.path.basename(CXX):
-            base = [CXX, '/nologo', '/EHsc', '-std:c++20', '-w', '-fno-strict-aliasing', '-fwrapv', '/clang:-ffp-contract=off'] + inc
+            base = [CXX, '/nologo', '/EHsc', '-std:c++20', '-w', '-fno-strict-aliasing', '-fwrapv', '/clang:-ffp-contract=off'] + inc + define
             objs = [os.path.join(cls.tmp.name, 'a.obj'), os.path.join(cls.tmp.name, 'b.obj')]
-            jobs = [base + ['-O1'] + simd + ['/c', unit, '/Fo' + objs[0]],
-                    base + ['-O2', '/c', os.path.join(HERE, 'test_break_native.cpp'), '/Fo' + objs[1]], [CXX, '/nologo'] + objs + ['/Fe' + cls.exe]]
+            jobs = [base + ['-O1'] + simd + ['/c', unit, '/Fo' + objs[0]], base + ['-O2', '/c', test, '/Fo' + objs[1]],
+                    [CXX, '/nologo'] + objs + ['/Fe' + cls.exe]]
         else:
-            base = [CXX, '-std=c++20', '-w', '-fno-strict-aliasing', '-fwrapv', '-ffp-contract=off'] + inc
+            base = [CXX, '-std=c++20', '-w', '-fno-strict-aliasing', '-fwrapv', '-ffp-contract=off'] + inc + define
             objs = [os.path.join(cls.tmp.name, 'a.o'), os.path.join(cls.tmp.name, 'b.o')]
-            jobs = [base + ['-O1'] + simd + ['-c', unit, '-o', objs[0]],
-                    base + ['-O2', '-c', os.path.join(HERE, 'test_break_native.cpp'), '-o', objs[1]], [CXX] + objs + ['-pthread', '-o', cls.exe]]
+            jobs = [base + ['-O1'] + simd + ['-c', unit, '-o', objs[0]], base + ['-O2', '-c', test, '-o', objs[1]],
+                    [CXX] + objs + ['-pthread', '-o', cls.exe]]
         for j in jobs:
             r = subprocess.run(j, capture_output=True, text=True, errors='replace')
             if r.returncode:
@@ -109,6 +123,10 @@ class BreakNative(unittest.TestCase):
 
     def test_queue(self):
         self.go(3, DES_BREAK_SPREAD='200')
+
+
+class BreakNativeLiftOpt(BreakNative):
+    PASSES = 'drain,mem,so,cs,cr'                   # project/CMakeLists.txt's for Windows
 
 
 if __name__ == '__main__':

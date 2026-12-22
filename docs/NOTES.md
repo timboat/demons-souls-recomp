@@ -6860,8 +6860,14 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       come from stack samples.
     - Unit test, tools/tests/test_break_native.py (made-up data, needs a compiler and a build folder: DES_TEST_PORT=<port/recompiled>, else skipped): 100 worlds of up to 700 bodies in batches of 1 to 64 and one of 8,000,
       with many equal positions and with markers; 11,932 pairs; 6,199 pieces of clones; all the same. Compare mode finds each of the faults made on purpose. Time there, on a PC in use, so only a rough idea:
-      a batch of 64 among 1,000 to 2,000 bodies 228 us lifted, 46 us native; among 4,000 to 8,000 bodies 1,216 and 107 us; a pair 0.081 and 0.049 us; a clone's piece 0.17 and 0.09 us. The lifted text there
-      had not gone through lift_opt.py, which the Windows build uses, so the gain in the game will be smaller (a guess).
+      a batch of 64 among 1,000 to 2,000 bodies 228 us lifted, 46 us native; among 4,000 to 8,000 bodies 1,216 and 107 us; a pair 0.081 and 0.049 us; a clone's piece 0.17 and 0.09 us. Against the lifted text
+      after lift_opt.py, which is what the Windows build uses: 180 and 46 us, 970 and 112 us, 0.070 and 0.038 us, 0.107 and 0.073 us.
+    - **Review of the same day, three faults corrected, none of them seen in a run:** (1) ds_break_native.cpp did not compile in a Windows, Mac or Android build: it read ppu_mm's spans, and the ppu_recomp.h that
+      lift_opt.py writes has none. (2) A list grew with the r2 of the wrong module: 01099730 and 01099810 are reached through 0117F548 and 01180A68, which change r2. Those two functions and the memory functions
+      they call do not read through r2, so it would probably have done no harm. (3) A body in the broadphase whose x range is the wrong way round (a NaN in one end) stopped the native walk, and every pair after it was
+      lost: a piece could have fallen through the floor. Now a new box like that goes to the lifted code, and an old one costs no pair. The unit test runs with both headers and checks all three; it also has NaN, infinity,
+      denormals and minus zero in boxes and friction, and a made fault for the pair filter's compare mode.
+    - Checked against the program file in the review: the filter's class table, the constants of the broadphase and the clone, and that all 1,102 recordings of our models have as many pieces as the model.
     - Other tests: tools/tests/test_make_test_level.py (25, with DES_TEST_GAME also the real files), setup/tests/test_perf_flags.py. The patch applies to clean copies of units 020 027 105 123; the four units after
       lift_opt.py and both project files pass a syntax check; CMake configures with the option on.
     - Not checked: any build or run of the game, the poses on screen, the compare modes on real breaks. US disc only: the other discs' patches have no hooks, so the switches do nothing there.

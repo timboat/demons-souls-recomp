@@ -5,6 +5,7 @@
 #include "../../project/ds_break_native.cpp"
 #include <algorithm>
 #include <chrono>
+#include <limits>
 #include <map>
 
 #ifndef QUEUE_ONLY
@@ -18,6 +19,10 @@ uint32_t g_barrier_sync_watch, g_null_sweep_hi; const unsigned char* g_spu_coh_b
 PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
 uint64_t g_ppu_resv_filter[PPU_RESV_FILTER_WORDS];
 int ppu_vmx_fma = 1;                                              /* ppu_vmx.h: this PC has FMA */
+#ifdef LIFT_OPT                                                   /* the memory model and the call end of tools/lift_opt.py's copy */
+uint8_t ppu_pgcls[1u << 20];
+void ppu_drain_slow(void* c) { while (g_trampoline_fn) { void (*tf)(void*) = g_trampoline_fn; g_trampoline_fn = 0; tf(c); } }
+#endif
 void ds_toc_check(void*) {}
 void ds_break_count_queue(ppu_context*) {}
 unsigned long long ps3_qpc_us(void) { return (unsigned long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -80,14 +85,21 @@ void func_0117F948(ppu_context* c) { vm_write64(c->gpr[1] + 0x28, c->gpr[2]); }
 
 static std::vector<uint64_t> g_heard[2];
 static std::vector<uint32_t> g_pushed;
+static int g_wrong_answer;                                         /* the filter's answer to the call with this number is turned round */
 extern "C" void ps3_indirect_call(ppu_context* c)
 {
     const uint32_t f = (uint32_t)c->ctr;
     CHECK((c->gpr[1] & 15) == 0, "stack not aligned");
+    if (f == 0x01099730 || f == 0x01099810) CHECK((uint32_t)c->gpr[2] == 0x01000000u + 0xFFFE1494u, "a list grows with the r2 of another module: %08X", (uint32_t)c->gpr[2]);
     if (f == 0x01099730) grow_one((uint32_t)c->gpr[3], (uint32_t)c->gpr[4]);
     else if (f == 0x01099810) grow((uint32_t)c->gpr[3], (uint32_t)c->gpr[4], (uint32_t)c->gpr[5]);
 #if !QUEUE_ONLY
-    else if (f == 0x001CAD70) func_001CAD70(c);
+    else if (f == 0x001CAD70) {
+        const uint32_t out = (uint32_t)c->gpr[3];
+        func_001CAD70(c);
+        while (g_trampoline_fn) { void (*tf)(void*) = g_trampoline_fn; g_trampoline_fn = 0; tf(c); }
+        if (g_wrong_answer && !--g_wrong_answer) vm_write8(out, !vm_read8(out));
+    }
 #endif
     else if (f >= 0x7700 && f < 0x7800) {                          /* a pair listener: may use every volatile register */
         g_heard[g_side].push_back(c->gpr[3] << 32 | (uint32_t)c->gpr[4]);
@@ -190,6 +202,17 @@ static void batches(int upto, int marks, float where, float size, int grid, int 
             if (!rnd(40)) hi[1] = 1e30f;                           /* out of the world */
             if (!rnd(40)) lo[0] = -1e30f;
             if (!rnd(60)) for (int a = 0; a < 3; a++) hi[a] = lo[a];
+            if (!rnd(50)) {                                        /* rare values; the min stays below the max */
+                typedef std::numeric_limits<float> L;
+                const int a = rnd(3);
+                switch (rnd(5)) {
+                case 0: lo[a] = hi[a] = L::quiet_NaN(); break;
+                case 1: lo[a] = hi[a] = f32(0xFFA12345u); break;    /* a signalling NaN with a sign */
+                case 2: lo[a] = -L::infinity(); hi[a] = L::infinity(); break;
+                case 3: lo[a] = -0.0f; hi[a] = 0.0f; break;
+                case 4: lo[a] = -L::denorm_min(); hi[a] = L::min() / 2; break;
+                }
+            }
             for (int s = 0; s < 2; s++) {
                 side(s);
                 vm_write32(BODIES + 4 * (uint32_t)i, handles);
@@ -221,6 +244,59 @@ static void batches(int upto, int marks, float where, float size, int grid, int 
         if (g_bad) return;
         (void)sync;
     }
+}
+
+/* Boxes the wrong way round. A new one: the lifted code does it and nothing has changed. An old one: no pair may be lost. */
+static void test_wrong_boxes()
+{
+    const auto add = [](uint32_t n, float x0, int bad) {
+        vm_write32(PAIRLIST + 4, 0);
+        vm_write32(0x01104000, BODIES); vm_write32(0x01104004, n); vm_write32(0x01104010, BOXES); vm_write32(0x01104014, n);
+        const uint32_t first = vm_read32(SAP + 0xA4);
+        for (uint32_t i = 0; i < n; i++) {
+            vm_write32(BODIES + 4 * i, 0x04000000 + 32 * (first + i));
+            for (uint32_t a = 0; a < 3; a++) { const float v = rndf(0, 3); wf(BOXES + 32 * i + 4 * a, v + x0); wf(BOXES + 32 * i + 16 + 4 * a, v + x0 + rndf(.1f, 1)); }
+        }
+        if (bad == 1) wf(BOXES + 32 * 3 + 16, std::numeric_limits<float>::quiet_NaN());
+        if (bad == 2) wf(BOXES + 32 * 3 + 16, -20.f);
+        ppu_context c = fresh_ctx();
+        c.gpr[3] = SAP; c.gpr[4] = 0x01104000; c.gpr[5] = 0x01104010; c.gpr[6] = PAIRLIST;
+        return ds_brk_batch_add(&c, func_01242970);
+    };
+    for (int bad = 1; bad <= 2; bad++) {
+        world_start(0); CHECK(add(20, 40, 0) == 1, "wrong box: a good batch was left");
+        copy_side();
+        CHECK(add(20, 40, bad) == 0, "wrong box: a new box the wrong way round was taken");
+        CHECK(!memcmp(g_mem[0] + SAP, g_mem[1] + SAP, 0x1000) && !memcmp(g_mem[0] + 0x04000000, g_mem[1] + 0x04000000, 0x1000), "wrong box: something changed");
+    }
+    int pairs = 0;
+    for (int k = 0; k < 60; k++) {
+        world_start(0);
+        add(60, 0, 0);
+        const uint32_t x = vm_read32(SAP + 0xAC), nodes = vm_read32(SAP + 0xA0), sick = 1 + (uint32_t)rnd(60);
+        const uint32_t i = vm_read16(nodes + 16 * sick + 8), j = vm_read16(nodes + 16 * sick + 10);     /* this world's table: x min, x max */
+        const uint32_t pi = vm_read32(x + 4 * i), pj = vm_read32(x + 4 * j);
+        CHECK((pi & 0xFFFF) == sick && (pj & 0xFFFF) == sick, "wrong box: the test looks in the wrong place");
+        vm_write32(x + 4 * i, (pi & 0xFFFE0000u) | (pj & 0x1FFFFu)); vm_write32(x + 4 * j, (pj & 0xFFFE0000u) | (pi & 0x1FFFFu));       /* first the max, then the min */
+        CHECK(add(40, 0, 0) == 1, "wrong box: an old one stopped the batch");
+        const uint32_t now = vm_read32(SAP + 0xA0), n = vm_read32(SAP + 0xA4), pd = vm_read32(PAIRLIST), np = vm_read32(PAIRLIST + 4);
+        std::map<uint64_t, int> got;
+        for (uint32_t q = 0; q < np; q++) { const uint32_t a = vm_read32(pd + 8 * q), b = vm_read32(pd + 8 * q + 4); got[(uint64_t)std::min(a, b) << 32 | std::max(a, b)]++; }
+        for (uint32_t b = 61; b < n; b++) for (uint32_t a = 1; a < b; a++) {        /* every pair, worked out the plain way */
+            if (a == sick) continue;
+            bool hit = true;
+            for (uint32_t f : { 8u, 0u, 2u }) {                    /* min of x, y, z; max = 2, 4, 4 further */
+                const uint32_t g = f == 8 ? 10 : f + 4;
+                hit = hit && vm_read16(now + 16 * a + f) <= vm_read16(now + 16 * b + g) && vm_read16(now + 16 * b + f) <= vm_read16(now + 16 * a + g);
+            }
+            const uint32_t ha = vm_read32(now + 16 * a + 12), hb = vm_read32(now + 16 * b + 12);
+            const auto it = got.find((uint64_t)std::min(ha, hb) << 32 | std::max(ha, hb));
+            CHECK((it != got.end() ? it->second : 0) == (int)hit, "wrong box: bodies %u and %u: %d pairs, should be %d", a, b, it != got.end() ? it->second : 0, hit);
+            pairs += hit;
+        }
+        if (g_bad) return;
+    }
+    printf("boxes the wrong way round: a new one is left to the lifted code, an old one costs no pair (%d pairs counted the plain way)\n", pairs);
 }
 
 static void test_batches()
@@ -330,7 +406,9 @@ static void compare_pairs()
 {
     for (int k = 0; k < 20; k++) { pair_world(300); ppu_context c = pair_ctx(300); g_heard[0].clear(); CHECK(ds_brk_pairs(&c) == 1, "compare pairs"); }
     CHECK(g_count[PAIRS].bad == 0 && g_count[PAIRS].calls == 20, "compare pairs: %llu differ", g_count[PAIRS].bad.load());
-    printf("compare mode, pair filter: 20 runs, no difference\n");
+    g_wrong_answer = 77; pair_world(300); ppu_context c = pair_ctx(300);
+    CHECK(ds_brk_pairs(&c) == 1 && g_count[PAIRS].bad == 1, "compare pairs: a made fault not found");
+    printf("compare mode, pair filter: 21 runs, the made fault found and no other\n");
 }
 
 /* ------------------------------------------------------------------------------------------------ the clone's set-up */
@@ -354,7 +432,8 @@ static ppu_context clone_world(int flag, int n)
         vm_write32(0x01505000 + 4 * i, b); vm_write32(0x01506000 + 4 * i, m);
         for (uint32_t k = 0; k < 0x220; k += 4) { vm_write32(b + k, rnd()); vm_write32(m + k, rnd()); }
         vm_write8(b + 0xD8, (uint8_t)rnd(9));
-        wf(m + 0x58, rnd(8) ? rndf(0, 1) : rnd(2) ? 0.f : 3e38f);
+        static const uint32_t rare[] = { 0, 0x80000000u, 0x7F61B1E6u /* 3e38 */, 1, 0x807FFFFFu, 0x7F800000u, 0xFF800000u, 0x7FC00000u, 0xFFC12345u, 0x7FA12345u };
+        vm_write32(m + 0x58, rnd(4) ? bits(rndf(0, 1)) : rare[rnd(10)]);
     }
     ppu_context c = fresh_ctx();
     c.gpr[3] = self; c.gpr[4] = 0xAABB0000u | 13; c.gpr[5] = 0xCCDD0000u | 14; c.gpr[6] = 0x7700u | (uint32_t)flag;
@@ -462,9 +541,12 @@ int main(int argc, char** argv)
 {
     const int what = argc > 1 ? atoi(argv[1]) : 1;
     for (auto& m : g_mem) if (!(m = (uint8_t*)calloc(1, 0x08000000u))) return 2;
+#ifdef LIFT_OPT
+    for (uint32_t p = 0; p < 1u << 20; p++) ppu_pgcls[p] = p < 0x10 || p >= 0x08000000u >> 12 ? 3 : 0;
+#endif
     if (what == 3) test_queue();
 #if !QUEUE_ONLY
-    if (what == 1) { test_batches(); test_pairs(); test_clone(); }
+    if (what == 1) { test_batches(); test_wrong_boxes(); test_pairs(); test_clone(); }
     if (what == 2) { compare_batches(); compare_pairs(); compare_clone(); }
     if (what == 1 && !g_bad) {                                     /* a line an SPU holds: hands off */
         std::vector<unsigned char> held(0x08000000u >> 10);

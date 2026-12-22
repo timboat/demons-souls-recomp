@@ -97,14 +97,15 @@ float f32(uint32_t w) { float f; memcpy(&f, &w, 4); return f; }
 uint32_t bits(float f) { uint32_t w; memcpy(&w, &f, 4); return w; }
 
 /* May [ea, ea+n) be read and written with plain host accesses? The same questions vm_write32 asks for one word: inside the
- * mapping, no memory diagnostic armed, and no line in it that an SPU holds a reservation on. */
+ * mapping, no memory diagnostic armed, and no line in it that an SPU holds a reservation on. From the globals, not from
+ * ppu_mm: tools/lift_opt.py writes another ppu_recomp.h (Windows, Mac and Android build with it) whose ppu_mm has no spans. */
 bool plain(uint32_t ea, uint64_t n)
 {
-    const ppu_mm m = ppu_mm_take();
     if (!n) return true;
-    if (ea < 0x10000u || (int64_t)(ea - 0x10000u) > m.st_span - (int64_t)n || (int64_t)(ea - 0x10000u) > m.ld_span - (int64_t)n) return false;
+    const uint32_t top = ppu_vm_size != 0 && ppu_vm_size < 0xE0000000u ? ppu_vm_size : 0xE0000000u;
+    if (ea < 0x10000u || ea + n > top || !vm_inline_ok || !vm_inline_st_ok) return false;
     if (g_barrier_sync_watch | g_null_sweep_hi) return false;
-    const uint32_t poll = m.poll;
+    const uint32_t poll = ppu_hle_inject_base + 0x2008u;           /* the gcm ref-poll word */
     if (poll >= ea && poll < ea + n) return false;
     if (const unsigned char* b = g_spu_coh_bits) {
         uint32_t line = ea >> 7;
@@ -244,21 +245,24 @@ template <class F> inline void overlaps(const Open& o, uint32_t lo, uint32_t hi,
         if (!(((H[i] - lo) | (hi - L[i])) & 0x80008000u)) hit(i);
 }
 
-/* Along the x axis from the second point to the last but one. Events in the program's order. false: a max without its min. */
+/* Along the x axis from the second point to the last but one. Events in the program's order. false: a max without its min (an old
+ * body whose box is the wrong way round, a NaN for one). The program then takes a wrong body off its list and may write in front of
+ * it; here that max is passed over, so the body stays open to the end: some pairs too many, none lost. */
 bool sweep(Work& w, const uint8_t* nodes, const uint8_t* x, int size, int first_new, int old_nodes, int new_left)
 {
     if (w.at.size() < 65536) w.at.resize(65536);    /* a point names its node with 16 bits */
     w.neu.n = w.old.n = 0;
-    w.neu.room((size_t)new_left + 4); w.old.room((size_t)size + 4);
+    w.neu.room((size_t)size + 4); w.old.room((size_t)size + 4);
     w.events.clear();
     uint32_t* at = w.at.data();
+    bool whole = true;
     for (int i = 1; i < size - 1; i++) {
         const uint32_t p = be32(x + 4 * (size_t)i), id = p & 0xFFFFu;
         const bool is_new = (int)id >= old_nodes;
         Open& o = is_new ? w.neu : w.old;
         if (p >> 16 & 1) {
             const uint32_t k = at[id];
-            if (k >= (uint32_t)o.n || o.node[k] != id) return false;
+            if (k >= (uint32_t)o.n || o.node[k] != id) { whole = false; continue; }
             const int last = --o.n;
             o.lo[k] = o.lo[last]; o.hi[k] = o.hi[last]; o.node[k] = o.node[last];
             at[o.node[k]] = k;
@@ -283,7 +287,7 @@ bool sweep(Work& w, const uint8_t* nodes, const uint8_t* x, int size, int first_
         o.lo[o.n] = lo; o.hi[o.n] = hi; o.node[o.n] = id;
         at[id] = (uint32_t)o.n++;
     }
-    return true;
+    return whole;
 }
 
 /* a list's {address, size, capacity} */
@@ -292,19 +296,22 @@ List list_at(uint32_t ea)
 {
     return { ea, vm_read32(ea), (int32_t)vm_read32(ea + 4), (int32_t)(vm_read32(ea + 8) & 0x3FFFFFFFu) };
 }
+/* The two list functions belong to another module of the program: 0117F548 and 01180A68, which the lifted code goes through, set
+ * its r2 from ours like this. */
+uint32_t list_toc(const ppu_context* ctx) { return (uint32_t)ctx->gpr[2] - 0x20000u + 0x1494u; }
 /* room for `need` elements with the program's own function and its own rule: at least twice what it was */
 void reserve(ppu_context* ctx, List& l, int need, int elem)
 {
     if (need <= l.cap) return;
     const int want = need < 2 * l.cap ? 2 * l.cap : need;
-    guest(ctx, 0x01099810, (uint32_t)ctx->gpr[2], l.ea, (uint64_t)(int64_t)want, (uint64_t)elem);
+    guest(ctx, 0x01099810, list_toc(ctx), l.ea, (uint64_t)(int64_t)want, (uint64_t)elem);
     l = list_at(l.ea);
 }
 /* one more element at the end, growing with the program's own function; returns its address */
 uint32_t push(ppu_context* ctx, uint32_t ea, int elem)
 {
     List l = list_at(ea);
-    if (l.size == l.cap) { guest(ctx, 0x01099730, (uint32_t)ctx->gpr[2], ea, (uint64_t)elem); l = list_at(ea); }
+    if (l.size == l.cap) { guest(ctx, 0x01099730, list_toc(ctx), ea, (uint64_t)elem); l = list_at(ea); }
     vm_write32(ea + 4, (uint32_t)l.size + 1);
     return l.data + (uint32_t)l.size * (uint32_t)elem;
 }
@@ -353,6 +360,7 @@ bool prepare(ppu_context* ctx, Work& w, Batch& b)
             w.points[a][2 * (size_t)i] = (be32(lo + 4 * a) >> 7 & 0xFFFEu) << 16 | id;
             w.points[a][2 * (size_t)i + 1] = ((be32(hi + 4 * a) >> 7 & 0xFFFFu) | 1u) << 16 | id;
         }
+        if (w.points[0][2 * (size_t)i] > w.points[0][2 * (size_t)i + 1]) return false;     /* the wrong way round: see sweep() */
     }
     for (int a = 0; a < 3; a++) {
         b.axis[a] = list_at(b.self + 0xAC + 12 * (uint32_t)a);
