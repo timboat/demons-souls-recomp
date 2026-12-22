@@ -1912,6 +1912,23 @@ diff -ruN a/recompiled/ppu_recomp_027.cpp b/recompiled/ppu_recomp_027.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -25663,6 +25665,7 @@
+         goto loc_0034E274;
+ }
+ 
++extern "C" int ds_test_level_bundle(void);   /* ds_break_test.cpp */
+ void func_0034E338(ppu_context* ctx) {
+     PPU_MM_SNAP
+         uint64_t _cs_14 = ctx->gpr[14];
+@@ -25771,7 +25774,7 @@
+         vm_write32(ctx->gpr[31] + 0x14, ctx->gpr[28]);
+         ctx->gpr[0] = vm_read32(ctx->gpr[9] + 0x4);
+         { int64_t a = (int32_t)ctx->gpr[0]; int64_t b = (int64_t)0x63; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
+-        if (((ctx->cr >> 1) & 1)) goto loc_0034E568;
++        if (((ctx->cr >> 1) & 1) && !ds_test_level_bundle()) goto loc_0034E568;   /* area 99 loads no script bundle; our test level has one (PORT PATCH, NOTES fix 366) */
+         ctx->lr = 0x0034E494; func_00B39FD0(ctx); DRAIN_TRAMPOLINE(ctx);
+         /* nop */;
+         ctx->gpr[29] = ctx->gpr[1] + (int64_t)(0x7C);
 diff -ruN a/recompiled/ppu_recomp_028.cpp b/recompiled/ppu_recomp_028.cpp
 --- a/recompiled/ppu_recomp_028.cpp	2026-10-31 08:09:11.087992400 -0700
 +++ b/recompiled/ppu_recomp_028.cpp	2026-10-31 08:09:16.833785200 -0700
@@ -1966,6 +1983,22 @@ diff -ruN a/recompiled/ppu_recomp_030.cpp b/recompiled/ppu_recomp_030.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -10428,6 +10430,7 @@
+         goto loc_003DDEB8;
+ }
+ 
++extern "C" uint64_t ds_test_level_sfx_area(uint64_t area);   /* ds_break_test.cpp */
+ void func_003DDF38(ppu_context* ctx) {
+     PPU_MM_SNAP
+         uint64_t _cs_27 = ctx->gpr[27];
+@@ -10435,6 +10438,7 @@
+         uint64_t _cs_29 = ctx->gpr[29];
+         uint64_t _cs_30 = ctx->gpr[30];
+         uint64_t _cs_31 = ctx->gpr[31];
++        ctx->gpr[3] = ds_test_level_sfx_area(ctx->gpr[3]);   /* the explosions' sounds are in Boletaria's bank, not in that of the developers' test area 99 (PORT PATCH, NOTES fix 366) */
+         vm_write64(ctx->gpr[1] + -0xD0, ctx->gpr[1]); ctx->gpr[1] += -0xD0;
+         ctx->gpr[0] = ctx->lr;
+         vm_write64(ctx->gpr[1] + 0xB0, ctx->gpr[28]);
 diff -ruN a/recompiled/ppu_recomp_031.cpp b/recompiled/ppu_recomp_031.cpp
 --- a/recompiled/ppu_recomp_031.cpp	2026-10-31 08:09:11.217139100 -0700
 +++ b/recompiled/ppu_recomp_031.cpp	2026-10-31 08:09:16.977993400 -0700
@@ -2106,7 +2139,23 @@ diff -ruN a/recompiled/ppu_recomp_036.cpp b/recompiled/ppu_recomp_036.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
-@@ -32352,6 +32354,7 @@
+@@ -10522,6 +10524,7 @@
+         { g_trampoline_fn = (void(*)(void*))func_00515728; return; }
+ }
+ 
++extern "C" uint64_t ds_test_level_sfx_area(uint64_t area);   /* ds_break_test.cpp */
+ void func_00515728(ppu_context* ctx) {
+     PPU_MM_SNAP
+         uint64_t _cs_25 = ctx->gpr[25];
+@@ -10531,6 +10534,7 @@
+         uint64_t _cs_29 = ctx->gpr[29];
+         uint64_t _cs_30 = ctx->gpr[30];
+         uint64_t _cs_31 = ctx->gpr[31];
++        ctx->gpr[3] = ds_test_level_sfx_area(ctx->gpr[3]);   /* the developers' test area 99 has no effect bundle of its own (PORT PATCH, NOTES fix 366) */
+         vm_write64(ctx->gpr[1] + -0xE0, ctx->gpr[1]); ctx->gpr[1] += -0xE0;
+         ctx->gpr[0] = ctx->lr;
+         vm_write64(ctx->gpr[1] + 0xD0, ctx->gpr[30]);
+@@ -32352,6 +32356,7 @@
          { g_trampoline_fn = (void(*)(void*))func_00527650; return; }
  }
  
@@ -2114,7 +2163,7 @@ diff -ruN a/recompiled/ppu_recomp_036.cpp b/recompiled/ppu_recomp_036.cpp
  void func_005277C0(ppu_context* ctx) {
      PPU_MM_SNAP
          uint64_t _cs_15 = ctx->gpr[15];
-@@ -32601,6 +32604,22 @@
+@@ -32601,6 +32606,22 @@
          ctx->gpr[0] = (int64_t)(int32_t)(0);
          ctx->gpr[29] = ctx->gpr[29] + ctx->gpr[9];
          vm_write16(ctx->gpr[29] + 0x8, ctx->gpr[0]);

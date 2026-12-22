@@ -2,6 +2,7 @@
 // The launcher as a whole (main.ts on index.html, the backend stubbed), and REPORT.bat's end.
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import html from "../index.html?raw";
+import conf from "../src-tauri/tauri.conf.json";
 import { pickLang } from "./i18n";
 import { createSaver } from "./saver";
 import { numberSteps } from "./steps";
@@ -59,11 +60,18 @@ describe("the launcher", () => {
     });
     // lib.rs start_script, with no language chosen yet and an English system
     document.documentElement.classList.add("booting");
-    Object.assign(window, { __dsStart: { lang: "", os: "windows" } });
+    Object.assign(window, { __dsStart: { lang: "", os: "windows", osName: "Windows" } });
     vi.stubGlobal("navigator", Object.create(navigator, { languages: { value: ["en-GB"] }, language: { value: "en-GB" } }));
+    byId("ui-lang").value = "pt-BR";
+    answers.get_status = wait(150).then(() => status); // a slow first status
     const main = import("./main");
     await import("./boot");
-    first = [document.documentElement.classList.contains("booting"), document.querySelector('[data-i18n="nav.saves"]')!.textContent];
+    await wait();
+    const gone = (sel: string) => document.querySelector(sel)!.classList.contains("hidden");
+    first = [
+      document.documentElement.classList.contains("booting"), document.querySelector('[data-i18n="nav.saves"]')!.textContent,
+      document.querySelector(".brand-sub")!.textContent, byId("ui-lang").value, gone('[data-view="android"].nav'), gone('[data-feature="PS3_VSYNC"]'),
+    ];
     await main;
     await wait(200);
   });
@@ -93,6 +101,8 @@ describe("the launcher", () => {
     const good = await pick({ code: "amber-tiger-lake-moon", why: null });
     expect(good).toContain("Your join code: amber-tiger-lake-moon");
     expect(good).toContain("same network: lan-lan-lan-lan");
+    expect(good).toContain("Send it to your friend");
+    expect(Array.from(byId("coop-code").querySelectorAll(".join-code")).map((c) => c.textContent)).toEqual(["amber-tiger-lake-moon", "lan-lan-lan-lan"]);
     for (const [why, words] of [["router", "did not answer"], ["shared", "shares one address"], ["private", "behind another router"]]) {
       const bad = await pick({ code: null, why });
       expect(bad).toContain("can't host");
@@ -106,8 +116,9 @@ describe("the launcher", () => {
     await wait(400);
   });
 
-  it("has its words in before it shows, and takes the system's language when none was chosen", () => {
-    expect(first).toEqual([false, "Saves & trophies"]);
+  it("has its words and the system's rows in before it shows, and takes the system's language when none was chosen", () => {
+    expect(first).toEqual([true, "Saves & trophies", "recomp · Windows", "en", false, true]);
+    expect(document.documentElement.classList.contains("booting")).toBe(false);
     expect(byId("ui-lang").value).toBe("en");
   });
 
@@ -132,6 +143,44 @@ describe("the launcher", () => {
     expect([byId("preset").value, byId("q-aniso").value, open()]).toEqual(["quality", "16", [false, false, false]]);
     change("preset", "native");
     await wait(400);
+  });
+
+  it("says in the page's language, in the warning colour, why Join was refused", async () => {
+    Object.assign(answers, { prepare_language: null });
+    const type = (v: string) => {
+      byId("coop-join").value = v as never;
+      byId("coop-join").dispatchEvent(new Event("input"));
+      byId("coop-join").dispatchEvent(new Event("change"));
+    };
+    const press = async (why: string) => {
+      const no = Promise.reject(why);
+      no.catch(() => {});
+      answers.play = no;
+      byId("home-msg").textContent = "";
+      byId<HTMLButtonElement>("play").disabled = false; // the stubbed status has no build
+      byId("play").click();
+      await wait();
+      return [byId("home-msg").textContent, byId("home-msg").classList.contains("refused")];
+    };
+    type("acorn-actor-adult-albun");
+    expect(await press("join:misspelt")).toEqual(["A word in the join code is misspelt: acorn-actor-adult-albun. Check it with the host.", true]);
+    expect(byId("coop-join").getAttribute("aria-invalid")).toBe("true");
+    change("ui-lang", "pt-BR");
+    expect((await press("join:misspelt"))[0]).toContain("escrita errada: acorn-actor-adult-albun");
+    type("");
+    expect(byId("coop-join").hasAttribute("aria-invalid")).toBe(false);
+    for (const why of ["empty", "list", "spaces"]) {
+      const [text] = await press(`join:${why}`);
+      expect([text === "", String(text).includes("coopBad")], why).toEqual([false, false]);
+    }
+    change("ui-lang", "en");
+    await wait(400);
+  });
+
+  it("opens the window in the page's own dark colour", async () => {
+    const fs = await import("node:fs" as string);
+    const css: string = fs.readFileSync("src/styles.css", "utf8");
+    expect(conf.app.windows[0].backgroundColor).toBe(css.match(/--bg: (#\w+);/)![1]);
   });
 
   it("lists the mod archives", async () => {

@@ -212,12 +212,9 @@ pub fn long_paths_enabled() -> bool {
     reg_dword(Hive::LocalMachine, r"SYSTEM\CurrentControlSet\Control\FileSystem", "LongPathsEnabled") == Some(1)
 }
 
-/// The WebView2 runtime the window needs is there (Evergreen: per machine in either registry view,
-/// or per user). Anything but Windows: true.
-pub fn webview2_present() -> bool {
-    if !cfg!(windows) {
-        return true;
-    }
+/// Windows lists the WebView2 runtime as installed (Evergreen: per machine in either registry view,
+/// or per user). Its files can still be gone: lib.rs webview2_ready.
+pub fn webview2_registered() -> bool {
     const KEY: &str = r"SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
     let ok = |v: Option<String>| v.is_some_and(|v| !v.is_empty() && v != "0.0.0.0");
     ok(reg_string(Hive::LocalMachine32, KEY, "pv")) || ok(reg_string(Hive::LocalMachine, KEY, "pv")) || ok(reg_string(Hive::CurrentUser, KEY, "pv"))

@@ -289,7 +289,7 @@ set(DS_SOURCES
     ds_modmenu_items.cpp   # the mod menu's Items page: give via AddInventoryItem, inventory read-back (pure part: ds_modmenu_items.h)
     ds_modmenu_spawnpage.cpp   # the mod menu's Spawn page: clone a placed enemy part with the game's creators (pure part: ds_modmenu_spawnpage.h)
     ds_modmenu_spawn.cpp   # spawn research spike: live character list dump (DES_MODMENU_TEST_SPAWN)
-    ds_break_test.cpp   # fix 363: breakable objects: debris lines in the perf log, DES_DEBRIS_LOD, DES_BREAK_AT (test)
+    ds_break_test.cpp   # fixes 363, 366: breakable objects: debris lines in the perf log, DES_DEBRIS_LOD, DES_BREAK_AT and DES_BOOM_AT (tests); effects in the test area 99
     ds_coop.cpp   # co-op step 1: summon between two copies through a key file (DES_COOP)
     ds_coop_server.cpp   # co-op Host / Join: the host's built-in server, the guest's line to it
     ds_upnp.cpp   # co-op Host / Join: ask the host's router to forward the co-op ports (UPnP IGD / NAT-PMP)

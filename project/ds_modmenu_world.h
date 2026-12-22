@@ -43,6 +43,10 @@ inline const WorldDef* worlds(int* n)
     *n = (int)(sizeof k / sizeof k[0]);
     return k;
 }
+/* Our own test level (tools/make_test_level.py, docs/TEST_LEVEL.md, NOTES fix 366): the map m99_70_00_00. Not in worlds():
+ * the row is there only when PageState::test_level says that the level is installed. */
+enum { kTestArea = 99, kTestBlock = 70 };
+inline const WorldDef* test_level() { static const WorldDef k = { kTestArea, kTestBlock, 999, "Test level", "Developer" }; return &k; }
 /* Every boss arena's fog gate (docs/NOTES.md, tools/boss_rush/bossrush.lua BR_B + the MSB boss fog regions, y raised
  * 0.5 m). point = the spawn point used to load the block (the block's first one the game has: 999 in block 0 of a
  * world and in 3,1 (outside the arena), else the block's own archstone point, which is inside the arena). */
@@ -95,14 +99,15 @@ inline const StageDef* find_stage(int area, int block)
 {
     int n; const StageDef* s = stages(&n);
     for (int i = 0; i < n; i++) if (s[i].area == area && s[i].block == block) return &s[i];
-    return nullptr;
+    static const StageDef test = { kTestArea, kTestBlock, 999 };        /* "Return to last spot" back into the test level */
+    return area == kTestArea && block == kTestBlock ? &test : nullptr;
 }
 /* The current world's first archstone ("Back to archstone"): the world's row of worlds(); null for areas without one. */
 inline const WorldDef* archstone_of(int area)
 {
     int n; const WorldDef* w = worlds(&n);
     for (int i = 0; i < n; i++) if (w[i].area == area) return &w[i];
-    return nullptr;
+    return area == kTestArea ? test_level() : nullptr;
 }
 inline const char* area_name(int area)
 {
@@ -115,6 +120,7 @@ inline const char* area_name(int area)
     case 6: return "Stonefang Tunnel";
     case 7: return "Northern Limit";
     case 8: return "Tutorial";
+    case kTestArea: return "Test level";
     default: return "Unknown area";
     }
 }
@@ -123,7 +129,7 @@ inline std::string stage_tag(int area, int block)
 {
     if (area == 7) { char nl[8]; snprintf(nl, sizeof nl, "NL%d", block + 1); return nl; }
     int world = 0;
-    switch (area) { case 2: world = 1; break; case 6: world = 2; break; case 4: world = 3; break; case 3: world = 4; break; case 5: world = 5; break; case 1: return "Hub"; default: return ""; }
+    switch (area) { case 2: world = 1; break; case 6: world = 2; break; case 4: world = 3; break; case 3: world = 4; break; case 5: world = 5; break; case 1: return "Hub"; case kTestArea: return "Test"; default: return ""; }
     const int st = area == 3 ? block : block + 1;      /* the Shrine of Storms has no block 0 */
     char b[16]; snprintf(b, sizeof b, "%d-%d", world, st); return b;
 }
@@ -131,7 +137,7 @@ inline std::string stage_text(int area, int block)     /* "Boletarian Palace 1-1
 {
     const std::string t = stage_tag(area, block);
     std::string s = area_name(area);
-    if (area == 1) return s;
+    if (area == 1 || area == kTestArea) return s;
     if (!t.empty()) s += " " + t; else { char b[24]; snprintf(b, sizeof b, " (%d,%d)", area, block); s += b; }
     return s;
 }
@@ -150,6 +156,7 @@ inline bool spot_coords_ok(float x, float y, float z)
 {
     return std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && fabsf(x) <= kMaxXZ && fabsf(z) <= kMaxXZ && fabsf(y) <= kMaxY;
 }
+/* A place in the test level is no spot (block 70): the file may be used with a game folder that has no such map. */
 inline bool spot_ids_ok(int area, int block) { return area >= 1 && area <= 99 && block >= 0 && block <= 15; }
 /* Parse the file text. Never trusted: the header must be there with a version we know (else nothing is loaded,
  * *ok = false), every other line is "slot <1..8> <area> <block> <x> <y> <z>" -- anything else (unknown words,
@@ -374,6 +381,7 @@ struct PageState {
     bool busy = false;          /* an action is queued / running */
     bool have_last = false; int last_area = 0, last_block = 0;
     int cur_area = -1, cur_block = -1;
+    bool test_level = false;    /* our own test level is installed */
     const Spots* spots = nullptr;
 };
 struct RowOut { std::vector<modui::Row> rows; std::vector<int> ids; };
@@ -401,6 +409,8 @@ inline void build_rows(RowOut& r, int list, const PageState& st)
         int n; const WorldDef* w = worlds(&n);
         for (int i = 0; i < n; i++)
             row_add(r, W_WORLD0 + i, modui::Row::ACTION, w[i].name, w[i].tag, pl ? "Warp to its archstone. Loads the world." : need, pl);
+        if (st.test_level)
+            row_add(r, W_WORLD0 + n, modui::Row::ACTION, test_level()->name, test_level()->tag, pl ? "Developer tool: a field of things that break and explode." : need, pl);
         row_add(r, W_BACK, modui::Row::BACK, "Back", "", "Return to the Teleport page.");
     } else if (list == L_BOSSES) {
         int n; const BossDef* b = bosses(&n);

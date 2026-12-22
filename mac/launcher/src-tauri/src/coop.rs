@@ -76,21 +76,21 @@ pub fn lan_ip() -> Option<Ipv4Addr> {
 }
 
 /// Why Join can't start with what was typed (None: it can): one join code or address, not empty,
-/// no list.
-pub fn join_problem(typed: &str) -> Option<String> {
+/// no list. The page has the words (i18n.ts settings.coopBad.*).
+pub fn join_problem(typed: &str) -> Option<&'static str> {
     let t = typed.trim();
     if t.is_empty() {
-        return Some("co-op: Join needs the host's join code (the host's launcher shows it)".into());
+        return Some("empty");
     }
     if t.contains(',') || t.contains(';') {
-        return Some(format!("co-op: give one join code or address, without commas or semicolons ({t})"));
+        return Some("list");
     }
     if decode(t).0 == -1 {
-        return Some(format!("co-op: a word in the join code is misspelt ({t}). Check it with the host"));
+        return Some("misspelt");
     }
     let is_code = t.chars().all(|c| c.is_ascii_alphabetic() || "- _".contains(c));
     if !is_code && t.chars().any(char::is_whitespace) {
-        return Some(format!("co-op: give one address, without spaces ({t})"));
+        return Some("spaces");
     }
     None
 }
@@ -102,12 +102,12 @@ mod tests {
     #[test]
     fn codes() {
         assert_eq!(encode(Ipv4Addr::new(0, 1, 2, 3)), "acorn-actor-adult-album");
-        assert!(join_problem("").is_some());
-        assert!(join_problem("a, b").is_some());
+        assert_eq!(join_problem(" "), Some("empty"));
+        assert_eq!(join_problem("a, b"), Some("list"));
         assert!(join_problem("1.2.3.4").is_none());
         assert!(join_problem("acorn actor adult album").is_none());
-        assert!(join_problem("1.2.3.4 5.6.7.8").is_some());
-        assert!(join_problem("acorn-actor-adult-albun").is_some());
+        assert_eq!(join_problem("1.2.3.4 5.6.7.8"), Some("spaces"));
+        assert_eq!(join_problem("acorn-actor-adult-albun"), Some("misspelt"));
         assert!(join_problem("big-red-gaming-pc").is_none());
         assert!(join_problem("my-pc.example.com").is_none());
         for n in 0..=255u8 {

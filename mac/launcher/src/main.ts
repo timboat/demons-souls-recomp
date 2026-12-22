@@ -2,8 +2,8 @@ import { sizeOptionText } from "./shape";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask, open } from "@tauri-apps/plugin-dialog";
-import { booted, loadSettings } from "./boot";
-import { CONSOLE_LANGS, Key, Lang, currentOs, lang, setLang, setOs, t, translateDom } from "./i18n";
+import { booted, loadSettings, markOs } from "./boot";
+import { CONSOLE_LANGS, Key, Lang, currentOs, lang, setLang, t, translateDom } from "./i18n";
 import { initControls, renderControls, showControls } from "./controls";
 import { PICK_IDS, RebuildProgress } from "./progress";
 import { initSaves, refresh as refreshSaves, render as renderSaves } from "./saves";
@@ -642,6 +642,7 @@ function bindSettings() {
   bindSelect("random-hp", "randomHp");
   bindSelect("coop", "coop");
   bindText("coop-join", "coopJoin");
+  $("coop-join").addEventListener("input", () => $("coop-join").removeAttribute("aria-invalid"));
   bindCheck("god-mode", "godMode");
   bindCheck("easy-mode", "easyMode");
   bindCheck("omniroll", "omniroll");
@@ -1037,6 +1038,8 @@ function gameChosen(game: string) {
  *  not with boss rush or the Randomiser; Join's code box
  *  only with Join; Host shows this PC's join code on its network. */
 let coopCode: string | null | undefined;
+/** "a X b" at X -> "a ", "X", " b". */
+const splitAt = (s: string, at: string[]) => at.reduce((parts, x) => parts.flatMap((p) => p.split(x).flatMap((q, i) => (i ? [x, q] : [q]))), [s]);
 /** Host over the internet: undefined = not asked, null = asking the router. */
 let coopNet: { code: string | null; why: string | null } | null | undefined;
 function renderPlayMode() {
@@ -1066,7 +1069,10 @@ function renderPlayMode() {
   const net = !coopNet ? t("settings.coopNetAsking")
     : coopNet.code ? t("settings.coopNetCode", { code: coopNet.code })
     : [t("settings.coopNetNo"), coopNet.why ? t(`settings.coopNetNo.${coopNet.why}` as Key) : ""].join(" ").trim();
-  $("coop-code").textContent = host ? [net, coopCode ? t("settings.coopCode", { code: coopCode }) : ""].filter(Boolean).join("\n") : "";
+  const words = host ? [net, coopCode ? t("settings.coopCode", { code: coopCode }) : ""].filter(Boolean).join("\n") : "";
+  // the codes stay on one line each: their hyphens are places to break
+  const codes = [coopNet?.code, coopCode].filter((c): c is string => !!c);
+  $("coop-code").replaceChildren(...splitAt(words, codes).map((p) => (codes.includes(p) ? el("span", "join-code", p) : p)));
   renderLinuxExtras();
 }
 
@@ -1086,20 +1092,9 @@ function renderLinuxExtras() {
     (currentOs() === "linux" || currentOs() === "windows") && !!settings.screenShape && !noShape && !lacking("screen-shape-row");
 }
 
-/** The system the launcher runs on: its words (i18n forOs), and the rows only one system has
- *  (data-os="macos" etc., a space-separated list) shown there alone. */
+/** The system the launcher runs on: its rows (boot.ts), its words (i18n forOs) and its lists. */
 function applyOs(s: Status) {
-  setOs(s.os);
-  document.documentElement.dataset.os = s.os;
-  document.querySelectorAll<HTMLElement>("[data-os]").forEach((el) => {
-    if (el === document.documentElement) return;
-    const here = (el.dataset.os ?? "").split(/\s+/).includes(s.os);
-    el.classList.toggle("hidden", !here);
-    // an <option> of one system only: not offered elsewhere (hidden is not enough in every web view)
-    if (el instanceof HTMLOptionElement) el.disabled = !here;
-  });
-  const sub = document.querySelector<HTMLElement>(".brand-sub");
-  if (sub) sub.textContent = `recomp · ${s.osName}`;
+  markOs(s.os, s.osName);
   translateDom();
   // the lists and words that depend on the system (the Frame rate list, "this PC's language")
   fillFixedSelects();
@@ -1237,27 +1232,42 @@ function renderStatusList() {
   }
 }
 
+/** The line under the header. `refused`: why Play did not start, in the warning colour until the next message. */
+function homeMsg(text: string, refused = false) {
+  const msg = $("home-msg");
+  msg.textContent = text;
+  msg.classList.toggle("refused", refused);
+}
+
 let starting = false;
 async function startGame(diagnostic: boolean) {
-  const msg = $("home-msg");
   if (starting) return;
   starting = true;
   try {
     // Windows: the chosen translation goes into the game folder first (Arabic: a few minutes)
     if (currentOs() === "windows") {
-      msg.textContent = t("home.preparing");
+      homeMsg(t("home.preparing"));
       await invoke("prepare_language");
     }
     const r = await invoke<{ log: string; backup: string | null; backupError: string | null; report: string | null }>("play", { diagnostic, run: playRun() });
     gameRunning = true;
-    msg.textContent =
+    homeMsg(
       (r.report ? t("home.startedDiag", { dir: tilde(r.report) }) : t("home.started", { log: tilde(r.log) })) +
-      (r.backup ? t("home.backedUp", { id: r.backup }) : "") +
-      (r.backupError ? t("home.backupFailed", { e: r.backupError }) : "");
+        (r.backup ? t("home.backedUp", { id: r.backup }) : "") +
+        (r.backupError ? t("home.backupFailed", { e: r.backupError }) : ""),
+    );
     $("report-msg").textContent = "";
   } catch (e) {
     const err = String(e);
-    msg.textContent = err === "other-running" ? t("home.otherRunningRefused") : err.startsWith("no-copy:") ? t("home.noCopy") : err;
+    const join = err.startsWith("join:"); // coop.rs join_problem: "join:<why>"
+    if (join) $("coop-join").setAttribute("aria-invalid", "true");
+    homeMsg(
+      err === "other-running" ? t("home.otherRunningRefused")
+        : err.startsWith("no-copy:") ? t("home.noCopy")
+        : join ? t(`settings.coopBad.${err.slice(5)}` as Key, { code: settings.coopJoin.trim() })
+        : err,
+      true,
+    );
   } finally {
     starting = false;
   }
@@ -1267,7 +1277,7 @@ async function startGame(diagnostic: boolean) {
 
 $("play").addEventListener("click", async () => {
   if (gameRunning) {
-    await invoke("stop_game").catch((e) => ($("home-msg").textContent = String(e)));
+    await invoke("stop_game").catch((e) => homeMsg(String(e), true));
     return;
   }
   // Windows: run.py status first; a stale build gets the plan card instead (gui_design.md 3.8)
@@ -1277,13 +1287,12 @@ $("play").addEventListener("click", async () => {
 
 $("make-shortcut").addEventListener("click", async () => {
   const btn = $<HTMLButtonElement>("make-shortcut");
-  const msg = $("home-msg");
   btn.disabled = true;
   try {
     const path = await invoke<string>("create_play_shortcut");
-    msg.textContent = t("home.shortcutDone", { path: tilde(path) });
+    homeMsg(t("home.shortcutDone", { path: tilde(path) }));
   } catch (e) {
-    msg.textContent = t("home.shortcutFailed", { e: String(e) });
+    homeMsg(t("home.shortcutFailed", { e: String(e) }));
   } finally {
     btn.disabled = false;
   }
@@ -1403,6 +1412,7 @@ async function steamAction(kind: "add" | "remove") {
     if (!yes) return;
   }
   steamBusy = true;
+  homeMsg("");
   renderSteam();
   try {
     if (!(await steamClosed(msg))) return;
@@ -1467,7 +1477,7 @@ async function captureFrame() {
     text = String(e);
   }
   $("report-msg").textContent = text;
-  $("home-msg").textContent = text;
+  homeMsg(text);
   renderReport();
 }
 $("report-capture").addEventListener("click", captureFrame);
@@ -2250,7 +2260,7 @@ const gameExitWaiters: (() => void)[] = [];
 listen<number>("game-exit", (ev) => {
   gameRunning = false;
   gameExitWaiters.splice(0).forEach((f) => f());
-  $("home-msg").textContent = t("home.exited", { code: ev.payload });
+  homeMsg(t("home.exited", { code: ev.payload }));
   refreshStatus();
   refreshReport();
   if (troubleOpen()) showLog();
@@ -2270,7 +2280,6 @@ async function main() {
   settings = await loadSettings<Settings>();
   setLang(settings.uiLang as Lang);
   translateDom();
-  booted();
   bindSettings();
   renderStepsPick();
   initControls();
@@ -2313,6 +2322,7 @@ async function main() {
   initMoreSections();
   applyLang(settings.uiLang as Lang);
   await refreshStatus();
+  booted();
   // the Play page's cards (showView("home") reads them again on every later visit; an open folded
   // section reads its own when initMoreSections opens it)
   refreshScreens();
@@ -2353,4 +2363,4 @@ async function main() {
   } else if (status && !status.builds?.ok && !installCard() && !winSetup) goTo("updates:install");
   else if (view) goTo(view);
 }
-main().catch(reportError);
+main().catch(reportError).finally(booted);

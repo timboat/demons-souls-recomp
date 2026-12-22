@@ -6066,6 +6066,9 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      launcher's help text; the English and Portuguese hint strings said "US disc only").
    - **Not tested:** the EU lift on a real second language (the run is English text; the disc has En, Fr, De, Es, It), a long session, 16:10 / 21:9 shapes on EU, the Linux build,
      the EU launcher flow (install from the Tauri launcher), the old EU patch's other staleness (see above).
+   - **What the EU patch still lacks (2026-12-22, both patches compared line by line with the addresses blanked):** fix 221's arm64 code of synth2 (three hunks in SPU program 0010: speed on
+     Android and Apple chips only; the Asia and Japan patches lack it too), fix 340's DES_SKIP_NOTICE and fix 366's test level (both US only so far). Nothing else. Regenerating needs an unpatched EU lift
+     (the EU disc, setup steps 1-4) and the address map: see tools/port_patch_eu.py.
 
 260. **Randomiser runs: a world and saves per playthrough (tools/make_random.py; 2026-12-16):**
     - Before: one random/seed.txt and one random/gamedata, so every randomiser character shared one world.
@@ -6189,7 +6192,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
      - Fix that works (tested): give every enemy part a valid collision index (112, any NL2 collision part, 104-147 in the table; 104-107 and 122-124 made the characters fall into the void at y -1097, 108-121 stood on
        the floor). With it all 21 are active at their MSB positions standing on the floor (y 96.5 / 76.5 / 46.5 ...), flags 0x00190040, and with the lua hide removed they render (translucent figures, screenshot
        testenv/stress/runs/nl2h/shot.png). tools/make_nl2_enemies.py writes mods/50-NL2-enemies-EXPERIMENTAL.zip (MSB + lua); the files it makes are byte-identical to the tested ones.
-     - (See fix 344: no AI scripts or navmesh are loaded there.) NOT proven: that they attack or chase (in 18 s with the player 11-13 m away, in god mode, none moved or aggroed; the translucent Shadow Man may need its own trigger / the destroyed candelabra, or a navmesh
+     - (See fix 344: no AI scripts or navmesh are loaded there; with them they chase and attack.) NOT proven by this fix's test: that they attack or chase (in 18 s with the player 11-13 m away, in god mode, none moved or aggroed; the translucent Shadow Man may need its own trigger / the destroyed candelabra, or a navmesh
        link), that the mods/ loader picks up this archive (tested with a hard-linked game copy, not through game_mods), that the right collision per enemy matters for far groups (they were active from 50-250 m
        away with 112, so probably not), the candelabra objects (1007-1019) and the shadow objects, EU / Asia / Japan.
      - Test aid: DES_MODMENU_TEST_SPAWNPAGE="<sec>:chrs,<tag>" logs every placed enemy's slot, entity id, think / npc, team, HP, flags, position and distance to the player ([nl2] lines).
@@ -6480,6 +6483,10 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       and removed again on file copies of the European disc and of Asia / Japan 1.04 (all files back to the original bytes). The
       1.04 trees used the European and USA discs' copies of the fonts (same file sizes in the Asian / Japanese file lists).
       Not tested: anything in the game, the title movie off the USA disc, the Asia 1.00 and Japan 1.00 text and layout.
+    - In the game on the USA disc (2026-12-22): right but for the Status tab, where name, sex and class were drawn over their labels (older than this fix). Those
+      three boxes are as wide as the row (12 to 336) and drb_rtl.py aligned them right, where the value stands. They stay left now, by string id (FMG 77,
+      32000-32002) and box sides, as the creation and profile screens use the same strings in narrower boxes. The bit was tried by hand in the game; the
+      script's output was compared on copies of the USA and the Asia / Japan 1.04 menu.drb (same boxes). Europe: the boxes were not looked at.
     - Seen, not changed: make_boss_rush.py eng_dir() and kbm_icons.py eng_dir() use NA_ENGLISH on the European disc, which the game does
       not read there.
 
@@ -6531,7 +6538,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       Android (NDK) and never run. test_savedata_param_sfo.c was adapted.
     - Relies on: a drive that honours a flush, an atomic rename. Under Proton the folder flush (FlushFileBuffers on a directory) is assumed to reach fsync; not checked.
 
-344. **Northern Limit 2 enemies: no AI scripts and no navmesh are loaded for that world (branch nl2-enemies; tools only, not run in the game).**
+344. **Northern Limit 2 enemies: no AI scripts and no navmesh are loaded for that world (branch nl2-enemies; tools only; run in the game on the USA disc 2026-12-22).**
     - First cause, from the disc and the lifted code: there is no SCRIPT/m07.luabnd (every played world has one). func_0034E338 asks for
       script:/m%02d.luabnd and gets a file object even when the file is missing; func_001419D8 then loads the loose AI list
       (ai:/ai_script.loadlist) only when that object is null, so it never does. The event scripts are asked for by name, which is why the loose
@@ -6554,8 +6561,13 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - The bundle is for the whole world: with the mod, Northern Limit 1 and 3 also take their event scripts from it (the same text).
     - NVM (big-endian): u32 1, vertex count / offset, triangle count / offset; vertices 3 x f32, triangles 28 bytes (3 vertices, 3 neighbours, flags).
     - Tests: tools/tests/test_make_nl2_enemies.py (made-up data); on the US disc's files the archive builds and make_mods.py takes all 5 files.
-    - To confirm in the game: the enemies stand, notice, chase and attack; none falls (322 saw falls with parts 104-107 and 122-124, which
-      include floors now used: h0000, h0018, h0019); Northern Limit 1 still loads with the mod. Asia / Japan / Europe: not looked at.
+    - In the game (USA disc, next-batch e4512c8, 2026-12-22, reached by teleport): without the mod all 20 characters are inactive. With it the 18 that
+      have a floor are active and none fell (322 saw falls with parts 104-107 and 122-124, which include floors now used: h0000, h0018, h0019). All 16
+      Shadow Men notice and chase a player in front of them; hits seen from all groups but 762 (it chased, then stayed 3.5 m away for 24 s). They can be
+      killed (310 HP each; tried on groups 737, 757 and 750-752, the player's souls went from 3068 to 3494). c1030 (812) and c2130 stand but never act: the disc gives them no parameters. c4040 / c7050 / c7090 stay
+      inactive, as meant. Northern Limit 1 and Boletaria still load with the mod.
+    - The game's own data, not a fault: they do not react to a player behind them (parameter 212000: hearing 0.1 m, sight 20 m, 120 degrees in all).
+    - Not tested: Asia / Japan / Europe, breaking a candelabra, boss events, Northern Limit 3 with the mod, a full walk through the level.
 
 345. **Sound out of sync (player report, Europe disc on Windows, custom 120 fps; branch sound-sync, 2026-12-21): what can make sound late,
      two faults of the output fixed, the delay now in the recording. The player's own cause is NOT known; nothing here was run in the game.**
@@ -6591,6 +6603,10 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
        on a made-up device: 80 ms hitch, device gone for 3.5 s, a device that dies at once; the old file never reopens). The same thread on this PC's
        HDAUDIO output, silent, 9 s: queue 15 ms, delay 35-36 ms, back at 35 ms after a 300 ms stop. tools/tests/test_perf_report_sound.py.
        cellAudio.c and sys_event.c pass a syntax check for Android; not compiled for Linux or macOS. setup/selftest_patches.py ok.
+     - 2026-12-22, a raised queue came down after two minutes, not one: the half second in which it refills counted as "near empty" and spoilt the first
+       minute. That half second is left out now (audio_hold.h). In the model a 30 ms hitch is undone 60.5 s after it; not run in the game.
+     - Open, older than this fix: a stall of 10 to 48 ms of the whole program adds silence of about its own length (the Windows loop mixes the missed blocks back to
+       back and the game has filled only one of them). Over 50 ms adds none.
      - Next report: "voice synthesis behind" at the marks = CPU; "missed" = the game's mixer starved; delay growing from the first to the last
        minute = the output; all flat = Bluetooth / the TV, or a freeze during a cutscene.
 
@@ -6647,6 +6663,12 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       closes it after a normal end); menu entries for the F12 captures, frame-timing recordings and models folders; the message for a badly typed
       Extra variable; a window on PCs without WebView2.
     - Not checked: a real Windows with WebView2 missing or damaged, a real update from v2026.12.17, a git clone's SETUP.bat, the release workflow.
+    - Faults seen in the launcher's pictures of 2026-12-22, changed the same day (page tests and tsc pass; the Rust part is not compiled yet and nothing was looked at on the screen):
+      the Mac page showed for 0.3 s at every start on Windows. boot.ts now sets the system's rows, its name and the language box before the page, which shows once the
+      settings and the first status are in it (after 1.5 s at the latest). The window was white before the page: tauri.conf.json backgroundColor = the page's --bg.
+      A refused Join was English and grey: coop.rs join_problem gives a word (empty, list, misspelt, spaces), i18n.ts has the sentences, in the warning colour, and the box is
+      marked. The Join box is as wide as the card (longest code 35 letters); a code no longer breaks at a hyphen on the Host page. WebView2 registered but its files gone:
+      webview2_ready asks for the version as Tauri does, before Tauri, so only our box comes up.
 
 360. **Randomiser (enemies): at least six enemy types in every block (user: "I swear I see the same ones"; branch randomizer-ai).**
     - Measured over 100 seeds: the draw was fair (33 models, 2.6 to 3.5% of all enemies each), but a block got only max(3, its own type count)
@@ -6661,7 +6683,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - The enemies of an existing run change with this (same seed, another draw); its items do not.
     - Test: tools/tests/test_make_random_enemies.py.
 
-361. **Crash 1 to 2 s after the start with the saved pipeline list (fix 326); DES_UI_EDGE=clamp is the default (branch pso-crash, 2026-12-22; reviewed and syntax-checked, not built or run yet).**
+361. **Crash 1 to 2 s after the start with the saved pipeline list (fix 326); DES_UI_EDGE=clamp is the default (branch pso-crash, 2026-12-22; built and run on Windows: 120 starts, no crash).**
     - Seen in the next-batch tests: 10 of about 93 starts with the list on died with 0xC0000005 or 0xC0000374, or stopped without a message, often after
       "[pso-fail] create hr=0x80004005 / 0x80070057 / 0x8007000E". 0 of 19 starts with LD_PSO_LIST=0 did. (19 good starts alone prove little at that rate: 12% by chance.)
     - Cause: AddRef and Release of an ID3DBlob in d3dcompiler_47.dll are not atomic. AddRef is mov eax,[rcx+8] / inc eax / mov [rcx+8],eax, for blobs of D3DCreateBlob
@@ -6685,8 +6707,21 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       inventory bar from 53 / 105 / 70 (of 255) to 0 / -1 / 0; 1x shows -2. The log always has one line at the first quad draw:
       "[ui-edge] mode clamp (DES_UI_EDGE=not set, the default; off, clamp, texel, inset or point), only above 1x".
     - Tests: libs/video/tests/test_blob_cache.c (threads on the real cache header; `--old` counts the lost references of the old way), mac/tests/test_ui_edge.c.
-      Both pass a syntax check. Neither has been run, and the renderer has not been built with this change. `clamp` was run in the game on Windows (Direct3D 12) only, not on
-      Vulkan or Metal.
+      Both pass on Windows; `--old 8` shows the lost references. `clamp` was run in the game on Windows (Direct3D 12) only, not on Vulkan or Metal.
+    - Game test (2026-12-22, RTX 4090, 834 pipelines in the list, 6 s a start, old and new program in turns). Bad = a crash or a "[pso-fail]" line.
+
+      | Program | Starts | Bad |
+      |---|---|---|
+      | with this fix, defaults | 60 | 0 |
+      | with this fix, LD_PSO_THREADS=8 | 30 | 0 |
+      | with this fix, RSX_SHADER_PRELOAD=0 | 20 | 0 |
+      | with this fix, a fresh copy of the program each time (cold driver cache) | 10 | 0 |
+      | before (d99da58), defaults | 30 | 3 |
+      | before, a fresh copy each time | 10 | 0 |
+
+      The three bad ones were the known fault: "[pso-fail] create hr=0x80004005", then a crash on rsx_pso_list or on a D3D background thread, or 0xC0000374 (heap damage).
+      With an empty shader cache a 150 s run and the two starts after it were clean (207 of 207 rebuilt). At 2x with DES_UI_EDGE unset the seams measure as with
+      `clamp`, with `off` as before, and 1x is unchanged. Not run: an AMD or Intel card, Proton.
     - To judge a start by its log: "N of N saved pipelines rebuilt" is the normal line. "M of N ..., the rest continues in the background" is no fault: the 2 s wait ran out, as the first
       start after a new build or a driver update can do. A crash, a "[pso-fail]" line or a start without any "[pso-list]" line is.
 
@@ -6713,7 +6748,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       their lifted code. setup/selftest_patches.py passes.
     - To confirm in the game: the click pair above, and one sound for a far tab, in the inventory and at a vendor (DES_POINT_LOG=1 marks the ones left out "muted").
 
-363. **Breaking many objects at once: test switches and perf log lines (Dr Cage's report: frames drop when boxes break; branch break-objects, 2026-12-22; compile checks and Python tests only, nothing built, nothing run in the game).**
+363. **Breaking many objects at once: test switches and perf log lines (Dr Cage's report: frames drop when boxes break; branch break-objects, 2026-12-22; drop measured on our test level, switches not yet).**
     - What a break does: the game thread swaps the object for its loose pieces, each a Havok body, in one step (func_002484C8). From then on they cost
       the Havok PPU thread and SPU images 6 to 8 (integrate, collide, query) until they rest. The game counts the moving pieces every step (func_0024E0B0) and
       cuts back itself: level = pieces / 200; at level L one piece in 2^L stays in collision layer 14, the rest go to layer 15 (func_00247448); from level 5
@@ -6733,7 +6768,13 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Green summon fog: not reproduced. Read in the code: a draw that samples the picture it draws into gets a copy of the whole target per draw
       (surface_feedback_srv), and a soft particle draw after a depth write one full-size depth pass. Both grow with the internal resolution. Whether the
       fog does either is not known; the "copies" line of a recording at the fog says so.
-    - Not tested: all of it in the game; the EU, Asian and Japanese discs have none of the US-only parts.
+    - First runs in the game (2026-12-22, test level of fix 366, 7950X3D + RTX 4090, 120 fps mode, 720p window): **the drop shows on this PC.** 1 clean compared run, 2 clean warm-up runs and
+      1 run with the user at the PC, all alike; a full three rounds is still to do. 150 objects at once (3,858 pieces): 120 -> 18 fps for the worst half second, frames up to 78 ms,
+      normal again after 2.6 s. 50 objects (1,118 pieces): 106 to 108 for the worst half second, frames up to 16 ms. 10 objects: nothing. Without a break (2 runs): 120 throughout.
+    - Who works then: the SPU job threads together (about 105 -> 440% of a core in the worst second) and the Havok PPU thread (0 -> 53%); the game thread uses 27 ms in the step that
+      breaks 150 objects and about 2 to 4 ms per step after it. Two rows of powder barrels are a different case: 740 pieces, but 120 -> 60 fps for 2.4 s with HighGraphics at 99% of a core.
+    - Still not run: the switches above, the -O2 program, the share of lock waiting (SPU_LR_WAIT_STATS), fewer cores, 60 fps, Stonefang, real hits. No default changed.
+    - Not tested: the switches in the game; the EU, Asian and Japanese discs have none of the US-only parts.
     - Tests: tools/tests/test_perf_report_breaks.py, setup/tests/test_perf_flags.py.
 
 364. **Android: the performance recorder, and the mod menu on a small screen (branch android-recorder, 2026-12-22; no Android or Windows build made, nothing run on a device).**
@@ -6786,3 +6827,49 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Tested on the PC: 33 good and bad packages against DriverPackage.java, the fallback rules (static_asserts), all Java against android-35, the changed
       C / C++ and libadrenotools' sources with the NDK's -fsyntax-only, the patch on a clean base. Not tested: the native libraries' build, the APK, any
       device, any driver, and whether a driver other than Qualcomm's helps at all (the Thor is limited by its processor).
+366. **Our own test level: a field of things that break and explode (user's wish; branch test-level, 2026-12-22; works in the game: a fire bomb sets off a row of barrels, with sound).**
+    - `tools/make_test_level.py` makes the map m99_70_00_00 from the player's game folder: docs/TEST_LEVEL.md. Section 1 at medium size: 305 breakable objects of 16 models, 31 explode, 8,534
+      loose pieces, two floor tiles. The layout is the list SECTIONS. Output: a second game folder of hard links (or only the 12 files). No mod zip: a mod would run on the player's own saves.
+    - Why area 99: the disc has loadable developer maps there (m99_60_00_00 and others) with loose files and no bundles, block 70 is free, and no player gets there. Floor, collision, navmesh, mcg
+      and mcp are m99_99_98_10's (a flat 100 x 100 m square). Changed in them: the map id at 0x10 of the mcp (63460000), its box, and the map name inside the nvmbnd.
+    - The MSB is new: floor and collision once per tile, the objects, the player starts (999, -1, 101-103), one hidden character (c2110, NpcParam 211099, entity 400) and one tree node. Every field that
+      is not a position, name, id or the player starts' yaw equals a part on the disc (m99_99_98_10; the hidden one m06_00_00_00 c2110_0042), compared byte by byte, but for the objects' draw group 1.
+    - Explosions as in Boletaria's script (m02_00_00_00.lua): OnFireDamage on the barrel -> CastPointSpell(400, barrel, 10190 or 10200, 0, 0, 0). Entity ids 2001 on, event flags 13101 on: no script, talk
+      script, character script or map event of the disc holds a number in 13086-13499.
+    - Effects: SFX/ds_sfxbnd_mNN.ffxbnd is loaded per area by func_00515728(area), and 99 has none, so explosions would be invisible. The lifted function now asks ds_test_level_sfx_area (99 -> 2,
+      Boletaria's); every other area is unchanged. US patch only, as for the other US-only test parts.
+    - Sounds (measured, see the second session below): the same hook in func_003DDF38(area), which loads ds_se_mNN and ds_bgm_mNN. Both explosion effects (f0096108, f0092001) play sound 96108: the record 4B .. 3E <number> in the .ffx (230 of the
+      disc's 243 such numbers are names in its sound banks). s000096108 is only in ds_se_m02 and ds_se_m06; ds_se_m99 holds two names. The unloader func_003DDD28 uses the number stored at +0x10, so it
+      unloads what was loaded. o4211, o4215, o4217, o6750, o6751 and o6752 have their sounds in areas 4 and 6: silent here, so they stand only in the sample row.
+    - Which way a start looks: along -(sin yaw, cos yaw). Seen in old recordings with the stick held forward: 1-1's start (yaw 175) walks along +z, the Nexus start (yaw 0) along -z. So the
+      starts have yaw 180; with 0 the player stood with his back to the field.
+    - A way in: `DES_TEST_LEVEL=1` = row "Test level" in the mod menu's Worlds list when the folder has the level; `go` = also there by itself once the save is loaded. DES_WARP_AT=<sec>:99,70,999 works too.
+      The saved spots refuse the level, so no spot can lead a normal game into a map it does not have.
+    - `DES_BOOM_AT=<sec>:<id>[-<last>][:<behaviour>[:<owner>]],...` (ds_break_test.cpp): func_00446260, the script function above, at the given objects, with a "boom" line in the perf log.
+    - Saves: arriving makes an autosave with this map's id. The level needs a PS3_GAMEDATA_ROOT of its own; without one DES_TEST_LEVEL does nothing (the
+      program would use ./gamedata, the normal saves). DES_WARP_AT has no guard.
+    - `--block 60` writes the same level in place of the disc's m99_60_00_00: the fallback if only the new block does not load.
+    - Tests: tools/tests/test_make_test_level.py (18, no game data: sizes, chains reach the next barrel, the way is clear, what breaks is in view, the check finds 18 made faults, a second section, the source stays as it is),
+      mac/tests/test_modmenu_world.cpp. A run on the US disc's files with `--check` at four sizes, twice the same bytes. The lifted patch applied to a clean copy of its file, the two project files checked
+      for syntax on Windows.
+    - First run in the game (a32a3ee, US disc, 60 fps, muted, two runs, exit code 0): the disc's m99_60_00_00 loads, and so does m99_70_00_00. The player stands still (y 1.5 = floor 0), looks at the field,
+      305 objects are breakable, whole and on the ground, with a ground texture and a plain grey sky. DES_BOOM_AT at 2001 and 2011: "1 of 1" twice, fire in the pictures, then loose pieces: so the effect
+      hook works. Arriving saved the game with the map id 63460000, in the test's own save folder only.
+    - Not working in that run: the level's script never started (no print, the .lua files never opened), so a row did not go on by itself: only the barrels within the explosion's reach broke.
+      Cause: func_00493E48 looks an event script up among the loaded files and does nothing when it is not there. The files come only from script:/mNN.luabnd, and func_0034E338 skips that request for area 99
+      (compare with 0x63 before 0x0034E494). No loose .lua is ever read for events. (The same for area 7: a run of Northern Limit 2 without the mod opens no event script, so what fix 344 says about the
+      loose m07_01_00_00.lua is wrong.)
+    - Fix: make_test_level.py writes SCRIPT/m99.luabnd.dcx.sdat (shared scripts, the level's two, the AI library and the owner's AI scripts; script_bundle of make_nl2_enemies.py, whose m07 bundle is
+      known to work), and the lifted function asks for it when the file is there (ds_test_level_bundle). Without the file the disc's area 99 maps stay as they were.
+    - Second session, same day (program of ae98172, 60 fps, muted, every run exit code 0). **The script bundle cures it**: "Initialize m99_70_00_00 end", "31 objects explode". DES_BOOM_AT at 2001 and
+      at 2011 broke 20 of 305: both rows to the end. A barrel follows the one before by 0.03 s (perf log), a row of ten takes 0.3 s; there is no half-second fuse.
+    - A real fire bomb (Square, no DES_BOOM_AT) from x -5, z 6: 0 -> 10 broken, the whole small row; from z 17: the whole big row, 10 -> 20. The bomb needs 1.8 s from the button to the barrel.
+    - Sound, from AUDIO_WAV with loud.py: the bang alone at the already broken barrel 2001 has 85% of its energy below 200 Hz, ten breaking objects 42%; the row of ten is one burst of 4 s. Ten bangs in
+      0.3 s reach the limit of the mix for 0.7 s (8% of the samples at 1.0): rough for a moment. Whether the PS3 did the same was not looked at.
+    - Back to 1-1 by warp: map 2,0 at its start, its script runs. The floor's seam: walked from z 46 to 83, y 1.50 all the way.
+    - Breaking in groups (120 fps): 10 of 10 (220 pieces), 50 of 50 (1,100), 150 of 150 (3,870) in one step, both rows, the nine barrels among the crates, then the last 26: all 305 gone, no crash. That was
+      a look, not a speed test. A weapon hit (R2) on a powder barrel only breaks it, the row stays.
+    - For the speed test of fix 363 on this level: a short DES_TELEPORT_AT to the side turns the camera. From the start to -12, -45 it ends up looking along -x with the field only at the right edge
+      of the picture. A longer way forward leaves it behind the player (to -5, 6 it looked at the rows). Look at a picture before measuring.
+    - The user's way in, a copy of his PLAY_TEST_LEVEL.bat run by cmd (muted, saves copied, god mode off): DES_TEST_LEVEL=go brought him to the start point by itself; both rows by fire bomb; out to 1-1 and
+      in again: 305 whole; a deadly fall: YOU DIED, back at the level's start with 305 whole. The Fireball spell sets off a row too. The saved pipeline list was on: 1132 of 1132.

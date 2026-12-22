@@ -454,6 +454,7 @@ patches/                     runtime patch (ps3recomp-local.patch) and game-code
 tools/                       disc extraction, SPU lifting, region porter, perf report, mod and model tools
 translations/arabic/         the Arabic translation: our text, fonts (OFL) and its installer
 linux/, mac/, android/       the other systems' builds (docs/LINUX*.md, docs/MACOS.md, docs/ANDROID.md)
+docs/TEST_LEVEL.md           our own test level: a field of things that break and explode (developer tool)
 docs/NOTES.md                development log: every fix, why, and how it was measured
 ```
 

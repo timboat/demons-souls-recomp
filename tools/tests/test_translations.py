@@ -20,6 +20,7 @@ for p in (os.path.join(ROOT, 'translations', 'arabic'), os.path.join(ROOT, 'tran
           os.path.join(ROOT, 'setup'), os.path.dirname(HERE), HERE):
     sys.path.insert(0, p)
 import check_translation as ct                  # noqa: E402
+import drb_rtl                                  # noqa: E402
 import fmg                                      # noqa: E402
 import gamefiles                                # noqa: E402
 import translations as tr                       # noqa: E402
@@ -236,6 +237,34 @@ class Movie(Base):
             apply_ar.layout(usr, out)
         self.assertTrue(os.path.isfile(os.path.join(out, 'MENU', 'menu.tpf')))
         self.assertFalse(os.path.exists(os.path.join(out, 'MOVIE', 'ds_title.pam')))
+
+
+def drb(boxes):
+    """A menu.drb of Text shapes only: [(left, top, right, bottom, FMG id, string id)], all left-aligned."""
+    def sec(tag, body, count):
+        d = tag.encode()[::-1] + struct.pack('>III', len(body), count, 0) + body
+        return d + bytes(-len(d) % 16)
+    shpr = b''.join(struct.pack('>hhhh', *b[:4]) + bytes(14) + bytes([0, 1]) + bytes(4) + struct.pack('>II', *b[4:])
+                    for b in boxes)
+    size = len(shpr) // len(boxes)
+    return bytes(16) + sec('STR\0', 'Text\0'.encode('utf-16-be'), 1) + sec('SHPR', shpr, len(boxes)) + \
+        sec('SHAP', b''.join(struct.pack('>II', 0, i * size) for i in range(len(boxes))), len(boxes)) + sec('END\0', b'', 0)
+
+
+class Layout(Base):
+    def test_only_the_status_tabs_wide_labels_stay_left(self):
+        """The name, sex and class labels as wide as their row; the same strings in narrower boxes go right."""
+        boxes = [(12, 10, 336, 33, 77, 32002), (12, 42, 336, 65, 77, 32000), (12, 74, 336, 97, 77, 32001),
+                 (256, 211, 406, 240, 77, 32001), (137, 159, 373, 185, 77, 32002), (12, 10, 336, 33, 77, 32003),
+                 (12, 10, 336, 33, 76, 1)]
+        src, dst = os.path.join(self.tmp, 'in.drb'), os.path.join(self.tmp, 'out.drb')
+        write(src, drb(boxes))
+        with contextlib.redirect_stdout(io.StringIO()):
+            drb_rtl.main(src, dst)
+        with open(dst, 'rb') as f:
+            d = f.read()
+        shapes = drb_rtl.drbparse.parse(d)[1]
+        self.assertEqual([d[s['off'] + 0x16] & 1 for s in shapes], [0, 0, 0, 1, 1, 1, 0])
 
 
 class Update(Base):

@@ -43,7 +43,10 @@ static void test_tables()
     assert(stage_tag(2, 0) == "1-1" && stage_tag(2, 3) == "1-4" && stage_tag(6, 2) == "2-3" && stage_tag(4, 0) == "3-1" && stage_tag(3, 1) == "4-1" && stage_tag(3, 3) == "4-3" && stage_tag(5, 2) == "5-3");
     assert(stage_tag(1, 0) == "Hub" && stage_tag(8, 1) == "");
     assert(stage_text(2, 0) == "Boletarian Palace 1-1" && stage_text(1, 0) == "Nexus" && stage_text(8, 1) == "Tutorial (8,1)");
-    assert(std::string(area_name(99)) == "Unknown area");
+    assert(std::string(area_name(98)) == "Unknown area");
+    /* our own test level: a stage to warp to, in none of the tables */
+    assert(find_stage(99, 70) && find_stage(99, 70)->point == 999 && !find_stage(99, 60) && !find_stage(2, 70));
+    assert(archstone_of(99) == test_level() && stage_text(99, 70) == "Test level" && stage_tag(99, 70) == "Test" && !spot_ids_ok(99, 70));
 }
 
 static void test_spots_file()
@@ -247,6 +250,9 @@ static void test_rows()
     st.player = true;
     r = RowOut(); build_rows(r, L_WORLDS, st);
     assert(r.rows.size() == 9 && r.rows[0].label == "Nexus" && r.rows[1].label == "Boletarian Palace" && r.rows[8].kind == modui::Row::BACK && r.ids[8] == W_BACK);
+    st.test_level = true; r = RowOut(); build_rows(r, L_WORLDS, st);            /* the test level is installed: one more row */
+    assert(r.rows.size() == 10 && r.rows[8].label == "Test level" && r.ids[8] == W_WORLD0 + 8 && r.rows[8].enabled && !r.rows[8].help.empty() && r.ids[9] == W_BACK);
+    st.test_level = false;
     r = RowOut(); build_rows(r, L_BOSSES, st);
     assert(r.rows.size() == 17 && r.ids[0] == W_BOSS0 && r.ids[15] == W_BOSS0 + 15 && r.rows[0].label == "1-1  Phalanx" && r.rows[0].value == "Boletarian Palace");
     assert(r.rows[10].label == "4-1  Adjudicator" && r.rows[15].label == "5-3  Maiden Astraea");
