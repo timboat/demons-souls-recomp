@@ -13,7 +13,8 @@
 #   android/build_deps.sh
 #
 # DES_SDL_ONLY=1: no glslang. DES_ADRENOTOOLS_ONLY=1: only libadrenotools, and its failure is this script's.
-# Environment: android/env.sh (ANDROID_HOME, ANDROID_NDK, DES_ANDROID_PREFIX, DES_ANDROID_SRC).
+# Environment: android/env.sh (ANDROID_HOME, ANDROID_NDK, DES_ANDROID_PREFIX, DES_ANDROID_SRC). JOBS: parallel compile jobs,
+# as in build_so.sh.
 set -eo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # In Termux on an Android device the compiler is Termux's own clang: no NDK and none of env.sh.
@@ -27,6 +28,7 @@ else
   SRC=$SRC_DIR
   OUT=$PREFIX
 fi
+JOBS_ARG=(${JOBS:+-j "$JOBS"})
 SDL_V=2.30.12
 GLSLANG_V=15.4.0
 [ -n "$ON_DEVICE" ] || [ -f "$NDK/build/cmake/android.toolchain.cmake" ] || { echo "ERROR: no NDK at '$NDK' (ANDROID_NDK)" >&2; exit 1; }
@@ -67,7 +69,7 @@ adrenotools() {
   # (CMAKE_ANDROID_ARCH_ABI: its CMakeLists.txt asks for it before the toolchain file has been read)
   cmake -S "$s" -B build-adrenotools "${X[@]}" -DCMAKE_ANDROID_ARCH_ABI=arm64-v8a -DANDROID_STL=c++_static \
         -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_SHARED_LIBS=ON -DGEN_INSTALL_TARGET=ON || return 1
-  ninja -C build-adrenotools install || return 1
+  ninja -C build-adrenotools ${JOBS_ARG[@]+"${JOBS_ARG[@]}"} install || return 1
   for n in adrenotools hook_impl main_hook; do [ -f "$OUT/lib/lib$n.so" ] || return 1; done
   echo "libadrenotools ${ADT_C:0:7} for arm64-v8a in $OUT"
 }
@@ -88,11 +90,11 @@ else
 fi
 [ -z "${DES_ADRENOTOOLS_ONLY:-}" ] || { adrenotools; exit; }
 cmake -S SDL2-$SDL_V -B build-sdl "${X[@]}" -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST=OFF ${SDL_X[@]+"${SDL_X[@]}"}
-ninja -C build-sdl install
+ninja -C build-sdl ${JOBS_ARG[@]+"${JOBS_ARG[@]}"} install
 [ -n "$ON_DEVICE" ] || adrenotools || echo "warning: no libadrenotools: the app cannot load a custom graphics driver" >&2
 [ -z "${DES_SDL_ONLY:-}" ] || { echo "SDL2 $SDL_V for arm64-v8a in $OUT"; exit 0; }
 cmake -S glslang-$GLSLANG_V -B build-glslang "${X[@]}" -DENABLE_OPT=OFF -DGLSLANG_TESTS=OFF \
       -DENABLE_GLSLANG_BINARIES=OFF -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON
-ninja -C build-glslang install
+ninja -C build-glslang ${JOBS_ARG[@]+"${JOBS_ARG[@]}"} install
 echo "SDL2 $SDL_V + glslang $GLSLANG_V for arm64-v8a in $OUT"
 # The Java side of SDL (org.libsdl.app) in android/app/src/main/java is SDL2-$SDL_V/android-project's, unchanged.
