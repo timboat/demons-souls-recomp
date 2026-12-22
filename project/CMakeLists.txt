@@ -289,6 +289,7 @@ set(DS_SOURCES
     ds_modmenu_items.cpp   # the mod menu's Items page: give via AddInventoryItem, inventory read-back (pure part: ds_modmenu_items.h)
     ds_modmenu_spawnpage.cpp   # the mod menu's Spawn page: clone a placed enemy part with the game's creators (pure part: ds_modmenu_spawnpage.h)
     ds_modmenu_spawn.cpp   # spawn research spike: live character list dump (DES_MODMENU_TEST_SPAWN)
+    ds_break_test.cpp   # fix 363: breakable objects: debris lines in the perf log, DES_DEBRIS_LOD, DES_BREAK_AT (test)
     ds_coop.cpp   # co-op step 1: summon between two copies through a key file (DES_COOP)
     ds_coop_server.cpp   # co-op Host / Join: the host's built-in server, the guest's line to it
     ds_upnp.cpp   # co-op Host / Join: ask the host's router to forward the co-op ports (UPnP IGD / NAT-PMP)
@@ -509,7 +510,18 @@ endif()
 # come after the block above, which replaces each file's options.
 set(DS_PPU_O2_UNITS 013 014 015 016 040 056 061 074 075 116 126 CACHE STRING
     "ppu_recomp_NNN.cpp units built at -O2")
-foreach(u IN LISTS DS_PPU_O2_UNITS)
+# Fix 363 (off: not measured yet): the Havok units a break of many objects runs in as well -- 092 collision agents,
+# 105 broadphase and islands, 106 MOPP, 107 continuous simulation (stack samples of fix 223, on Android).
+# cmake -DDS_PPU_HAVOK_O2=ON; DS_PPU_HAVOK_O2_UNITS for another list (102 103 104 = bodies, world, contacts).
+option(DS_PPU_HAVOK_O2 "Also build the Havok PPU units at -O2 (NOTES fix 363)" OFF)
+set(DS_PPU_HAVOK_O2_UNITS 092 105 106 107 CACHE STRING "The units DS_PPU_HAVOK_O2 adds")
+set(DS_PPU_O2_ALL ${DS_PPU_O2_UNITS})
+if(DS_PPU_HAVOK_O2)
+    list(APPEND DS_PPU_O2_ALL ${DS_PPU_HAVOK_O2_UNITS})
+    list(REMOVE_DUPLICATES DS_PPU_O2_ALL)
+    message(STATUS "Havok PPU units at -O2 (DS_PPU_HAVOK_O2): ${DS_PPU_HAVOK_O2_UNITS}")
+endif()
+foreach(u IN LISTS DS_PPU_O2_ALL)
     if(MSVC)
         set_source_files_properties("${RECOMP_DIR}/ppu_recomp_${u}.cpp" PROPERTIES COMPILE_OPTIONS "/w;/bigobj${DS_PPU_SIMD};-O2")
     else()
