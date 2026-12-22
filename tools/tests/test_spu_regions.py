@@ -114,32 +114,91 @@ def clang():
             return c
 
 
+PROTOS = '#include "spu_context.h"\n#define spu_functions_done 1\n' + ''.join(
+    'void %s%08X(spu_context* ctx);\n' % (P, x) for x in (0x100, 0x200, 0x300, 0x400, 0x500)) + \
+    'void spu_wrch(spu_context*, uint32_t, u128); u128 spu_rdch(spu_context*, uint32_t);\nvoid spu_indirect_branch(spu_context*);\n'
+# test_the_ways_through_the_game_code: calls the public functions the way spu_drain.c does
+WAYS = r"""
+#include "spu_recomp.c"
+#include <stdio.h>
+#include <stdlib.h>
+#include "tests/spu_ls_watch_fixture.h"
+volatile int g_spu_direct = 1; uint8_t g_spu_stack_reset_hint[1024];
+SPU_THREAD_LOCAL void (*g_spu_trampoline_fn)(spu_context*);
+void spu_indirect_branch(spu_context* ctx) { exit(5); }
+static void (*const entry[4])(spu_context*) = { img_spu_func_00000100, img_spu_func_00000200, img_spu_func_00000400, img_spu_func_00000500 };
+int main(void)
+{
+    spu_context* c = (spu_context*)calloc(1, sizeof *c);
+    for (int way = 0; way < 4; way++) for (int e = 0; e < 4; e++) for (int again = 0; again < 2; again++) {
+        g_spu_direct = way != 1;
+        g_spu_stack_reset_hint[0x200 >> 2] = way == 2;
+        memset(c, 0, sizeof *c); c->ls = c->ls_store;
+        c->int_enable = way == 3; c->event_mask = 1; c->event_status = again;
+        for (int i = 0; i < SPU_LS_SIZE; i++) c->ls_store[i] = (uint8_t)(i * 7 + (i >> 8));
+        for (int r = 0; r < 128; r++) for (int l = 0; l < 4; l++) c->gpr[r]._u32[l] = 0x3F800000u + (uint32_t)(r * 0x11111 + l * 0x777);
+        for (int l = 0; l < 4; l++) c->gpr[3]._u32[l] = 37;
+        c->gpr[8]._u32[0] = 0x1000;
+        g_spu_trampoline_fn = entry[e];
+        for (int n = 0; g_spu_trampoline_fn && g_spu_trampoline_fn != spu_indirect_branch; n++) {
+            void (*f)(spu_context*) = g_spu_trampoline_fn;
+            if (n > 1000) return 6;
+            c->steps++; g_spu_trampoline_fn = 0; f(c);
+        }
+        uint64_t h = 1469598103934665603ull;
+        for (size_t i = 0; i < sizeof c->gpr; i++) h = (h ^ ((uint8_t*)c->gpr)[i]) * 1099511628211ull;
+        for (int i = 0; i < SPU_LS_SIZE; i++) h = (h ^ c->ls_store[i]) * 1099511628211ull;
+        printf("%d %d %d %016llX %X %d\n", way, e, again, (unsigned long long)h, (unsigned)c->pc, g_spu_trampoline_fn != 0);
+    }
+    return 0;
+}
+"""
+
 RT = os.path.join(ROOT, 'deps', 'ps3recomp', 'runtime', 'spu')
 
 
 @unittest.skipUnless(clang() and os.path.isfile(os.path.join(RT, 'spu_regions_rt.h')), 'needs clang and deps/ps3recomp')
 class Compare(unittest.TestCase):
+    def compile(self, d, exe, *files):
+        x86 = ['-mavx2'] if os.environ.get('PROCESSOR_ARCHITECTURE', os.uname().machine if hasattr(os, 'uname') else '') in ('AMD64', 'x86_64') else []
+        subprocess.run([clang(), '-O1', *x86, '-w', '-D_CRT_SECURE_NO_WARNINGS', '-DSPU_USE_DISPATCH_MT', '-fno-strict-aliasing', '-fwrapv',
+                        '-ffp-contract=off', '-I', d, '-I', RT, '-I', os.path.join(RT, '..', '..', 'include'), '-I', os.path.join(RT, '..', '..'),
+                        *files, *([] if os.name == 'nt' else ['-lm', '-lpthread']), '-o', exe], check=True)
+
     def run_image(self, spoil=None):
         text, _ = rg.convert(IMAGE, blocks=2, check=True)
         if spoil:
             new = re.sub(spoil[0], spoil[1], text, count=1)
             self.assertNotEqual(new, text)
             text = new
-        protos = '#include "spu_context.h"\n#define spu_functions_done 1\n' + ''.join(
-            'void %s%08X(spu_context* ctx);\n' % (P, x) for x in (0x100, 0x200, 0x300, 0x400, 0x500))
-        protos += 'void spu_wrch(spu_context*, uint32_t, u128); u128 spu_rdch(spu_context*, uint32_t);\n' \
-                  'void spu_indirect_branch(spu_context*);\n'
         with tempfile.TemporaryDirectory() as d:
-            for f, t in (('spu_recomp.c', text), ('spu_recomp.h', protos)):
+            for f, t in (('spu_recomp.c', text), ('spu_recomp.h', PROTOS)):
                 with open(os.path.join(d, f), 'w', newline='\n') as o:
                     o.write(t)
             exe = os.path.join(d, 't.exe')
-            x86 = ['-mavx2'] if os.environ.get('PROCESSOR_ARCHITECTURE', os.uname().machine if hasattr(os, 'uname') else '') in ('AMD64', 'x86_64') else []
-            subprocess.run([clang(), '-O1', *x86, '-w', '-D_CRT_SECURE_NO_WARNINGS', '-DSPU_USE_DISPATCH_MT', '-fno-strict-aliasing', '-fwrapv',
-                            '-ffp-contract=off', '-I', d, '-I', RT, '-I', os.path.join(RT, '..', '..', 'include'), '-I', os.path.join(RT, '..', '..'),
-                            os.path.join(RT, 'tests', 'spu_regions_main.c'), os.path.join(RT, 'tests', 'spu_regions_stubs.c'),
-                            *([] if os.name == 'nt' else ['-lm', '-lpthread']), '-o', exe], check=True)
+            self.compile(d, exe, os.path.join(RT, 'tests', 'spu_regions_main.c'), os.path.join(RT, 'tests', 'spu_regions_stubs.c'))
             return subprocess.run([exe, '20', '500'], capture_output=True, text=True)
+
+    def test_the_ways_through_the_game_code(self):
+        """The public functions as the runtime calls them: a drain loop, tail calls on and off, a stack reset hint inside
+        the loop, a pending interrupt. Lifted, rewritten and compare build must leave the same state."""
+        flat = IMAGE.replace('spu_wrch(ctx, MFC_LSA, ctx->gpr[2]);', 'ctx->gpr[2] = spu_a(ctx->gpr[2], ctx->gpr[3]); /* c */').replace(
+            'ctx->gpr[12] = spu_rdch(ctx, SPU_RdDec);', 'if (ctx->steps) ctx->gpr[12] = ctx->gpr[3];')
+        runs = []
+        for text in (flat, rg.convert(flat)[0], rg.convert(flat, blocks=2, check=True)[0]):
+            with tempfile.TemporaryDirectory() as d:
+                for f, t in (('spu_recomp.c', text), ('spu_recomp.h', PROTOS), ('main.c', WAYS)):
+                    with open(os.path.join(d, f), 'w', newline='\n') as o:
+                        o.write(t)
+                exe = os.path.join(d, 't.exe')
+                self.compile(d, exe, os.path.join(d, 'main.c'))
+                r = subprocess.run([exe], capture_output=True, text=True, env=dict(os.environ, SPU_RG_CHECK='2'))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertNotIn('DIFFERENT', r.stderr)
+                runs.append(r.stdout)
+        self.assertEqual(len(runs[0].splitlines()), 32)
+        self.assertEqual(runs[0], runs[1])
+        self.assertEqual(runs[0], runs[2])
 
     def test_right(self):
         r = self.run_image()

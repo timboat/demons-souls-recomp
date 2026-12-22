@@ -46544,7 +46544,7 @@ index 4b7df8c5..e74674e3 100644
  
  #endif /* PS3_LOG_H */
 diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
-index 5fc5020..e2f6753 100644
+index 5fc5020..a119c4c 100644
 --- a/runtime/spu/spu_channels.c
 +++ b/runtime/spu/spu_channels.c
 @@ -12,12 +12,20 @@
@@ -46682,7 +46682,7 @@ index 5fc5020..e2f6753 100644
  #else
      return ~0ull;
  #endif
-@@ -268,6 +310,8 @@ static void spu_float_mode_leave(uint64_t outer)
+@@ -268,11 +310,18 @@ static void spu_float_mode_leave(uint64_t outer)
  {
  #if defined(__aarch64__) && defined(__ARM_NEON) && !defined(SPU_SCALAR_HELPERS)
      if (outer != ~0ull) __asm__ volatile("msr fpcr, %0" :: "r"(outer));
@@ -46691,7 +46691,17 @@ index 5fc5020..e2f6753 100644
  #else
      (void)outer;
  #endif
-@@ -410,7 +454,7 @@ static DWORD WINAPI spu_pcsample_thread(LPVOID p)
+ }
+ 
++/* The same for spu_run_interp_job (spu_lifted_job.h), which runs an image nobody lifted without spu_run_with_halt:
++ * in a build with only the round-toward-zero forms the interpreter's ops are wrong outside the mode (fix 374). */
++uint64_t spu_float_mode_push(void) { return spu_float_mode_enter(); }
++void spu_float_mode_pop(uint64_t outer) { spu_float_mode_leave(outer); }
++
+ /* An external stop (raw SPU SPU_RunCntl = 0) halts the SPU at its next
+  * channel operation. The SPU itself never sees the request; the host thread
+  * that runs it leaves through the spu_run_with_halt landing pad, which is what
+@@ -410,7 +459,7 @@ static DWORD WINAPI spu_pcsample_thread(LPVOID p)
      }
  }
  
@@ -46700,7 +46710,7 @@ index 5fc5020..e2f6753 100644
   * Engines remain registry-owned, not host-thread or physical-SPU-owned. A hit
   * borrows exactly the same pointer as the locked path; both require the owner
   * to stop before release/range cleanup. No context layout or memory is touched.
-@@ -421,29 +465,31 @@ static DWORD WINAPI spu_pcsample_thread(LPVOID p)
+@@ -421,29 +470,31 @@ static DWORD WINAPI spu_pcsample_thread(LPVOID p)
   * Capture generations under the registry lock so a miss cannot bless an old
   * pointer with a generation published by concurrent cleanup. Saturation disables
   * hits permanently rather than permitting a generation-wrap ABA. */
@@ -46743,7 +46753,7 @@ index 5fc5020..e2f6753 100644
  }
  static void spu_mfc_cache_invalidate(void)
  {
-@@ -453,14 +499,39 @@ static void spu_mfc_cache_invalidate(void)
+@@ -453,14 +504,39 @@ static void spu_mfc_cache_invalidate(void)
          atomic_store_explicit(&s_mfc_cache_generation, generation + 1, memory_order_release);
  }
  
@@ -46787,7 +46797,7 @@ index 5fc5020..e2f6753 100644
      }
      /* Looked up once. mfc_for runs on every MFC channel access, and with
       * SPU_PCSAMPLE unset `started` never became 1, so every access paid a
-@@ -473,7 +544,7 @@ static mfc_engine* mfc_for(spu_context* ctx)
+@@ -473,7 +549,7 @@ static mfc_engine* mfc_for(spu_context* ctx)
      AcquireSRWLockShared(&s_mfc_claim_lock);
      for (spu_mfc_slot* slot = s_mfc_slots; slot; slot = slot->next) {
          if (slot->ctx == ctx) {
@@ -46796,7 +46806,7 @@ index 5fc5020..e2f6753 100644
              ReleaseSRWLockShared(&s_mfc_claim_lock);
              return &slot->mfc;
          }
-@@ -485,7 +556,7 @@ static mfc_engine* mfc_for(spu_context* ctx)
+@@ -485,7 +561,7 @@ static mfc_engine* mfc_for(spu_context* ctx)
      AcquireSRWLockExclusive(&s_mfc_claim_lock);
      for (spu_mfc_slot* slot = s_mfc_slots; slot; slot = slot->next) {
          if (slot->ctx == ctx) {
@@ -46805,7 +46815,7 @@ index 5fc5020..e2f6753 100644
              ReleaseSRWLockExclusive(&s_mfc_claim_lock);
              return &slot->mfc;
          }
-@@ -500,7 +571,7 @@ static mfc_engine* mfc_for(spu_context* ctx)
+@@ -500,7 +576,7 @@ static mfc_engine* mfc_for(spu_context* ctx)
      mfc_engine_init(&slot->mfc);
      slot->next = s_mfc_slots;
      s_mfc_slots = slot;
@@ -46814,7 +46824,7 @@ index 5fc5020..e2f6753 100644
      ReleaseSRWLockExclusive(&s_mfc_claim_lock);
      return &slot->mfc;
  }
-@@ -577,22 +648,81 @@ volatile unsigned g_spu_putllc_sync_hit = 0;
+@@ -577,22 +653,81 @@ volatile unsigned g_spu_putllc_sync_hit = 0;
  #define SPU_JOB_RETURN_LS   0x3FF00u
  
  /* Returns 1 if `cmd` is an atomic line op and was handled here, else 0. */
@@ -46909,7 +46919,7 @@ index 5fc5020..e2f6753 100644
      { static int s_t = -1; if (s_t < 0) s_t = getenv("SPU_POLLTRACE") ? 1 : 0;
        if (s_t) { static uint64_t s_n = 0; static uint32_t s_lastea = 0;
          if ((++s_n % 2000000) == 0 || ea != s_lastea) {
-@@ -634,25 +764,13 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
+@@ -634,25 +769,13 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
              #undef TW
          }
        } }
@@ -46941,7 +46951,7 @@ index 5fc5020..e2f6753 100644
      /* SPU_ATOM_EA=<hex>: log every lock-line atomic touching that EA`s 128B line.
       * SPU_ATOM_FULL=1 additionally dumps 32 bytes of the line before and after.
       *
-@@ -694,6 +812,249 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
+@@ -694,6 +817,249 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
                fprintf(stderr, "%s\n", buf); fflush(stderr);
            }
        } }
@@ -47191,7 +47201,7 @@ index 5fc5020..e2f6753 100644
      /* Bink sync-line atomic trace (armed by the PPU-side producer probe). */
      { extern uint32_t g_barrier_sync_watch;
        uint32_t b = g_barrier_sync_watch;
-@@ -711,8 +1072,10 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
+@@ -711,8 +1077,10 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
           * (all gotos), so it never crosses the SPU_DRAIN tick site -- without a
           * tick here a polling SPU would hold the run token forever while the
           * peer that must WRITE the line waits for it (canersaka ticks the
@@ -47204,7 +47214,7 @@ index 5fc5020..e2f6753 100644
          /* A registered holder re-reading an already marked line -- every
           * policy-module poll -- publishes its reservation and copies without
           * the lock; any write the copy misses ends that reservation (see
-@@ -743,7 +1106,15 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
+@@ -743,7 +1111,15 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
           * same instant. Copying the snapshot from `ls` restores that property,
           * and a store that lands after the read now leaves BOTH stale -- which
           * is what makes the lost-reservation event fire. */
@@ -47221,7 +47231,7 @@ index 5fc5020..e2f6753 100644
          /* Snapshot from `ls`, NOT a second read of `mem`. Hardware GETLLAR is a
           * single atomic 128-byte read, so the reserved data and the reservation
           * come from the same instant. Reading guest memory twice lets a PPU store
-@@ -754,94 +1125,65 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
+@@ -754,94 +1130,65 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
           * the new value, finds no difference, and never raises the event. Nobody
           * wakes anybody. Snapshotting from `ls` makes a later store leave BOTH
           * stale, which is exactly what makes the lost-reservation event fire. */
@@ -47354,7 +47364,7 @@ index 5fc5020..e2f6753 100644
              memcpy(mem, ls, MFC_ATOMIC_LINE);          /* commit local store */
              /* A committing PUTLLC is a line write like any other, so every
               * PEER reservation on it is lost and its SPU takes SPU_EVENT_LR.
-@@ -856,50 +1198,14 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
+@@ -856,50 +1203,14 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
               * successful PUTLLC, it does not report it lost. Already under the
               * lock-line lock, which is what spu_coh_notify_write expects. */
              ctx->resv_valid = 0;
@@ -47409,7 +47419,7 @@ index 5fc5020..e2f6753 100644
          }
          { extern uint32_t g_barrier_sync_watch;
            uint32_t b = g_barrier_sync_watch;
-@@ -916,29 +1222,20 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
+@@ -916,29 +1227,20 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
                            (r[10]<<8)|r[11],(r[12]<<8)|r[13],(r[14]<<8)|r[15]);
                }
            } }
@@ -47445,7 +47455,7 @@ index 5fc5020..e2f6753 100644
          memcpy(mem, ls, MFC_ATOMIC_LINE);              /* unconditional store */
          /* Unconditional, so it invalidates EVERY reservation on the line --
           * this SPU's included, which is why the notify runs before the
-@@ -947,9 +1244,9 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
+@@ -947,9 +1249,9 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
           * has already overwritten. */
          spu_coh_notify_write(ea);
          ctx->resv_valid = 0; ctx->atomic_stat = 2;   /* PUTLLUC complete */
@@ -47457,7 +47467,7 @@ index 5fc5020..e2f6753 100644
          return 1;
  
      default:
-@@ -957,6 +1254,24 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
+@@ -957,6 +1259,24 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
      }
  }
  
@@ -47482,7 +47492,7 @@ index 5fc5020..e2f6753 100644
  static int channel_is_mfc(uint32_t ch)
  {
      switch (ch) {
-@@ -971,10 +1286,9 @@ static int channel_is_mfc(uint32_t ch)
+@@ -971,10 +1291,9 @@ static int channel_is_mfc(uint32_t ch)
      }
  }
  
@@ -47496,7 +47506,7 @@ index 5fc5020..e2f6753 100644
  {
      /* SPU_CHHIST=1: which channels a job actually touches, and how often. A
       * worker that never issues an MFC command is either not being handed its
-@@ -986,7 +1300,68 @@ void spu_wrch(spu_context* ctx, uint32_t channel, u128 value)
+@@ -986,7 +1305,68 @@ void spu_wrch(spu_context* ctx, uint32_t channel, u128 value)
            if ((++n % (unsigned long long)s_c) == 0) { fprintf(stderr, "[chw] %llu writes:%c", n, 10);
                for (int i = 0; i < 128; i++) if (w[i])
                    fprintf(stderr, "   wrch ch%-3d %llu%c", i, w[i], 10); } } }
@@ -47565,7 +47575,7 @@ index 5fc5020..e2f6753 100644
  
      if (channel_is_mfc(channel)) {
          /* Atomic line ops (GETLLAR/PUTLLC/...) need real reservation semantics,
-@@ -1052,16 +1427,21 @@ void spu_wrch(spu_context* ctx, uint32_t channel, u128 value)
+@@ -1052,16 +1432,21 @@ void spu_wrch(spu_context* ctx, uint32_t channel, u128 value)
      case SPU_WrDec:          ctx->decrementer = v;
                               ctx->dec_base_ns = spu_host_ns();              break;
      case SPU_WrEventMask:    ctx->event_mask = v;                           break; /* WrEventMask */
@@ -47597,7 +47607,7 @@ index 5fc5020..e2f6753 100644
          SPU_EVENT_CLEAR(ctx, v);
          /* A stall-and-notify nobody has read yet stays pending. We run a
           * resumed list inline, inside the MFC_WrListStallAck that resumes it,
-@@ -1071,8 +1451,8 @@ void spu_wrch(spu_context* ctx, uint32_t channel, u128 value)
+@@ -1071,8 +1456,8 @@ void spu_wrch(spu_context* ctx, uint32_t channel, u128 value)
           * (list_stall_stat set, Sn clear). */
          if ((v & 0x2u) && ctx->list_stall_stat)
              SPU_EVENT_SET(ctx, 0x2u);
@@ -47608,7 +47618,7 @@ index 5fc5020..e2f6753 100644
      case SPU_WrSRR0:         ctx->srr0 = v;                                 break;
      default:
          /* Unknown / unhandled channel write -- ignore (matches a no-op SPU). */
-@@ -1080,6 +1460,124 @@ void spu_wrch(spu_context* ctx, uint32_t channel, u128 value)
+@@ -1080,6 +1465,124 @@ void spu_wrch(spu_context* ctx, uint32_t channel, u128 value)
      }
  }
  
@@ -47733,7 +47743,7 @@ index 5fc5020..e2f6753 100644
  /* ===========================================================================
   * Channel-stall contract (faithful-adopt, from canersaka's fork).
   *
-@@ -1131,6 +1629,7 @@ static void spu_resv_lost_poll(spu_context* ctx)
+@@ -1131,6 +1634,7 @@ static void spu_resv_lost_poll(spu_context* ctx)
      if (!vm_base || ctx->resv_ea == 0) return;
      if (memcmp(vm_base + ctx->resv_ea, ctx->resv_line, 128) != 0) {
          ctx->resv_valid = 0;
@@ -47741,7 +47751,7 @@ index 5fc5020..e2f6753 100644
          SPU_EVENT_SET(ctx, 0x400u);
      }
  }
-@@ -1152,6 +1651,14 @@ static int spu_ch_ready(spu_context* ctx, uint32_t channel)
+@@ -1152,6 +1656,14 @@ static int spu_ch_ready(spu_context* ctx, uint32_t channel)
  void spu_ch_wake(spu_context* ctx)
  {
      if (!ctx) return;
@@ -47756,7 +47766,7 @@ index 5fc5020..e2f6753 100644
      WakeAllConditionVariable((CONDITION_VARIABLE*)&ctx->ch_wait_cv);
  }
  
-@@ -1217,6 +1724,592 @@ static void spu_ch_wait(spu_context* ctx, uint32_t channel, const char* op)
+@@ -1217,6 +1729,592 @@ static void spu_ch_wait(spu_context* ctx, uint32_t channel, const char* op)
      ctx->status = SPU_STATUS_RUNNING;
  }
  
@@ -48349,7 +48359,7 @@ index 5fc5020..e2f6753 100644
  /* ===========================================================================
   * Channel read (returns value in the preferred word slot)
   * ===========================================================================*/
-@@ -1234,6 +2327,40 @@ u128 spu_rdch(spu_context* ctx, uint32_t channel)
+@@ -1234,6 +2332,40 @@ u128 spu_rdch(spu_context* ctx, uint32_t channel)
       * raise above), but only block it when the SPU has actually enabled events
       * (event_mask != 0) -- a masked-off read must return 0 immediately, not
       * park forever. RdInMbox/RdSigNotify park on their PPU producers. */
@@ -48390,7 +48400,7 @@ index 5fc5020..e2f6753 100644
      if (channel == SPU_RdInMbox || channel == SPU_RdSigNotify1 || channel == SPU_RdSigNotify2)
          spu_ch_wait(ctx, channel, "rdch");
      else if (channel == SPU_RdEventStat && ctx->event_mask != 0)
-@@ -1298,7 +2425,21 @@ u128 spu_rdch(spu_context* ctx, uint32_t channel)
+@@ -1298,7 +2430,21 @@ u128 spu_rdch(spu_context* ctx, uint32_t channel)
          break;
      }
      case SPU_RdEventMask:   v = ctx->event_mask;                        break;
@@ -48413,7 +48423,7 @@ index 5fc5020..e2f6753 100644
      /* CBEA 9.8: numeric bit 0 is interrupt-enable, independent of run status.
       * This runtime models nonisolated SPUs, so the isolation bit stays clear. */
      case SPU_RdMachStat:    v = ctx->int_enable & 1u; break;
-@@ -1887,14 +3028,35 @@ static int spu_ovl_ea_known(uint32_t ea)
+@@ -1887,14 +3033,35 @@ static int spu_ovl_ea_known(uint32_t ea)
      return 1;   /* full (cannot happen): never filter */
  }
  
@@ -48450,7 +48460,7 @@ index 5fc5020..e2f6753 100644
      }
  }
  
-@@ -2067,11 +3229,13 @@ static int spu_taskset_resident_image(const spu_context* ctx)
+@@ -2067,11 +3234,13 @@ static int spu_taskset_resident_image(const spu_context* ctx)
  void spu_overlay_register_sig(const uint8_t sig[16], int image_id)
  {
      if (s_ovl_src_count < SPU_OVL_SRC_MAX) {
@@ -48465,7 +48475,7 @@ index 5fc5020..e2f6753 100644
      }
  }
  
-@@ -2083,13 +3247,14 @@ void spu_overlay_register_sig(const uint8_t sig[16], int image_id)
+@@ -2083,13 +3252,14 @@ void spu_overlay_register_sig(const uint8_t sig[16], int image_id)
   * keeps in its own data can be lifted. A body larger than one DMA arrives as
   * consecutive GETs (contiguous EA and LS); those are appended to the same
   * file. One file per source EA: ovl_<ea>.bin. */
@@ -48484,7 +48494,7 @@ index 5fc5020..e2f6753 100644
      static uint32_t s_seen[256]; static unsigned s_n;
      static SPU_TLS uint32_t t_src, t_next_ea, t_next_lsa;
      FILE* f = NULL; char path[512];
-@@ -2115,7 +3280,9 @@ static void spu_ovl_dump(spu_context* ctx, uint32_t ea, uint32_t lsa, const uint
+@@ -2115,7 +3285,9 @@ static void spu_ovl_dump(spu_context* ctx, uint32_t ea, uint32_t lsa, const uint
  void spu_lockguard_check(spu_context* ctx, uint32_t ea, const uint8_t* src, uint32_t size, const char* what)
  {
      static int64_t s_g = -2;
@@ -48495,7 +48505,7 @@ index 5fc5020..e2f6753 100644
      if (s_g < 0 || !vm_base) return;
      uint32_t g = (uint32_t)s_g;
      if (g < ea || g + 4 > ea + size) return;
-@@ -2148,6 +3315,7 @@ void spu_overlay_note_get(spu_context* ctx, uint32_t ea, const uint8_t* ls, uint
+@@ -2148,6 +3320,7 @@ void spu_overlay_note_get(spu_context* ctx, uint32_t ea, const uint8_t* ls, uint
          }
      }
      int nsrc = __atomic_load_n(&s_ovl_src_count, __ATOMIC_ACQUIRE);
@@ -48503,7 +48513,7 @@ index 5fc5020..e2f6753 100644
      if (size < 512 && !spu_ovl_ea_known(ea)) return;
      for (int i = 0; i < nsrc; i++) {
          const spu_ovl_src* o = &s_ovl_src[i];
-@@ -2275,9 +3443,8 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
+@@ -2275,9 +3448,8 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
       * the real task entry -- so image 22 cannot halt on the first one. But a task
       * that has since done work and calls EXIT again means it: returning there makes
       * it re-enter and spin (observed: 6x num=0 from link 0x26E18 once the task is
@@ -48515,7 +48525,7 @@ index 5fc5020..e2f6753 100644
      if (num == 0 && ctx->image_id == 22 && !getenv("YDKJ_CRI_EXIT_HALT")) {
          if (s_exit_seen++ == 0) { ctx->gpr[3]._u32[0] = 0; return; }   /* bootstrap */
          { static int _n = 0; if (PS3_LOG_FIRST(_n, 8))
-@@ -2372,6 +3539,27 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
+@@ -2372,6 +3544,27 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
          ctx->gpr[3]._u32[0] = 0;
          return;
      }
@@ -48543,7 +48553,7 @@ index 5fc5020..e2f6753 100644
      /* EXIT(0, cri bootstrap)/YIELD(1)/POLL(3)/RECV_WKL_FLAG(4):
       * report success and resume (return -> lifted caller continues at its link). */
      ctx->gpr[3]._u32[0] = 0;
-@@ -3316,4 +4504,15 @@ void spu_trace_rt(spu_context* ctx, uint32_t rt)
+@@ -3316,4 +4509,15 @@ void spu_trace_rt(spu_context* ctx, uint32_t rt)
  
  #ifdef __cplusplus
  }
@@ -51479,12 +51489,28 @@ index f04fda6..935d9f0 100644
 +#endif
 +
  #endif /* SPU_HELPERS_H */
+diff --git a/runtime/spu/spu_lifted_job.h b/runtime/spu/spu_lifted_job.h
+index 499f3a6..beb4197 100644
+--- a/runtime/spu/spu_lifted_job.h
++++ b/runtime/spu/spu_lifted_job.h
+@@ -83,7 +83,10 @@ static inline int32_t spu_run_interp_job(uint8_t* local_store, uint32_t entry_pc
+     } else {
+         ctx.gpr[3]._u32[0] = args_ea;
+     }
+-    spu_interp_run(&ctx, entry_pc);
++    { extern uint64_t spu_float_mode_push(void); extern void spu_float_mode_pop(uint64_t);   /* spu_channels.c */
++      const uint64_t float_mode = spu_float_mode_push();
++      spu_interp_run(&ctx, entry_pc);
++      spu_float_mode_pop(float_mode); }
+     /* Completion signal, exactly ONCE per run. Real hardware raises a PPU event
+      * only from WrOutIntrMbox; the plain mailbox is PPU-polled. But a sim SPU
+      * that finishes by writing only the PLAIN mailbox (Rubber Ducky's
 diff --git a/runtime/spu/spu_regions_rt.h b/runtime/spu/spu_regions_rt.h
 new file mode 100644
-index 0000000..d4953fe
+index 0000000..08b3118
 --- /dev/null
 +++ b/runtime/spu/spu_regions_rt.h
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,176 @@
 +/* spu_regions_rt.h -- what the output of the port's tools/spu_regions.py needs (Demon's Souls NOTES fix 374).
 + *
 + * That tool rewrites loops (and long blocks) of a lifted SPU image as C with the SPU registers in locals. The
@@ -51492,12 +51518,14 @@ index 0000000..d4953fe
 + * SPU_DIRECT would have made its tail call (RG_FAST once at the entry, else RG_DIRECT_OK at the edge).
 + *
 + * SPU_RG_CHECK (tools/spu_regions.py --check, CMake DS_SPU_REGIONS_CHECK=ON) is the compare build. The generated
-+ * file then also holds every region's lifted blocks; every SPU_RG_CHECK-th entry of a region on a thread
-+ * (environment, default 256, 0 = never) runs them on a copy of the context first, then the region on the real
-+ * one, and compares all registers, the whole local store, the pc and the pending transfer. A difference is printed
-+ * (the first 20) and the lifted result is kept. A region holds no channel access, DMA or call, so running it
-+ * twice has no other effect. A local store written by another thread in between would show as a difference; the
-+ * lifted loops here do not run while a DMA into them is pending. A tally goes to stderr every 10 s.
++ * file then also holds every region's lifted blocks; every SPU_RG_CHECK-th region entry of a thread (environment,
++ * default 251, 0 = never; a prime, or a job that enters its regions in a fixed order would always have the same ones
++ * compared) runs them and the region on two copies of one snapshot of the context and compares all registers, the
++ * whole local store, the pc and the pending transfer. A difference is printed (the first 20). Then the real context
++ * runs the region, or the lifted blocks if they differed: another thread that writes this local store in the
++ * meantime is neither reported as a difference nor undone. A region holds no channel access, DMA or call, so running
++ * it more than once has no other effect. A context whose local store is guest memory (a raw SPU) is not compared
++ * and counts as "not compared", as does an entry that runs too long. A tally goes to stderr every 10 s.
 + * SPU_RG_DUMP=<folder>: the entry state of the first two checked entries of every region is written there, for
 + * tests/spu_regions_main.c (offline replay and timing). It holds game data: never commit it. */
 +#ifndef SPU_REGIONS_RT_H
@@ -51531,7 +51559,8 @@ index 0000000..d4953fe
 +static SPU_THREAD_LOCAL int rgc_on;                   /* inside a checked run: edges are not guarded, fuel counts */
 +static SPU_THREAD_LOCAL unsigned long long rgc_fuel;
 +static SPU_THREAD_LOCAL unsigned rgc_left;
-+static SPU_THREAD_LOCAL spu_context* rgc_copy;
++static SPU_THREAD_LOCAL spu_context* rgc_copy;        /* the lifted blocks run on this one */
++static SPU_THREAD_LOCAL spu_context* rgc_snap;        /* a checked entry in the game: the region runs on this one */
 +static int rgc_every = -1;
 +static const char* rgc_dump;
 +#define RG_FAST(ctx, hints) (rgc_on || (g_spu_direct > 0 && (ctx)->steps && !(ctx)->int_enable && !(hints)))
@@ -51544,7 +51573,7 @@ index 0000000..d4953fe
 +    if (rgc_every < 0) {
 +        const char* e = getenv("SPU_RG_CHECK");
 +        rgc_dump = getenv("SPU_RG_DUMP");
-+        rgc_every = e ? atoi(e) : 256;
++        rgc_every = e ? atoi(e) : 251;
 +        if (rgc_every < 0) rgc_every = 0;
 +        fprintf(stderr, "[spu-rg-check] %s: every %d-th region entry is compared\n", __FILE__, rgc_every);
 +    }
@@ -51624,20 +51653,37 @@ index 0000000..d4953fe
 +    fwrite(ctx->gpr, 1, sizeof ctx->gpr, f); fwrite(ctx->ls, 1, SPU_LS_SIZE, f);
 +    fclose(f);
 +}
++/* the real context after a finished compare: steps is 0, so the way out only names its target and the drain loop
++ * goes on from there (a tail call from here would leave one more host frame behind at every checked entry) */
++static void rgc_run_real(rgc_region* rg, spu_context* ctx, int same)
++{
++    const uint32_t steps = ctx->steps;
++    ctx->steps = 0; g_spu_trampoline_fn = 0;
++    rgc_on = 1; rgc_fuel = ~0ull;
++    if (same) rg->fresh(ctx); else rgc_run_ref(rg, ctx);
++    rgc_on = 0;
++    ctx->steps = steps;
++}
 +/* a checked entry in the game: like the region, ctx ends where the lifted code would leave it */
 +static __attribute__((noinline)) void rgc_call(rgc_region* rg, spu_context* ctx)
 +{
 +    static unsigned long long s_n, s_bad, s_long; static long long s_said;
 +    if (rgc_dump) rgc_dump_state(rg, ctx);
-+    const int r = rgc_compare(rg, ctx, 1ull << 24, 0);
-+    if (r < 0) { __atomic_fetch_add(&s_long, 1, __ATOMIC_RELAXED); rg->fresh(ctx); return; }
-+    __atomic_fetch_add(&rg->checked, 1, __ATOMIC_RELAXED);
++    if (!rgc_snap) rgc_snap = (spu_context*)malloc(sizeof(spu_context));
++    int r = -1;
++    if (rgc_snap && ctx->ls == ctx->ls_store) {
++        memcpy(rgc_snap, ctx, sizeof *ctx); rgc_snap->ls = rgc_snap->ls_store;
++        r = rgc_compare(rg, rgc_snap, 1ull << 24, 0);
++    }
++    if (r >= 0) rgc_run_real(rg, ctx, r);
++    __atomic_fetch_add(r < 0 ? &s_long : &rg->checked, 1, __ATOMIC_RELAXED);
 +    if (!r) { __atomic_fetch_add(&rg->bad, 1, __ATOMIC_RELAXED); __atomic_fetch_add(&s_bad, 1, __ATOMIC_RELAXED); }
-+    const unsigned long long n = __atomic_add_fetch(&s_n, 1, __ATOMIC_RELAXED);
++    const unsigned long long n = __atomic_add_fetch(&s_n, r >= 0, __ATOMIC_RELAXED);
 +    long long now = (long long)time(0), was = __atomic_load_n(&s_said, __ATOMIC_RELAXED);
 +    if (now - was >= 10 && __atomic_compare_exchange_n(&s_said, &was, now, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
-+        fprintf(stderr, "[spu-rg-check] %.60s...: %llu entries compared, %llu different, %llu too long to compare\n",
++        fprintf(stderr, "[spu-rg-check] %.60s...: %llu entries compared, %llu different, %llu not compared\n",
 +                rg->name, n, __atomic_load_n(&s_bad, __ATOMIC_RELAXED), __atomic_load_n(&s_long, __ATOMIC_RELAXED));
++    if (r < 0) rg->fresh(ctx);
 +}
 +#endif
 +#endif /* SPU_REGIONS_RT_H */
@@ -53120,10 +53166,10 @@ index 3ce8d0d6..e11757e4 100644
 +}
 diff --git a/runtime/spu/spu_x86_rz.h b/runtime/spu/spu_x86_rz.h
 new file mode 100644
-index 0000000..ecaa683
+index 0000000..fdd577b
 --- /dev/null
 +++ b/runtime/spu/spu_x86_rz.h
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,163 @@
 +/* spu_x86_rz.h -- SPU single precision on x86 with MXCSR at round toward zero + flush to zero + denormals are
 + * zero: the x86 counterpart of the arm64 SPU_FLOAT_RZ forms in spu_helpers.h. Demon's Souls NOTES fix 374; taken
 + * from the Dark Souls port (same runtime, same author), without its zero-product site forms, plus the check mode.
@@ -53148,8 +53194,10 @@ index 0000000..ecaa683
 + * Fix-up: a zero product gives the addend (sign-adjusted; +0 if it is a zero too), two extended factors saturate
 + * with the product's sign, both in vector form; whatever is left runs the exact AVX2 form with MXCSR at round to
 + * nearest for the call (noinline, operands and result through memory barriers, so nothing moves across the switch).
-+ * One operand of each lean op passes an empty asm: LLVM folds float constants in the default environment (round
-+ * to nearest, no flush), not this one. Bit-identical to the exact forms: tests/test_spu_float_rz_x86.c. */
++ * One operand and the result of each lean op pass an empty asm: LLVM reasons about floats in the default
++ * environment (round to nearest, no flush), not this one. It would fold two constants, and with one constant
++ * operand it knows "the sum is never -0" and drops the +0 step, which a flushed result does need
++ * (2^-126 - 1.25 * 2^-126 came out as -0). Bit-identical to the exact forms: tests/test_spu_float_rz_x86.c. */
 +#ifndef SPU_X86_RZ_H
 +#define SPU_X86_RZ_H
 +#ifndef __FMA__
@@ -53171,6 +53219,7 @@ index 0000000..ecaa683
 +}
 +SPU__X8_INLINE __m128i spu__x8rz_flush(__m128 s) { return _mm_castps_si128(_mm_add_ps(s, _mm_setzero_ps())); }
 +SPU__X8_INLINE __m128i spu__x8rz_opq(__m128i v) { __asm__("" : "+x"(v)); return v; }
++SPU__X8_INLINE __m128 spu__x8rz_opqf(__m128 v) { __asm__("" : "+x"(v)); return v; }
 +SPU__X8_INLINE __m128 spu__x8rz_f(__m128i v) { return _mm_castsi128_ps(v); }
 +
 +/* op 0 fa (nc = negb), 1 fm, 2 fma by the exact forms, whatever MXCSR is now */
@@ -53203,7 +53252,7 @@ index 0000000..ecaa683
 +}
 +SPU__X8_INLINE u128 spu__x8rz_fa(u128 a, u128 b, uint32_t negb) {
 +    const __m128i x = spu__x8_ld(a), y = _mm_xor_si128(spu__x8rz_opq(spu__x8_ld(b)), _mm_set1_epi32((int)negb));
-+    const __m128 s = _mm_add_ps(spu__x8rz_f(x), spu__x8rz_f(y));
++    const __m128 s = spu__x8rz_opqf(_mm_add_ps(spu__x8rz_f(x), spu__x8rz_f(y)));
 +    const __m128i ok = spu__x8rz_inrange(s);
 +    __m128i r = spu__x8rz_flush(s);
 +    if (__builtin_expect(!spu__x8_all4(ok), 0)) r = spu__x8rz_rn(0, r, ok, a, b, a, 0, negb);
@@ -53211,7 +53260,7 @@ index 0000000..ecaa683
 +}
 +SPU__X8_INLINE u128 spu__x8rz_fm(u128 a, u128 b) {
 +    const __m128i x = spu__x8_ld(a), y = spu__x8rz_opq(spu__x8_ld(b));
-+    const __m128 s = _mm_mul_ps(spu__x8rz_f(x), spu__x8rz_f(y));
++    const __m128 s = spu__x8rz_opqf(_mm_mul_ps(spu__x8rz_f(x), spu__x8rz_f(y)));
 +    const __m128i ok = spu__x8rz_inrange(s);
 +    __m128i r = spu__x8rz_flush(s);
 +    if (__builtin_expect(!spu__x8_all4(ok), 0)) r = spu__x8rz_fix(r, ok, x, y, _mm_setzero_si128(), 0, 0, 1, a, b, b);
@@ -53219,8 +53268,8 @@ index 0000000..ecaa683
 +}
 +SPU__X8_INLINE u128 spu__x8rz_fma(u128 a, u128 b, u128 c, uint32_t negp, uint32_t negc) {
 +    const __m128i xa = spu__x8_ld(a), y = spu__x8rz_opq(spu__x8_ld(b)), zc = spu__x8_ld(c);
-+    const __m128 s = _mm_fmadd_ps(spu__x8rz_f(_mm_xor_si128(xa, _mm_set1_epi32((int)negp))), spu__x8rz_f(y),
-+                                  spu__x8rz_f(_mm_xor_si128(zc, _mm_set1_epi32((int)negc))));
++    const __m128 s = spu__x8rz_opqf(_mm_fmadd_ps(spu__x8rz_f(_mm_xor_si128(xa, _mm_set1_epi32((int)negp))), spu__x8rz_f(y),
++                                                 spu__x8rz_f(_mm_xor_si128(zc, _mm_set1_epi32((int)negc)))));
 +    const __m128i ok = spu__x8rz_inrange(s);
 +    __m128i r = spu__x8rz_flush(s);
 +    if (__builtin_expect(!spu__x8_all4(ok), 0)) r = spu__x8rz_fix(r, ok, xa, y, zc, negp, negc, 2, a, b, c);
@@ -53620,11 +53669,11 @@ index 0cda949f..46820ef1 100644
      const long N = 2000000;
 diff --git a/runtime/spu/tests/test_spu_float_rz_x86.c b/runtime/spu/tests/test_spu_float_rz_x86.c
 new file mode 100644
-index 0000000..0bc79e1
+index 0000000..9dd80d4
 --- /dev/null
 +++ b/runtime/spu/tests/test_spu_float_rz_x86.c
-@@ -0,0 +1,126 @@
-+/* The round-toward-zero forms on x86 (spu_x86_rz.h, Demon's Souls fix 374). Three checks, on a random mix of
+@@ -0,0 +1,159 @@
++/* The round-toward-zero forms on x86 (spu_x86_rz.h, Demon's Souls fix 374). Four checks, on a random mix of
 + * ordinary floats, the normal / extended-range boundaries, SPU zeros with fractions, mask words, anything:
 + *  1. the lean forms with MXCSR at round toward zero + FTZ + DAZ give the bits of the integer references
 + *     (spu_*_ref, which do no float arithmetic at all), every lane;
@@ -53632,6 +53681,8 @@ index 0000000..0bc79e1
 + *     resampler) give them too, under both settings;
 + *  3. every other SPU float helper a run can reach gives the same bits under both settings: conversions,
 + *     estimates, interpolate, compares, double precision.
++ *  4. the same with one operand a compile-time constant, as ilhu / iohl leave it in lifted code: the compiler may
++ *     use what it knows about it (it once dropped the step that makes a flushed negative result +0).
 + * Build as the lifted SPU code is (x86-64, AVX2 + FMA3, no contraction), from this folder, three times:
 + *   clang -O2 -mavx2 -mfma -ffp-contract=off -DSPU_X86_RZ          -I../../../include test_spu_float_rz_x86.c
 + *   ... -DSPU_FLOAT_RZ_ONLY            ... -DSPU_FLOAT_RZ_CHECK (also: no difference printed)
@@ -53705,6 +53756,35 @@ index 0000000..0bc79e1
 +    "fcmeq", "fcmgt", "dfa", "dfs", "dfm", "dfma", "dfnms", "frds", "fesd", "dfceq", "dfcgt",
 +    "dfcmeq", "dfcmgt", "dfms", "dfnma", "fa_any", "fm_any", "fma_any", "fnms_any" };
 +
++/* 4: constants */
++#define EDGE(X) X(0x00800000) X(0x80800000) X(0x00C00000) X(0x00FFFFFF) X(0x01000000) X(0x3F800000) X(0xBF800000) \
++    X(0x40000000) X(0x00000000) X(0x80000000) X(0x7F7FFFFF) X(0x7F800000) X(0x7FFFFFFF) X(0xFFFFFFFF) X(0x00000001) \
++    X(0x80000001) X(0x3F000000) X(0x7F000000)
++#define COMMA(k) k,
++static const uint32_t s_edge[] = { EDGE(COMMA) 0x00800001, 0x80800001, 0x00BFFFFF, 0x80BFFFFF, 0x80C00001, 0x80E00000,
++    0x80FFFFFE, 0x81000001, 0x3F800001, 0xBF7FFFFF, 0x3F7FFFFF, 0x20000000, 0xA0000000, 0x5F000000, 0x7F7FFFFE,
++    0xFF7FFFFF, 0x33800000, 0xB3800000, 0x34000001 };
++#define NEDGE ((int)(sizeof s_edge / sizeof s_edge[0]))
++static inline __attribute__((always_inline)) u128 spl(uint32_t k) { u128 r; for (int i = 0; i < 4; i++) r._u32[i] = k; return r; }
++static u128 hide(u128 v) { __asm__("" : "+m"(v)); return v; }
++static void constants(void)
++{
++    rz();                                   /* the references do no float arithmetic, so the mode does not matter to them */
++#define ONE(k) for (int i = 0; i < NEDGE; i++) { \
++        const u128 K = spl(k), x = hide(spl(s_edge[i])); \
++        cmp(44, "constant 1", spu_fa(K, x), spu_fa_ref(K, x), K, x, x); cmp(44, "constant 1", spu_fa(x, K), spu_fa_ref(x, K), x, K, K); \
++        cmp(44, "constant 1", spu_fs(K, x), spu_fs_ref(K, x), K, x, x); cmp(44, "constant 1", spu_fs(x, K), spu_fs_ref(x, K), x, K, K); \
++        cmp(44, "constant 1", spu_fm(K, x), spu_fm_ref(K, x), K, x, x); cmp(44, "constant 1", spu_fm(x, K), spu_fm_ref(x, K), x, K, K); \
++        for (int j = 0; j < NEDGE; j++) { \
++            const u128 y = hide(spl(s_edge[j])); \
++            cmp(45, "constant 2", spu_fma(K, x, y), spu_fma_ref(K, x, y), K, x, y);   cmp(45, "constant 2", spu_fma(x, y, K), spu_fma_ref(x, y, K), x, y, K); \
++            cmp(45, "constant 2", spu_fms(x, y, K), spu_fms_ref(x, y, K), x, y, K);   cmp(45, "constant 2", spu_fnms(x, y, K), spu_fnms_ref(x, y, K), x, y, K); \
++            cmp(46, "constant 3", spu_fs(K, spu_fm(x, y)), spu_fs_ref(K, spu_fm_ref(x, y)), K, x, y); \
++            cmp(46, "constant 3", spu_fa(spu_fm(x, y), K), spu_fa_ref(spu_fm_ref(x, y), K), x, y, K); } }
++    EDGE(ONE)
++    rn();
++}
++
 +int main(int argc, char** argv)
 +{
 +    const long N = argc > 1 ? atol(argv[1]) : 2000000;
@@ -53738,7 +53818,9 @@ index 0000000..0bc79e1
 +            cmp(42, "fma_any=ref", o2.v[26], spu_fma_ref(x, y, z), x, y, z); cmp(43, "fnms_any=ref", o2.v[27], spu_fnms_ref(x, y, z), x, y, z);
 +        }
 +    }
-+    rn();
++#if defined(SPU_FLOAT_RZ_ONLY) || defined(SPU_FLOAT_RZ_CHECK)
++    constants();
++#endif
 +    int fail = 0;
 +    for (int k = 0; k < 48; k++) if (s_name[k]) {
 +        printf("%-12s %s (%ld bad lanes)\n", s_name[k], s_bad[k] ? "FAIL" : "ok", s_bad[k]);
