@@ -58,7 +58,7 @@ struct Switches {
 };
 const Switches& sw() { static const Switches s; return s; }
 
-struct Count { std::atomic<unsigned long long> calls{0}, items{0}, bad{0}, lifted{0}, last_us{0}, us_native{0}, us_lifted{0}; };
+struct Count { std::atomic<unsigned long long> calls{0}, items{0}, bad{0}, lifted{0}, last_us{0}, left_us{0}, us_native{0}, us_lifted{0}; };
 Count g_count[NSWITCH];
 
 /* one compared call; a line every 10 s */
@@ -74,10 +74,15 @@ void compared(int what, unsigned long long items, bool same, unsigned long long 
         fprintf(stderr, "[phys] compare %s: %llu calls, %llu items, %llu calls differ, %llu left to the lifted code; native %.1f ms, lifted %.1f ms\n", kWhat[what],
                 n, c.items.load(), c.bad.load(), c.lifted.load(), (double)c.us_native.load() / 1000., (double)c.us_lifted.load() / 1000.);
 }
-/* a call the native code leaves alone; the first one is reported */
+/* A call the native code leaves alone: the first one is reported, then a line every 10 s with how many. A time run is worth nothing when
+ * most calls are left, and that can last: a line an SPU has reserved once stays marked for good (spu_coh_bitmap.h). */
 int leave(int what, const char* why)
 {
-    if (!g_count[what].lifted++) fprintf(stderr, "[phys] %s: left to the lifted code (%s)\n", kWhat[what], why);
+    Count& c = g_count[what];
+    const unsigned long long n = ++c.lifted, now = ps3_qpc_us();
+    unsigned long long last = c.left_us;
+    if ((n == 1 || now - last >= 10000000ull) && c.left_us.compare_exchange_strong(last, now))
+        fprintf(stderr, "[phys] %s: %llu calls left to the lifted code, %llu not (this one: %s)\n", kWhat[what], n, c.calls.load(), why);
     return 0;
 }
 bool say(int what) { return g_count[what].bad < 10; }     /* the first ten differences in words */
@@ -509,7 +514,7 @@ extern "C" int ds_phys_sweep(ppu_context* ctx, Lifted self)
     if ((int32_t)ctx->gpr[6] <= 0) return 0;                         /* nothing to do, the lifted code sees it at once */
     Update u;
     if (const char* why = prepare(ctx, w, u)) return leave(SWEEP, why);
-    if (mode == 2) sweep_compare(ctx, w, u, self); else sweep_native(ctx, w, u);
+    if (mode == 2) sweep_compare(ctx, w, u, self); else { g_count[SWEEP].calls++; sweep_native(ctx, w, u); }
     return 1;
 }
 
@@ -530,6 +535,7 @@ extern "C" int ds_phys_sort(ppu_context* ctx, uint32_t data, int n, uint32_t cmp
     }
     sort_pairs(v.data(), 0, n - 1);
     if (mode == 1) {
+        g_count[SORT].calls++;
         for (int i = 0; i < n; i++) { vm_write32(data + 8 * (uint32_t)i, v[(size_t)i].a); vm_write32(data + 8 * (uint32_t)i + 4, v[(size_t)i].b); }
         return 1;
     }

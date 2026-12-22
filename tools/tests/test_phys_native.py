@@ -45,7 +45,21 @@ def lifted(folder):
         i = caller.index('        ctx->gpr[11] = vm_read64(ctx->gpr[1] + %s);\n        ctx->gpr[9] = vm_read32(ctx->gpr[11] + 0x4);\n' % off)
         body = caller[i:caller.index('\n' + end + ':', i) + 1]
         out[n] = '\nvoid func_0FFF000%d(ppu_context* ctx) {\n    PPU_MM_SNAP\n%s%s: ;\n}\n' % (n, body, end)
-    return head + ''.join(out[a] for a in LIFTED) + out[1] + out[2]
+    return head + ''.join(out[a] for a in LIFTED) + out[1] + out[2] + hooked(out)
+
+
+def hooked(out):
+    """The same three once more, with the hooks of patches/lifted-code.patch in their places: 0FFF0011, 0FFF0012 and 0FFF0013."""
+    with open(os.path.join(ROOT, 'patches', 'lifted-code.patch'), encoding='utf-8') as h:
+        hooks = re.findall(r'(?m)^ (.*\n)\+( +if \(ds_phys_\w+\(.*\n)', h.read())                     # the line in front, the hook
+    assert len(hooks) == 3, 'hooks in the patch: %d' % len(hooks)
+    text = 'extern "C" int ds_phys_sort(ppu_context* ctx, uint32_t data, int n, uint32_t cmp);\n' \
+           'extern "C" int ds_phys_sweep(ppu_context* ctx, void (*self)(ppu_context*));\n'
+    for (front, hook), (name, new) in zip(hooks, ((1, '0FFF0011'), (2, '0FFF0012'), ('0123DB40', '0FFF0013'))):
+        body = out[name]
+        assert front in body, 'the line in front of a hook is not there: ' + front
+        text += re.sub(r'\bfunc_(0123DB40|0FFF0001|0FFF0002)\b', 'func_' + new, body.replace(front, front + hook, 1))
+    return text
 
 
 @unittest.skipUnless(CXX and PORT, 'needs a C++ compiler and a build folder (DES_TEST_PORT=<port/recompiled>)')
@@ -62,7 +76,8 @@ class PhysNative(unittest.TestCase):
         with open(os.path.join(PORT, 'ppu_recomp.h'), encoding='utf-8', errors='replace') as f:
             h = f.read()
         with open(os.path.join(src, 'ppu_recomp.h'), 'w', encoding='utf-8') as f:
-            f.write(h.replace('void func_0123DB40(ppu_context* ctx);', 'void func_0123DB40(ppu_context* ctx);\nvoid func_0FFF0001(ppu_context* ctx);\nvoid func_0FFF0002(ppu_context* ctx);'))
+            f.write(h.replace('void func_0123DB40(ppu_context* ctx);', 'void func_0123DB40(ppu_context* ctx);\n' + ''.join(
+                'void func_0FFF00%s(ppu_context* ctx);\n' % n for n in ('01', '02', '11', '12', '13'))))
         with open(os.path.join(src, 'ppu_recomp_900.cpp'), 'w', encoding='utf-8') as f:
             f.write(lifted(PORT))
         define = list(cls.FLAGS)
@@ -102,6 +117,12 @@ class PhysNative(unittest.TestCase):
 
     def test_native_is_the_same(self):
         self.assertNotIn('left to the lifted code', self.go(1, DES_PHYS_NATIVE='1'))
+
+    def test_through_the_hooks(self):
+        for mode in '12':                                # as in the game: the lifted functions with the patch's lines in them
+            log = self.go(6, DES_PHYS_NATIVE=mode)
+            self.assertNotIn('left to the lifted code', log.replace(', 0 left to the lifted code', ''))
+            self.assertNotIn('differ (', log)
 
     def test_what_it_leaves(self):
         self.assertIn('left to the lifted code', self.go(3, DES_PHYS_NATIVE='1'))

@@ -1,7 +1,8 @@
 /* The unit test of project/ds_phys_native.cpp (NOTES fix 376), run by test_phys_native.py. Two copies of a made-up guest memory: the
  * program's own lifted functions work on one, the native code on the other, and the results must be the same bytes, addresses too.
  * No game runs and no game data is read; the lifted functions come from the build folder of whoever runs this.
- *   argument 1 = native against lifted, 2 = the compare mode itself, 3 = what is left to the lifted code, 4 and 5 = the switches */
+ *   argument 1 = native against lifted, 2 = the compare mode itself, 3 = what is left to the lifted code, 4 and 5 = the switches,
+ *   6 = through the hooks, with 1 or 2 */
 #include "../../project/ds_phys_native.cpp"
 #include <algorithm>
 #include <chrono>
@@ -47,6 +48,10 @@ void vm_write64(uint64_t a, uint64_t) { outside(a); }
 #define vm_write64(a, v) vm_write64_inl(a, v)
 void func_0FFF0001(ppu_context* ctx);
 void func_0FFF0002(ppu_context* ctx);
+void func_0FFF0011(ppu_context* ctx);                               /* the same two and func_0123DB40 with the hooks of the patch */
+void func_0FFF0012(ppu_context* ctx);
+void func_0FFF0013(ppu_context* ctx);
+static bool g_hooks;
 
 static uint8_t* g_mem[2];
 static uint32_t g_top[2];
@@ -228,7 +233,7 @@ static void step(const std::vector<uint32_t>& ids, const std::vector<Quant>& q, 
         side(s);
         c[s] = arguments(ids, q);
         const auto t0 = std::chrono::steady_clock::now();
-        if (!s) func_0123DB40(&c[s]); else CHECK(ds_phys_sweep(&c[s], func_0123DB40) == 1, "left to the lifted code");
+        if (!s) func_0123DB40(&c[s]); else if (g_hooks) func_0FFF0013(&c[s]); else CHECK(ds_phys_sweep(&c[s], func_0123DB40) == 1, "left to the lifted code");
         us[s] = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
     }
     same_abi(c[0], c[1], "broadphase update");
@@ -238,6 +243,7 @@ static void step(const std::vector<uint32_t>& ids, const std::vector<Quant>& q, 
     if (same_memory("broadphase update")) check_world(ordered);
 }
 
+static bool g_forget;                                               /* the markers' lists lack bodies that will leave them */
 static void run(int n, int marks, double area, double size, double move, int grid, int wrong, int few, int steps, Times& t)
 {
     g_place.assign((size_t)n, Place{});
@@ -247,6 +253,7 @@ static void run(int n, int marks, double area, double size, double move, int gri
         q.push_back(quant(p, grid));
     }
     world(n, marks, rnd(3) * rnd(9), q);
+    if (g_forget) for (int m = 0; m < marks; m++) { const uint32_t size = MARKS + 16 * (uint32_t)m + 8; vm_write32(size, vm_read32(size) / 2); }
     copy_side();
     for (int k = 0; k < steps && !g_bad; k++) {
         std::vector<uint32_t> ids; std::vector<Quant> qs;
@@ -280,12 +287,19 @@ static void test_sweep()
                 for (int few : { 0, 5 }) {
                     run(20 + rnd(500), marks, area, 80, rnd(2) ? 6 : 200, grid, 0, few, 12, all); worlds++;
                 }
+    run(16300, 1, 20000, 2000, 400, 0, 0, 1500, 4, all); worlds++;  /* places up to 32603: near the end of what 16 bits with a sign hold */
     printf("broadphase update: %d worlds, %d calls, %lld bodies moved, %lld pairs gained and %lld lost, lists grew %lld times, %s\n",
            worlds, all.calls, all.bodies, all.gained, all.lost, g_grown / 2, g_bad ? "DIFFERENT" : "all the same");
     Times bad;
     for (int k = 0; k < 40 && !g_bad; k++) run(5 + rnd(200), k & 3, 400, 60, 30, k % 3 * 9, 6, 0, 12, bad);
     for (int k = 0; k < 100 && !g_bad; k++) run(1 + k % 5, k & 1, 40, 60, 50, 0, 2, 0, 30, bad);
     printf("  with boxes the wrong way round: %d calls, %lld bodies, %lld pairs gained and %lld lost, %s\n", bad.calls, bad.bodies, bad.gained, bad.lost, g_bad ? "DIFFERENT" : "all the same");
+    if (g_bad || g_hooks) return;
+    Times gone;                                                     /* (the compare mode calls this a difference, on purpose) */
+    g_forget = true;
+    for (int k = 0; k < 40 && !g_bad; k++) run(20 + rnd(200), 1 + k % 3, 20000, 80, 3000, 0, 0, 0, 12, gone);
+    g_forget = false;
+    printf("  with markers that never knew a body they lose: %d calls, %lld bodies, %s\n", gone.calls, gone.bodies, g_bad ? "DIFFERENT" : "all the same");
     if (g_bad) return;
     printf("times, a heap of pieces that all move a little (rough, on a PC in use):\n");
     for (int n : { 700, 3800 }) for (double move : { 2., 12. }) {   /* the world's side is taken as 400 m: 164 places a metre */
@@ -381,10 +395,11 @@ static void test_sort()
             side(s);
             c[s] = fresh_ctx();
             const auto t0 = std::chrono::steady_clock::now();
-            if (!s) {                                              /* the lines of func_011DE908 on a frame of its size */
+            if (!s || g_hooks) {                                   /* the lines of func_011DE908 on a frame of its size */
                 c[s].gpr[1] = STACK - 0x2000;
+                vm_write32(FIXED - 0xA90, CMP);                     /* below what copy_side copies */
                 vm_write64(c[s].gpr[1] + (uint32_t)off, PAIRS);
-                (which ? func_0FFF0002 : func_0FFF0001)(&c[s]);
+                (!s ? which ? func_0FFF0002 : func_0FFF0001 : which ? func_0FFF0012 : func_0FFF0011)(&c[s]);
                 while (g_trampoline_fn) { void (*tf)(void*) = g_trampoline_fn; g_trampoline_fn = 0; tf(&c[s]); }
             } else {
                 const ppu_context before = c[s];
@@ -460,7 +475,12 @@ int main(int argc, char** argv)
     if (what == 1) { test_sweep(); test_sort(); }
     if (what == 2) test_compare();
     if (what == 3) test_left();
-    if (what >= 4) {
+    if (what == 6) {
+        g_hooks = true;
+        test_sweep(); test_sort();
+        for (int i = 0; i < NSWITCH; i++) CHECK(g_count[i].calls > 300 && !g_count[i].bad && !g_count[i].lifted, "through the hooks: %s", kWhat[i]);
+    }
+    if (what == 4 || what == 5) {
         const uint32_t d = sort_world(9, 9, 0);
         ppu_context c = fresh_ctx();
         copy_side();
