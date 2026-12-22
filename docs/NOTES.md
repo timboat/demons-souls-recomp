@@ -6633,8 +6633,10 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - No WebView2: a message box names Microsoft's WebView2 Runtime with its address and says PLAY.bat still starts the game (win.rs no_window_text). A damaged
       WebView2 made Tauri panic with nothing on screen; a panic hook now shows the same box with the error until the window is made.
     - launcher.ini is unchanged; every key the classic wrote is still read and passed to the game.
-    - Lost with it (only the classic had these on Windows): Co-op Host asking the router for the internet join code, or saying that this connection cannot host
-      (docs/COOP.md: send the public IPv4 address instead); the spelling check of a join code before Play; the question to make a report right after a
+    - Moved to the Tauri launcher (branch coop-code): Co-op Host asks the router for the internet join code, or says why this connection cannot host, and a
+      misspelt join code is turned away before Play. build.rs compiles project/ds_upnp.cpp and ds_joincode.cpp into it (crate cc), so the launcher and the
+      game share one word list. The launcher only reads from the router; the game opens the ports.
+    - Lost with it (only the classic had these on Windows): the question to make a report right after a
       crash (Report is under Troubleshooting); `--play` with no window, ending with the game's exit code (the Tauri --play opens its window; --exit-with-game
       closes it after a normal end); menu entries for the F12 captures, frame-timing recordings and models folders; the message for a badly typed
       Extra variable; a window on PCs without WebView2.

@@ -2072,6 +2072,12 @@ fn coop_lan_code() -> Option<String> {
     coop::lan_ip().map(coop::encode)
 }
 
+/// Co-op Host: the join code for a friend over the internet, or why this connection can't host.
+#[tauri::command]
+async fn coop_internet_code() -> coop::Internet {
+    tauri::async_runtime::spawn_blocking(coop::internet).await.unwrap_or_default()
+}
+
 #[tauri::command]
 async fn list_screens() -> Vec<String> {
     if !cfg!(target_os = "macos") {
@@ -3558,6 +3564,7 @@ pub fn run() {
             reset_input_map,
             list_screens,
             coop_lan_code,
+            coop_internet_code,
             list_mods,
             list_mod_archives,
             random_runs,

@@ -20,9 +20,8 @@ Co-op row in its launcher, or `linux/native/play.sh`), but it has not been teste
 2. Press Play, load your character and play. The other player appears beside you once both of you are in the same
    area.
 
-The Windows launcher shows the code for your own network only. To host over the internet from Windows, look up your
-public IPv4 address (search the web for "what is my IP") and send your friend that address: it works in the Join box
-like a code. The Linux launcher and the plain Mac one ask the router and show the internet code.
+The launcher asks your router for the internet code, which can take a few seconds. The Windows launcher (and the Mac
+one with the same window) also shows a second code for a friend on the same network, in place of a **Same Wi-Fi:** address.
 
 If the launcher says **"Your connection can't host over the internet"** instead of a code, swap roles: let your
 friend host, and you join with their code. Only the host needs a connection that can host; the joining player

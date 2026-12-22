@@ -12,6 +12,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+# project/ds_joincode.cpp and ds_upnp.cpp (build.rs), already in the tree through tauri
+cc = "1"
 
 [dependencies]
 tauri = { version = "2", features = [] }

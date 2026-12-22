@@ -1037,6 +1037,8 @@ function gameChosen(game: string) {
  *  not with boss rush or the Randomiser; Join's code box
  *  only with Join; Host shows this PC's join code on its network. */
 let coopCode: string | null | undefined;
+/** Host over the internet: undefined = not asked, null = asking the router. */
+let coopNet: { code: string | null; why: string | null } | null | undefined;
 function renderPlayMode() {
   const own = ownCopy();
   show($("random-run-row"), isRandom(settings.gameCopy));
@@ -1053,7 +1055,18 @@ function renderPlayMode() {
       renderPlayMode();
     }).catch(() => {});
   }
-  $("coop-code").textContent = host && coopCode ? " " + t("settings.coopCode", { code: coopCode }) : "";
+  if (!host && coopNet) coopCode = coopNet = undefined; // the address can change: Host asks again next time
+  if (host && coopNet === undefined) {
+    coopNet = null;
+    invoke<{ code: string | null; why: string | null }>("coop_internet_code").catch(() => ({ code: null, why: null })).then((r) => {
+      coopNet = r;
+      renderPlayMode();
+    });
+  }
+  const net = !coopNet ? t("settings.coopNetAsking")
+    : coopNet.code ? t("settings.coopNetCode", { code: coopNet.code })
+    : [t("settings.coopNetNo"), coopNet.why ? t(`settings.coopNetNo.${coopNet.why}` as Key) : ""].join(" ").trim();
+  $("coop-code").textContent = host ? [net, coopCode ? t("settings.coopCode", { code: coopCode }) : ""].filter(Boolean).join("\n") : "";
   renderLinuxExtras();
 }
 
