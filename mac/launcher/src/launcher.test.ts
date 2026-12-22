@@ -79,6 +79,33 @@ describe("the launcher", () => {
     await wait(400);
   });
 
+  it("shows Host's internet join code, or why it can't host, and asks again each time", async () => {
+    const pick = async (answer: unknown) => {
+      answers.coop_internet_code = answer;
+      change("coop", "off");
+      await wait(100);
+      change("coop", "host");
+      await wait(100);
+      return byId("coop-code").textContent!;
+    };
+    answers.coop_lan_code = "lan-lan-lan-lan";
+    change("game-copy", "game");
+    const good = await pick({ code: "amber-tiger-lake-moon", why: null });
+    expect(good).toContain("Your join code: amber-tiger-lake-moon");
+    expect(good).toContain("same network: lan-lan-lan-lan");
+    for (const [why, words] of [["router", "did not answer"], ["shared", "shares one address"], ["private", "behind another router"]]) {
+      const bad = await pick({ code: null, why });
+      expect(bad).toContain("can't host");
+      expect(bad).toContain(words);
+      expect(bad).toContain("lan-lan-lan-lan");
+    }
+    change("coop", "off");
+    await wait(100);
+    expect(byId("coop-code").textContent).toBe("");
+    change("game-copy", "random");
+    await wait(400);
+  });
+
   it("has its words in before it shows, and takes the system's language when none was chosen", () => {
     expect(first).toEqual([false, "Saves & trophies"]);
     expect(byId("ui-lang").value).toBe("en");

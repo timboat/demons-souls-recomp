@@ -716,7 +716,7 @@ select.pad-pick { min-width: 0; width: auto; margin-left: 6px; padding: 3px 28px
 .set-card .feature-off .opt-label::after { content: " *"; color: var(--warm-2); }
 .qol-group { margin: 6px 0 4px; padding-left: 10px; border-left: 2px solid var(--accent-deep); }
 .qol-cap { font-family: var(--display); font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); margin: 4px 0 0; }
-.coop-code { color: var(--text); margin: 6px 0 0; user-select: text; overflow-wrap: anywhere; }
+.coop-code { color: var(--text); white-space: pre-line; margin: 6px 0 0; user-select: text; overflow-wrap: anywhere; }
 .coop-code:empty { display: none; }
 .card-hint { margin: 6px 0 4px; }
 

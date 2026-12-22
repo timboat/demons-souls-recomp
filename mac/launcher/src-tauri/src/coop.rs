@@ -1,40 +1,68 @@
 //! Co-op (docs/COOP.md): Host or Join, passed to the play script as DES_COOP / DES_COOP_JOIN (the
-//! script makes game_coop and its saves). The host's join code is its address as four words, the
-//! same words and order as the game's own ds_joincode.cpp, so the game turns a code typed on the
-//! other PC back into the address.
+//! script makes game_coop and its saves). The host's join code is its address as four words. The
+//! words and the question to the router are the game's own ds_joincode.cpp and ds_upnp.cpp, built in
+//! by build.rs, so the game turns a code typed on the other PC back into the same address.
 
+use std::ffi::{c_char, c_int, c_uint, CStr, CString};
 use std::net::{Ipv4Addr, UdpSocket};
 
-pub const JOIN_WORDS: [&str; 256] = [
-    "acorn", "actor", "adult", "album", "alien", "alley", "amber", "anchor", "angel", "ankle", "apple",
-    "apron", "arena", "armor", "arrow", "atlas", "attic", "autumn", "bacon", "badge", "bagel", "baker",
-    "bamboo", "banjo", "barrel", "basin", "beach", "berry", "bison", "blade", "bloom", "board", "bonus",
-    "booth", "bottle", "bread", "brick", "bronze", "brush", "bubble", "bucket", "bugle", "butter", "cabin",
-    "cactus", "camel", "candle", "carpet", "castle", "cedar", "cello", "chalk", "cherry", "chief", "circle",
-    "clock", "cobra", "comet", "copper", "coral", "cotton", "cougar", "crayon", "cricket", "crown", "crystal",
-    "cuckoo", "cupcake", "curtain", "daisy", "dancer", "delta", "denim", "desert", "diamond", "dinner",
-    "dolphin", "donkey", "dragon", "dream", "drum", "eagle", "earth", "echo", "eclipse", "elbow", "ember",
-    "emerald", "engine", "falcon", "feather", "fern", "fiddle", "finch", "flame", "flute", "fog", "forest",
-    "fossil", "fox", "frost", "fudge", "galaxy", "garden", "gecko", "ghost", "giant", "ginger", "glacier",
-    "globe", "goat", "gold", "gorilla", "grape", "guitar", "hammer", "harbor", "hawk", "hazel", "helmet",
-    "hero", "hippo", "hockey", "honey", "hornet", "hotel", "husky", "iceberg", "igloo", "indigo", "island",
-    "ivory", "jacket", "jaguar", "jelly", "jewel", "jigsaw", "jungle", "kayak", "kettle", "kite", "koala",
-    "ladder", "lagoon", "lake", "lantern", "lemon", "leopard", "lettuce", "lily", "lion", "lizard", "lobster",
-    "lotus", "magnet", "mango", "maple", "marble", "meadow", "melon", "mirror", "mitten", "monkey", "moon",
-    "motor", "muffin", "mushroom", "nectar", "needle", "nest", "noodle", "nutmeg", "oak", "oasis", "ocean",
-    "olive", "onion", "orbit", "orchid", "otter", "owl", "oyster", "paddle", "panda", "paper", "parrot",
-    "peach", "pebble", "pencil", "pepper", "piano", "pickle", "pigeon", "pillow", "pirate", "planet", "plum",
-    "pocket", "polar", "pony", "poppy", "potato", "prism", "puffin", "pumpkin", "puzzle", "quail", "quilt",
-    "rabbit", "radar", "rainbow", "raven", "rhino", "ribbon", "river", "robin", "rocket", "rose", "ruby",
-    "saddle", "salmon", "sandal", "saturn", "scarf", "seal", "shark", "shell", "silver", "sketch", "sled",
-    "snail", "spider", "spoon", "squid", "statue", "stone", "sugar", "summer", "sunset", "swan", "tablet",
-    "tango", "temple", "thunder", "tiger", "tomato", "topaz", "torch", "tulip", "turtle", "umbrella",
-    "unicorn", "valley", "velvet", "violin", "vulture",
-];
+extern "C" {
+    fn ds_joincode_encode(ipv4: *const c_char, out: *mut c_char, cap: c_uint) -> c_int;
+    fn ds_joincode_decode(typed: *const c_char, ipv4_out: *mut c_char, cap: c_uint) -> c_int;
+    fn ds_upnp_external_ip(out: *mut c_char, cap: c_uint, timeout_ms: c_uint) -> c_int;
+    fn ds_upnp_classify(ip: *const c_char) -> c_int;
+}
+const ADDR_PUBLIC: c_int = 1; // DS_UPNP_ADDR_* in ds_upnp.h
+const ADDR_SHARED: c_int = 3;
+
+fn text(buf: &[c_char]) -> String {
+    // SAFETY: every caller's buffer starts zeroed and the C side always ends what it writes with a 0
+    unsafe { CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().into_owned()
+}
 
 /// "a.b.c.d" -> "word-word-word-word".
 pub fn encode(ip: Ipv4Addr) -> String {
-    ip.octets().iter().map(|o| JOIN_WORDS[*o as usize]).collect::<Vec<_>>().join("-")
+    let ip = CString::new(ip.to_string()).unwrap_or_default();
+    let mut out = [0 as c_char; 96];
+    unsafe { ds_joincode_encode(ip.as_ptr(), out.as_mut_ptr(), out.len() as c_uint) };
+    text(&out)
+}
+
+/// (1, address): a join code. 0: not one (an address or a host name). -1: a code with a misspelt word.
+fn decode(typed: &str) -> (i32, String) {
+    let Ok(typed) = CString::new(typed) else { return (0, String::new()) };
+    let mut out = [0 as c_char; 64];
+    let rc = unsafe { ds_joincode_decode(typed.as_ptr(), out.as_mut_ptr(), out.len() as c_uint) };
+    (rc, text(&out))
+}
+
+/// Host over the internet: the join code, or why this connection can't host ("router": none
+/// answered, "shared": the provider shares the address, "private": a router behind another one).
+#[derive(serde::Serialize, Debug, PartialEq, Default)]
+pub struct Internet {
+    pub code: Option<String>,
+    pub why: Option<&'static str>,
+}
+
+fn internet_for(ip: Option<&str>) -> Internet {
+    let no = |why| Internet { code: None, why: Some(why) };
+    let Some(ip) = ip else { return no("router") };
+    let c = CString::new(ip).unwrap_or_default();
+    match (unsafe { ds_upnp_classify(c.as_ptr()) }, ip.parse()) {
+        (ADDR_PUBLIC, Ok(v4)) => Internet { code: Some(encode(v4)), why: None },
+        (ADDR_SHARED, _) => no("shared"),
+        (_, Ok(_)) => no("private"),
+        _ => no("router"),
+    }
+}
+
+/// Asks the router for its outside address (only reads; the game opens the ports while it hosts).
+/// Blocks for a few seconds at most.
+pub fn internet() -> Internet {
+    let mut out = [0 as c_char; 64];
+    let found = unsafe { ds_upnp_external_ip(out.as_mut_ptr(), out.len() as c_uint, 0) } == 1;
+    let ip = text(&out);
+    internet_for(found.then_some(ip.as_str()))
 }
 
 /// The address this PC reaches its network from (a UDP connect sends nothing).
@@ -57,6 +85,9 @@ pub fn join_problem(typed: &str) -> Option<String> {
     if t.contains(',') || t.contains(';') {
         return Some(format!("co-op: give one join code or address, without commas or semicolons ({t})"));
     }
+    if decode(t).0 == -1 {
+        return Some(format!("co-op: a word in the join code is misspelt ({t}). Check it with the host"));
+    }
     let is_code = t.chars().all(|c| c.is_ascii_alphabetic() || "- _".contains(c));
     if !is_code && t.chars().any(char::is_whitespace) {
         return Some(format!("co-op: give one address, without spaces ({t})"));
@@ -70,12 +101,40 @@ mod tests {
 
     #[test]
     fn codes() {
-        assert_eq!(JOIN_WORDS.len(), 256);
         assert_eq!(encode(Ipv4Addr::new(0, 1, 2, 3)), "acorn-actor-adult-album");
         assert!(join_problem("").is_some());
         assert!(join_problem("a, b").is_some());
         assert!(join_problem("1.2.3.4").is_none());
         assert!(join_problem("acorn actor adult album").is_none());
         assert!(join_problem("1.2.3.4 5.6.7.8").is_some());
+        assert!(join_problem("acorn-actor-adult-albun").is_some());
+        assert!(join_problem("big-red-gaming-pc").is_none());
+        assert!(join_problem("my-pc.example.com").is_none());
+        for n in 0..=255u8 {
+            let ip = Ipv4Addr::new(n, 255 - n, n.wrapping_mul(7), n.wrapping_mul(13));
+            assert_eq!(decode(&encode(ip)), (1, ip.to_string()));
+        }
+        assert_eq!(decode("AMB tig_lak,moo"), decode("amber-tiger-lake-moon"));
+    }
+
+    #[test]
+    fn hosting_over_the_internet() {
+        let why = |ip| internet_for(ip).why;
+        assert_eq!(internet_for(Some("6.244.144.163")), Internet { code: Some("amber-tiger-lake-moon".into()), why: None });
+        assert_eq!(why(None), Some("router"));
+        assert_eq!(why(Some("")), Some("router"));
+        assert_eq!(why(Some("0.0.0.0")), Some("private"));
+        assert_eq!(why(Some("100.64.1.2")), Some("shared"));
+        assert_eq!(why(Some("192.168.1.1")), Some("private"));
+        assert_eq!(why(Some("10.0.0.1")), Some("private"));
+    }
+
+    /// Asks the real router; prints no address. `cargo test real_router -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn real_router() {
+        let t = std::time::Instant::now();
+        let r = internet();
+        println!("code: {}, why: {:?}, {} ms", r.code.is_some(), r.why, t.elapsed().as_millis());
     }
 }
