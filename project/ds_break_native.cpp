@@ -632,7 +632,12 @@ extern "C" int ds_brk_pairs(ppu_context* ctx)
     const uint32_t table = (uint32_t)ctx->gpr[3], pairs = (uint32_t)ctx->gpr[4], filter = (uint32_t)ctx->gpr[6];
     const int n = (int32_t)ctx->gpr[5];
     if (n <= 0) return 1;
-    if (!filter || vm_read32(filter) != kFilterVtable || vm_read32(vm_read32(kFilterVtable + 8)) != kFilterSlot) return leave(PAIRS);
+    if (!filter || vm_read32(filter) != kFilterVtable || vm_read32(vm_read32(kFilterVtable + 8)) != kFilterSlot) {
+        static std::atomic<int> told{0};
+        if (told < 10 && told++ < 10) fprintf(stderr, "[break] pair filter: filter %08X, class table %08X, slot %08X, called from %08X, %d pairs\n", filter,
+                filter ? vm_read32(filter) : 0, filter ? vm_read32(vm_read32(vm_read32(filter) + 8)) : 0, (uint32_t)ctx->lr, n);
+        return leave(PAIRS);
+    }
     const uint32_t f = filter - 8;
     int differ = 0;
     /* The frame of the lifted function, for the listener: a listener may add and remove pairs of its own further down. */

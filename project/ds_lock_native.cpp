@@ -211,8 +211,10 @@ extern "C" int ds_lock_try(ppu_context* ctx)
     if (ea < 0x10000u || (ea & 3u) || !ds_lock_site(lr)) return 0;
     unsigned long long t0 = 0;
     const uint64_t ft0 = PS3_FT_ON() ? ps3_ft_now() : 0;
+    uint16_t mine;
     for (;;) {
         const uint32_t was = take_ticket(ea);
+        mine = order_of(was);
         if (freed_of(was) == order_of(was)) break;    /* it was free */
         if (!t0) t0 = ps3_qpc_us();
         if (wait_turn(ctx, ea, order_of(was), lr)) break;
@@ -229,11 +231,12 @@ extern "C" int ds_lock_try(ppu_context* ctx)
             w.waits++; w.us += us;
             while (us > top && !w.longest.compare_exchange_weak(top, us)) { }
         }
-        /* our turn: the owner before us has emptied the fields before it let go of the lock */
+        /* our turn: the owner before us has emptied the fields before it let go of the lock. Number 0 is the first turn of a new lock:
+         * the program sets the owner to nobody then (011EC8E0, 011E1330), but not the count, which holds whatever the memory held. */
         if (s.ticket == 2) {
             const uint64_t owner = vm_read64(ea + 8);
             const uint32_t depth = vm_read32(ea + 4);
-            if ((owner != ~0ull || depth) && g_bad++ < 10)
+            if ((owner != ~0ull || (depth && mine)) && g_bad++ < 10)
                 fprintf(stderr, "[lock] WRONG TURN: lock %08X from %08X: owner %llX, count %u, word %08X\n", ea, lr, (unsigned long long)owner, depth, vm_read32(ea));
         }
         report();

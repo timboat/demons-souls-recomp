@@ -585,24 +585,29 @@ FX_FN uint32_t move_group(Move& k, uint32_t i0, uint32_t num)
     return bad;
 }
 
+/* compare mode: which of the tests below sent a call back, counted from the top */
+enum { WHYS = 10 };
+SPU_THREAD_LOCAL int t_why;
+FX_INL int why(int i) { t_why = i; return 0; }
+
 FX_FN int move_run(spu_context* ctx)
 {
     Move k;
     const Ls ls = k.ls = { ctx->ls };
     const uint32_t e = k.e = ctx->gpr[3]._u32[0], pos = k.pos = ctx->gpr[4]._u32[0], stride = k.stride = ctx->gpr[6]._u32[0], first = ctx->gpr[8]._u32[0],
                    last = ctx->gpr[9]._u32[0], t = k.time = ctx->gpr[10]._u32[0], mat = k.mat = ctx->gpr[13]._u32[0], hi_ea = ctx->gpr[14]._u32[0], lo_ea = ctx->gpr[15]._u32[0];
-    if (!e || !pos || (ctx->gpr[5]._u32[0] | ctx->gpr[7]._u32[0]) || first > last || last > 9999) return 0;
-    if (!ls_ok(e, 0x50, 16) || !ls_ok(t, 4, 4) || !ls_ok(mat, 64, 16) || !ls_ok(hi_ea, 16, 16) || !ls_ok(lo_ea, 16, 16)) return 0;
-    if (stride < 16 || stride > 0x1000 || (stride & 15) || !ls_ok(pos, (uint64_t)stride * (last + 1), 16)) return 0;
-    if (fkey(ls.w(e + 0x30))) return 0;               /* the push of a wind object: a virtual call, the lifted code's */
+    if (!e || !pos || (ctx->gpr[5]._u32[0] | ctx->gpr[7]._u32[0]) || first > last || last > 9999) return why(1);
+    if (!ls_ok(e, 0x50, 16) || !ls_ok(t, 4, 4) || !ls_ok(mat, 64, 16) || !ls_ok(hi_ea, 16, 16) || !ls_ok(lo_ea, 16, 16)) return why(2);
+    if (stride < 16 || stride > 0x1000 || (stride & 15) || !ls_ok(pos, (uint64_t)stride * (last + 1), 16)) return why(3);
+    if (fkey(ls.w(e + 0x30))) return why(4);               /* the push of a wind object: a virtual call, the lifted code's */
     const uint32_t vel = k.vel = ls.w(e + 4), brake_ea = ls.w(e + 0xC), birth = ls.w(e + 0x40);
     k.birth = brake_ea ? birth : 0;
-    if (!ls_ok(vel, 16 * (last + 1), 16)) return 0;
-    if (brake_ea && (!birth || !ls_ok(birth, 4 * (last + 1), 4))) return 0;
+    if (!ls_ok(vel, 16 * (last + 1), 16)) return why(5);
+    if (brake_ea && (!birth || !ls_ok(birth, 4 * (last + 1), 4))) return why(6);
     const Range wr[4] = { { pos + stride * first, pos + stride * last + 16 }, { vel + 16 * first, vel + 16 * last + 16 }, { hi_ea, hi_ea + 16 }, { lo_ea, lo_ea + 16 } };
     for (int i = 0; i < 4; i++) {
-        if (!apart(wr[i], e, 0x50) || !apart(wr[i], t, 4) || !apart(wr[i], mat, 64) || (brake_ea && !apart(wr[i], birth, 4 * (last + 1)))) return 0;
-        for (int j = 0; j < i; j++) if (!apart(wr[i], wr[j].lo, wr[j].hi - wr[j].lo)) return 0;
+        if (!apart(wr[i], e, 0x50) || !apart(wr[i], t, 4) || !apart(wr[i], mat, 64) || (brake_ea && !apart(wr[i], birth, 4 * (last + 1)))) return why(7);
+        for (int j = 0; j < i; j++) if (!apart(wr[i], wr[j].lo, wr[j].hi - wr[j].lo)) return why(8);
     }
     k.lo = ls.q(lo_ea); k.hi = ls.q(hi_ea);
     const uint32_t host = fx_mode_get();
@@ -624,7 +629,7 @@ FX_FN int move_run(spu_context* ctx)
     fx_mode_set(host);
     if (at != first) { v_st(ls.p + lo_ea, k.lo); v_st(ls.p + hi_ea, k.hi); }
     if (!bad) return 1;
-    if (at == first) return 0;
+    if (at == first) return why(9);
     for (int i = 0; i < 4; i++) ctx->gpr[8]._u32[i] = at;                /* the lifted code goes on from there */
     return 2;
 }
@@ -642,6 +647,7 @@ std::atomic<int> g_mode{ -1 };                        /* -1 not read yet, 0 off,
 int g_parts = 3;
 SPU_THREAD_LOCAL int t_lifted;                        /* compare: the lifted form is running on this thread */
 struct Count { std::atomic<uint64_t> calls{ 0 }, left{ 0 }, differ{ 0 }; } g_count[PARTS];
+std::atomic<uint64_t> g_why[WHYS];                    /* the moves left to the lifted code, by reason; 0 = the first groups only were native */
 std::atomic<int> g_shown{ 0 };
 std::atomic<unsigned long long> g_next_line{ 0 };
 
@@ -668,6 +674,10 @@ void lines()
         if (g_parts >> p & 1)
             fprintf(stderr, "[fx] compare %s: %llu calls, %llu left to the lifted code, %llu with differences\n", PART_NAME[p],
                     (unsigned long long)g_count[p].calls, (unsigned long long)g_count[p].left, (unsigned long long)g_count[p].differ);
+    char b[400]; int n = 0;
+    for (int i = 0; i < WHYS; i++)
+        if (g_why[i] && n < (int)sizeof b - 40) n += snprintf(b + n, sizeof b - (size_t)n, " %d: %llu", i, (unsigned long long)g_why[i]);
+    if (n) fprintf(stderr, "[fx] moves left to the lifted code, by the test in move_run:%s\n", b);
 }
 uint32_t be32(const uint8_t* p) { uint32_t v; memcpy(&v, p, 4); return __builtin_bswap32(v); }
 struct Kept { uint8_t before[SPU_LS_SIZE], native[SPU_LS_SIZE]; };
@@ -681,6 +691,7 @@ bool compare(spu_context* ctx, int part, fx_lifted lifted, int space)
     const u128 r3 = ctx->gpr[3], r8 = ctx->gpr[8];
     const uint32_t ret = ctx->gpr[0]._u32[0], sp = ctx->gpr[1]._u32[0] & SPU_LS_MASK, r4 = ctx->gpr[4]._u32[0];
     memcpy(k->before, ctx->ls, SPU_LS_SIZE);
+    t_why = 0;
     const int did = run(ctx, part, space);
     const u128 n3 = ctx->gpr[3];
     if (did == 1) memcpy(k->native, ctx->ls, SPU_LS_SIZE);
@@ -691,7 +702,7 @@ bool compare(spu_context* ctx, int part, fx_lifted lifted, int space)
     spu_drain_call(ctx, ret);
     t_lifted = 0;
     g_count[part].calls++;
-    if (did != 1) { g_count[part].left++; return true; }
+    if (did != 1) { g_count[part].left++; if (part == MOVE) g_why[t_why]++; return true; }
     int bad = part == CLUSTER && memcmp(&n3, &ctx->gpr[3], 4);
     uint32_t a = 0;
     if (memcmp(k->native, ctx->ls, SPU_LS_SIZE))
