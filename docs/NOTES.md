@@ -6678,3 +6678,8 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       (that function only, on Windows), a two-file link and run of perf_hooks.h on Windows, javac against the Android 35 API, and -fsyntax-only of every changed C / C++ file for arm64 Android, all but
       rsx_vulkan_backend.c and the android/ files also for Windows. The recorder's cost was measured on the Thor for its first version only (docs/ANDROID.md).
     - Not checked: any full build, the app on a device, whether the text fits on a real screen, the share menu, the recorder after these changes.
+    - Review, same day. Fixed: the app could read "could not start" during the recorder's first moments and drop the MARK button and the stop for a recording that ran; the first frame after the background
+      could miss its B flag; a mark or hitch window could reach back over the time in the background; a reused thread number gave a huge CPU time; vblanks were counted twice where the game has a vblank
+      handler (vb and vbh lines); the last lines before a stop could be lost; a file that cannot be opened now ends the recording with a message; PS3_RIF_KEY, PS3_OPEN_PSID and OSK_BOX_AUTO are left out of
+      info.txt too; SHARE RECORDING makes the zip again when it was deleted and shows the name Android gave it; des.ini lines with spaces around "=" turn the rows on in the app as they do in the game;
+      pull_perf.sh takes only a run's name. Checked: the same tests, javac, -fsyntax-only for arm64 Android of the two android/ files, the ring with 4 writers and 1 reader on Windows. No build, no device.

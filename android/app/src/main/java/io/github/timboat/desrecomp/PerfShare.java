@@ -6,6 +6,7 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Environment;
 import android.os.Handler;
@@ -85,7 +86,7 @@ final class PerfShare {
     static void share(Activity act, Run run) {
         if (busy) return;
         final String id = run.dir.getName(), name = "DemonsSouls-perf-" + id + ".zip";
-        if (made != null && id.equals(madeFor)) { send(act, made, name); return; }
+        if (made != null && id.equals(madeFor) && exists(act, made)) { send(act, made, nameOf(act, made, name)); changed(); return; }
         busy = true;
         message = "Packing the recording.";
         changed();
@@ -102,7 +103,7 @@ final class PerfShare {
             ui.post(() -> {
                 busy = false;
                 if (u == null) message = "The recording could not be packed (" + why + "). Its files are in " + run.dir.getPath() + ".";
-                else { made = u; madeFor = id; send(act, u, name); }
+                else { made = u; madeFor = id; send(act, u, nameOf(app, u, name)); }
                 changed();
             });
         }, "perf-share").start();
@@ -119,6 +120,20 @@ final class PerfShare {
             s.setClipData(ClipData.newRawUri(name, uri));   // the chooser passes the read permission on from here
             if (!act.isFinishing() && !act.isDestroyed()) act.startActivity(Intent.createChooser(s, null));
         } catch (Exception e) { /* nothing to send with: the file is there */ }
+    }
+
+    /** False when the player has deleted the zip since. */
+    private static boolean exists(Context ctx, Uri uri) {
+        try (InputStream in = ctx.getContentResolver().openInputStream(uri)) { return in != null; }
+        catch (Exception e) { return false; }
+    }
+
+    /** The name the file really got: Android adds " (1)" when Download already has one of that name. */
+    private static String nameOf(Context ctx, Uri uri, String def) {
+        try (Cursor c = ctx.getContentResolver().query(uri, new String[] { MediaStore.Downloads.DISPLAY_NAME }, null, null, null)) {
+            if (c != null && c.moveToFirst() && c.getString(0) != null) return c.getString(0);
+        } catch (Exception e) { /* the name asked for */ }
+        return def;
     }
 
     private static Uri pack(Context ctx, File run, File logs, String name) throws IOException {

@@ -441,7 +441,7 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
     char* argv[] = {arg0, a1.data(), nullptr};
     const int rc = ds_boot_main(2, argv);
 
-    perfrec::stop("game ended");
+    perfrec::stop("game ended", 500);
     long hwm, rss;
     rss_kb(&hwm, &rss);
     fprintf(stderr, "[mem] at exit: VmHWM %ld MB, VmRSS %ld MB\n", hwm / 1024, rss / 1024);

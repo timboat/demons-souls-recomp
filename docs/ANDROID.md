@@ -240,7 +240,8 @@ region's disc or in boss rush.
 
 The panel is drawn a third larger than on a desktop (`DES_MODMENU_SCALE=135`, a percentage; put another number in
 des.ini). It is cut to the size of the picture, so no value runs off the screen. While the touch controls show, it sits
-in the middle, between them; with a controller it is at the left as on the desktop. Its font comes with the app
+in the middle; on a 16:9 screen its edges reach under the two stick circles and R3. With a controller it is at the left as
+on the desktop. Not seen on a device yet. Its font comes with the app
 (`files/fonts/modmenu`).
 
 ### Boss rush
@@ -329,7 +330,7 @@ for normal play.
 
 The zip holds the files below and the game's log of that run. Look before you post it in public: `info.txt` lists the
 device's model, Android's version, the installed app and all its settings. Values of settings that name a co-op
-address, an online name, a typed name, a password or a token are left out of it; the game's log is as it is.
+address, an online name, a console id, a typed name, a password, a key or a token are left out of it; the game's log is as it is.
 
 On the device a run is in `files/logs/perf/<date>-<time>/`, about 0.5 MB a minute. The newest eight are kept; older
 ones are deleted when a new recording starts. Turn the row off again when you are done: it stays on for every run.
@@ -360,7 +361,8 @@ builds in the Vulkan backend look at one pointer, `g_ps3_perf_hooks` (`include/p
 patch). It is null unless a recording runs, so with the row off each place costs one load and one branch, no clock is
 read and no thread runs. During a recording a hook takes a clock reading and a slot in a bounded ring and returns. A writer
 thread and a sampler thread, both on the little cores at low priority, do the files, /proc and /sys. A full ring
-drops the entry and counts it (`dropped` in `system.jsonl`); no game thread ever waits for the disk.
+drops the entry and counts it (`dropped` in `system.jsonl`); no game thread ever waits for the disk. If a file cannot be
+opened, the recording ends and the game says so.
 
 ### The test route (to compare runs by hand or by script)
 

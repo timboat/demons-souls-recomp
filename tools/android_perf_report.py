@@ -612,6 +612,8 @@ def analyse(r):
             if lab.startswith('pipeline'):
                 e.append('A first visit builds the pipelines the scene needs; the build cache (files/cache) makes the same place smooth on the next run. '
                          'Look at whether the same hitches come back on a second walk of the route.')
+            if lab.startswith(('pipeline', 'shader')):
+                e.append('Builds on background threads are counted in the frame they end in, so check that the hitch table shows the frame waiting for it.')
             elif lab.startswith('nothing'):
                 e.append('Open the hitch table below for the thread that ran in those frames.')
             causes.append((sc, 'Stalls: ' + lab, e))

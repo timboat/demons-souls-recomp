@@ -16,8 +16,8 @@ bool start(const std::string& files_dir, int fps_target);
 void adpf(int64_t target_ns, int64_t actual_ns);
 
 // Ends the recording: the hooks are taken away, the files closed. Nothing happens when none is running. why: a word
-// for events.csv ("player", "time limit", "game ended").
-void stop(const char* why);
+// for events.csv ("player", "time limit", "game ended"). wait_ms: wait at most that long for the files to be closed.
+void stop(const char* why, int wait_ms = 0);
 
 // A mark: the player saw a stutter. src: "chord", "touch", "adb".
 void mark(const char* src);

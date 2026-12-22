@@ -29,12 +29,17 @@ fi
 
 want=${1:-}
 if [ "$want" = all ]; then
-  runs=$("$ADB" shell "ls '$SRC/logs/perf'" | tr -d '\r' | grep -E '^[0-9]{8}-[0-9]{6}$')
+  runs=$("$ADB" shell "ls '$SRC/logs/perf'" | tr -d '\r' | grep -E '^[0-9]{8}-[0-9]{6}$' || true)
 else
   [ -n "$want" ] || want=$("$ADB" shell "cat '$SRC/logs/perf/latest.txt'" | tr -d '\r\n')
   [ -n "$want" ] || fail "no run on the device"
   runs=$want
 fi
+[ -n "$runs" ] || fail "no run on the device"
+# a run's name becomes a folder that is made anew below: nothing else may get there
+for r in $runs; do
+  case $r in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]) ;; *) fail "not a run's name: $r (like 20261222-221500, or all)" ;; esac
+done
 mkdir -p "$OUT"
 PY=
 for _p in "$DES_ROOT/.venv/Scripts/python.exe" "$DES_ROOT/.venv/bin/python3" python3 python; do

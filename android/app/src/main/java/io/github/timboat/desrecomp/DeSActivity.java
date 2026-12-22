@@ -70,7 +70,7 @@ public class DeSActivity extends SDLActivity {
     static volatile boolean sPerfRec;
     /** DES_MODMENU is on: the touch controls get a MENU button. */
     static volatile boolean sModMenu;
-    /** Returns 0 before the recorder starts, 1 while it runs, 2 when it was stopped, 3 when it could not start. */
+    /** Returns 0 before the recorder starts, 1 while it runs, 2 when it was stopped, 3 when it could not write its files. */
     static native int nativePerfEnv(int status, float headroom, int battC10, int battPct, int plugged, int lowMem, int availMb);
     static native void nativePerfMark(int src);   // 1 chord, 2 touch button
     static native void nativePerfStop();
@@ -113,21 +113,12 @@ public class DeSActivity extends SDLActivity {
 
     /** The last value of KEY in launcher.ini, then des.ini (which wins), as android_main.cpp reads them. */
     private String readIniValue(String key, String def) {
+        final File dir = getExternalFilesDir(null);
         String val = def;
-        try {
-            File dir = getExternalFilesDir(null);
-            for (String name : new String[] { "launcher.ini", "des.ini" }) {
-                File ini = dir == null ? null : new File(dir, name);
-                if (ini == null || !ini.isFile()) continue;
-                try (BufferedReader r = new BufferedReader(new FileReader(ini))) {
-                    String line;
-                    while ((line = r.readLine()) != null) {
-                        line = line.trim();
-                        if (line.startsWith(key + "=")) val = line.substring(key.length() + 1).trim();
-                    }
-                }
-            }
-        } catch (Exception e) { /* the default */ }
+        for (String name : new String[] { "launcher.ini", "des.ini" }) {
+            final String v = dir == null ? null : LauncherActivity.readIni(new File(dir, name)).get(key);
+            if (v != null) val = v;
+        }
         return val;
     }
 
@@ -147,7 +138,11 @@ public class DeSActivity extends SDLActivity {
 
     /** The mark (the chord or the button) held for 3 seconds ends the recording. */
     private final Runnable mStop = new Runnable() {
-        @Override public void run() { try { nativePerfStop(); } catch (Throwable t) { return; } perfState(2); }
+        @Override public void run() {
+            if (mPerfState != 1) return;   // not recording yet
+            try { nativePerfStop(); } catch (Throwable t) { return; }
+            perfState(2);
+        }
     };
 
     static void perfHold(boolean down) {
@@ -165,7 +160,7 @@ public class DeSActivity extends SDLActivity {
         mPerfState = s;
         if (s == 1) say("Recording. L3 + R3 (or MARK) marks a stutter. Hold for 3 seconds to stop.", 6000);
         else if (s == 2) say("Recording stopped. To share it, close the app and open it again.", 6000);
-        else if (s == 3) say("The recording could not be started.", 6000);
+        else if (s == 3) say("The recording could not be written.", 6000);
         if (s < 2) return;
         sPerfRec = false;
         mUi.removeCallbacks(mEnvPoll);
@@ -267,7 +262,7 @@ public class DeSActivity extends SDLActivity {
     /** A mark: the player saw a stutter. src 1 = the controller chord, 2 = the touch button. Shows "MARK n" for a second. */
     static void perfMark(int src) {
         DeSActivity a = sInstance;
-        if (a == null || !sPerfRec) return;
+        if (a == null || !sPerfRec || a.mPerfState != 1) return;   // before "Recording" shows, the native side takes no mark either
         a.mUi.post(a::doMark);
         try { nativePerfMark(src); } catch (Throwable t) { /* no recorder in this library */ }
     }

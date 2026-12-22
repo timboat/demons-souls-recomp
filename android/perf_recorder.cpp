@@ -76,7 +76,9 @@ struct Ring {
     T* claim(u64* h_out) {
         u64 h = head.load(std::memory_order_relaxed);
         for (;;) {
-            if (h - tail_pub.load(std::memory_order_acquire) >= N) { dropped.fetch_add(1, std::memory_order_relaxed); return nullptr; }
+            const u64 t = tail_pub.load(std::memory_order_acquire);
+            if (h < t) { h = head.load(std::memory_order_relaxed); continue; }   // h is old: others claimed and the reader passed it
+            if (h - t >= N) { dropped.fetch_add(1, std::memory_order_relaxed); return nullptr; }
             if (head.compare_exchange_weak(h, h + 1, std::memory_order_relaxed)) break;
         }
         *h_out = h;
@@ -114,7 +116,8 @@ Ring<HitchReq, 64> g_hitch_q;
 Ring<MarkReq, 16> g_mark_q;
 
 std::atomic<int> g_on{0};
-std::atomic<int> g_state{0};      // for the Java side: 0 not started, 1 recording, 2 stopped, 3 could not start
+std::atomic<int> g_state{0};      // for the Java side: 0 not started (or starting), 1 recording, 2 stopped, 3 could not record
+std::atomic<int> g_threads{0};    // the writer and the sampler while they run
 std::atomic<int> g_away{0};       // the app is in the background
 std::atomic<u32> g_back{0};       // set when it comes back, taken by the next frame
 u64 g_max_ns = 60ull * 60ull * 1000000000ull;
@@ -138,6 +141,8 @@ int g_ncpu = 8;
 std::vector<int> g_cluster;  // cpu -> cluster index, 0 = smallest
 int g_nclusters = 1;
 
+// A counter that went back is another thread with a dead one's number: nothing is known about it, not 2^64 ns.
+double ms_between(u64 before, u64 now) { return now >= before ? (double)(now - before) / 1e6 : 0.0; }
 double ms_since(u64 t) { return t >= g_t0_ns ? (double)(t - g_t0_ns) / 1e6 : -(double)(g_t0_ns - t) / 1e6; }
 
 // ---- small file helpers (no stdio on the sampler's hot path) ----
@@ -369,7 +374,7 @@ std::string window_json(const Fine& a, const Fine& b, int top, double* dt_ms_out
         const TS* ta = nullptr;
         for (int j = 0; j < a.n; j++) if (a.th[j].tid == tb.tid) { ta = &a.th[j]; break; }
         if (!ta) continue;
-        rows.push_back({ &tb, (double)(tb.run_ns - ta->run_ns) / 1e6, (double)(tb.wait_ns - ta->wait_ns) / 1e6, 0 });
+        rows.push_back({ &tb, ms_between(ta->run_ns, tb.run_ns), ms_between(ta->wait_ns, tb.wait_ns), 0 });
     }
     std::sort(rows.begin(), rows.end(), [](const Row& x, const Row& y) { return x.run > y.run; });
     std::string s = "[";
@@ -460,14 +465,25 @@ void mem_values(long* rss, long* hwm, long* avail, long* psi_some) {
 
 void write_line(FILE* f, const std::string& s) { fwrite(s.data(), 1, s.size(), f); fputc('\n', f); }
 
+// A file that cannot be opened (a full disk): the recording ends and the player is told, instead of a run with holes.
+void give_up(const char* what) {
+    int was = 1;
+    if (!g_state.compare_exchange_strong(was, 3)) return;
+    ps3_perf_hooks_set(nullptr);
+    g_on.store(0);
+    fprintf(stderr, "[android] performance recorder: cannot write %s; the recording ends\n", what);
+}
+struct Running { ~Running() { g_threads.fetch_sub(1); } };
+
 void* sampler_main(void*) {
+    Running running;
     set_name("perf-sampler");
     pin_little();
     FILE* sys = fopen((g_dir + "/system.jsonl").c_str(), "w");
     FILE* hit = fopen((g_dir + "/hitches.jsonl").c_str(), "w");
     FILE* mk = fopen((g_dir + "/marks.jsonl").c_str(), "w");
     for (const char* n : {"system.jsonl", "hitches.jsonl", "marks.jsonl"}) chmod((g_dir + "/" + n).c_str(), 0666);
-    if (!sys || !hit || !mk) return nullptr;
+    if (!sys || !hit || !mk) { give_up("system.jsonl, hitches.jsonl or marks.jsonl"); for (FILE* f : {sys, hit, mk}) if (f) fclose(f); return nullptr; }
     const std::string trig = g_dir + "/../../../perf_mark";   // files/perf_mark
     u64 next = mono_ns();
     int mark_no = 0, hit_n = 0;
@@ -477,6 +493,7 @@ void* sampler_main(void*) {
             usleep(250000);
             next = mono_ns();
             g_coarse_prev_t = 0;                        // the next second starts a new measurement
+            g_ring_n = 0;                               // no hitch or mark window reaches back over the gap
             tick = 19;                                  // ... at once
             continue;
         }
@@ -504,12 +521,17 @@ void* sampler_main(void*) {
                     auto it = g_coarse_prev.find(tid);
                     R r = { t, 0.0, 0.0 };
                     if (it != g_coarse_prev.end() && g_coarse_prev_t) {
-                        r.cpu = (double)(t.run_ns - it->second.run_ns) / 1e6;
-                        r.wait = (double)(t.wait_ns - it->second.wait_ns) / 1e6;
+                        r.cpu = ms_between(it->second.run_ns, t.run_ns);
+                        r.wait = ms_between(it->second.wait_ns, t.wait_ns);
                     }
                     rs.push_back(r);
                 }
                 closedir(d);
+            }
+            {   // names of threads that ended go: a new one may get the number
+                std::map<int, std::string> live;
+                for (const R& r : rs) live[r.t.tid] = r.t.name;
+                g_names.swap(live);
             }
             const u64 now = mono_ns();
             const double dt = g_coarse_prev_t ? (double)(now - g_coarse_prev_t) / 1e6 : 0.0;
@@ -644,19 +666,21 @@ void* sampler_main(void*) {
 
 // ---- the writer: frames.csv and events.csv ----
 void* writer_main(void*) {
+    Running running;
     set_name("perf-writer");
     pin_little();
     FILE* ff = fopen((g_dir + "/frames.csv").c_str(), "w");
     FILE* fe = fopen((g_dir + "/events.csv").c_str(), "w");
     chmod((g_dir + "/frames.csv").c_str(), 0666);
     chmod((g_dir + "/events.csv").c_str(), 0666);
-    if (!ff || !fe) return nullptr;
+    if (!ff || !fe) { give_up("frames.csv or events.csv"); if (ff) fclose(ff); if (fe) fclose(fe); return nullptr; }
     fputs("t_ms,frame,dt_ms,draws,steps,vbl,flipreq,pso_n,pso_ms,shader_n,shader_ms,texup_n,texup_ms,texnew_n,texnew_ms,gpuwait_n,gpuwait_ms,spuwait_ms,thr_cpu_ms,tid,area,block,x,y,z,flag\n", ff);
     fputs("t_ms,what\n", fe);
     FrameRec prev = {};
     bool have_prev = false;
     u64 last_flush = mono_ns();
     for (;;) {
+        const bool on = g_on.load();   // before the rings are read: what was put in before a stop is still written
         bool any = false;
         FrameRec f;
         while (g_frames.pop(&f)) {
@@ -696,7 +720,7 @@ void* writer_main(void*) {
         const u64 now = mono_ns();
         if (now - last_flush > 1000ull * 1000000ull || (any && g_away.load())) { fflush(ff); fflush(fe); last_flush = now; }
         if (!any) {
-            if (!g_on.load()) break;
+            if (!on) break;
             usleep(g_away.load() ? 250000 : 60000);
         }
     }
@@ -711,9 +735,9 @@ std::string slurp(const std::string& p) {
     return s;
 }
 
-// info.txt is meant to be sent to someone: no co-op address, online name, typed name or password in it.
+// info.txt is meant to be sent to someone: no co-op address, online name or console id, typed name, password or key in it.
 bool private_key(const std::string& k) {
-    for (const char* s : { "COOP_JOIN", "MAILBOX", "PSNR", "ONLINE_ID", "HOST_ID", "PASSWORD", "TOKEN", "SECRET", "OSK_TEXT", "DES_NAME" })
+    for (const char* s : { "COOP_JOIN", "MAILBOX", "PSNR", "ONLINE_ID", "HOST_ID", "PASSWORD", "TOKEN", "SECRET", "OSK_", "DES_NAME", "RIF_KEY", "PSID" })
         if (k.find(s) != std::string::npos) return true;
     return false;
 }
@@ -807,7 +831,7 @@ void on_add(int id, unsigned long long ns) {
 
 // One call per presented guest frame (boot_main.cpp's present_guest_frame), on the presenting thread.
 void on_present(unsigned draws) {
-    if (!g_on.load(std::memory_order_relaxed) || g_away.load(std::memory_order_relaxed)) return;
+    if (!g_on.load(std::memory_order_relaxed) || g_away.load(std::memory_order_acquire)) return;
     u64 h;
     FrameRec* f = g_frames.claim(&h);
     if (!f) return;
@@ -829,7 +853,8 @@ void on_note(const char* fmt, va_list ap) {
     if (!g_on.load(std::memory_order_relaxed)) return;
     // Counted, not logged: 120 vblank and 60 flip lines a second would be most of events.csv.
     if (!strncmp(fmt, "step ", 5)) g_steps.fetch_add(1, std::memory_order_relaxed);
-    else if (!strncmp(fmt, "vb", 2)) { g_vbl.fetch_add(1, std::memory_order_relaxed); return; }
+    else if (!strncmp(fmt, "vb ", 3)) { g_vbl.fetch_add(1, std::memory_order_relaxed); return; }
+    else if (!strncmp(fmt, "vbh", 3)) return;   // the same vblank reaching the game: counted once
     else if (!strncmp(fmt, "flipreq", 7)) { g_flipreq.fetch_add(1, std::memory_order_relaxed); return; }
     else if (!strncmp(fmt, "fdone", 5)) return;
     u64 h;
@@ -859,8 +884,10 @@ JNIEXPORT void JNICALL Java_io_github_timboat_desrecomp_DeSActivity_nativePerfSt
 
 // The app came to the front (1) or left it (0).
 JNIEXPORT void JNICALL Java_io_github_timboat_desrecomp_DeSActivity_nativePerfFront(JNIEnv*, jclass, jboolean front) {
-    if (front) { if (g_away.exchange(0)) g_back.store(1); }
-    else g_away.store(1);
+    if (!front) { g_away.store(1); return; }
+    if (!g_away.load()) return;
+    g_back.store(1);      // first, or a frame right after the next line would carry the whole absence
+    g_away.store(0);
 }
 
 JNIEXPORT void JNICALL Java_io_github_timboat_desrecomp_DeSActivity_nativePerfMark(JNIEnv*, jclass, jint src) {
@@ -883,7 +910,7 @@ void mark(const char* src) {
     }
 }
 
-void stop(const char* why) {
+void stop(const char* why, int wait_ms) {
     int was = 1;
     if (!g_state.compare_exchange_strong(was, 2)) return;   // not recording, or stopped already
     u64 h;
@@ -892,11 +919,13 @@ void stop(const char* why) {
     g_on.store(0);      // the two threads write what is left, close their files and end
     LOGI("perf recorder: stopped (%s)", why);
     fprintf(stderr, "[android] performance recorder stopped (%s)\n", why);
+    for (int ms = 0; ms < wait_ms && g_threads.load() > 0; ms += 10) usleep(10000);
 }
 
 bool start(const std::string& F, int fps) {
-    if (g_state.load() != 0) return false;   // once per run of the app
-    g_state.store(3);
+    static std::atomic<int> once{0};
+    if (once.exchange(1)) return false;      // once per run of the app
+    // g_state stays 0 until this is through: the Java side asks every second, and takes 3 for the end of it
     const std::string perf = F + "/logs/perf";
     mkdirs(perf);
     chmod(perf.c_str(), 0777);
@@ -910,7 +939,7 @@ bool start(const std::string& F, int fps) {
     g_dir = perf + "/" + name;
     mkdirs(g_dir);
     chmod(g_dir.c_str(), 0777);
-    if (access(g_dir.c_str(), W_OK) != 0) { LOGI("perf recorder: cannot write %s", g_dir.c_str()); return false; }
+    if (access(g_dir.c_str(), W_OK) != 0) { LOGI("perf recorder: cannot write %s", g_dir.c_str()); g_state.store(3); return false; }
     { char b[64]; strftime(b, sizeof b, "%Y-%m-%d %H:%M:%S", &tmv); g_started = b; }
     if (FILE* f = fopen((perf + "/latest.txt").c_str(), "w")) { fprintf(f, "%s\n", name); fclose(f); chmod((perf + "/latest.txt").c_str(), 0666); }
     g_t0_ns = mono_ns();
@@ -948,8 +977,12 @@ bool start(const std::string& F, int fps) {
     // DES_PERF_REC_WRITER=0 / DES_PERF_REC_SAMPLER=0 (tests of the recorder's own cost): leave that thread out
     const char* ew = getenv("DES_PERF_REC_WRITER");
     const char* es = getenv("DES_PERF_REC_SAMPLER");
-    if (!(ew && *ew == '0') && pthread_create(&t, nullptr, writer_main, nullptr) == 0) pthread_detach(t);
-    if (!(es && *es == '0') && pthread_create(&t, nullptr, sampler_main, nullptr) == 0) pthread_detach(t);
+    for (void* (*fn)(void*) : { !(ew && *ew == '0') ? writer_main : nullptr, !(es && *es == '0') ? sampler_main : nullptr }) {
+        if (!fn) continue;
+        g_threads.fetch_add(1);
+        if (pthread_create(&t, nullptr, fn, nullptr) == 0) pthread_detach(t);
+        else g_threads.fetch_sub(1);
+    }
     LOGI("perf recorder: %s (clusters by %s)", g_dir.c_str(), how.c_str());
     fprintf(stderr, "[android] performance recorder on: %s\n", g_dir.c_str());
     return true;
