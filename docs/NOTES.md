@@ -6772,7 +6772,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       info.txt too; SHARE RECORDING makes the zip again when it was deleted and shows the name Android gave it; des.ini lines with spaces around "=" turn the rows on in the app as they do in the game;
       pull_perf.sh takes only a run's name. Checked: the same tests, javac, -fsyntax-only for arm64 Android of the two android/ files, the ring with 4 writers and 1 reader on Windows. No build, no device.
 
-366. **Our own test level: a field of things that break and explode (user's wish; branch test-level, 2026-12-22; the files are made and checked, nothing built or run in the game yet).**
+366. **Our own test level: a field of things that break and explode (user's wish; branch test-level, 2026-12-22; it loads and plays, its script has not been seen running).**
     - `tools/make_test_level.py` makes the map m99_70_00_00 from the player's game folder: docs/TEST_LEVEL.md. Section 1 at medium size: 305 breakable objects of 16 models, 31 explode, 8,534
       loose pieces, two floor tiles. The layout is the list SECTIONS. Output: a second game folder of hard links (or only the 12 files). No mod zip: a mod would run on the player's own saves.
     - Why area 99: the disc has loadable developer maps there (m99_60_00_00 and others) with loose files and no bundles, block 70 is free, and no player gets there. Floor, collision, navmesh, mcg
@@ -6783,7 +6783,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       script, character script or map event of the disc holds a number in 13086-13499.
     - Effects: SFX/ds_sfxbnd_mNN.ffxbnd is loaded per area by func_00515728(area), and 99 has none, so explosions would be invisible. The lifted function now asks ds_test_level_sfx_area (99 -> 2,
       Boletaria's); every other area is unchanged. US patch only, as for the other US-only test parts.
-    - Sounds: the same hook in func_003DDF38(area), which loads ds_se_mNN and ds_bgm_mNN. Both explosion effects (f0096108, f0092001) play sound 96108: the record 4B .. 3E <number> in the .ffx (230 of the
+    - Sounds (not heard or measured yet): the same hook in func_003DDF38(area), which loads ds_se_mNN and ds_bgm_mNN. Both explosion effects (f0096108, f0092001) play sound 96108: the record 4B .. 3E <number> in the .ffx (230 of the
       disc's 243 such numbers are names in its sound banks). s000096108 is only in ds_se_m02 and ds_se_m06; ds_se_m99 holds two names. The unloader func_003DDD28 uses the number stored at +0x10, so it
       unloads what was loaded. o4211, o4215, o4217, o6750, o6751 and o6752 have their sounds in areas 4 and 6: silent here, so they stand only in the sample row.
     - Which way a start looks: along -(sin yaw, cos yaw). Seen in old recordings with the stick held forward: 1-1's start (yaw 175) walks along +z, the Nexus start (yaw 0) along -z. So the
@@ -6797,5 +6797,13 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Tests: tools/tests/test_make_test_level.py (18, no game data: sizes, chains reach the next barrel, the way is clear, what breaks is in view, the check finds 18 made faults, a second section, the source stays as it is),
       mac/tests/test_modmenu_world.cpp. A run on the US disc's files with `--check` at four sizes, twice the same bytes. The lifted patch applied to a clean copy of its file, the two project files checked
       for syntax on Windows.
-    - Not known until it runs: that area 99 starts its script (the map's lua is loaded by the common path), that one collision model may stand in two places, that effect memory has room for Boletaria's bundle
-      and sounds in area 99, and that these two hooks are all that was missing.
+    - First run in the game (a32a3ee, US disc, 60 fps, muted, two runs, exit code 0): the disc's m99_60_00_00 loads, and so does m99_70_00_00. The player stands still (y 1.5 = floor 0), looks at the field,
+      305 objects are breakable, whole and on the ground, with a ground texture and a plain grey sky. DES_BOOM_AT at 2001 and 2011: "1 of 1" twice, fire in the pictures, then loose pieces: so the effect
+      hook works. Arriving saved the game with the map id 63460000, in the test's own save folder only.
+    - Not working in that run: the level's script never started (no print, the .lua files never opened), so a row did not go on by itself: only the barrels within the explosion's reach broke.
+      Cause: func_00493E48 looks an event script up among the loaded files and does nothing when it is not there. The files come only from script:/mNN.luabnd, and func_0034E338 skips that request for area 99
+      (compare with 0x63 before 0x0034E494). No loose .lua is ever read for events. (The same for area 7: a run of Northern Limit 2 without the mod opens no event script, so what fix 344 says about the
+      loose m07_01_00_00.lua is wrong.)
+    - Fix: make_test_level.py writes SCRIPT/m99.luabnd.dcx.sdat (shared scripts, the level's two, the AI library and the owner's AI scripts; script_bundle of make_nl2_enemies.py, whose m07 bundle is
+      known to work), and the lifted function asks for it when the file is there (ds_test_level_bundle). Without the file the disc's area 99 maps stay as they were. **Built, not run in the game yet**: the
+      user was at the PC. Also not run: sound, going back to another world, breaking in groups, PLAY_TEST_LEVEL.bat, the floor's seam at z 50, a real fire bomb.

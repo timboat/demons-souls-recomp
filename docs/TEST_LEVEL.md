@@ -3,7 +3,12 @@
 A level of our own for testing the port, map **m99_70_00_00**. Its first section is a field of things that break and
 explode. It is a **developer tool**: it is not part of the game, no launcher installs it, and it needs the US disc
 (BLUS-30443). `tools/make_test_level.py` makes it from your own game folder; nothing from the disc is in this repository.
-Background and evidence: NOTES.md fix 366. **It has not been run in the game yet.**
+Background and evidence: NOTES.md fix 366.
+
+**State, 2026-12-22.** Seen in the game: it loads, you stand on the ground facing the field, all 305 objects are there and
+breakable, explosions show fire and leave loose pieces. **Not seen yet:** barrels that set each other off or react to a
+fire bomb. In the first run the level's script did not start; the script bundle that should cure it is made and built, but not
+run. Also not tested: the sounds, leaving for another world, and dying in the level.
 
 **Saves.** The game saves where you stand, and a normal game folder has no such map. Play the level only with a save
 folder of its own, as below, and never copy a save made there into your normal game. Without `PS3_GAMEDATA_ROOT` the
@@ -16,7 +21,7 @@ python tools/make_test_level.py                      game/ -> game_testlevel/ (h
 python tools/make_test_level.py --objects large      small 130, medium 300 (default), large 430 objects, or a number from 50 to 450
 python tools/make_test_level.py --tiles 3            more empty floor (100 x 100 m each)
 python tools/make_test_level.py --check              build nothing, check every reference in game_testlevel
-python tools/make_test_level.py <game> --out <dir> --files-only      only the level's 12 files
+python tools/make_test_level.py <game> --out <dir> --files-only      only the level's 13 files
 python tools/make_test_level.py --out game_testlevel60 --block 60    a fallback: the same level in place of the disc's m99_60_00_00 (warp 99,60,999)
 ```
 
