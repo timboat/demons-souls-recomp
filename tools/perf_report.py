@@ -16,6 +16,10 @@ The log (LD_PRESENT_LOG + DES_PERF) has two kinds of lines, all on one microseco
                               | snd rate=.. queue=.. min=.. max=.. hold=.. delay=.. ...  (the sound path, 1/s; fix 345)
                               | sndinfo bus=.. hz=.. ...  (the output device, when it is opened; fix 345)
                               | thr <process %> <thread>=<%> ...  (busiest threads, % of a core, 1/s; fix 58)
+                              | debris <pieces> <level>  (loose pieces of broken objects the physics moves, when it
+                                changes; level = the game's own reduction, one per 200 pieces; US disc; fix 363)
+                              | copies <depth> <depth as colour> <own target>  (full-size copies the renderer made in
+                                the last second for soft particles and distortion; only when not all 0; fix 363)
 What it prints: the display cadence (how many monitor refreshes each frame stayed up), every
 hitch (a frame shown longer than the usual cadence, or a late present / step) with what happened
 in that frame (shader compiles, slow reads, a late game step, a long Present), the F8 marks with
@@ -121,6 +125,52 @@ def sound_report(notes, steps, marks, sec):
             print('  mark %s at %.1f s, 10 s before: mixer to speaker %s, voice synthesis up to %.0f ms behind, dry %d, missed %d, cuts %d' % (
                 m[2][0] if m[2] else '?', sec(m[0]), '%.0f-%.0f ms' % (min(o), max(o)) if o else 'no device',
                 max(voice(d) for d in w), sum(d['dry'] for d in w), sum(d['missed'] for d in w), sum(d['gaps'] for d in w)))
+
+
+def debris_report(notes, pres, hitches, sec):
+    """Broken objects (fix 363): were frames slower while their pieces were still moving? Compared with the frames up
+    to 20 s before and after, because menus and loading screens elsewhere in the log would hide a drop."""
+    rows = [(t, int(a[0]), int(a[1])) for t, k, a in notes if k == 'debris' and len(a) >= 2]
+    if not rows or len(pres) < 3:
+        return
+    import bisect
+    ts = [r[0] for r in rows]
+
+    def pieces(t):
+        i = bisect.bisect_right(ts, t) - 1
+        return rows[i][1] if i >= 0 else 0
+    spans = []                                 # [first, last] time with pieces moving
+    for i, (t, n, _) in enumerate(rows):
+        if n > 0:
+            end = rows[i + 1][0] if i + 1 < len(rows) else pres[-1][0]
+            if spans and t <= spans[-1][1]:
+                spans[-1][1] = end
+            else:
+                spans.append([t, end])
+    starts = [s[0] for s in spans]
+
+    def side(t):
+        """True: pieces moving; False: within 20 s of that; None: elsewhere"""
+        if pieces(t) > 0:
+            return True
+        i = bisect.bisect_right(starts, t) - 1
+        near = (i >= 0 and t - spans[i][1] <= 20000000) or (i + 1 < len(spans) and spans[i + 1][0] - t <= 20000000)
+        return False if near else None
+    split = {True: [], False: [], None: []}
+    for a, b in zip(pres, pres[1:]):
+        split[side(b[0])].append((b[0] - a[0]) / 1000.0)
+    if not split[True]:
+        return
+    top = max(rows, key=lambda r: r[1])
+    print()
+    print('broken objects: pieces moving for %.1f s of the log, at most %d at %.1f s (the game\'s own reduction level %d)' % (
+        sum(split[True]) / 1000.0, top[1], sec(top[0]), max(r[2] for r in rows)))
+    for on, name in ((True, 'with pieces moving'), (False, 'without, 20 s round it')):
+        v = sorted(split[on])
+        if v:
+            n = sum(1 for h in hitches if side(h[0]) is on)
+            print('  %-23s mean frame %.1f ms, 99th percentile %.1f, longest %.1f; %d hitches (%.1f per minute)' % (
+                name + ':', sum(v) / len(v), v[min(len(v) - 1, len(v) * 99 // 100)], v[-1], n, n / max(sum(v) / 60000.0, 1e-9)))
 
 
 def main():
@@ -347,6 +397,7 @@ def main():
                 k = 'game step late (thread %s)' % ('busy' if 'busy' in c else 'waiting' if 'waiting' in c else '?')
             kinds[k] += 1
     print('causes:', ', '.join('%s %d' % kv for kv in kinds.most_common()))
+    debris_report(notes, pres, hitches, sec)
 
     marks = [n for n in notes if n[1] == 'mark']
     print()
@@ -425,6 +476,13 @@ def main():
             ncu = sum(1 for t in cu_t if m[0] - 10000000 <= t <= m[0])
             if ncu:
                 print('     %d game catch-up frames in those 10 s (full + scene-less frame pairs: judder)' % ncu)
+        # The three kinds apart: the last one is a copy per draw. No line in a second = none in it.
+        cp = [(n[0], [int(x) for x in n[2][:3]]) for n in notes if n[1] == 'copies' and len(n[2]) >= 3]
+        if cp and len(win) > 2:
+            at = [v for t, v in cp if m[0] - 10000000 <= t <= m[0]]
+            print('     full-size copies per frame in those 10 s: %s' % ', '.join('%s %.1f (whole log %.1f)' % (
+                name, sum(v[i] for v in at) / len(win), sum(v[i] for _, v in cp) / len(pres))
+                for i, name in enumerate(('scene depth', 'depth as colour', 'the picture drawn into'))))
         if thr:
             w = thr_mean([r for r in thr if m[0] - 10000000 <= r[0] <= m[0]])
             if w:

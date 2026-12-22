@@ -409,6 +409,11 @@ def perf_flags(avx2):
     v3 = want_v3(avx2)
     f = lift_opt_flags() + ['-DDS_MARCH_V3=' + ('ON' if v3 else 'OFF')]
     if os.name == 'nt':
+        # fix 363, a test switch: the Havok units at -O2 too. Always passed, because CMake keeps the last value.
+        havok = os.environ.get('DES_PPU_HAVOK_O2', '').strip() == '1'
+        f.append('-DDS_PPU_HAVOK_O2=' + ('ON' if havok else 'OFF'))
+        if havok:
+            say('  Havok PPU units at -O2 (DES_PPU_HAVOK_O2=1)')
         if v3 and not cpu_has_v3():
             say('  DES_MARCH=1: this CPU lacks part of x86-64-v3, so the exe built here will refuse to start on it')
         say('  lifted code: ' + ('lift_opt' if '-DDS_LIFT_OPT=ON' in f else 'as lifted')

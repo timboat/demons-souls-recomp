@@ -6712,3 +6712,26 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       files 046 and 086, put through lift_opt.py, and both files compile (syntax check). Europe and 1.04 have the same changed lines but were not applied to
       their lifted code. setup/selftest_patches.py passes.
     - To confirm in the game: the click pair above, and one sound for a far tab, in the inventory and at a vendor (DES_POINT_LOG=1 marks the ones left out "muted").
+
+363. **Breaking many objects at once: test switches and perf log lines (Dr Cage's report: frames drop when boxes break; branch break-objects, 2026-12-22; compile checks and Python tests only, nothing built, nothing run in the game).**
+    - What a break does: the game thread swaps the object for its loose pieces, each a Havok body, in one step (func_002484C8). From then on they cost
+      the Havok PPU thread and SPU images 6 to 8 (integrate, collide, query) until they rest. The game counts the moving pieces every step (func_0024E0B0) and
+      cuts back itself: level = pieces / 200; at level L one piece in 2^L stays in collision layer 14, the rest go to layer 15 (func_00247448); from level 5
+      pieces are taken away. Known on Windows so far: in one recording of Palace 1-1 the Havok PPU thread rose from 7 to 21% of a core and the SPU jobs from 159 to
+      216%, at 50 fps without a drop. The cause of the reported drops is not proven.
+    - Perf log, Windows only (PLAY.bat records every session): "debris <pieces> <level>" when it changes (US disc) and "copies <depth> <depth as colour>
+      <own target>" once a second when not all are 0: the full-size copies the renderer made for draws that read the scene depth or the picture they draw into.
+      tools/perf_report.py compares the frames with moving pieces with those up to 20 s before and after, and shows the three kinds of copies before an F8 mark.
+    - Off by default: SPU_POLL_PEEK_US=<n>: waiters of Havok's SPU lock (fix 245) read the lock word for up to n us instead of renewing their
+      reservation without a pause; they never sleep. SPU_POLL_WAIT=1 (sleep, on by default on Android) still wins over it. With SPU_LR_WAIT_STATS=1 the plain
+      spin is counted too, and each line ends with the time waited.
+    - Off by default: DES_DEBRIS_LOD=<n> (US disc): the game's own reduction, one level per n pieces instead of 200, never above level 4. More pieces pass through each other.
+    - Build option: DES_PPU_HAVOK_O2=1 with BUILD.bat (CMake DS_PPU_HAVOK_O2): lifted units 092 105 106 107 (collision agents, broadphase, MOPP, continuous
+      physics) at -O2 instead of -O1. Without it the next build goes back.
+    - Test: DES_BREAK_AT=<sec>:<radius>[:<max>],... breaks the nearest objects round the player that a hit could break in one step (US disc), through the function
+      the game uses for a co-op partner's break. Up to DES_BREAK_HP=<n> hit points, 1 by default. The spot with the most objects is in Stonefang: DES_WARP_AT=50:6,0,999, DES_TELEPORT_AT=85:179,5.5,36.
+    - Green summon fog: not reproduced. Read in the code: a draw that samples the picture it draws into gets a copy of the whole target per draw
+      (surface_feedback_srv), and a soft particle draw after a depth write one full-size depth pass. Both grow with the internal resolution. Whether the
+      fog does either is not known; the "copies" line of a recording at the fog says so.
+    - Not tested: all of it in the game; the EU, Asian and Japanese discs have none of the US-only parts.
+    - Tests: tools/tests/test_perf_report_breaks.py, setup/tests/test_perf_flags.py.
