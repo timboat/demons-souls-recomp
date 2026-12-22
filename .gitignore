@@ -63,5 +63,7 @@ android/.cxx/
 android/.gradle/
 android/build/
 android/local.properties
+# recordings pulled from a device (PULL_ANDROID_PERF.bat)
+perf_runs/
 des.ini
 MOVED_TO.txt

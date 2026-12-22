@@ -304,7 +304,7 @@ endif()
 # the mod menu's text uses stb_truetype.h (public domain), which lives with the font library
 set_source_files_properties(ds_modmenu_ui.cpp PROPERTIES INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/libs/font")
 if(ANDROID)
-    add_library(${PROJECT_NAME} SHARED "${CMAKE_CURRENT_SOURCE_DIR}/../android/android_main.cpp" ${DS_SOURCES})
+    add_library(${PROJECT_NAME} SHARED "${CMAKE_CURRENT_SOURCE_DIR}/../android/android_main.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/../android/perf_recorder.cpp" ${DS_SOURCES})
     set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME main)
     set_source_files_properties(${DS_RUNNER} PROPERTIES COMPILE_DEFINITIONS "main=ds_boot_main")
 else()

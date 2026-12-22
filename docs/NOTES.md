@@ -6660,3 +6660,21 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       attacked; no crash, no missing models, 60 fps. A few stops landed outside the map. Not tested: a long play session, other platforms.
     - The enemies of an existing run change with this (same seed, another draw); its items do not.
     - Test: tools/tests/test_make_random_enemies.py.
+
+364. **Android: the performance recorder, and the mod menu on a small screen (branch android-recorder, 2026-12-22; no Android or Windows build made, nothing run on a device).**
+    - The recorder of branch android-perf-log (its NOTES number there was 324, which is another entry here) is merged. Row **Performance recording** on the first screen, off by default.
+      Guide: docs/ANDROID.md "Recording a performance run".
+    - It added weak functions to the shared runtime. Windows object files have none, so a Windows link would fail. Now include/ps3emu/perf_hooks.h has one pointer to a struct of three functions, null unless
+      a recorder registers; the variable is defined in the header (selectany on Windows, weak elsewhere), so tests that link one runtime file need nothing new. Off: one load and one branch per place.
+    - New: stop from the pad or the screen (the mark held for 3 seconds), a 60-minute limit, no samples in the background and no false hitch after it (flag B in frames.csv, known to
+      tools/android_perf_report.py), files closed at the end, addresses / names / passwords left out of info.txt, SHARE RECORDING on the first screen (PerfShare.java: a zip in Download through
+      MediaStore and the share menu). PULL_THOR_PERF.bat is PULL_ANDROID_PERF.bat; it takes the game's log only when that log is the run's own. The report tool reads the zip.
+    - The hold that stops also makes a mark at its start; the report leaves that one out, marks.jsonl has it.
+    - Mod menu: a row on the first screen; the touch controls had no L3 and so no way to open it: a MENU button (it holds SELECT + L3 for 0.3 s). DES_MODMENU_SCALE (percent, Android 135, desktop 100 =
+      unchanged), cut to the picture; in the middle while the touch controls show (ds_modmenu_ui.h panel_place). The font is in the APK now; before, Android always drew the 5x7 fallback.
+    - docs/ANDROID.md, Termux: how to get the script without the app, the `$` wait, and the paragraph that said releases/latest is the December 5 release (it is v2026.12.17, which has the script).
+    - Left out of the old branch's uncommitted work: the hint thread that keeps its session (DES_PERF_HINT_RECREATE) and build_so.sh's DES_ANDROID_CPU; no measurement of either was found.
+    - Checked: tools/tests/test_android_perf_report.py (12), tools/tests/test_android_app_glue.py (5), the packing code on a desktop Java with made-up runs, panel_place in mac/tests/test_modmenu_ui.cpp
+      (that function only, on Windows), a two-file link and run of perf_hooks.h on Windows, javac against the Android 35 API, and -fsyntax-only of every changed C / C++ file for arm64 Android, all but
+      rsx_vulkan_backend.c and the android/ files also for Windows. The recorder's cost was measured on the Thor for its first version only (docs/ANDROID.md).
+    - Not checked: any full build, the app on a device, whether the text fits on a real screen, the share menu, the recorder after these changes.

@@ -45,6 +45,7 @@
  *
  * Demon's Souls never pauses: the menu does NOT stop the world (the player can be hit while it is open). US disc
  * only for now: the guest addresses are checked against the US TOC and the menu stays off on any other build.
+ * DES_MODMENU_SCALE=<percent> sizes the panel (100; the Android app sets 135).
  * DES_MODMENU_LOG=1 logs what the menu does; DES_MODMENU_FONT=<file.ttf> picks another font; DES_MODMENU_TEST_HURT=
  * <sec> (test) drops the player to 1 HP / 0 MP / 0 stamina once, <sec> seconds after the first step. */
 #include <stdio.h>
@@ -351,6 +352,8 @@ void select_valid(Rows& r, int list)
     }
 }
 
+int g_touch_ui;   /* dsmod_touch_ui */
+
 void draw()
 {
     if (!g_open) {
@@ -380,16 +383,17 @@ void draw()
      * proportion (A / (16/9)); then its left margin and width are the same fractions of the picture as in 16:9 */
     float aspect = 16.0f / 9.0f;
     { int aw = 0, ah = 0; if (des_screen_picture(&aw, &ah) && aw > 0 && ah > 0) aspect = (float)aw / (float)ah; }
-    const float pscale = aspect < 16.0f / 9.0f - 0.001f ? aspect / (16.0f / 9.0f) : 1.0f;
-    sig += "@" + std::to_string((int)(pscale * 1000.0f));
+    static const int size_pct = [] { const char* e = getenv("DES_MODMENU_SCALE"); const int n = e ? atoi(e) : 0; return n > 0 ? n : 100; }();
+    const bool touch = __atomic_load_n(&g_touch_ui, __ATOMIC_RELAXED) != 0;
+    sig += "@" + std::to_string((int)(aspect * 1000.0f)) + (touch ? "t" : "");
     if (g_shown && sig == g_last_sig) return;
     g_last_sig = sig;
     ui::Image im; ui::Theme th;
     ui::render(v, th, m, &im);
-    /* the panel is shown at height / 720 of the picture (1 texel = 1 px at 720p) times pscale; its width follows from its own aspect,
-     * so as a fraction of the picture it is w / (720 * aspect) * pscale (16:9: w / 1280); the left margin is 3% of the picture */
-    const float hf = (float)im.h / 720.0f * pscale, wf = (float)im.w * pscale / (720.0f * aspect);
-    ds_overlay_image(DS_OV_MODMENU, im.px.data(), im.w, im.h, 0.03f + wf * 0.5f, 0.07f + hf, hf);
+    /* the overlay takes the centre and the bottom edge; its width follows from its height and the picture's own shape */
+    const ui::Place at = ui::panel_place(im.w, im.h, aspect, size_pct, touch);
+    const float wf = at.height * (float)im.w / (float)im.h / aspect;
+    ds_overlay_image(DS_OV_MODMENU, im.px.data(), im.w, im.h, at.left + wf * 0.5f, at.top + at.height, at.height);
     g_shown = 1;
 }
 
@@ -697,6 +701,8 @@ void init(ppu_context* ctx)
 }
 
 } // namespace
+
+extern "C" void dsmod_touch_ui(int shown) { __atomic_store_n(&g_touch_ui, shown, __ATOMIC_RELAXED); }
 
 extern "C" void dsmod_step(ppu_context* ctx)
 {

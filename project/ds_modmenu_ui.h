@@ -108,6 +108,29 @@ inline Layout make_layout(const Metrics& m, int nrows, int cursor, int first)
     return L;
 }
 
+/* Where the panel (w x h texels) goes in a picture of that aspect (width / height). Fractions of the picture: its
+ * height, its left and top edge.
+ *   size_pct: DES_MODMENU_SCALE. 100 = 1 texel is 1 pixel at 720p; more is cut so that the panel stays inside the picture.
+ *   touch: the Android touch controls are on the screen: they own both sides and the top, so the panel goes to the middle.
+ * A picture narrower than 16:9 (4:3) shows it smaller in the same proportion, so that its left margin and width are the
+ * fractions they are in 16:9. */
+struct Place { float height = 0, left = 0, top = 0; };
+inline Place panel_place(int w, int h, float aspect, int size_pct, bool touch)
+{
+    Place p;
+    const float wide = 16.0f / 9.0f, a = aspect < wide - 0.001f ? aspect / wide : 1.0f;
+    const float width1 = (float)w * a / (720.0f * aspect);            /* at 100 */
+    p.height = (float)h / 720.0f * a;
+    p.left = 0.03f; p.top = touch ? 0.11f : 0.07f;
+    float s = (float)clampi(size_pct, 50, 300) / 100.0f;
+    const float smax_h = (0.97f - p.top) / p.height, smax_w = 0.94f / width1;
+    if (s > smax_h) s = smax_h;
+    if (s > smax_w) s = smax_w;
+    p.height *= s;
+    if (touch) p.left = 0.5f - width1 * s * 0.5f;
+    return p;
+}
+
 /* ---- 2. theme ---------------------------------------------------------------------------------------------- */
 struct Rgba { uint8_t r, g, b, a; };
 struct Theme {
