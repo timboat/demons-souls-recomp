@@ -45,6 +45,16 @@ class Glue(unittest.TestCase):
         for key in ('DES_PERF_REC', 'DES_MODMENU'):
             self.assertRegex(java, r'"%s",\s*new String\[\] \{ "Off", "On" \}, new String\[\] \{ "", "1" \}' % key)
 
+    def test_test_level_needs_its_own_saves(self):
+        """The level saves in a map the normal game lacks (fix 366). The check for a save folder of its own must see what
+        des.ini named, so it stands after des.ini is read and before any default for the folder."""
+        cpp = read('android/android_main.cpp')
+        ini = cpp.index('apply_ini(F + "/des.ini");')
+        guard = cpp.index('if (getenv("DES_TEST_LEVEL") && !getenv("PS3_GAMEDATA_ROOT")) {')
+        self.assertIn('unsetenv("DES_TEST_LEVEL");', cpp[guard:cpp.index('}', guard)])
+        self.assertTrue(ini < guard < cpp.index('def("PS3_GAMEDATA_ROOT"'))
+        self.assertNotIn('PS3_GAMEDATA_ROOT', read(JAVA + '/LauncherActivity.java'))      # launcher.ini never names it
+
     def test_rows_are_documented(self):
         rows = re.findall(r'new Opt\("([^"]+)", "(\w+)"', read(JAVA + '/LauncherActivity.java'))
         doc = read('docs/ANDROID.md')
