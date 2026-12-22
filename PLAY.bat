@@ -178,6 +178,9 @@ rem whenever its queue is empty instead of keeping a core busy (adaptive by defa
 rem Cooler and quieter on a laptop, up to ~6 percent fewer frames in the heaviest areas. SPU_DISPQ_WAIT set by
 rem hand wins (0 = always spin, 1 = always sleep, 2 = adaptive).
 if "%DES_POWER_SAVE%"=="1" if not defined SPU_DISPQ_WAIT set "SPU_DISPQ_WAIT=1"
+rem The SPU command dispatcher takes the rest of a fetched queue line without reserving it again (NOTES fix 150,
+rem the default since fix 372). DES_DISPQ_BATCH=0 is the old loop, 3 checks every entry and says so in the log.
+if not defined DES_DISPQ_BATCH set "DES_DISPQ_BATCH=1"
 rem Even frame pacing (fix 37): when the game falls behind it renders two frames back to back;
 rem this spaces their presents out instead of showing them a millisecond apart (judder).
 set "LD_PRESENT_PACE=0.85"

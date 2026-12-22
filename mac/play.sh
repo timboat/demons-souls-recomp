@@ -161,6 +161,9 @@ export GCM_NO_TITLE_RECYCLE=1 PS3_NP_STRICT_OFFLINE=1 SPU_INTERP_UNLIFTED=1 SPUR
 # Windows because it was only measured there). On an M2 Pro: the same 60 fps with about half a core
 # less (NOTES fix 301). SPU_DISPQ_WAIT=0 is the old spin.
 export SPU_DISPQ_WAIT="${SPU_DISPQ_WAIT:-1}"
+# The dispatcher takes the rest of a fetched queue line without reserving it again (NOTES fix 150, the default
+# since fix 372). DES_DISPQ_BATCH=0 is the old loop, 3 checks every entry and says so in the log.
+export DES_DISPQ_BATCH="${DES_DISPQ_BATCH:-1}"
 # cellSpursJoinTaskset waits for a shut-down taskset's jobs. Windows / Linux give up after 3 s (NOTES fix 159); the Mac
 # keeps fix 305's wait without a limit, which is what was tested here. PS3RECOMP_JOIN_WAIT_MS=3000 gives the Mac the limit.
 export PS3RECOMP_JOIN_WAIT_MS="${PS3RECOMP_JOIN_WAIT_MS:-0}"

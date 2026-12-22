@@ -45512,10 +45512,10 @@ index 3be31f7e..c63aa052 100644
 +
  #endif /* PS3RECOMP_PPU_TLS_H */
 diff --git a/runtime/ppu/ppu_vmx.h b/runtime/ppu/ppu_vmx.h
-index 35052c67..55e9f637 100644
+index 35052c6..e4308dd 100644
 --- a/runtime/ppu/ppu_vmx.h
 +++ b/runtime/ppu/ppu_vmx.h
-@@ -254,6 +254,154 @@ VMX_INL void vmx_vsro(VMX_D, VMX_A, VMX_B) { VMX_ARGS_PREP; int n = (b[15] >> 3)
+@@ -254,6 +254,205 @@ VMX_INL void vmx_vsro(VMX_D, VMX_A, VMX_B) { VMX_ARGS_PREP; int n = (b[15] >> 3)
   * floating point
   * ==================================================================== */
  
@@ -45585,6 +45585,35 @@ index 35052c67..55e9f637 100644
 +    const __m128 x = vmxq_flush(vmxq_ld(a), vscr), y = vmxq_flush(vmxq_ld(b), vscr);
 +    vmxq_st(d, vmxq_flush(vmxq_nan2(_mm_sub_ps(x, y), x, y), vscr));
 +}
++/* Float compares (NOTES fix 372). No NJ flush, as in the scalar forms; a NaN lane compares false. movemask
++ * bit k = lane k of the reversed-in-word vector = element k, so all four set / none set give CR6.
++ * vmxq_ldh reads the two halves by themselves: an operand has mostly just come from guest memory as two
++ * 8-byte stores (vm_raw_ld16), and a 16-byte load behind those waits for both to reach the cache. */
++VMX_TGT __m128 vmxq_ldh(const void* p) {
++    const __m128i sw = _mm_set_epi8(12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3);
++    const __m128d h = _mm_loadh_pd(_mm_load_sd((const double*)p), (const double*)p + 1);
++    return _mm_castsi128_ps(_mm_shuffle_epi8(_mm_castpd_si128(h), sw));
++}
++VMX_TGT uint32_t vmxq_cr6(__m128 m) {
++    const int k = _mm_movemask_ps(m);
++    return (uint32_t)((k == 15) << 3 | (k == 0) << 1);
++}
++VMX_TGT uint32_t vmx_vcmpeqfp_fast(void* d, const void* a, const void* b) {
++    const __m128 m = _mm_cmpeq_ps(vmxq_ldh(a), vmxq_ldh(b)); vmxq_st(d, m); return vmxq_cr6(m);
++}
++VMX_TGT uint32_t vmx_vcmpgefp_fast(void* d, const void* a, const void* b) {
++    const __m128 m = _mm_cmpge_ps(vmxq_ldh(a), vmxq_ldh(b)); vmxq_st(d, m); return vmxq_cr6(m);
++}
++VMX_TGT uint32_t vmx_vcmpgtfp_fast(void* d, const void* a, const void* b) {
++    const __m128 m = _mm_cmpgt_ps(vmxq_ldh(a), vmxq_ldh(b)); vmxq_st(d, m); return vmxq_cr6(m);
++}
++VMX_TGT uint32_t vmx_vcmpbfp_fast(void* d, const void* a, const void* b) {
++    const __m128 x = vmxq_ldh(a), y = vmxq_ldh(b), sg = _mm_castsi128_ps(_mm_set1_epi32((int)0x80000000u));
++    const __m128 hi = _mm_cmpnle_ps(x, y), lo = _mm_cmpnge_ps(x, _mm_xor_ps(y, sg));
++    vmxq_st(d, _mm_or_ps(_mm_and_ps(hi, sg), _mm_and_ps(lo, _mm_castsi128_ps(_mm_set1_epi32(0x40000000)))));
++    return (uint32_t)((_mm_movemask_ps(_mm_or_ps(hi, lo)) == 0) << 1);
++}
++#define VMX_FASTC(name) if (__builtin_expect(ppu_vmx_fma, 1)) return name##_fast(d_, a_, b_);
 +#define VMX_FAST2(name) if (__builtin_expect(ppu_vmx_fma, 1)) { name##_fast(d_, a_, b_, vscr); return; }
 +#define VMX_FAST3(name) if (__builtin_expect(ppu_vmx_fma, 1)) { name##_fast(d_, a_, b_, c_, vscr); return; }
 +/* fix 122: the scalar fallback of a fast op sits behind a call of its own. Inline in the wrapper it
@@ -45656,6 +45685,27 @@ index 35052c67..55e9f637 100644
 +    const uint32x4_t x = vmxq_flush(vmxq_ld(a), vscr), y = vmxq_flush(vmxq_ld(b), vscr);
 +    vmxq_st(d, vmxq_flush(vmxq_nan2(vsubq_f32(VMXQ_F(x), VMXQ_F(y)), x, y), vscr));
 +}
++/* Float compares (NOTES fix 372): as the SSE ones above. The masks are all ones or all zeros per lane. */
++VMX_TGT uint32_t vmxq_cr6(uint32x4_t m) {
++    return (uint32_t)((vminvq_u32(m) != 0) << 3 | (vmaxvq_u32(m) == 0) << 1);
++}
++VMX_TGT uint32_t vmx_vcmpeqfp_fast(void* d, const void* a, const void* b) {
++    const uint32x4_t m = vceqq_f32(VMXQ_F(vmxq_ld(a)), VMXQ_F(vmxq_ld(b))); vmxq_st(d, m); return vmxq_cr6(m);
++}
++VMX_TGT uint32_t vmx_vcmpgefp_fast(void* d, const void* a, const void* b) {
++    const uint32x4_t m = vcgeq_f32(VMXQ_F(vmxq_ld(a)), VMXQ_F(vmxq_ld(b))); vmxq_st(d, m); return vmxq_cr6(m);
++}
++VMX_TGT uint32_t vmx_vcmpgtfp_fast(void* d, const void* a, const void* b) {
++    const uint32x4_t m = vcgtq_f32(VMXQ_F(vmxq_ld(a)), VMXQ_F(vmxq_ld(b))); vmxq_st(d, m); return vmxq_cr6(m);
++}
++VMX_TGT uint32_t vmx_vcmpbfp_fast(void* d, const void* a, const void* b) {
++    const uint32x4_t x = vmxq_ld(a), y = vmxq_ld(b);
++    const uint32x4_t hi = vbicq_u32(vdupq_n_u32(0x80000000u), vcleq_f32(VMXQ_F(x), VMXQ_F(y)));
++    const uint32x4_t lo = vbicq_u32(vdupq_n_u32(0x40000000u), vcgeq_f32(VMXQ_F(x), vnegq_f32(VMXQ_F(y))));
++    const uint32x4_t v = vorrq_u32(hi, lo);
++    vmxq_st(d, v); return (uint32_t)((vmaxvq_u32(v) == 0) << 1);
++}
++#define VMX_FASTC(name) if (__builtin_expect(ppu_vmx_fma, 1)) return name##_fast(d_, a_, b_);
 +#define VMX_FAST2(name) if (__builtin_expect(ppu_vmx_fma, 1)) { name##_fast(d_, a_, b_, vscr); return; }
 +#define VMX_FAST3(name) if (__builtin_expect(ppu_vmx_fma, 1)) { name##_fast(d_, a_, b_, c_, vscr); return; }
 +#define VMX_SLOW static __attribute__((noinline, cold))
@@ -45663,6 +45713,7 @@ index 35052c67..55e9f637 100644
 +#else
 +#define VMX_FAST2(name)
 +#define VMX_FAST3(name)
++#define VMX_FASTC(name)
 +#define VMX_SLOW VMX_INL
 +#define VMX_CALL VMX_INL
 +#endif
@@ -45670,7 +45721,7 @@ index 35052c67..55e9f637 100644
  #define VMX_FBIN(name, op, flush_in) \
  VMX_INL void name(VMX_D, VMX_A, VMX_B, uint32_t vscr) { VMX_ARGS_PREP; \
      for (int i = 0; i < 4; i++) { uint32_t x = vmx_w(a, i), y = vmx_w(b, i); \
-@@ -270,21 +418,29 @@ VMX_INL float vmx_minf(float x, float y) {
+@@ -270,21 +469,29 @@ VMX_INL float vmx_minf(float x, float y) {
      if (x == 0 && y == 0) return signbit(x) ? x : y;      /* min(-0,+0) = -0 */
      return x < y ? x : y;
  }
@@ -45704,6 +45755,34 @@ index 35052c67..55e9f637 100644
  
  #define VMX_FUN(name, expr, flush_in, nanmode) \
  VMX_INL void name(VMX_D, VMX_B, uint32_t vscr) { const uint8_t* b = (const uint8_t*)b_; uint8_t r[16]; \
+@@ -337,14 +544,23 @@ VMX_CMP(vmx_vcmpgtuw, 4, vmx_w, vmx_sw64, x > y)
+ VMX_CMP(vmx_vcmpgtsb, 16, vmx_b, vmx_sb64, (int8_t)x > (int8_t)y)
+ VMX_CMP(vmx_vcmpgtsh, 8, vmx_h, vmx_sh64, (int16_t)x > (int16_t)y)
+ VMX_CMP(vmx_vcmpgtsw, 4, vmx_w, vmx_sw64, (int32_t)x > (int32_t)y)
+-VMX_CMP(vmx_vcmpeqfp, 4, vmx_w, vmx_sw64, vmx_f((uint32_t)x) == vmx_f((uint32_t)y))
+-VMX_CMP(vmx_vcmpgefp, 4, vmx_w, vmx_sw64, vmx_f((uint32_t)x) >= vmx_f((uint32_t)y))
+-VMX_CMP(vmx_vcmpgtfp, 4, vmx_w, vmx_sw64, vmx_f((uint32_t)x) > vmx_f((uint32_t)y))
++VMX_CMP(vmx_vcmpeqfp_ref, 4, vmx_w, vmx_sw64, vmx_f((uint32_t)x) == vmx_f((uint32_t)y))
++VMX_CMP(vmx_vcmpgefp_ref, 4, vmx_w, vmx_sw64, vmx_f((uint32_t)x) >= vmx_f((uint32_t)y))
++VMX_CMP(vmx_vcmpgtfp_ref, 4, vmx_w, vmx_sw64, vmx_f((uint32_t)x) > vmx_f((uint32_t)y))
+ /* vcmpbfp: bit 31 = !(a <= b), bit 30 = !(a >= -b); CR6 EQ = every lane in bounds */
+-VMX_INL uint32_t vmx_vcmpbfp(VMX_D, VMX_A, VMX_B) { VMX_ARGS_PREP; int inb = 1;
++VMX_INL uint32_t vmx_vcmpbfp_ref(VMX_D, VMX_A, VMX_B) { VMX_ARGS_PREP; int inb = 1;
+     for (int i = 0; i < 4; i++) { float x = vmx_f(vmx_w(a, i)), y = vmx_f(vmx_w(b, i));
+         uint32_t v = (!(x <= y) ? 0x80000000u : 0) | (!(x >= -y) ? 0x40000000u : 0);
+         inb &= v == 0; vmx_sw(r, i, v); } VMX_OUT; return (uint32_t)(inb << 1); }
++/* The lifted code calls these; the fallback sits behind a call of its own (fix 122). Inline, unlike vaddfp and
++ * vmaddfp: they need three registers, none of them callee-saved, and in the -O2 units a call cost what they save. */
++#define VMX_CMPF(name) \
++VMX_SLOW uint32_t name##_slow(VMX_D, VMX_A, VMX_B) { return name##_ref(d_, a_, b_); } \
++VMX_INL uint32_t name(VMX_D, VMX_A, VMX_B) { VMX_FASTC(name) return name##_slow(d_, a_, b_); }
++VMX_CMPF(vmx_vcmpeqfp)
++VMX_CMPF(vmx_vcmpgefp)
++VMX_CMPF(vmx_vcmpgtfp)
++VMX_CMPF(vmx_vcmpbfp)
+ 
+ #ifdef __cplusplus
+ }
 diff --git a/runtime/ppu/tests/boot_main.cpp b/runtime/ppu/tests/boot_main.cpp
 index a55afb0..ba7cf69 100644
 --- a/runtime/ppu/tests/boot_main.cpp
