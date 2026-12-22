@@ -15,6 +15,8 @@ fallback `--block 60`.
 **Saves.** The game saves where you stand, and a normal game folder has no such map. Play the level only with a save
 folder of its own, as below, and never copy a save made there into your normal game. Without `PS3_GAMEDATA_ROOT` the
 program uses your normal saves; `DES_TEST_LEVEL` then does nothing but say so. **`DES_WARP_AT` has no such guard.**
+On Android the app always sets a save folder, so there `des.ini` must name `PS3_GAMEDATA_ROOT` itself, or the switch does
+nothing. The level has not been tried on Android.
 
 ## Make it
 

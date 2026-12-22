@@ -332,6 +332,13 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
     def("PS3_HDD0_ROOT", (F + "/hdd0").c_str());
     def("PS3_HDD1_ROOT", (F + "/hdd1").c_str());
     def("PS3_DEV_FLASH", (F + "/no_flash").c_str());
+    // The test level (docs/TEST_LEVEL.md, NOTES fix 366) saves the game in a map no normal game folder has. Its check in
+    // ds_modmenu_world.cpp asks for a PS3_GAMEDATA_ROOT, which here is always set (below), to the normal saves: so the
+    // folder has to come from des.ini, or the switch does nothing.
+    if (getenv("DES_TEST_LEVEL") && !getenv("PS3_GAMEDATA_ROOT")) {
+        fprintf(stderr, "[android] DES_TEST_LEVEL ignored: des.ini must also name a save folder of its own (PS3_GAMEDATA_ROOT)\n");
+        unsetenv("DES_TEST_LEVEL");
+    }
     // DES_BOSS_RUSH=1 (the launcher's "Boss rush"): the 30 files boss rush changes are served from
     // files/game_bossrush over files/game (PS3_GAME_OVERLAY, sys_fs.c; android/push_game.sh bossrush puts them
     // there), its own saves in files/bossrush/gamedata -- the normal saves are never used -- and the run
