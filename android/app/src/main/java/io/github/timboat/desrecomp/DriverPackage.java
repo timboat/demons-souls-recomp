@@ -22,6 +22,10 @@ import java.util.zip.ZipFile;
 final class DriverPackage {
     static final int MAX_ENTRIES = 256, MAX_META = 64 << 10;
     static final long MAX_BYTES = 256L << 20;      // unpacked; Mesa's Turnip is about 10 MB
+    /** In front of the driver's own file name. Android's linker gives an app a library that is already loaded when
+     *  only the name is the same, and the device's driver is loaded by then: a package whose file is called
+     *  vulkan.adreno.so, as that one is, would never be used. */
+    static final String PREFIX = "gpu_driver.";
     /** Written last: its presence says the folder is whole. gpu_driver.cpp reads library=, name= and version=. */
     static final String INFO = "driver.txt";
 
@@ -82,7 +86,10 @@ final class DriverPackage {
         // The symbol Android's Vulkan loader looks for in a driver. A Linux build of Mesa has none.
         if (!contains(new File(to, library), "HMI\0".getBytes(StandardCharsets.US_ASCII)))
             throw new Bad("its library is not an Android graphics driver");
-        DriverPackage p = new DriverPackage(library, line(meta.get("name"), 60), line(meta.get("driverVersion"), 40));
+        final String own = PREFIX + library;
+        if (libs.contains(own)) throw new Bad("it holds a library with a name that cannot be used");
+        if (!new File(to, library).renameTo(new File(to, own))) throw new IOException("cannot rename " + library);
+        DriverPackage p = new DriverPackage(own, line(meta.get("name"), 60), line(meta.get("driverVersion"), 40));
         try (OutputStreamWriter w = new OutputStreamWriter(new FileOutputStream(new File(to, INFO)), StandardCharsets.UTF_8)) {
             w.write("library=" + p.library + "\nname=" + p.name + "\nversion=" + p.version + "\n");
         }

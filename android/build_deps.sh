@@ -89,7 +89,7 @@ fi
 [ -z "${DES_ADRENOTOOLS_ONLY:-}" ] || { adrenotools; exit; }
 cmake -S SDL2-$SDL_V -B build-sdl "${X[@]}" -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST=OFF ${SDL_X[@]+"${SDL_X[@]}"}
 ninja -C build-sdl install
-[ -n "$ON_DEVICE" ] || adrenotools || echo "warning: no libadrenotools: the app will not offer a custom graphics driver" >&2
+[ -n "$ON_DEVICE" ] || adrenotools || echo "warning: no libadrenotools: the app cannot load a custom graphics driver" >&2
 [ -z "${DES_SDL_ONLY:-}" ] || { echo "SDL2 $SDL_V for arm64-v8a in $OUT"; exit 0; }
 cmake -S glslang-$GLSLANG_V -B build-glslang "${X[@]}" -DENABLE_OPT=OFF -DGLSLANG_TESTS=OFF \
       -DENABLE_GLSLANG_BINARIES=OFF -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON

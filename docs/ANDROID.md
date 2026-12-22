@@ -284,20 +284,23 @@ is meant for devices whose own driver is old or faulty.
 3. Press PLAY. **System** goes back to the device's driver at any time.
 
 The app uses the device's own driver, and says why, when the driver does not load or finds no graphics device, or when
-the last start with it did not get as far as the picture (a crash, a black screen, or the app closed before it). The
-first screen then goes back to System; choosing Custom tries it once more. A crash later in the game does not switch
-it back: choose System yourself.
+the last start with it did not get as far as the picture (a crash, a hang, a graphics device that was lost, or the app
+closed before it). The first screen then goes back to System; choosing Custom tries it once more. The app cannot tell
+a wrong or black picture from a right one, and a crash later in the game does not switch it back: choose System
+yourself.
 
 It does not work on Android 17 or newer (the library that loads the driver crashes there), and devices with other
-graphics (the Pixel 10's PowerVR, Mali, Xclipse) do not show the row. In a bug report, say which driver was used; the
-game log has it in the lines `[android] graphics driver:` and `driver:`.
+graphics (the Pixel 10's PowerVR, Mali, Xclipse) do not show the row. With the game built in Termux, both the app and
+the game library have to be from a version that has the option; an older library ignores it. In a bug report, say
+which driver was used; the game log has it in the lines `[android] graphics driver:` and `driver:`.
 
 **How it works.** `android/build_deps.sh` fetches libadrenotools and liblinkernsbypass (BSD-2-Clause, licences in
 `docs/third_party` and in the APK), pinned by commit and sha256, and builds `libadrenotools.so` and its hook libraries;
-without them the APK is built all the same and does not offer the choice. `GpuDriver.java` and `DriverPackage.java`
-check and install the package under the app's private `files/gpu_driver`; `android/gpu_driver.cpp` hands the Vulkan
-renderer another loader before the instance is made. `libadrenotools.so` is only opened when a driver is about to be
-used. The pipeline cache of a custom driver has a file of its own.
+without them the APK is built all the same and only System can be chosen. `GpuDriver.java` and `DriverPackage.java`
+check and install the package under the app's private `files/gpu_driver`, the driver itself with `gpu_driver.` in front
+of its name; `android/gpu_driver.cpp` hands the Vulkan renderer another loader before the instance is made.
+`libadrenotools.so` is only opened when a driver is about to be used. The pipeline cache of a custom driver has a file
+of its own.
 
 ## Performance on the Thor: 60 fps, round two (2026-12-15, NOTES fix 240)
 

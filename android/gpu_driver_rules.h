@@ -11,9 +11,9 @@ constexpr int kFirstBadApi = 37;
 
 // files/gpu_driver/state.txt, in the app's private storage:
 //   "starting"      written just before the driver is loaded. Still there at the next start: that start never got as
-//                   far as the picture (it crashed, hung, or was closed before it)
+//                   far as the picture (it crashed, hung, lost the device, or was closed before it)
 //   "failed: ..."   it could not be used, and why. The screen's choice "Custom" removes the file (GpuDriver.java)
-//   "ok"            kFramesOk frames were shown with it
+//   "ok"            the game made kFramesOk frames and that many pictures went to the screen without an error
 constexpr std::string_view kStarting = "starting", kFailed = "failed", kOk = "ok";
 constexpr unsigned kFramesOk = 300;
 
@@ -47,7 +47,7 @@ constexpr std::string_view why_not(Use u) {
     case Use::NotAdreno:    return "A custom graphics driver works on Adreno graphics only, and this device has another kind.";
     case Use::NewAndroid:   return "A custom graphics driver cannot be loaded on Android 17 or newer.";
     case Use::NoDriver:     return "No custom graphics driver has been chosen yet.";
-    case Use::NoHooks:      return "This app was built without the parts that load a custom graphics driver.";
+    case Use::NoHooks:      return "The parts of this app that load a custom graphics driver are missing.";
     case Use::LastStart:    return "The last start with the custom graphics driver did not get as far as the picture.";
     case Use::FailedBefore: return "The custom graphics driver did not work the last time.";
     default:                return "";

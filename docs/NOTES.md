@@ -6669,7 +6669,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       loader asks for (a Linux build of Mesa has not). Only the top-level .so files are unpacked, read-only, into the app's private storage.
     - libadrenotools 8fae8ce and liblinkernsbypass aa39758 (BSD-2-Clause) are fetched by android/build_deps.sh, pinned by commit and sha256, and built as
       libraries of their own. libmain.so does not link them: libadrenotools.so runs code when it is loaded that crashes on Android 17 (its issue 26), so
-      android/gpu_driver.cpp opens it only for a chosen driver, on Adreno, below API 37. A build where it cannot be fetched only lacks the row.
+      android/gpu_driver.cpp opens it only for a chosen driver, on Adreno, below API 37. A build where it cannot be fetched has Custom and Choose file greyed out.
     - Its README asks for useLegacyPackaging = true, which would unpack the 330 MB libmain.so as well. Instead the two hook libraries it needs are copied
       out of the APK into private storage before the game starts, and that folder is what it is given. Unproven until it runs on a device.
     - rsx_vulkan_backend.c (Android only, three weak hooks): a loader from the app instead of the system's libvulkan; the surface made on SDL's native
@@ -6679,8 +6679,12 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       device, no picture surface. libadrenotools quietly takes the system's driver when the file does not load, so /proc/self/maps is asked whether the
       chosen file is really there. For crashes, gpu_driver/state.txt says "starting" from before the load until 300 frames were shown; a start that finds
       it there does not load the driver again until the player chooses Custom once more. An app closed by hand before the picture counts as a failed start,
-      and a crash after 300 frames does not.
+      and a crash after 300 frames does not. The 300 are counted twice: the game's own flips, and presents that Vulkan accepted with the device not lost
+      (the game flips on without either). A wrong or black picture without an error passes.
+    - The driver's file is installed as "gpu_driver." + its name. Android's linker answers a load by name with a library that already has that name, and
+      SDL has loaded the device's vulkan.adreno.so by then (libadrenotools' hook_impl.cpp has a TODO on it): a package whose file has the same name
+      would always have been refused with "Android could not load it". From reading the code, not seen on a device.
     - SDL still loads the system's libvulkan for its window, so both drivers are in the process; only one gets an instance.
-    - Tested on the PC: 31 good and bad packages against DriverPackage.java, the fallback rules (static_asserts), all Java against android-35, the changed
+    - Tested on the PC: 33 good and bad packages against DriverPackage.java, the fallback rules (static_asserts), all Java against android-35, the changed
       C / C++ and libadrenotools' sources with the NDK's -fsyntax-only, the patch on a clean base. Not tested: the native libraries' build, the APK, any
       device, any driver, and whether a driver other than Qualcomm's helps at all (the Thor is limited by its processor).

@@ -10,6 +10,7 @@
 // Whatever goes wrong, the game starts with the system's driver and says why (a toast, the game log, and the first
 // screen the next time). A crash cannot be caught, so state.txt says "starting" from before the driver is loaded
 // until 300 frames were shown; a start that finds it there does not load the driver again (gpu_driver_rules.h).
+// "Shown" is what Vulkan says: a driver that draws a wrong or black picture without an error passes.
 #include "gpu_driver_rules.h"
 
 #include <SDL.h>
@@ -25,7 +26,8 @@
 
 #include <string>
 
-extern "C" unsigned ppu_boot_frames_presented(void);   // boot_main.cpp
+extern "C" unsigned ppu_boot_frames_presented(void);        // boot_main.cpp: the game's flips, shown or not
+extern "C" unsigned rsx_vulkan_backend_custom_shown(void);  // rsx_vulkan_backend.c: presents that went through
 
 namespace {
 
@@ -57,7 +59,10 @@ bool write_state(const std::string& text) {
     if (fd < 0) return false;
     bool ok = write(fd, text.data(), text.size()) == (ssize_t)text.size() && fsync(fd) == 0;
     ok = close(fd) == 0 && ok;
-    return ok && rename(tmp.c_str(), to.c_str()) == 0;
+    if (!ok || rename(tmp.c_str(), to.c_str()) != 0) return false;
+    const int d = open(s_dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);   // the new name as well
+    if (d >= 0) { fsync(d); close(d); }
+    return true;
 }
 
 // "key=value" from driver/driver.txt (DriverPackage.java writes it last, once the package was found good)
@@ -76,7 +81,8 @@ void say(const std::string& why) {
 }
 
 void* watch(void*) {   // the picture is there: this driver may be used again at the next start
-    while (!s_failed && ppu_boot_frames_presented() < gpu_driver::kFramesOk) usleep(250000);
+    while (!s_failed && (ppu_boot_frames_presented() < gpu_driver::kFramesOk ||
+                         rsx_vulkan_backend_custom_shown() < gpu_driver::kFramesOk)) usleep(250000);
     if (!s_failed && write_state(std::string(gpu_driver::kOk)))
         fprintf(stderr, "[android] graphics driver: %u frames shown, the custom driver works\n", gpu_driver::kFramesOk);
     return nullptr;

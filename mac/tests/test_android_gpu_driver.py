@@ -59,10 +59,13 @@ def package(files=None, **kw):
 
 
 CASES = {   # name: (files, or raw bytes, or a list with repeated names; what the answer starts with)
-    'good': (package(), 'OK|vulkan.test.so|Test driver|Vulkan 1.4.1'),
+    'good': (package(), 'OK|gpu_driver.vulkan.test.so|Test driver|Vulkan 1.4.1'),
     'good_extras': (package({'README.md': 'x', 'docs/a.txt': 'x', 'libdep.so': elf(tail=b'')}), 'OK|'),
     'min_api_text': (package(minApi='28'), 'OK|'),
-    'name_lines': (package(name='A\nlibrary=evil.so'), 'OK|vulkan.test.so|A library=evil.so|'),
+    'name_lines': (package(name='A\nlibrary=evil.so'), 'OK|gpu_driver.vulkan.test.so|A library=evil.so|'),
+    # The device's own driver has this name and is loaded already: Android's linker would hand that one out
+    'device_name': ({'meta.json': meta(libraryName='vulkan.adreno.so'), 'vulkan.adreno.so': elf()}, 'OK|gpu_driver.vulkan.adreno.so|'),
+    'own_name_taken': (package({'gpu_driver.vulkan.test.so': elf()}), 'BAD|it holds a library with a name'),
     'not_zip': (b'hello', 'BAD|it is not a .zip'),
     'empty': (b'', 'BAD|it is not a .zip'),
     'no_meta': ({'vulkan.test.so': elf()}, 'BAD|it has no meta.json'),
@@ -143,11 +146,11 @@ class Package(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(os.path.join(t, 'out'))), sorted(CASES))
         for n, (_, want) in CASES.items():
             self.assertEqual(os.path.isfile(os.path.join(t, 'out', n, 'driver.txt')), want.startswith('OK'), n)
-        self.assertEqual(sorted(os.listdir(os.path.join(t, 'out', 'good_extras'))), ['driver.txt', 'libdep.so', 'vulkan.test.so'])
+        self.assertEqual(sorted(os.listdir(os.path.join(t, 'out', 'good_extras'))), ['driver.txt', 'gpu_driver.vulkan.test.so', 'libdep.so'])
 
     def test_info_stays_one_value_a_line(self):
         with open(os.path.join(self.tmp.name, 'out', 'name_lines', 'driver.txt'), encoding='utf-8') as f:
-            self.assertEqual(f.read(), 'library=vulkan.test.so\nname=A library=evil.so\nversion=Vulkan 1.4.1\n')
+            self.assertEqual(f.read(), 'library=gpu_driver.vulkan.test.so\nname=A library=evil.so\nversion=Vulkan 1.4.1\n')
 
 
 class Wiring(unittest.TestCase):
@@ -172,6 +175,12 @@ class Wiring(unittest.TestCase):
         self.assertEqual(re.search(r'FIRST_BAD_API = (\d+)', java).group(1), re.search(r'kFirstBadApi = (\d+)', rules).group(1))
         self.assertIn('KEY = "DES_GPU_DRIVER", CUSTOM = "custom"', java)
         self.assertIn('getenv("DES_GPU_DRIVER")', read('android/gpu_driver.cpp'))
+
+    def test_shown_means_presented(self):
+        # The game's flips are counted on a lost device too: the verdict needs the backend's own count as well
+        t = read('android/gpu_driver.cpp')
+        self.assertRegex(t, r'ppu_boot_frames_presented\(\) < gpu_driver::kFramesOk \|\|\s+rsx_vulkan_backend_custom_shown\(\) < gpu_driver::kFramesOk')
+        self.assertIn('unsigned rsx_vulkan_backend_custom_shown(void)', read('patches/ps3recomp-local.patch'))
 
     def test_loaded_only_when_chosen(self):
         # Loading it runs code that crashes on Android 17: never linked, never in the libraries SDL loads at the start

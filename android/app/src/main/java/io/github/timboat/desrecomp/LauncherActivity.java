@@ -35,9 +35,9 @@ import java.util.Map;
 /**
  * The first screen: the choices the desktop launchers offer that make sense on a phone or a handheld (the game
  * mode, the frame rate, a few picture filters, the graphics driver on Adreno), then Play. The choices are kept in
- * files/launcher.ini, KEY=VALUE lines that android_main.cpp applies before files/des.ini -- so a des.ini still overrides any of them, and the
- * screen says so when it does. Drawn by hand like TouchControls (no layout files); a D-pad or stick moves, A or
- * Enter chooses, Start plays; touch works on every choice.
+ * files/launcher.ini, KEY=VALUE lines that android_main.cpp applies before files/des.ini -- so a des.ini still
+ * overrides any of them, and the screen says so when it does. Drawn by hand like TouchControls (no layout files); a
+ * D-pad or stick moves, A or Enter chooses, Start plays; touch works on every choice.
  *
  * The game cannot be started twice in one process (SDL's native side), so once DeSActivity runs this screen
  * hands over to it at once. To change a choice, close the game from the recent-apps list and open it again.
@@ -63,6 +63,13 @@ public class LauncherActivity extends Activity {
     }
 
     private SetupScreen setup;
+    private Runnable driverListener;   // GpuDriver.sOnChange while it is this screen's
+
+    @Override
+    protected void onDestroy() {
+        if (driverListener != null && GpuDriver.sOnChange == driverListener) GpuDriver.sOnChange = null;
+        super.onDestroy();
+    }
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
@@ -220,7 +227,7 @@ public class LauncherActivity extends Activity {
                     driver.sel = driver.kept = 0;
                     save();
                 }
-                GpuDriver.sOnChange = this::driverChanged;
+                GpuDriver.sOnChange = driverListener = this::driverChanged;
                 driverChanged();
             }
 
