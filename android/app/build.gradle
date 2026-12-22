@@ -55,6 +55,8 @@ android {
     // resources win over main's, so it replaces SDL's icon there. Empty (SDL's icon) when not made.
     sourceSets.debug.res.srcDirs += ['build/game-res']
     sourceSets.release.res.srcDirs += ['build/game-res']
+    // The licences of the code in the APK that came from elsewhere (assets/*-LICENSE.txt).
+    sourceSets.main.assets.srcDirs += ['../../docs/third_party']
     packagingOptions {
         jniLibs { useLegacyPackaging false }
         doNotStrip '**/libmain.so'   // build_apk.sh strips its debug info and keeps the symbol table

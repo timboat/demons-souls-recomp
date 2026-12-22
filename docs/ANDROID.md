@@ -219,6 +219,7 @@ row; touch works on every choice.
 | Screen | 120 Hz, System | `DES_DISPLAY_HZ=0` for System |
 | Mod menu | Off, On | `DES_MODMENU=1` (below) |
 | Performance recording | Off, On | `DES_PERF_REC=1` ("Recording a performance run") |
+| Graphics driver (Adreno devices only) | System, Custom, Choose file | `DES_GPU_DRIVER=custom` (below) |
 
 The choices are kept in `files/launcher.ini` (KEY=VALUE lines; a default writes no line). `android_main.cpp`
 applies it first and `files/des.ini` after it, so a des.ini still decides everything it names; the screen says
@@ -293,6 +294,39 @@ tried and did nothing here: the descriptor-set reuse (`VK_EB_SET_REUSE`, default
 
 Battery 28 C at most and thermal status 0 in all of these, plugged in. Not measured: the draw on battery, the
 Pixel on these builds.
+
+## A custom graphics driver (Adreno only, experimental)
+
+On devices with Adreno graphics (Snapdragon, the AYN Thor for example) the game can use a Vulkan driver you choose
+instead of the device's own, such as Mesa's Turnip. It is off by default and no driver comes with the app. Not tested
+on a device yet (NOTES fix 365). Do not expect more frames from it on the Thor: the processor is the limit there. It
+is meant for devices whose own driver is old or faulty.
+
+1. Get a driver package for your Adreno generation: a `.zip` with a `meta.json` and the driver's `.so` at its top, the
+   format emulators use (libadrenotools). A driver is code that runs inside the app, so take it only from a source you
+   trust. This project does not provide or recommend any.
+2. On the first screen, in the row Graphics driver, take **Choose file** and pick the `.zip`. The app checks it, copies
+   it into its own storage and switches to **Custom**. If something is wrong with the file, the screen says what.
+3. Press PLAY. **System** goes back to the device's driver at any time.
+
+The app uses the device's own driver, and says why, when the driver does not load or finds no graphics device, or when
+the last start with it did not get as far as the picture (a crash, a hang, a graphics device that was lost, or the app
+closed before it). The first screen then goes back to System; choosing Custom tries it once more. The app cannot tell
+a wrong or black picture from a right one, and a crash later in the game does not switch it back: choose System
+yourself.
+
+It does not work on Android 17 or newer (the library that loads the driver crashes there), and devices with other
+graphics (the Pixel 10's PowerVR, Mali, Xclipse) do not show the row. With the game built in Termux, both the app and
+the game library have to be from a version that has the option; an older library ignores it. In a bug report, say
+which driver was used; the game log has it in the lines `[android] graphics driver:` and `driver:`.
+
+**How it works.** `android/build_deps.sh` fetches libadrenotools and liblinkernsbypass (BSD-2-Clause, licences in
+`docs/third_party` and in the APK), pinned by commit and sha256, and builds `libadrenotools.so` and its hook libraries;
+without them the APK is built all the same and only System can be chosen. `GpuDriver.java` and `DriverPackage.java`
+check and install the package under the app's private `files/gpu_driver`, the driver itself with `gpu_driver.` in front
+of its name; `android/gpu_driver.cpp` hands the Vulkan renderer another loader before the instance is made.
+`libadrenotools.so` is only opened when a driver is about to be used. The pipeline cache of a custom driver has a file
+of its own.
 
 ## Performance on the Thor: 60 fps, round two (2026-12-15, NOTES fix 240)
 
@@ -440,7 +474,7 @@ another place; android/env.sh) with cmdline-tools, `ndk;28.2.13676358`,
 `platform-tools`, `build-tools;35.0.0` and `platforms;android-35`, a JDK 17, and:
 
 ```sh
-android/build_deps.sh          # SDL2 2.30.12 + glslang 15.4.0 for arm64 -> deps/android/prefix-arm64
+android/build_deps.sh          # SDL2 2.30.12 + glslang 15.4.0 + libadrenotools for arm64 -> deps/android/prefix-arm64
 android/build_so.sh            # the game -> port/build_android/libmain.so
 android/build_apk.sh install   # the APK (debug-signed), adb install on the connected phone
 android/push_game.sh           # game/ -> /sdcard/Android/data/io.github.timboat.desrecomp/files/game

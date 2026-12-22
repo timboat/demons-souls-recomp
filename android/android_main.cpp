@@ -12,6 +12,7 @@
 //   files/logs/last_run_out.txt, last_run_err.txt   stdout / stderr of the run (the previous run: *_prev.txt)
 //   files/logs/perf/<date>-<time>/         the performance recorder's run (DES_PERF_REC=1; perf_recorder.cpp)
 //   files/launcher.ini                     the first screen's choices (LauncherActivity), KEY=VALUE lines
+//                                          (DES_GPU_DRIVER=custom: the player's own graphics driver, gpu_driver.cpp)
 //   files/game_bossrush, files/bossrush    boss rush's changed files and its timer font and saves
 //                                          (android/push_bossrush.sh; DES_BOSS_RUSH=1)
 //   files/des.ini                          optional KEY=VALUE lines that override the settings below

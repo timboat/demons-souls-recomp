@@ -258,6 +258,9 @@ if [ "$TW" -gt 0 ]; then ds_progress tools "$TW" "$TW" %; ds_step tools done; el
 step "SDL2 and glslang for arm64"
 if [ -f "$PREFIX/lib/libSDL2.so" ] && [ -f "$PREFIX/lib/libglslang.a" ]; then
   echo "already built in $PREFIX"
+  # A setup from before fix 365 has no libadrenotools yet. The game does without it.
+  [ -f "$PREFIX/lib/libadrenotools.so" ] || DES_ADRENOTOOLS_ONLY=1 "$here/build_deps.sh" ||
+    echo "warning: no libadrenotools: the app cannot load a custom graphics driver"
   ds_step deps skip "already built"
 else
   ds_step deps start

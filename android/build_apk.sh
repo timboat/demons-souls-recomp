@@ -30,6 +30,13 @@ if [ -z "$shell" ] && { [ ! -f "$J/libmain.so" ] || [ "$DES_BUILD/libmain.so" -n
   "$STRIP" --strip-debug -o "$J/libmain.so" "$DES_BUILD/libmain.so"
 fi
 cp -f "$PREFIX/lib/libSDL2.so" "$J/"
+# A custom graphics driver on Adreno (NOTES fix 365): libadrenotools and the two hook libraries it needs for that, or
+# none of them (the app's row then says so and offers only the system's driver)
+ADT="libadrenotools.so libhook_impl.so libmain_hook.so"
+for n in $ADT; do rm -f "$J/$n"; done
+have=1; for n in $ADT; do [ -f "$PREFIX/lib/$n" ] || have=; done
+if [ -n "$have" ]; then for n in $ADT; do cp -f "$PREFIX/lib/$n" "$J/"; done
+else echo "warning: no libadrenotools in $PREFIX (android/build_deps.sh): the app cannot load a custom graphics driver" >&2; fi
 # The launcher icon, from your own disc's PIC1.PNG / ICON0.PNG (android/make_icon.py): into app/build/game-res,
 # which app/build.gradle gives the debug and release builds as their resources (over SDL's icon in src/main).
 # Without the game folder or Pillow the APK keeps SDL's icon.

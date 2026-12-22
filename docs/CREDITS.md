@@ -44,6 +44,8 @@ systemdlul, TipeddZer0, TruePCgamer, Unsung729, Uptodown286, XotheYT, zackcage6.
 - **PC Remaster** by fromsoftserve (Nexus Mods), built in as the PC Remaster option.
 - **Omnidirectional Roll** by hamzafallahi (MIT), carried as C code.
   https://github.com/hamzafallahi/DeS-OmniRoll
+- **libadrenotools** and **liblinkernsbypass** by Billy Laws (BSD-2-Clause): load the graphics driver a player
+  chooses on Adreno devices (Android). https://github.com/bylaws/libadrenotools
 - **Tools:** LLVM / clang, xwin (the Windows SDK for the portable build), CMake, Ninja, Python with
   cryptography, zstandard and Pillow, 7-Zip, Git; Tauri for the Windows and Mac launchers; SDL2 (zlib licence) for
   PlayStation pads on Windows and for the Linux, macOS and Android versions.

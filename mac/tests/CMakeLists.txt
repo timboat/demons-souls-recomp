@@ -183,3 +183,8 @@ target_include_directories(test_modmenu_spawn PRIVATE "${CMAKE_CURRENT_SOURCE_DI
 target_compile_features(test_modmenu_spawn PRIVATE cxx_std_17)
 target_compile_options(test_modmenu_spawn PRIVATE -UNDEBUG)
 add_test(NAME modmenu_spawn COMMAND test_modmenu_spawn)
+
+# Android's own-graphics-driver rules (fix 365): static_asserts, so building it is the test.
+add_executable(test_gpu_driver_rules test_gpu_driver_rules.cpp)
+target_compile_features(test_gpu_driver_rules PRIVATE cxx_std_17)
+add_test(NAME gpu_driver_rules COMMAND test_gpu_driver_rules)
