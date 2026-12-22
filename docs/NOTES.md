@@ -6739,7 +6739,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       their lifted code. setup/selftest_patches.py passes.
     - To confirm in the game: the click pair above, and one sound for a far tab, in the inventory and at a vendor (DES_POINT_LOG=1 marks the ones left out "muted").
 
-363. **Breaking many objects at once: test switches and perf log lines (Dr Cage's report: frames drop when boxes break; branch break-objects, 2026-12-22; compile checks and Python tests only, nothing built, nothing run in the game).**
+363. **Breaking many objects at once: test switches and perf log lines (Dr Cage's report: frames drop when boxes break; branch break-objects, 2026-12-22; drop measured on our test level, switches not yet).**
     - What a break does: the game thread swaps the object for its loose pieces, each a Havok body, in one step (func_002484C8). From then on they cost
       the Havok PPU thread and SPU images 6 to 8 (integrate, collide, query) until they rest. The game counts the moving pieces every step (func_0024E0B0) and
       cuts back itself: level = pieces / 200; at level L one piece in 2^L stays in collision layer 14, the rest go to layer 15 (func_00247448); from level 5
@@ -6759,7 +6759,13 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Green summon fog: not reproduced. Read in the code: a draw that samples the picture it draws into gets a copy of the whole target per draw
       (surface_feedback_srv), and a soft particle draw after a depth write one full-size depth pass. Both grow with the internal resolution. Whether the
       fog does either is not known; the "copies" line of a recording at the fog says so.
-    - Not tested: all of it in the game; the EU, Asian and Japanese discs have none of the US-only parts.
+    - First runs in the game (2026-12-22, test level of fix 366, 7950X3D + RTX 4090, 120 fps mode, 720p window): **the drop shows on this PC.** 1 clean compared run, 2 clean warm-up runs and
+      1 run with the user at the PC, all alike; a full three rounds is still to do. 150 objects at once (3,858 pieces): 120 -> 18 fps for the worst half second, frames up to 78 ms,
+      normal again after 2.6 s. 50 objects (1,118 pieces): 106 to 108 for the worst half second, frames up to 16 ms. 10 objects: nothing. Without a break (2 runs): 120 throughout.
+    - Who works then: the SPU job threads together (about 105 -> 440% of a core in the worst second) and the Havok PPU thread (0 -> 53%); the game thread uses 27 ms in the step that
+      breaks 150 objects and about 2 to 4 ms per step after it. Two rows of powder barrels are a different case: 740 pieces, but 120 -> 60 fps for 2.4 s with HighGraphics at 99% of a core.
+    - Still not run: the switches above, the -O2 program, the share of lock waiting (SPU_LR_WAIT_STATS), fewer cores, 60 fps, Stonefang, real hits. No default changed.
+    - Not tested: the switches in the game; the EU, Asian and Japanese discs have none of the US-only parts.
     - Tests: tools/tests/test_perf_report_breaks.py, setup/tests/test_perf_flags.py.
 
 364. **Android: the performance recorder, and the mod menu on a small screen (branch android-recorder, 2026-12-22; no Android or Windows build made, nothing run on a device).**
