@@ -6066,6 +6066,9 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      launcher's help text; the English and Portuguese hint strings said "US disc only").
    - **Not tested:** the EU lift on a real second language (the run is English text; the disc has En, Fr, De, Es, It), a long session, 16:10 / 21:9 shapes on EU, the Linux build,
      the EU launcher flow (install from the Tauri launcher), the old EU patch's other staleness (see above).
+   - **What the EU patch still lacks (2026-12-22, both patches compared line by line with the addresses blanked):** fix 221's arm64 code of synth2 (three hunks in SPU program 0010: speed on
+     Android and Apple chips only; the Asia and Japan patches lack it too), fix 340's DES_SKIP_NOTICE and fix 366's test level (both US only so far). Nothing else. Regenerating needs an unpatched EU lift
+     (the EU disc, setup steps 1-4) and the address map: see tools/port_patch_eu.py.
 
 260. **Randomiser runs: a world and saves per playthrough (tools/make_random.py; 2026-12-16):**
     - Before: one random/seed.txt and one random/gamedata, so every randomiser character shared one world.
@@ -6660,6 +6663,12 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       closes it after a normal end); menu entries for the F12 captures, frame-timing recordings and models folders; the message for a badly typed
       Extra variable; a window on PCs without WebView2.
     - Not checked: a real Windows with WebView2 missing or damaged, a real update from v2026.12.17, a git clone's SETUP.bat, the release workflow.
+    - Faults seen in the launcher's pictures of 2026-12-22, changed the same day (page tests and tsc pass; the Rust part is not compiled yet and nothing was looked at on the screen):
+      the Mac page showed for 0.3 s at every start on Windows. boot.ts now sets the system's rows, its name and the language box before the page, which shows once the
+      settings and the first status are in it (after 1.5 s at the latest). The window was white before the page: tauri.conf.json backgroundColor = the page's --bg.
+      A refused Join was English and grey: coop.rs join_problem gives a word (empty, list, misspelt, spaces), i18n.ts has the sentences, in the warning colour, and the box is
+      marked. The Join box is as wide as the card (longest code 35 letters); a code no longer breaks at a hyphen on the Host page. WebView2 registered but its files gone:
+      webview2_ready asks for the version as Tauri does, before Tauri, so only our box comes up.
 
 360. **Randomiser (enemies): at least six enemy types in every block (user: "I swear I see the same ones"; branch randomizer-ai).**
     - Measured over 100 seeds: the draw was fair (33 models, 2.6 to 3.5% of all enemies each), but a block got only max(3, its own type count)

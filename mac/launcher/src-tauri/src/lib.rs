@@ -1391,8 +1391,8 @@ fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<boo
     }
     let s = load_settings_file();
     if s.coop == "join" && !own_copy(&s.game_copy) {
-        if let Some(bad) = coop::join_problem(&s.coop_join) {
-            return Err(bad);
+        if let Some(why) = coop::join_problem(&s.coop_join) {
+            return Err(format!("join:{why}"));
         }
     }
     let root = port_root(&s).ok_or("no port folder: pick it in Updates > Install / rebuild")?;
@@ -2120,9 +2120,9 @@ fn list_mod_archives() -> Result<Vec<String>, String> {
     Ok(mods::archives(&port_root(&load_settings_file()).ok_or("no port folder yet")?.join("mods")))
 }
 
-/// Runs before the page: boot.ts shows the first frame in this language, with this system's words.
+/// Runs before the page: boot.ts makes the first frame in this language, with this system's words and rows.
 fn start_script(ui_lang: &str) -> String {
-    format!("window.__dsStart = {};", serde_json::json!({ "lang": ui_lang, "os": std::env::consts::OS }))
+    format!("window.__dsStart = {};", serde_json::json!({ "lang": ui_lang, "os": std::env::consts::OS, "osName": platform::os_name() }))
 }
 
 #[tauri::command]
@@ -3466,14 +3466,18 @@ async fn list_trophies(run: Option<u32>, ui_lang: Option<String>) -> Result<trop
     .map_err(|e| e.to_string())?
 }
 
-/// Before the window: on Windows, the WebView2 runtime must be there. When it is not, a message
-/// box says so (win.rs); false = do not start the window.
+/// Before the window: on Windows, the WebView2 runtime must be there and answer. When it does not, a
+/// message box says so (win.rs); false = do not start the window. The question is the one Tauri asks
+/// before it makes the window; asked here first, Tauri's own box about it never comes up beside ours.
 pub fn webview2_ready() -> bool {
-    let ok = win::webview2_present();
-    if !ok {
-        win::message_box("Demon's Souls", &win::no_window_text(None));
+    if !cfg!(windows) {
+        return true;
     }
-    ok
+    let Err(e) = tauri::webview_version() else { return true };
+    // registered but not usable (its files are gone): damaged, not missing
+    let why = win::webview2_registered().then(|| e.to_string());
+    win::message_box("Demon's Souls", &win::no_window_text(why.as_deref()));
+    false
 }
 
 /// GUI smoke tests only (a debug build with DS_LAUNCHER_OFFSCREEN set): the window is shown far

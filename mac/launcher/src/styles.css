@@ -52,8 +52,8 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: 
 p { margin: 0; }
 code { font-family: var(--mono); }
 .hidden { display: none !important; }
-/* index.html starts with this class: nothing shows before main.ts has put the words in the chosen language
-   (boot.ts takes it off; after 4 s the page shows even if that never happened) */
+/* index.html starts with this class: nothing shows before main.ts has put the words, the system's rows and the
+   settings in (boot.ts takes it off; after 4 s the page shows even if that never happened) */
 .booting body > * { visibility: hidden; animation: boot-show 0s 4s forwards; }
 @keyframes boot-show { to { visibility: visible; } }
 /* a row for the US disc only, with another release installed */
@@ -343,6 +343,7 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px rg
 .play-btn:disabled { filter: grayscale(0.7); box-shadow: none; }
 .home-msg { position: relative; color: var(--muted); font-size: 12px; margin: -10px 28px 12px; word-break: break-word; text-align: right; }
 .home-msg:empty { display: none; }
+.home-msg.refused { color: var(--warn); font-size: 14px; font-weight: 600; }
 #not-installed h2 { font-size: 22px; margin: 4px 0 6px; }
 #not-installed p { max-width: 560px; margin-bottom: 16px; }
 
@@ -718,6 +719,12 @@ select.pad-pick { min-width: 0; width: auto; margin-left: 6px; padding: 3px 28px
 .qol-cap { font-family: var(--display); font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); margin: 4px 0 0; }
 .coop-code { color: var(--text); white-space: pre-line; margin: 6px 0 0; user-select: text; overflow-wrap: anywhere; }
 .coop-code:empty { display: none; }
+.join-code { white-space: nowrap; }
+/* Join: the box under its name, as wide as the card, so that the longest code (35 letters) can be read to its end */
+#coop-join-row { flex-wrap: wrap; row-gap: 3px; padding-bottom: 6px; }
+#coop-join-row > .opt-text { flex: 1 0 100%; max-width: 100%; }
+.set-card #coop-join { flex: 1 0 100%; width: 100%; }
+#coop-join[aria-invalid="true"] { border-color: var(--warn); }
 .card-hint { margin: 6px 0 4px; }
 
 /* ---- the one page: folded sections ------------------------------------------------------ */
