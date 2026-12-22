@@ -6867,3 +6867,6 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - How to measure: stacks first (tools of fix 363, `break_ab.ps1 -Spot testlevel -Mode stacks -Arms base -Rounds 1`) to see whether HighGraphics works or waits. Then DES_DRAW_NATIVE=2 over a whole run: 0 with
       differences in every line. Then 0 against 1, three rounds in turn, HighGraphics' ms a frame during the barrel rows and in the quiet part before. No gain above the spread: it stays off or goes.
     - Not checked: any build, any run, the NEON forms (compiled for arm64, never run). The EU, Asian and Japanese patches have no hooks.
+    - DES_DISPQ_BATCH=1 (fix 150) is now set by PLAY.bat, mac/play.sh and linux/play.sh (Proton) when the variable is not set; native Linux and Android had it already. In a commit of its own, so it can be left
+      out. What speaks for it: fix 150's runs (199 M entries compared at 1-1 and 187 M on the tour, 0 mismatches; 24.7 -> 29.2 pictures a second at 1-1 on a laptop). Not done: a verify run
+      (DES_DISPQ_BATCH=3) while many objects break, any run on a Mac. The program's own default is still off: a test that starts the program without a launcher sets the variable itself.
