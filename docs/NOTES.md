@@ -6383,7 +6383,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       draw that is not quads is not treated and not logged.
     - Tests: mac/tests/test_ui_edge.c (software rasteriser: neighbour share at 1.25x to 4x goes to 0, no pixel lost or drawn twice, the inside unmoved).
     - Not known: whether the start-up logos and the loading pictures use these two programs (if not, they are not treated).
-    - To do after the game test: make the mode that looks best the default (rsx_ui_edge_mode).
+    - Since fix 361 `clamp` is the default; `DES_UI_EDGE=off` is the way back.
 
 338. **Menus with the mouse: title click, System menu, vendor tabs, flicker between rows (branch menu-mouse; unit tests only, not run in the game).**
     Continues 89 and 93. Code: the pointing block in ppu_recomp_086 (lifted-code patches), cellPad.c (Windows and the other platforms).
@@ -6660,3 +6660,29 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       attacked; no crash, no missing models, 60 fps. A few stops landed outside the map. Not tested: a long play session, other platforms.
     - The enemies of an existing run change with this (same seed, another draw); its items do not.
     - Test: tools/tests/test_make_random_enemies.py.
+
+361. **Crash 1 to 2 s after the start with the saved pipeline list (fix 326); DES_UI_EDGE=clamp is the default (branch pso-crash, 2026-12-22; syntax-checked only, not built or run yet).**
+    - Seen in the next-batch tests: 10 of about 93 starts with the list on died with 0xC0000005 or 0xC0000374, or stopped without a message, often after
+      "[pso-fail] create hr=0x80004005 / 0x80070057 / 0x8007000E". 0 of 19 starts with LD_PSO_LIST=0 did. (19 good starts alone prove little at that rate: 12% by chance.)
+    - Cause: AddRef and Release of an ID3DBlob in d3dcompiler_47.dll are not atomic. AddRef is mov eax,[rcx+8] / inc eax / mov [rcx+8],eax, for blobs of D3DCreateBlob
+      and D3DCompile alike. shader_blob_cache_find called AddRef under a shared lock and build_pso called Release with no lock, from four workers that start on the same few
+      vertex shaders (a list of 685 pipelines has 38). One lost AddRef and a later Release frees a blob the cache still holds. Then the next user reads freed
+      memory (a bad shader for the driver, hence the error codes), calls into it, or frees it twice (heap damage, seen on the driver's own threads).
+    - Proof in the logs: three of the crashes are the AddRef in the cache lookup itself, thread rsx_pso_list. In two, rcx is a freed heap block whose first words are the heap's
+      free-list links and the call lands on the block itself; in the third, the crash address in the tested exe disassembles to that lookup loop, with 0x10 where the
+      blob's function table pointer should be.
+    - Not only the list: fix 62's workers and the drain thread, and the preload of fix 63 (AddRef into the cache, then its own Release), had the same race with fewer
+      collisions. LD_PSO_LIST=0 is therefore no full cure for older builds. Wine's own d3dcompiler counts atomically (not checked here), so Proton may never have had it.
+    - Fix: libs/video/rsx_blob_cache.h. The cache owns its blobs for good and hands out borrowed pointers; nobody calls AddRef or Release on a blob another thread can see.
+      A new blob is handed over (rsx_blob_cache_adopt). If another thread was first, the new one is released before anybody has seen it. Only a blob that a full cache turned
+      away stays with its caller, who releases it after use.
+    - Also: a shutdown with a worker still inside a driver call no longer frees that worker's job, blobs, root signature and device, and it now stops the preload thread too.
+      The game itself never runs this shutdown (closing the window ends the process), so it was not part of the crash.
+    - Looked at and left: the root signature, the depth format and the device are set before the workers start and never replaced; the input layout is on the worker's own stack;
+      list records are checked by hash and range; the finished flag of a rebuilt pipeline is written after the pipeline; a lost device only makes the builds fail.
+      A record whose build crashes inside a graphics driver would crash at every start until pipelines.lst is deleted (or LD_PSO_LIST=0). Not seen, no guard added.
+    - DES_UI_EDGE (fix 337): unset, empty or an unknown word is now `clamp`. `off` (or 0) is as before. In the game test at 2x, 1.5x and 3x clamp took the light seam of the
+      inventory bar from 53 / 105 / 70 (of 255) to 0 / -1 / 0; 1x shows -2. The log always has one line at the first quad draw:
+      "[ui-edge] mode clamp (DES_UI_EDGE=not set, the default; off, clamp, texel, inset or point), only above 1x".
+    - Tests: libs/video/tests/test_blob_cache.c (threads on the real cache header; `--old` counts the lost references of the old way), mac/tests/test_ui_edge.c.
+      Both pass a syntax check. Neither has been run, and the renderer has not been built with this change.
