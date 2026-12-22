@@ -5,8 +5,8 @@
 
 Takes func_0006DF60 (with 0006DC48 and 000840C8), func_000EF3A8 and func_00CFEC70 out of the lifted, patched tree
 (port/recompiled, or DS_RECOMP_DIR), builds them with draw_native_check.cpp and runs the cases: once with the lifter's
-text, once after tools/lift_opt.py as the Windows build has it, once with all its passes. The lifted text stays in a
-temporary folder. Skipped when there is no lifted tree, no patched runtime or no clang.
+text, once after tools/lift_opt.py as the Windows build has it, once with all its passes, and that
+once more with the NEON forms (neon_shim/arm_neon.h). The lifted text stays in a temporary folder. Skipped when there is no lifted tree, no patched runtime or no clang.
 """
 import os
 import re
@@ -18,10 +18,14 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import neon_forms   # noqa: E402
+
 RECOMP = os.environ.get('DS_RECOMP_DIR') or os.path.join(ROOT, 'port', 'recompiled')
 DEPS = os.environ.get('PS3RECOMP_DIR') or os.path.join(ROOT, 'deps', 'ps3recomp')
 FUNCS = (('013', '000840C8'), ('013', '0006DC48'), ('013', '0006DF60'), ('015', '000EF3A8'), ('075', '00CFEC70'))
 HOOKS = {'0006DF60': 'ds_palette_set', '000EF3A8': 'ds_model_bones', '00CFEC70': 'ds_const_upload'}
+ALL_PASSES = 'drain,mem,so,cs,cr,noalias,vscr,vbyte,nan,tail'
 CASES = os.environ.get('DS_DRAW_CASES', '20000')
 
 
@@ -70,7 +74,7 @@ class DrawNative(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def run_with(self, name, passes, extra=()):
+    def run_with(self, name, passes, extra=(), neon=False):
         d = os.path.join(self.tmp.name, 'raw')
         if passes:
             o = os.path.join(self.tmp.name, name)
@@ -80,11 +84,13 @@ class DrawNative(unittest.TestCase):
             for h in HOOKS.values():
                 self.assertIn(h + '(ctx)) return;', read(os.path.join(d, 'ppu_recomp_900.cpp')))
         exe = os.path.join(self.tmp.name, name + '.exe')
+        ppu = os.path.join(DEPS, 'runtime', 'ppu')
+        inc, tests = neon_forms.make(ppu, os.path.join(self.tmp.name, name + '_src')) if neon else (['-I', ppu], HERE)
         flags = ['-std=c++20', '-O2', '-fno-strict-aliasing', '-fwrapv', '-ffp-contract=off', '-w', '-D_CRT_SECURE_NO_WARNINGS', *extra,
-                 '-I', d, '-I', os.path.join(DEPS, 'runtime', 'ppu'), '-I', os.path.join(DEPS, 'include')]
+                 '-I', d, *inc, '-I', os.path.join(DEPS, 'include')]
         if os.name != 'nt':
             flags.append('-pthread')
-        subprocess.run([self.cxx, *flags, os.path.join(d, 'ppu_recomp_900.cpp'), os.path.join(HERE, 'draw_native_check.cpp'), '-o', exe], check=True)
+        subprocess.run([self.cxx, *flags, os.path.join(d, 'ppu_recomp_900.cpp'), os.path.join(tests, 'draw_native_check.cpp'), '-o', exe], check=True)
         r = subprocess.run([exe, CASES], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=600)
         sys.stderr.write('%s: %s' % (name, r.stdout))
         self.assertEqual(r.returncode, 0, r.stdout)
@@ -96,7 +102,11 @@ class DrawNative(unittest.TestCase):
         self.run_with('windows_passes', 'drain,mem,so,cs,cr')
 
     def test_all_passes(self):
-        self.run_with('all_passes', 'drain,mem,so,cs,cr,noalias,vscr,vbyte,nan,tail', ['-DCHECK_NO_NJ'])
+        self.run_with('all_passes', ALL_PASSES, ['-DCHECK_NO_NJ'])
+
+    @unittest.skipUnless(neon_forms.X86, 'an x86 test')
+    def test_neon_forms(self):
+        self.run_with('neon_forms', ALL_PASSES, ['-DCHECK_NO_NJ'], neon=True)
 
 
 if __name__ == '__main__':

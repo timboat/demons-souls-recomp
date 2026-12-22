@@ -6866,7 +6866,10 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       "no piece of this object moved in this step" belongs in func_00245AA8, before the mark.
     - How to measure: stacks first (tools of fix 363, `break_ab.ps1 -Spot testlevel -Mode stacks -Arms base -Rounds 1`) to see whether HighGraphics works or waits. Then DES_DRAW_NATIVE=2 over a whole run: 0 with
       differences in every line. Then 0 against 1, three rounds in turn, HighGraphics' ms a frame during the barrel rows and in the quiet part before. No gain above the spread: it stays off or goes.
-    - Not checked: any build, any run, the NEON forms (compiled for arm64, never run). The EU, Asian and Japanese patches have no hooks.
+    - Not checked: any build, any run, the NEON forms on an arm64 device (see the review). The EU, Asian and Japanese patches have no hooks.
+    - Review (second reader, the same day): the lifted text of the three functions read line by line against the native forms; five other random seeds, 100,000 cases for each function: 0 differences. The logic of
+      the NEON forms now runs on an x86 PC through tools/tests/neon_shim/arm_neon.h (the intrinsics in plain C; test_neon_forms in both tests): 0 differences. That says nothing about arm64 speed. No fault found
+      in the code. For measuring: the tools of fix 363 start the program without PLAY.bat, so their base arm still has DES_DISPQ_BATCH off and is not what a player gets.
     - DES_DISPQ_BATCH=1 (fix 150) is now set by PLAY.bat, mac/play.sh and linux/play.sh (Proton) when the variable is not set; native Linux and Android had it already. In a commit of its own, so it can be left
       out. What speaks for it: fix 150's runs (199 M entries compared at 1-1 and 187 M on the tour, 0 mismatches; 24.7 -> 29.2 pictures a second at 1-1 on a laptop). Not done: a verify run
       (DES_DISPQ_BATCH=3) while many objects break, any run on a Mac. The program's own default is still off: a test that starts the program without a launcher sets the variable itself.
