@@ -1,0 +1,550 @@
+/* Demon's Souls: the work of Havok's PPU thread with many loose pieces, written natively (docs/NOTES.md fix 376). Off by default
+ * until measured. Each part is called from one line in a lifted function (patches/lifted-code.patch, US disc only): a hook returns 1
+ * when it has done the job and 0 when the lifted code has to do it. The hooks get what they need as arguments, so this file builds
+ * for the other discs too, where nothing calls them.
+ *
+ *  DES_PHYS_NATIVE=<n>  both below at once: 0 the lifted code (default), 1 the native code, 2 compare: the program's own code does the
+ *                       work, the native code works out the same on the side, and every difference is counted, with both times
+ *  DES_PHYS_SWEEP=<n>   func_0123DB40 (hkp3AxisSweep, vtable slot 12): bodies that moved get their new places in the broadphase's three
+ *                       sorted lists; every end point passed on the way may begin or end an overlap
+ *  DES_PHYS_SORT=<n>    the two quicksorts of func_011DE908: the pairs of bodies that begin and end to touch, by the bodies' numbers
+ *
+ * With 1 the game's memory afterwards is the same byte for byte, the order of the pairs too (what a function leaves on its own stack
+ * is not looked at: nobody may read that). Lists still grow through the program's own functions, at the same moments. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include <atomic>
+#include <vector>
+#include "ppu_recomp.h"
+#if defined(PHYS_TEST_PLAIN)                                      /* PHYS_TEST_*: only the unit test sets them, to run every form */
+#elif (defined(__SSE2__) || defined(_M_X64)) && !defined(PHYS_TEST_NEON)
+#include <emmintrin.h>
+#define PHY_SSE2 1
+#elif defined(__ARM_NEON) || defined(PHYS_TEST_NEON)
+#include <arm_neon.h>
+#define PHY_NEON 1
+#endif
+
+extern "C" {
+extern PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
+unsigned long long ps3_qpc_us(void);
+void ps3_indirect_call(ppu_context* ctx);
+}
+typedef void (*Lifted)(ppu_context* ctx);
+
+namespace {
+
+/* ------------------------------------------------------------------------------------------------ switches, compare counts */
+
+enum { SWEEP, SORT, NSWITCH };
+const char* const kEnv[NSWITCH] = { "DES_PHYS_SWEEP", "DES_PHYS_SORT" };
+const char* const kWhat[NSWITCH] = { "broadphase update", "sort of the new and lost pairs" };
+
+struct Switches {
+    int mode[NSWITCH];
+    Switches()
+    {
+        const char* e = getenv("DES_PHYS_NATIVE");
+        const int all = e ? atoi(e) : 0;
+        for (int i = 0; i < NSWITCH; i++) {
+            e = getenv(kEnv[i]);
+            mode[i] = e && *e ? atoi(e) : all;
+            if (mode[i] < 0 || mode[i] > 2) mode[i] = 0;
+            if (mode[i]) fprintf(stderr, "[phys] %s: %s\n", kWhat[i], mode[i] == 1 ? "native" : "compare, the program's own code does the work");
+        }
+    }
+};
+const Switches& sw() { static const Switches s; return s; }
+
+struct Count { std::atomic<unsigned long long> calls{0}, items{0}, bad{0}, lifted{0}, last_us{0}, left_us{0}, us_native{0}, us_lifted{0}; };
+Count g_count[NSWITCH];
+
+/* one compared call; a line every 10 s */
+void compared(int what, unsigned long long items, bool same, unsigned long long us_native, unsigned long long us_lifted)
+{
+    Count& c = g_count[what];
+    const unsigned long long n = ++c.calls;
+    c.items += items; c.us_native += us_native; c.us_lifted += us_lifted;
+    if (!same) c.bad++;
+    const unsigned long long now = ps3_qpc_us();
+    unsigned long long last = c.last_us;
+    if ((n == 1 || now - last >= 10000000ull) && c.last_us.compare_exchange_strong(last, now))
+        fprintf(stderr, "[phys] compare %s: %llu calls, %llu items, %llu calls differ, %llu left to the lifted code; native %.1f ms, lifted %.1f ms\n", kWhat[what],
+                n, c.items.load(), c.bad.load(), c.lifted.load(), (double)c.us_native.load() / 1000., (double)c.us_lifted.load() / 1000.);
+}
+/* A call the native code leaves alone: the first one is reported, then a line every 10 s with how many. A time run is worth nothing when
+ * most calls are left, and that can last: a line an SPU has reserved once stays marked for good (spu_coh_bitmap.h). */
+int leave(int what, const char* why)
+{
+    Count& c = g_count[what];
+    const unsigned long long n = ++c.lifted, now = ps3_qpc_us();
+    unsigned long long last = c.left_us;
+    if ((n == 1 || now - last >= 10000000ull) && c.left_us.compare_exchange_strong(last, now))
+        fprintf(stderr, "[phys] %s: %llu calls left to the lifted code, %llu not (this one: %s)\n", kWhat[what], n, c.calls.load(), why);
+    return 0;
+}
+bool say(int what) { return g_count[what].bad < 10; }     /* the first ten differences in words */
+
+/* ------------------------------------------------------------------------------------------------ guest memory and calls */
+
+/* May [ea, ea+n) be read and written with plain host accesses? As in ds_break_native.cpp: inside the mapping, no memory diagnostic
+ * armed, and no line in it that an SPU holds a reservation on. From the globals: the ppu_recomp.h of tools/lift_opt.py has no spans. */
+bool plain(uint32_t ea, uint64_t n)
+{
+    if (!n) return true;
+    const uint32_t top = ppu_vm_size != 0 && ppu_vm_size < 0xE0000000u ? ppu_vm_size : 0xE0000000u;
+    if (ea < 0x10000u || ea + n > top || !vm_inline_ok || !vm_inline_st_ok) return false;
+    if (g_barrier_sync_watch | g_null_sweep_hi) return false;
+    const uint32_t poll = ppu_hle_inject_base + 0x2008u;           /* the gcm ref-poll word */
+    if (poll >= ea && poll < ea + n) return false;
+    if (const unsigned char* b = g_spu_coh_bits) {
+        uint32_t line = ea >> 7;
+        const uint32_t end = (uint32_t)((ea + n - 1) >> 7) + 1;
+        while (line < end) {
+            if (!(line & 63) && line + 64 <= end) {
+                uint64_t w; memcpy(&w, b + (line >> 3), 8);
+                if (!w) { line += 64; continue; }
+            }
+            if (b[line >> 3] >> (line & 7) & 1) return false;
+            line++;
+        }
+    }
+    return true;
+}
+
+/* A guest call on a frame below the caller's. Every register is as before afterwards. */
+void guest(ppu_context* ctx, uint32_t fn, uint32_t toc, uint64_t r3, uint64_t r4, uint64_t r5 = 0, uint64_t r6 = 0)
+{
+    const ppu_context save = *ctx;
+    ctx->gpr[1] = (save.gpr[1] - 0x200) & ~0xFull;
+    vm_write64(ctx->gpr[1], save.gpr[1]);
+    ctx->gpr[2] = toc; ctx->gpr[3] = r3; ctx->gpr[4] = r4; ctx->gpr[5] = r5; ctx->gpr[6] = r6;
+    ctx->ctr = fn;
+    ps3_indirect_call(ctx);
+    while (g_trampoline_fn) { void (*tf)(void*) = g_trampoline_fn; g_trampoline_fn = 0; tf(ctx); }
+    *ctx = save;
+}
+
+inline uint32_t raw32(const uint8_t* p) { uint32_t v; memcpy(&v, p, 4); return v; }
+inline void st_raw32(uint8_t* p, uint32_t v) { memcpy(p, &v, 4); }
+inline uint32_t be32(const uint8_t* p) { return __builtin_bswap32(raw32(p)); }
+inline uint32_t be16(const uint8_t* p) { uint16_t v; memcpy(&v, p, 2); return __builtin_bswap16(v); }
+inline void put16(uint8_t* p, uint32_t v) { const uint16_t b = __builtin_bswap16((uint16_t)v); memcpy(p, &b, 2); }
+
+/* a list's {address, size, capacity} */
+struct List { uint32_t ea, data; int size, cap; };
+List list_at(uint32_t ea)
+{
+    return { ea, vm_read32(ea), (int32_t)vm_read32(ea + 4), (int32_t)(vm_read32(ea + 8) & 0x3FFFFFFFu) };
+}
+/* One more element with the program's own function, which belongs to another module: 0117F548, through which the lifted code goes,
+ * sets its r2 from ours like this (fix 373). The size in memory has to be right by then. */
+void grow(ppu_context* ctx, List& l, int elem)
+{
+    guest(ctx, 0x01099730, (uint32_t)ctx->gpr[2] - 0x20000u + 0x1494u, l.ea, (uint64_t)elem);
+    l = list_at(l.ea);
+}
+
+/* ------------------------------------------------------------------------------------------------ the broadphase update */
+
+/* hkp3AxisSweep, read from func_0123DB40 (the fields as in ds_break_native.cpp, fix 373):
+ *   +0xA0 nodes, +0xAC / +0xB8 / +0xC4 the end points of the x, y and z axis, +0xD8 the markers.
+ *   node, 16 bytes: u16 y min, z min, y max, z max, x min, x max = where its end points stand on the axes; then the body's handle.
+ *   end point, 4 bytes: u16 position (even: a min, odd: a max), u16 node. The first and last of an axis are the world's own.
+ *   marker, 16 bytes: at +4 a list of u16 = the nodes that overlap it on x. A handle with bit 0 set is a marker's.
+ * Arguments: r3 the broadphase, r4 the bodies (pointers to node numbers), r5 their boxes as whole numbers, r6 how many, r7 the list
+ * of new pairs, r8 the list of lost pairs.
+ *
+ * Body after body, axis after axis, the program walks the min down, the max up, the max down and the min up to their new places,
+ * one end point at a time. The one passed moves by a place, and its node is told. A min that passes a max begins an overlap on this
+ * axis (or ends one, on the way back); when the two other axes overlap too, that is a new (or lost) pair. */
+template <int A> struct Axis;                        /* where a node keeps this axis' min; the max is `gap` further */
+template <> struct Axis<0> { enum { MIN = 8, GAP = 2, SKIP = 4 }; };       /* SKIP: this axis' min and max among the six numbers */
+template <> struct Axis<1> { enum { MIN = 0, GAP = 4, SKIP = 0 }; };
+template <> struct Axis<2> { enum { MIN = 2, GAP = 4, SKIP = 1 }; };
+
+/* Does another node overlap ours on the two other axes? "Its min - our max" and "our min - its max" must both be negative or the
+ * places equal; places are below 32768 (checked before), so the sign of 16 bits is enough. All at once: add a constant to its six
+ * numbers and look at the signs: its mins + ~(our max) are negative when they are not above our max, its maxes - (our min) are not
+ * negative when they are not below our min. */
+struct Overlap {
+#if PHY_SSE2
+    __m128i add; int care, want;
+    void set(const uint16_t k[8], unsigned lanes)
+    {
+        add = _mm_loadu_si128((const __m128i*)k);
+        care = want = 0;
+        for (int i = 0; i < 6; i++) if (lanes >> i & 1) { care |= 2 << 2 * i; if (0x13 >> i & 1) want |= 2 << 2 * i; }
+    }
+    unsigned operator()(const uint8_t* node) const
+    {
+        __m128i v = _mm_loadu_si128((const __m128i*)node);
+        v = _mm_or_si128(_mm_slli_epi16(v, 8), _mm_srli_epi16(v, 8));
+        return (_mm_movemask_epi8(_mm_add_epi16(v, add)) & care) == want;
+    }
+#elif PHY_NEON
+    uint16x8_t add, care, want;
+    void set(const uint16_t k[8], unsigned lanes)
+    {
+        uint16_t c[8] = {}, w[8] = {};
+        for (int i = 0; i < 6; i++) if (lanes >> i & 1) { c[i] = 0x8000; if (0x13 >> i & 1) w[i] = 0x8000; }
+        add = vld1q_u16(k); care = vld1q_u16(c); want = vld1q_u16(w);
+    }
+    unsigned operator()(const uint8_t* node) const
+    {
+        const uint16x8_t v = vreinterpretq_u16_u8(vrev16q_u8(vld1q_u8(node)));
+        const uint64x2_t bad = vreinterpretq_u64_u16(vandq_u16(veorq_u16(vaddq_u16(v, add), want), care));
+        return (vgetq_lane_u64(bad, 0) | vgetq_lane_u64(bad, 1)) == 0;
+    }
+#else
+    uint16_t add[8]; unsigned lanes;
+    void set(const uint16_t k[8], unsigned l) { memcpy(add, k, sizeof add); lanes = l; }
+    unsigned operator()(const uint8_t* node) const
+    {
+        unsigned bad = 0;
+        for (int i = 0; i < 6; i++) bad |= ((be16(node + 2 * i) + add[i]) >> 15 & 1u ^ (0x13u >> i & 1u)) & lanes >> i;
+        return !(bad & 1);
+    }
+#endif
+};
+
+/* One axis of one body. Every load and store of the program that can be seen afterwards, in an order that gives the same result also
+ * when a body passes itself (a box the wrong way round). out(begins, other node) hears of every overlap that begins or ends. */
+template <int A, class Out> inline void move_axis(uint8_t* nodes, uint8_t* axis, uint32_t id, uint32_t lo, uint32_t hi, Out&& out)
+{
+    typedef Axis<A> X;
+    uint8_t* const me = nodes + ((size_t)id << 4);
+    uint8_t *const my_min = me + X::MIN, *const my_max = me + X::MIN + X::GAP;
+    const auto field = [](uint8_t* node, uint32_t odd) { return node + X::MIN + (size_t)odd * X::GAP; };
+    Overlap over;
+    {
+        uint16_t k[8] = {};
+        k[0] = ~be16(me + 4); k[1] = ~be16(me + 6); k[4] = ~be16(me + 10);
+        k[2] = 0u - be16(me); k[3] = 0u - be16(me + 2); k[5] = 0u - be16(me + 8);
+        over.set(k, 0x3Fu & ~(A ? 5u << X::SKIP : 3u << X::SKIP));
+    }
+    uint8_t* s;                                      /* the place that is free: ours */
+    uint32_t raw, p;                                 /* the end point next to it, as it stands in memory and as a number */
+
+    uint32_t at = be16(my_min);                      /* the min down: a max passed is a new overlap */
+    s = axis + 4 * (size_t)at;
+    if ((p = __builtin_bswap32(raw = raw32(s - 4))) >> 16 > lo) {
+        do {
+            uint8_t* const his = nodes + ((size_t)(p & 0xFFFFu) << 4);
+            const uint32_t odd = p >> 16 & 1;
+            const unsigned hit = over(his) & odd;
+            st_raw32(s, raw);
+            put16(field(his, odd), at);
+            at--; s -= 4;
+            if (__builtin_expect(hit, 0)) out(true, his);
+        } while ((p = __builtin_bswap32(raw = raw32(s - 4))) >> 16 > lo);
+        put16(s + 2, id);
+    }
+    put16(my_min, at);
+    put16(s, lo);
+
+    uint32_t steps = 0;                              /* the max up: a min passed is a new overlap */
+    s = axis + 4 * (size_t)be16(my_max);
+    while ((p = __builtin_bswap32(raw = raw32(s + 4))) >> 16 < hi) {
+        uint8_t* const his = nodes + ((size_t)(p & 0xFFFFu) << 4);
+        const uint32_t odd = p >> 16 & 1;
+        const unsigned hit = over(his) & ~odd;
+        st_raw32(s, raw);
+        uint8_t* const f = field(his, odd);
+        put16(f, be16(f) - 1);
+        steps++; s += 4;
+        if (__builtin_expect(hit, 0)) out(true, his);
+    }
+    if (steps) put16(s + 2, id);
+    put16(my_max, be16(my_max) + steps);
+
+    steps = 0;                                       /* the max down: a min passed is a lost one */
+    s = axis + 4 * (size_t)be16(my_max);
+    while ((p = __builtin_bswap32(raw = raw32(s - 4))) >> 16 > hi) {
+        uint8_t* const his = nodes + ((size_t)(p & 0xFFFFu) << 4);
+        const uint32_t odd = p >> 16 & 1;
+        const unsigned hit = over(his) & ~odd;
+        st_raw32(s, raw);
+        uint8_t* const f = field(his, odd);
+        put16(f, be16(f) + 1);
+        steps++; s -= 4;
+        if (__builtin_expect(hit, 0)) out(false, his);
+    }
+    if (steps) put16(s + 2, id);
+    put16(my_max, be16(my_max) - steps);
+    put16(s, hi);
+
+    steps = 0;                                       /* the min up: a max passed is a lost one */
+    s = axis + 4 * (size_t)be16(my_min);
+    while ((p = __builtin_bswap32(raw = raw32(s + 4))) >> 16 < lo) {
+        uint8_t* const his = nodes + ((size_t)(p & 0xFFFFu) << 4);
+        const uint32_t odd = p >> 16 & 1;
+        const unsigned hit = over(his) & odd;
+        st_raw32(s, raw);
+        uint8_t* const f = field(his, odd);
+        put16(f, be16(f) - 1);
+        steps++; s += 4;
+        if (__builtin_expect(hit, 0)) out(false, his);
+    }
+    if (steps) put16(s + 2, id);
+    put16(my_min, be16(my_min) + steps);
+    put16(s, lo);
+}
+
+struct Body { uint32_t id; uint16_t lo[3], hi[3]; };
+struct Event { uint32_t a, b; bool begins, marker; };                /* pair {a, b}; marker: node b in or out of the list of handle a */
+
+struct Pair { uint64_t key; uint32_t a, b; };
+struct Work {
+    std::vector<Body> bodies;
+    std::vector<Pair> pairs;
+    std::vector<Event> events;                                      /* compare mode, from here on */
+    std::vector<uint8_t> nodes, axis[3];
+    int inside_sweep = 0;
+};
+Work& work() { static thread_local Work* w; if (!w) w = new Work; return *w; }     /* one a thread, never freed */
+
+/* What a call will do, worked out before anything is written. */
+struct Update {
+    uint32_t self, gained, lost, markers;
+    int n;
+    List nodes, axis[3];
+};
+
+/* null, or what this code does not expect; the lifted code does it then */
+const char* prepare(ppu_context* ctx, Work& w, Update& u)
+{
+    u.self = (uint32_t)ctx->gpr[3]; u.gained = (uint32_t)ctx->gpr[7]; u.lost = (uint32_t)ctx->gpr[8];
+    u.n = (int32_t)ctx->gpr[6];
+    const uint32_t bodies = (uint32_t)ctx->gpr[4], boxes = (uint32_t)ctx->gpr[5];
+    if (u.n > 65536 || u.gained == u.lost) return "the arguments";
+    u.nodes = list_at(u.self + 0xA0);
+    u.markers = vm_read32(u.self + 0xD8);
+    if (u.nodes.size < 1 || u.nodes.size > 16384) return "the number of bodies";
+    if (!plain(u.nodes.data, 16ull * (unsigned)u.nodes.size)) return "memory in use elsewhere";
+    uint32_t first = 0, last = 0xFFFF;
+    for (int a = 0; a < 3; a++) {
+        List& l = u.axis[a] = list_at(u.self + 0xAC + 12 * (uint32_t)a);
+        if (l.size < 2 || l.size > 32768) return "the number of end points";
+        if (!plain(l.data, 4ull * (unsigned)l.size)) return "memory in use elsewhere";
+        const uint32_t f = be32(vm_base + l.data) >> 16, e = be32(vm_base + l.data + 4 * (size_t)(l.size - 1)) >> 16;
+        if (f > first) first = f;
+        if (e < last) last = e;
+    }
+    w.bodies.resize((size_t)u.n);
+    for (int i = 0; i < u.n; i++) {
+        Body& b = w.bodies[(size_t)i];
+        b.id = vm_read32(vm_read32(bodies + 4 * (uint32_t)i));
+        if (b.id >= (uint32_t)u.nodes.size) return "a body that is not in the broadphase";
+        for (int a = 0; a < 3; a++) {
+            const uint32_t box = boxes + 32 * (uint32_t)i + 4 * (uint32_t)a;
+            const uint32_t lo = vm_read32(box) >> 15 & 0xFFFEu;
+            uint32_t hi = vm_read32(box + 16) >> 15;
+            if (hi != 0xFFFF) hi = (hi + 1) | 1;
+            /* the marks at both ends stop every walk */
+            if (lo < first || lo > last || hi < first || hi > last) return "a box outside the world";
+            b.lo[a] = (uint16_t)lo; b.hi[a] = (uint16_t)hi;
+        }
+        const uint8_t* me = vm_base + u.nodes.data + 16 * (size_t)b.id;
+        for (int k = 0; k < 6; k++) {                               /* y z y z x x */
+            const uint32_t at = be16(me + 2 * k), size = (uint32_t)u.axis[k > 3 ? 0 : 1 + (k & 1)].size;
+            if (!at || at >= size - 1) return "a body without a place on an axis";
+        }
+    }
+    return nullptr;
+}
+
+/* pair(begins, my handle, his handle), marker(begins, his handle, my node) */
+template <class P, class M> void update(const Work& w, uint8_t* nodes, uint8_t* const axis[3], P&& pair, M&& marker)
+{
+    for (const Body& b : w.bodies) {
+        const uint32_t id = b.id;
+        const uint8_t* const mine = nodes + 16 * (size_t)id + 12;
+        const auto on_x = [&](bool begins, const uint8_t* his) {     /* only here the program asks for markers: they reach over all of y and z */
+            const uint32_t h = be32(his + 12);
+            if (h & 1) marker(begins, h, id); else pair(begins, be32(mine), h);
+        };
+        const auto other = [&](bool begins, const uint8_t* his) { pair(begins, be32(mine), be32(his + 12)); };
+        move_axis<0>(nodes, axis[0], id, b.lo[0], b.hi[0], on_x);
+        move_axis<1>(nodes, axis[1], id, b.lo[1], b.hi[1], other);
+        move_axis<2>(nodes, axis[2], id, b.lo[2], b.hi[2], other);
+    }
+}
+
+inline uint32_t marker_list(uint32_t markers, uint32_t handle) { return (handle & ~1u) + markers + 4; }
+
+void sweep_native(ppu_context* ctx, const Work& w, const Update& u)
+{
+    uint8_t* const axis[3] = { vm_base + u.axis[0].data, vm_base + u.axis[1].data, vm_base + u.axis[2].data };
+    List gained = list_at(u.gained), lost = list_at(u.lost);
+    const auto push = [&](List& l, int elem) {                       /* makes room as the program does, then counts */
+        if (l.size == l.cap) grow(ctx, l, elem);
+        vm_write32(l.ea + 4, (uint32_t)(l.size + 1));
+        return l.data + (uint32_t)l.size++ * (uint32_t)elem;
+    };
+    update(w, vm_base + u.nodes.data, axis,
+        [&](bool begins, uint32_t a, uint32_t b) {
+            const uint32_t p = push(begins ? gained : lost, 8);
+            vm_write32(p, a); vm_write32(p + 4, b);
+        },
+        [&](bool begins, uint32_t handle, uint32_t id) {
+            List l = list_at(marker_list(u.markers, handle));
+            if (begins) { vm_write16(push(l, 2), (uint16_t)id); return; }
+            int k = 0;                                               /* the last one into its place; not found: the program writes in front */
+            while (k < l.size && vm_read16(l.data + 2 * (uint32_t)k) != (id & 0xFFFFu)) k++;
+            if (k >= l.size) k = -1;
+            vm_write32(l.ea + 4, (uint32_t)(l.size - 1));
+            vm_write16(l.data + 2 * (uint32_t)k, vm_read16(l.data + 2 * (uint32_t)(l.size - 1)));
+        });
+}
+
+void sweep_compare(ppu_context* ctx, Work& w, const Update& u, Lifted self)
+{
+    const size_t nb = 16 * (size_t)u.nodes.size;
+    w.nodes.assign(vm_base + u.nodes.data, vm_base + u.nodes.data + nb);
+    uint8_t* axis[3];
+    for (int a = 0; a < 3; a++) {
+        w.axis[a].assign(vm_base + u.axis[a].data, vm_base + u.axis[a].data + 4 * (size_t)u.axis[a].size);
+        axis[a] = w.axis[a].data();
+    }
+    w.events.clear();
+    const unsigned long long t0 = ps3_qpc_us();
+    update(w, w.nodes.data(), axis,
+        [&](bool begins, uint32_t a, uint32_t b) { w.events.push_back({ a, b, begins, false }); },
+        [&](bool begins, uint32_t h, uint32_t id) { w.events.push_back({ h, id, begins, true }); });
+    const unsigned long long t1 = ps3_qpc_us();
+
+    /* the marker lists the events touch, worked out before the program changes them */
+    const char* bad = nullptr;
+    struct Marked { uint32_t handle; std::vector<uint16_t> v; };
+    std::vector<Marked> marked;
+    for (const Event& e : w.events) {
+        if (!e.marker) continue;
+        Marked* m = nullptr;
+        for (Marked& k : marked) if (k.handle == e.a) m = &k;
+        if (!m) {
+            const List l = list_at(marker_list(u.markers, e.a));
+            marked.push_back({ e.a, {} });
+            m = &marked.back();
+            for (int i = 0; i < l.size; i++) m->v.push_back(vm_read16(l.data + 2 * (uint32_t)i));
+        }
+        if (e.begins) { m->v.push_back((uint16_t)e.b); continue; }
+        size_t k = 0;
+        while (k < m->v.size() && m->v[k] != (uint16_t)e.b) k++;
+        if (k == m->v.size()) { bad = "a marker's lost body, which was never on its list,"; continue; }
+        m->v[k] = m->v.back(); m->v.pop_back();
+    }
+    int at[2] = { (int32_t)vm_read32(u.lost + 4), (int32_t)vm_read32(u.gained + 4) };
+
+    const unsigned long long t2 = ps3_qpc_us();
+    w.inside_sweep++;
+    self(ctx);
+    while (g_trampoline_fn) { void (*tf)(void*) = g_trampoline_fn; g_trampoline_fn = 0; tf(ctx); }
+    w.inside_sweep--;
+    const unsigned long long t3 = ps3_qpc_us();
+
+    if (memcmp(vm_base + u.nodes.data, w.nodes.data(), nb)) bad = "nodes";
+    for (int a = 0; a < 3; a++) if (memcmp(vm_base + u.axis[a].data, w.axis[a].data(), w.axis[a].size())) bad = "end points";
+    const uint32_t data[2] = { vm_read32(u.lost), vm_read32(u.gained) };
+    const int size[2] = { (int32_t)vm_read32(u.lost + 4), (int32_t)vm_read32(u.gained + 4) };
+    for (const Event& e : w.events) {
+        if (e.marker) continue;
+        const int i = at[e.begins]++;
+        const uint32_t p = data[e.begins] + 8 * (uint32_t)i;
+        if (i >= size[e.begins] || vm_read32(p) != e.a || vm_read32(p + 4) != e.b) { bad = e.begins ? "new pairs" : "lost pairs"; break; }
+    }
+    if (!bad && (at[0] != size[0] || at[1] != size[1])) bad = "numbers of pairs";
+    for (const Marked& m : marked) {
+        const List l = list_at(marker_list(u.markers, m.handle));
+        bool same = l.size == (int)m.v.size();
+        for (int i = 0; same && i < l.size; i++) same = vm_read16(l.data + 2 * (uint32_t)i) == m.v[(size_t)i];
+        if (!same) bad = "marker lists";
+    }
+    if (bad && say(SWEEP))
+        fprintf(stderr, "[phys] compare %s: %s differ (%d bodies of %d, %d events)\n", kWhat[SWEEP], bad, u.n, u.nodes.size, (int)w.events.size());
+    compared(SWEEP, (unsigned)u.n, !bad, t1 - t0, t3 - t2);
+}
+
+/* ------------------------------------------------------------------------------------------------ the sort of the pairs */
+
+/* func_011DC480: a pair comes before another one when its first body's number (body + 0xC0, signed) is lower, then the second's.
+ * Both numbers as one key. */
+uint64_t pair_key(uint32_t a, uint32_t b)
+{
+    const auto number = [](uint32_t handle) {
+        const uint32_t c = handle + (uint32_t)(int32_t)(int8_t)vm_read8(handle + 5);
+        const uint32_t body = vm_read8(c + 0x18) == 1 ? c + (uint32_t)(int32_t)(int8_t)vm_read8(c + 0x10) : 0;
+        return vm_read32(body + 0xC0) ^ 0x80000000u;
+    };
+    return (uint64_t)number(a) << 32 | number(b);
+}
+
+/* The program's own quicksort, step for step (in func_011DE908 five levels of it are written out in line, func_011DDB58 is the
+ * rest), so that equal pairs end up where it leaves them. The program copies the middle one before it moves anything. */
+void sort_pairs(Pair* v, int lo, int hi)
+{
+    for (;;) {
+        const uint64_t mid = v[(lo + hi) >> 1].key;
+        int i = lo, j = hi;
+        do {
+            while (v[i].key < mid) i++;
+            while (mid < v[j].key) j--;
+            if (j < i) break;
+            if (j != i) { const Pair t = v[i]; v[i] = v[j]; v[j] = t; }
+            j--; i++;
+        } while (j >= i);
+        if (lo < j) sort_pairs(v, lo, j);
+        if (i >= hi) return;
+        lo = i;
+    }
+}
+
+}   // namespace
+
+/* ================================================================================================ the hooks */
+
+extern "C" int ds_phys_sweep(ppu_context* ctx, Lifted self)
+{
+    const int mode = sw().mode[SWEEP];
+    if (__builtin_expect(!mode, 1)) return 0;
+    Work& w = work();
+    if (w.inside_sweep) return 0;
+    if ((int32_t)ctx->gpr[6] <= 0) return 0;                         /* nothing to do, the lifted code sees it at once */
+    Update u;
+    if (const char* why = prepare(ctx, w, u)) return leave(SWEEP, why);
+    if (mode == 2) sweep_compare(ctx, w, u, self); else { g_count[SWEEP].calls++; sweep_native(ctx, w, u); }
+    return 1;
+}
+
+/* In func_011DE908, in front of each of its two sorts: `n` pairs of two handles at `data`, `cmp` = the program's comparison (what the
+ * lifted code hands to func_011DDB58). 1: the list is in order. */
+extern "C" int ds_phys_sort(ppu_context* ctx, uint32_t data, int n, uint32_t cmp)
+{
+    const int mode = sw().mode[SORT];
+    if (__builtin_expect(!mode, 1) || n < 2) return 0;
+    if (n > 1 << 20) return leave(SORT, "the number of pairs");
+    std::vector<Pair>& v = work().pairs;
+    const unsigned long long t0 = mode == 2 ? ps3_qpc_us() : 0;
+    v.resize((size_t)n);
+    for (int i = 0; i < n; i++) {
+        Pair& p = v[(size_t)i];
+        p.a = vm_read32(data + 8 * (uint32_t)i); p.b = vm_read32(data + 8 * (uint32_t)i + 4);
+        p.key = pair_key(p.a, p.b);
+    }
+    sort_pairs(v.data(), 0, n - 1);
+    if (mode == 1) {
+        g_count[SORT].calls++;
+        for (int i = 0; i < n; i++) { vm_write32(data + 8 * (uint32_t)i, v[(size_t)i].a); vm_write32(data + 8 * (uint32_t)i + 4, v[(size_t)i].b); }
+        return 1;
+    }
+    const unsigned long long t1 = ps3_qpc_us();
+    guest(ctx, 0x011DDB58, (uint32_t)ctx->gpr[2], data, 0, (uint64_t)(n - 1), cmp);
+    const unsigned long long t2 = ps3_qpc_us();
+    int differ = 0;
+    for (int i = 0; i < n; i++) differ += vm_read32(data + 8 * (uint32_t)i) != v[(size_t)i].a || vm_read32(data + 8 * (uint32_t)i + 4) != v[(size_t)i].b;
+    if (differ && say(SORT)) fprintf(stderr, "[phys] compare %s: %d of %d stand elsewhere\n", kWhat[SORT], differ, n);
+    compared(SORT, (unsigned)n, !differ, t1 - t0, t2 - t1);
+    return 1;
+}

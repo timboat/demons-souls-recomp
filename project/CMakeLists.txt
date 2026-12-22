@@ -370,6 +370,7 @@ set(DS_SOURCES
     ds_modmenu_spawn.cpp   # spawn research spike: live character list dump (DES_MODMENU_TEST_SPAWN)
     ds_break_test.cpp   # fixes 363, 366: breakable objects: debris lines in the perf log, DES_DEBRIS_LOD, DES_BREAK_AT and DES_BOOM_AT (tests); effects in the test area 99
     ds_break_native.cpp   # fix 373: native code for the costly parts of a big break (DES_BREAK_NATIVE, DES_BREAK_SPREAD), off by default
+    ds_phys_native.cpp   # fix 376: Havok's broadphase update and the sort of the pairs natively (DES_PHYS_NATIVE, off)
     ds_draw_native.cpp   # fix 372: HighGraphics' bone palette, pose and constant upload natively (DES_DRAW_NATIVE, off)
     ds_coop.cpp   # co-op step 1: summon between two copies through a key file (DES_COOP)
     ds_coop_server.cpp   # co-op Host / Join: the host's built-in server, the guest's line to it
@@ -638,6 +639,9 @@ if(MSVC)
 else()
     set_source_files_properties(ds_break_native.cpp PROPERTIES COMPILE_OPTIONS "-O2;-ffp-contract=off")
 endif()
+
+# Fix 376: the same for the walks through the end points; integers only.
+set_source_files_properties(ds_phys_native.cpp PROPERTIES COMPILE_OPTIONS "-O2")
 
 # ---------------------------------------------------------------------------
 # Install

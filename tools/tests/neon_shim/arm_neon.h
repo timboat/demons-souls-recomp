@@ -1,5 +1,6 @@
 #pragma once
-/* Test only (NOTES fix 372): the NEON intrinsics that runtime/ppu/ppu_vmx.h and project/ds_draw_native.cpp use, written in
+/* Test only (NOTES fix 372): the NEON intrinsics that runtime/ppu/ppu_vmx.h and project/ds_draw_native.cpp use
+ * (fix 376: and project/ds_phys_native.cpp), written in
  * plain C after their Arm definitions, so that the arm64 forms can be run on an x86 PC. neon_forms.py puts this folder in
  * front of the include path. It checks the logic of those forms, not an arm64 compiler or its speed. */
 #include <stdint.h>
@@ -31,5 +32,15 @@ N float32x4_t vnegq_f32(float32x4_t a) { uint32x4_t u = vreinterpretq_u32_f32(a)
 N float32x4_t vaddq_f32(float32x4_t a, float32x4_t b) { E4(float32x4_t, a.v[i] + b.v[i]); }
 N float32x4_t vsubq_f32(float32x4_t a, float32x4_t b) { E4(float32x4_t, a.v[i] - b.v[i]); }
 N float32x4_t vfmaq_f32(float32x4_t a, float32x4_t b, float32x4_t c) { E4(float32x4_t, fmaf(b.v[i], c.v[i], a.v[i])); }   /* a + b * c */
+typedef struct { uint16_t v[8]; } uint16x8_t; typedef struct { uint64_t v[2]; } uint64x2_t;
+#define E8(x) uint16x8_t r; for (int i = 0; i < 8; i++) r.v[i] = (uint16_t)(x); return r
+N uint16x8_t vld1q_u16(const uint16_t* p) { uint16x8_t r; memcpy(&r, p, 16); return r; }
+N uint8x16_t vrev16q_u8(uint8x16_t a) { uint8x16_t r; for (int i = 0; i < 16; i++) r.v[i] = a.v[i ^ 1]; return r; }
+N uint16x8_t vreinterpretq_u16_u8(uint8x16_t a) { uint16x8_t r; memcpy(&r, &a, 16); return r; }
+N uint64x2_t vreinterpretq_u64_u16(uint16x8_t a) { uint64x2_t r; memcpy(&r, &a, 16); return r; }
+N uint16x8_t vandq_u16(uint16x8_t a, uint16x8_t b) { E8(a.v[i] & b.v[i]); }
+N uint16x8_t veorq_u16(uint16x8_t a, uint16x8_t b) { E8(a.v[i] ^ b.v[i]); }
+N uint16x8_t vaddq_u16(uint16x8_t a, uint16x8_t b) { E8(a.v[i] + b.v[i]); }
+#define vgetq_lane_u64(a, k) ((a).v[k])
 N uint32_t vminvq_u32(uint32x4_t a) { uint32_t m = a.v[0]; for (int i = 1; i < 4; i++) if (a.v[i] < m) m = a.v[i]; return m; }
 N uint32_t vmaxvq_u32(uint32x4_t a) { uint32_t m = a.v[0]; for (int i = 1; i < 4; i++) if (a.v[i] > m) m = a.v[i]; return m; }
