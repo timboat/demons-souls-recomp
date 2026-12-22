@@ -62,6 +62,13 @@ public class LauncherActivity extends Activity {
     }
 
     private SetupScreen setup;
+    private Runnable shareListener;    // PerfShare.onChange; static there, so it would keep this screen after it is gone
+
+    @Override
+    protected void onDestroy() {
+        if (shareListener != null && PerfShare.onChange == shareListener) PerfShare.onChange = null;
+        super.onDestroy();
+    }
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
@@ -221,7 +228,7 @@ public class LauncherActivity extends Activity {
                 }
             } catch (Throwable t) { art = null; }
             focus = needAccess || (haveGame && haveLib) ? playAt() : 0;
-            PerfShare.onChange = this::postInvalidate;
+            PerfShare.onChange = shareListener = this::postInvalidate;
         }
 
         private void save() {

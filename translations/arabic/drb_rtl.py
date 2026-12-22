@@ -4,8 +4,8 @@
 
 The text engine aligns each line inside its Text shape's box by the shape's alignment byte (SHPR+0x16:
 bit 0 = right, bit 1 = centre-x; found by static study of the EBOOT). Every left-aligned Text shape is aligned right in its
-own box, unless it is a stat label (FMG 76) or a value box overlaps it on the same row (weights...). Those stay
-left-aligned, as the value is drawn inside the label's box and right-aligning the label would draw it over the value.
+own box, unless it is a stat label (FMG 76), a name / sex / class label of the Status tab, or a value box overlaps it
+on the same row (weights...). Those stay left-aligned, as the value is drawn inside the label's box and right-aligning the label would draw it over the value.
 (Mirroring such rows was tried: the containers' coordinates do not give a safe mirror axis.)
 A shape's box is s16 left, top, right, bottom at SHPR+0. Never write OUT into the game folder.
 """
@@ -25,6 +25,10 @@ KEEP_FMG = 76
 # told by their box and by reading text set by code (type 2), not by their number in the file: every release has
 # its own menu.drb
 KEEP_BOXES = {(226, 483, 506, 505), (227, 649, 507, 671)}
+# the Status tab's name, sex and class labels: each box is as wide as its whole row (left 12, right 336), and the value
+# stands at the right end. The creation and profile screens read the same strings in narrower boxes, which are right
+# as right-aligned, so the ids alone do not decide. The same boxes on the USA disc and in the Asia / Japan 1.04 update.
+KEEP_ROW_FMG, KEEP_ROW_IDS, KEEP_ROW_SIDES = 77, (32000, 32001, 32002), (12, 336)
 # the value-overlap check (off: in game it also kept titles and help lines left that were fine right-aligned)
 CHECK_VALUES = False
 
@@ -58,6 +62,14 @@ def retarget(d, table):
             print(f'  note: menu.drb has no text box "{literal}": it stays as it is')
 
 
+def is_row_label(d, o):
+    if d[o + 0x17] != 1:
+        return False
+    cat, sid = struct.unpack_from('>II', d, o + 0x1C)
+    left, _, right, _ = rect(d, o)
+    return cat == KEEP_ROW_FMG and sid in KEEP_ROW_IDS and (left, right) == KEEP_ROW_SIDES
+
+
 def main(src, dst):
     d = bytearray(open(src, 'rb').read())
     _, shapes, _ = drbparse.parse(bytes(d))
@@ -68,7 +80,8 @@ def main(src, dst):
         if d[t['off'] + 0x16] & 3:
             continue
         cat = struct.unpack_from('>I', d, t['off'] + 0x1C)[0] if d[t['off'] + 0x17] == 1 else None
-        if cat == KEEP_FMG or (d[t['off'] + 0x17] == 2 and tuple(rect(d, t['off'])) in KEEP_BOXES):
+        if cat == KEEP_FMG or is_row_label(d, t['off']) or (
+                d[t['off'] + 0x17] == 2 and tuple(rect(d, t['off'])) in KEEP_BOXES):
             kept += 1
             continue
         r = rect(d, t['off'])
