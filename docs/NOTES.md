@@ -6837,3 +6837,33 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       of the picture. A longer way forward leaves it behind the player (to -5, 6 it looked at the rows). Look at a picture before measuring.
     - The user's way in, a copy of his PLAY_TEST_LEVEL.bat run by cmd (muted, saves copied, god mode off): DES_TEST_LEVEL=go brought him to the start point by itself; both rows by fire bomb; out to 1-1 and
       in again: 305 whole; a deadly fall: YOU DIED, back at the level's start with 305 whole. The Fireball spell sets off a row too. The saved pipeline list was on: 1132 of 1132.
+
+372. **The drawing side of many broken pieces: native bone palette, pose bones and constant upload, and SIMD vector compares (branch opt-hg, 2026-12-22; unit tests only, not built and not run in the game).**
+    - Why: in the barrel rows of fix 363 HighGraphics is at 99% of a core, 14.8 to 15.5 ms a frame at about 855 draws, roughly 28 us for each draw more. The goal is under 7.5 ms. What those 28 us
+      are is not known yet: no stack samples of that moment exist.
+    - Vector compares (always on, runtime/ppu/ppu_vmx.h): vcmpeqfp, vcmpgefp, vcmpgtfp and vcmpbfp now have an SSE4.1 and a NEON form next to the scalar one, like the other operations of fix 54.
+      Result and CR6 are the same by proof of the unit test; PPU_VMX_FAST=0 gives the scalar form (with everything else of fix 54). tools/tests/test_vmx_cmp.py: 110,592 special and 52,000,008
+      random compares, at -O1 and -O2, against the scalar form and against a second model of the bits: 0 differences. vcmpeqfp 9.2 -> 1.7 ns at -O1. The first form, one call per compare with
+      16-byte loads, was slower than the scalar one inside the palette function (a load right after four 4-byte stores waits); two 8-byte loads and the check inlined cured that.
+    - `DES_DRAW_NATIVE=0/1/2` (off, on, compare; off by default), project/ds_draw_native.cpp, US disc:
+      palette = func_0006DF60 (bones of a draw into the shader's constant shadow, only what changed, with the dirty bits), bones = func_000EF3A8 (the bones of a new pose for one draw entity),
+      constants = func_00CFEC70 (dirty constants as commands into the ring to the SPU dispatcher). `DES_DRAW_NATIVE_PARTS`: the sum of 1 palette, 2 bones, 4 constants; 7 by default.
+      The commands in the ring are the same bytes in the same order. The write position of the ring moves once at the end of a run, at a wrap and before every wait, not once per command.
+      Each function starts with one line, `if (ds_x(ctx)) return;`. Another TOC than the US disc's, or PPU_VMX_FAST=0: the lifted code stays.
+    - Compare mode: the native code runs into a buffer, then the lifted code runs and stays, then memory, registers and CR are compared. Every 10 s one line per part, "[draw] compare palette: N calls, N with
+      differences, N not compared"; the first 10 differences in full as "[draw] DIFFERENCE". Not compared: a constant upload that would have had to wait for room in the ring.
+    - tools/tests/test_draw_native.py takes the lifted text of the three functions from port/recompiled and compares with made-up data, 20,000 cases each, for the plain text and after the lift passes of
+      Windows and of the others: memory, registers and the stream a reader takes from the ring are the same, in mode 1 and in mode 2; 200,000 uploads with a second thread reading at the same time.
+      11 faults put in on purpose were all found. It needs an own lifted tree, or it skips.
+    - Times of the unit test (one core, made-up data, the game was in use at the same time): palette of 28 bones 2,100 -> 200 ns, 1,300 to 1,700 -> 120 ns for a pose, constants of a draw
+      about 300 -> 200 ns. Guess from that: 2 to 3 us less per draw with bones, 2 to 3 ms of the 15. That alone does not reach 7.5 ms.
+    - Not written: a cache of whole palettes for pieces at rest. One shader's shadow serves many objects in turn, so the palette before is mostly another object's, and comparing the source bones costs as much
+      as the native calculation (145 ns when nothing changed).
+    - Found, not changed (who marks the bones of a broken object as new): bits 63 and 62 of draw entity +0x90 come from func_000EEE58, the handler of draw command 0x8028. DsModel queues that command in an
+      update when bit 0 or 1 of model +0x54 or of +0x50 is set. func_00245AA8, the update of a broken object, sets bit 1 of +0x54 in every step while the object has its physics (object +0x94), also when only one
+      of its pieces still moves or none does, and then all bones are copied and the box is made new. When func_001E2D78 counts no moving piece the physics goes and with it the mark. The constructors of
+      DsModel set +0x50 to 0; no other writer of +0x50 was found, but not every indirect one can be excluded. So a retired object should cost no new pose, a half resting one costs all of it. A test
+      "no piece of this object moved in this step" belongs in func_00245AA8, before the mark.
+    - How to measure: stacks first (tools of fix 363, `break_ab.ps1 -Spot testlevel -Mode stacks -Arms base -Rounds 1`) to see whether HighGraphics works or waits. Then DES_DRAW_NATIVE=2 over a whole run: 0 with
+      differences in every line. Then 0 against 1, three rounds in turn, HighGraphics' ms a frame during the barrel rows and in the quiet part before. No gain above the spread: it stays off or goes.
+    - Not checked: any build, any run, the NEON forms (compiled for arm64, never run). The EU, Asian and Japanese patches have no hooks.

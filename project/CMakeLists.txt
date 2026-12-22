@@ -290,6 +290,7 @@ set(DS_SOURCES
     ds_modmenu_spawnpage.cpp   # the mod menu's Spawn page: clone a placed enemy part with the game's creators (pure part: ds_modmenu_spawnpage.h)
     ds_modmenu_spawn.cpp   # spawn research spike: live character list dump (DES_MODMENU_TEST_SPAWN)
     ds_break_test.cpp   # fixes 363, 366: breakable objects: debris lines in the perf log, DES_DEBRIS_LOD, DES_BREAK_AT and DES_BOOM_AT (tests); effects in the test area 99
+    ds_draw_native.cpp   # fix 372: HighGraphics' bone palette, pose and constant upload natively (DES_DRAW_NATIVE, off)
     ds_coop.cpp   # co-op step 1: summon between two copies through a key file (DES_COOP)
     ds_coop_server.cpp   # co-op Host / Join: the host's built-in server, the guest's line to it
     ds_upnp.cpp   # co-op Host / Join: ask the host's router to forward the co-op ports (UPnP IGD / NAT-PMP)
@@ -528,6 +529,13 @@ foreach(u IN LISTS DS_PPU_O2_ALL)
         set_source_files_properties("${RECOMP_DIR}/ppu_recomp_${u}.cpp" PROPERTIES COMPILE_OPTIONS "-w;-ffp-contract=off${DS_PPU_SIMD}${DS_PPU_OPT_FLAGS_SEMI};-O2")
     endif()
 endforeach()
+# Fix 372: the native forms of three HighGraphics functions; intrinsics, so -O2 (its SSE4.1 / FMA functions carry their
+# own target attribute) and no contraction of a multiply and an add into one rounding.
+if(MSVC)
+    set_source_files_properties(ds_draw_native.cpp PROPERTIES COMPILE_OPTIONS "/clang:-ffp-contract=off;-O2")
+else()
+    set_source_files_properties(ds_draw_native.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off;-O2")
+endif()
 
 # ---------------------------------------------------------------------------
 # Install
