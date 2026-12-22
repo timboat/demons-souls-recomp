@@ -33,3 +33,29 @@ N float32x4_t vsubq_f32(float32x4_t a, float32x4_t b) { E4(float32x4_t, a.v[i] -
 N float32x4_t vfmaq_f32(float32x4_t a, float32x4_t b, float32x4_t c) { E4(float32x4_t, fmaf(b.v[i], c.v[i], a.v[i])); }   /* a + b * c */
 N uint32_t vminvq_u32(uint32x4_t a) { uint32_t m = a.v[0]; for (int i = 1; i < 4; i++) if (a.v[i] < m) m = a.v[i]; return m; }
 N uint32_t vmaxvq_u32(uint32x4_t a) { uint32_t m = a.v[0]; for (int i = 1; i < 4; i++) if (a.v[i] > m) m = a.v[i]; return m; }
+/* the ones project/ds_fx_spu.cpp uses besides (fix 377) */
+#include <immintrin.h>
+typedef struct { int32_t v[4]; } int32x4_t;
+N uint8x16_t vreinterpretq_u8_f32(float32x4_t a) { uint8x16_t r; memcpy(&r, &a, 16); return r; }
+N float32x4_t vreinterpretq_f32_u8(uint8x16_t a) { float32x4_t r; memcpy(&r, &a, 16); return r; }
+N int32x4_t vreinterpretq_s32_u32(uint32x4_t a) { int32x4_t r; memcpy(&r, &a, 16); return r; }
+N float32x4_t vld1q_f32(const float* p) { float32x4_t r; memcpy(&r, p, 16); return r; }
+N uint32x4_t vld1q_u32(const uint32_t* p) { uint32x4_t r; memcpy(&r, p, 16); return r; }
+N float32x4_t vdupq_n_f32(float x) { E4(float32x4_t, x); }
+N int32x4_t vdupq_n_s32(int32_t x) { E4(int32x4_t, x); }
+#define vdupq_laneq_f32(a, k) vdupq_n_f32((a).v[k])
+#define vgetq_lane_f32(a, k) ((a).v[k])
+#define vgetq_lane_u32(a, k) ((a).v[k])
+#define vgetq_lane_s32(a, k) ((a).v[k])
+N uint32x4_t vsetq_lane_u32(uint32_t x, uint32x4_t a, int k) { a.v[k] = x; return a; }
+N float32x4_t vextq_f32(float32x4_t a, float32x4_t b, int k) { E4(float32x4_t, i + k < 4 ? a.v[i + k] : b.v[i + k - 4]); }
+N float32x4_t vmulq_f32(float32x4_t a, float32x4_t b) { E4(float32x4_t, a.v[i] * b.v[i]); }
+N float32x4_t vbslq_f32(uint32x4_t m, float32x4_t a, float32x4_t b) { return vreinterpretq_f32_u32(vbslq_u32(m, vreinterpretq_u32_f32(a), vreinterpretq_u32_f32(b))); }
+N uint32x4_t veorq_u32(uint32x4_t a, uint32x4_t b) { E4(uint32x4_t, a.v[i] ^ b.v[i]); }
+N uint32x4_t vsubq_u32(uint32x4_t a, uint32x4_t b) { E4(uint32x4_t, a.v[i] - b.v[i]); }
+N uint32x4_t vceqq_u32(uint32x4_t a, uint32x4_t b) { E4(uint32x4_t, a.v[i] == b.v[i] ? ~0u : 0); }
+N uint32x4_t vcltzq_s32(int32x4_t a) { E4(uint32x4_t, a.v[i] < 0 ? ~0u : 0); }
+N uint32x4_t vcgtq_s32(int32x4_t a, int32x4_t b) { E4(uint32x4_t, a.v[i] > b.v[i] ? ~0u : 0); }
+N int32x4_t vmaxq_s32(int32x4_t a, int32x4_t b) { E4(int32x4_t, a.v[i] > b.v[i] ? a.v[i] : b.v[i]); }
+N int32x4_t vcvtq_s32_f32(float32x4_t a) { E4(int32x4_t, _mm_cvttss_si32(_mm_set_ss(a.v[i]))); }   /* out of range: "invalid" is raised, the value differs from Arm's */
+#undef N

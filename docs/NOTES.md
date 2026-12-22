@@ -6944,3 +6944,30 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Read only, the PPU part: func_012905B8 (broad phase of a list of bodies, one island: a guess) has one loop per body (StGatherAabbs: 8 bytes unpacked and 6 words written, func_011AFAB8 only for a body whose stored box is empty), then one sweep call, then per pair work in
       func_015C1E98 / 015C1C10 / 015C1CD0. Before it adds or removes agents it spins on a byte (0x01290880) until the export of an SPU job is done, so part of its time is waiting and no PPU change helps that. func_011DE908 (after the jobs) works
       per pair between islands and not per body: duplicates, a quicksort with a called comparator (0x011DC480), one agent added per pair (func_011F3FF0, func_011E8B28, func_0122EFE8, func_0128FD68), one removed per pair (func_0122EE70, func_011E91C0); then the post-collide callback. The names of the parts are the game's own timer names.
+377. **Particles: native loops for the four SPU particle images and for HighGraphics' own particle vertices (branch opt-fx, 2026-12-22; all switches off, unit tests only, not built and not run in the game).**
+    - Why: rows of exploding barrels (DES_BOOM_AT on the test level, fix 366) are limited by particles. In that window HighGraphics works 5.7 ms a frame in func_01481D80 (clusters of particles; of it 3.8 ms in func_01458358 with
+      its curve functions, 1.7 ms in func_01447CD8) and waits about 6 ms for SPU image 5, whose task takes 8 to 9 ms a frame on one thread. Images 3, 4 and 2 (new places and speeds, other clusters) cost 3.8, 2.4 and 1.7 ms more.
+    - `DES_FX_SPU=0/1/2` (off, on, compare; off by default), project/ds_fx_spu.cpp: cluster = 0x08E48 of image 5 and 0x07DF8 of image 4 (the four corners of every particle: age, frame of the sheet, colour, size, turn; the
+      second does not send the places through a matrix), move = 0x03328 of images 2 and 3 (one step of speed and place, brake, box). `DES_FX_SPU_PARTS`: the sum of 1 cluster and 2 move; 3 by default.
+      Each function starts with one line in lifted images 0002 to 0005.
+    - `DES_FX_NATIVE=0/1/2` (the same meaning), project/ds_fx_native.cpp: func_01458358, the same work done by HighGraphics itself for the emitters the SPU does not get, with the 12 kinds of curve the program has. A curve class it
+      does not know is called in the guest as before. US disc only: TOC 0x019D3BAC, the second of the program's three.
+    - The same bits: the SPU part works in groups of 32 with the host at round toward zero, flush to zero and denormals are zero (the reading of fix 374), the turns in double precision in the default mode. Where that mode is not the
+      SPU's own arithmetic (exponent 255 anywhere, an overflow, an invalid operation) the group is undone and the lifted code does the job. The PPU part keeps round to nearest and fmadd as a double sum rounded once. Lists that lie over
+      each other, sizes out of range and curves of more than 32 values go to the lifted code too. Needs FMA3 on x86, not AVX2; ARM has NEON forms. Without FMA3 the lifted code stays.
+    - Compare mode: the lifted code runs as well and its result stays; local store (SPU) or memory and registers (PPU) are compared. A line every 10 s and the first 10 differences, all with "[fx]"; a difference says DIFFERENCE.
+    - tools/tests/test_fx_native.py takes the lifted text from port/spu and port/recompiled (else it skips) and compares made-up emitters, 20,000 for each function and build, also with infinities, NaNs, denormals, equal times, both zeros
+      and angles on the ends of the circle: 0 differences, for the plain text and after the lift passes, without AVX2, in the DS_SPU_RZ_ONLY build, and for the NEON forms on an x86 PC through tools/tests/neon_shim. Of 39 faults put in on
+      purpose the direct compare found 35. The other four: two change nothing (`>=` for `>` where both give the same number), one is a check for NaN and infinity in the texture places where the lifted code gives the same
+      bits on x86, and one is fmadd rounded once instead of twice, which made-up numbers practically never show.
+      Compare mode misses a fault that only shows when a job is given back halfway, because the lifted result stays; the direct compare finds those.
+    - Times of the unit test (one core, made-up data, the PC in use): image 5 1,155 -> 40 ns a particle, image 4 1,100 -> 38, images 2 and 3 332 -> 12, func_01458358 435 to 630 -> 45 ns. Guess for the game: the task of image 5 from 8 to
+      about 2 ms a frame, HighGraphics' own particle vertices from 3.8 to under 1 ms.
+    - Three mistakes the test found: with the TOC of fix 372 the PPU part would never have run; a call of an unknown curve changed the arguments the lifted code got afterwards; image 4 does not use the matrix.
+    - Tried and dropped: wider regions in tools/spu_regions.py (fix 374), whole functions with their calls inside. Exact, but no faster (image 5 1,197 -> 1,178 ns with AVX2, 946 -> 1,025 in the round-toward-zero build), because the time goes into the
+      work for each particle and not into the jumps.
+    - Not done: func_01447CD8 (1.7 ms a frame, spread over many callees); 0x0BD98 of image 5, taken for emitters with a number >= 0 at +0xD0; an earlier start (HighGraphics makes the tasks at the start of its frame already, 2 then 5 and
+      3 then 4); several tasks for image 5 (they would share one vertex buffer and its order: a risk for the picture).
+    - How to measure: build, DES_FX_SPU=2 and DES_FX_NATIVE=2 over the barrel rows and an ordinary area with fires: "[fx]" lines must appear for each part, without DIFFERENCE. Then 0 against 1, each switch alone and both, three rounds in
+      turn (`break_ab.ps1 -Spot testlevel`), HighGraphics' ms a frame and its wait in the barrel rows. No gain above the spread: they stay off or go.
+    - Not checked: any build or run of the game, the picture, real ARM hardware (both files compile for arm64). The EU, Asian and Japanese patches have no hooks, so the switches do nothing there.

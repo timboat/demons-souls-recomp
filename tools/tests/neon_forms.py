@@ -1,5 +1,6 @@
-"""Copies of the runtime's PPU headers and of project/ds_draw_native.cpp with their arm64 branch switched on, for a run of the
-NEON forms on an x86 PC with neon_shim/arm_neon.h (NOTES fix 372). Used by test_vmx_cmp.py and test_draw_native.py."""
+"""Copies of the runtime's PPU headers and of project/ds_draw_native.cpp and ds_fx_native.cpp with their arm64 branch switched on, for a run of the
+NEON forms on an x86 PC with neon_shim/arm_neon.h (NOTES fix 372). Used by test_vmx_cmp.py, test_draw_native.py and
+test_fx_native.py."""
 import glob
 import os
 import platform
@@ -30,8 +31,8 @@ def make(ppu, out):
     _swap(os.path.join(ppu, 'ppu_vmx.h'), os.path.join(inc, 'ppu_vmx.h'),
           (('#if defined(__clang__) && (defined(__x86_64__) || defined(_M_X64))', '#if 0'),
            ('#elif defined(__aarch64__) && (defined(__clang__) || defined(__GNUC__))', '#elif 1')))
-    _swap(os.path.join(ROOT, 'project', 'ds_draw_native.cpp'), os.path.join(proj, 'ds_draw_native.cpp'),
-          (('#if defined(__aarch64__)', '#if 1'),))
-    for f in ('vmx_cmp_check.cpp', 'draw_native_check.cpp'):
+    for f in ('ds_draw_native.cpp', 'ds_fx_native.cpp'):
+        _swap(os.path.join(ROOT, 'project', f), os.path.join(proj, f), (('#if defined(__aarch64__)', '#if 1'),))
+    for f in ('vmx_cmp_check.cpp', 'draw_native_check.cpp', 'fx_native_check.cpp'):
         shutil.copy(os.path.join(HERE, f), tests)
     return ['-mfma', '-I', os.path.join(HERE, 'neon_shim'), '-I', inc], tests
