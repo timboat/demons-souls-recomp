@@ -6189,7 +6189,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
      - Fix that works (tested): give every enemy part a valid collision index (112, any NL2 collision part, 104-147 in the table; 104-107 and 122-124 made the characters fall into the void at y -1097, 108-121 stood on
        the floor). With it all 21 are active at their MSB positions standing on the floor (y 96.5 / 76.5 / 46.5 ...), flags 0x00190040, and with the lua hide removed they render (translucent figures, screenshot
        testenv/stress/runs/nl2h/shot.png). tools/make_nl2_enemies.py writes mods/50-NL2-enemies-EXPERIMENTAL.zip (MSB + lua); the files it makes are byte-identical to the tested ones.
-     - (See fix 344: no AI scripts or navmesh are loaded there.) NOT proven: that they attack or chase (in 18 s with the player 11-13 m away, in god mode, none moved or aggroed; the translucent Shadow Man may need its own trigger / the destroyed candelabra, or a navmesh
+     - (See fix 344: no AI scripts or navmesh are loaded there; with them they chase and attack.) NOT proven by this fix's test: that they attack or chase (in 18 s with the player 11-13 m away, in god mode, none moved or aggroed; the translucent Shadow Man may need its own trigger / the destroyed candelabra, or a navmesh
        link), that the mods/ loader picks up this archive (tested with a hard-linked game copy, not through game_mods), that the right collision per enemy matters for far groups (they were active from 50-250 m
        away with 112, so probably not), the candelabra objects (1007-1019) and the shadow objects, EU / Asia / Japan.
      - Test aid: DES_MODMENU_TEST_SPAWNPAGE="<sec>:chrs,<tag>" logs every placed enemy's slot, entity id, think / npc, team, HP, flags, position and distance to the player ([nl2] lines).
@@ -6480,6 +6480,10 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       and removed again on file copies of the European disc and of Asia / Japan 1.04 (all files back to the original bytes). The
       1.04 trees used the European and USA discs' copies of the fonts (same file sizes in the Asian / Japanese file lists).
       Not tested: anything in the game, the title movie off the USA disc, the Asia 1.00 and Japan 1.00 text and layout.
+    - In the game on the USA disc (2026-12-22): right but for the Status tab, where name, sex and class were drawn over their labels (older than this fix). Those
+      three boxes are as wide as the row (12 to 336) and drb_rtl.py aligned them right, where the value stands. They stay left now, by string id (FMG 77,
+      32000-32002) and box sides, as the creation and profile screens use the same strings in narrower boxes. The bit was tried by hand in the game; the
+      script's output was compared on copies of the USA and the Asia / Japan 1.04 menu.drb (same boxes). Europe: the boxes were not looked at.
     - Seen, not changed: make_boss_rush.py eng_dir() and kbm_icons.py eng_dir() use NA_ENGLISH on the European disc, which the game does
       not read there.
 
@@ -6531,7 +6535,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       Android (NDK) and never run. test_savedata_param_sfo.c was adapted.
     - Relies on: a drive that honours a flush, an atomic rename. Under Proton the folder flush (FlushFileBuffers on a directory) is assumed to reach fsync; not checked.
 
-344. **Northern Limit 2 enemies: no AI scripts and no navmesh are loaded for that world (branch nl2-enemies; tools only, not run in the game).**
+344. **Northern Limit 2 enemies: no AI scripts and no navmesh are loaded for that world (branch nl2-enemies; tools only; run in the game on the USA disc 2026-12-22).**
     - First cause, from the disc and the lifted code: there is no SCRIPT/m07.luabnd (every played world has one). func_0034E338 asks for
       script:/m%02d.luabnd and gets a file object even when the file is missing; func_001419D8 then loads the loose AI list
       (ai:/ai_script.loadlist) only when that object is null, so it never does. The event scripts are asked for by name, which is why the loose
@@ -6554,8 +6558,13 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - The bundle is for the whole world: with the mod, Northern Limit 1 and 3 also take their event scripts from it (the same text).
     - NVM (big-endian): u32 1, vertex count / offset, triangle count / offset; vertices 3 x f32, triangles 28 bytes (3 vertices, 3 neighbours, flags).
     - Tests: tools/tests/test_make_nl2_enemies.py (made-up data); on the US disc's files the archive builds and make_mods.py takes all 5 files.
-    - To confirm in the game: the enemies stand, notice, chase and attack; none falls (322 saw falls with parts 104-107 and 122-124, which
-      include floors now used: h0000, h0018, h0019); Northern Limit 1 still loads with the mod. Asia / Japan / Europe: not looked at.
+    - In the game (USA disc, next-batch e4512c8, 2026-12-22, reached by teleport): without the mod all 20 characters are inactive. With it the 18 that
+      have a floor are active and none fell (322 saw falls with parts 104-107 and 122-124, which include floors now used: h0000, h0018, h0019). All 16
+      Shadow Men notice and chase a player in front of them; hits seen from all groups but 762 (it chased, then stayed 3.5 m away for 24 s). They can be
+      killed (310 HP each; tried on groups 737, 757 and 750-752, the player's souls went from 3068 to 3494). c1030 (812) and c2130 stand but never act: the disc gives them no parameters. c4040 / c7050 / c7090 stay
+      inactive, as meant. Northern Limit 1 and Boletaria still load with the mod.
+    - The game's own data, not a fault: they do not react to a player behind them (parameter 212000: hearing 0.1 m, sight 20 m, 120 degrees in all).
+    - Not tested: Asia / Japan / Europe, breaking a candelabra, boss events, Northern Limit 3 with the mod, a full walk through the level.
 
 345. **Sound out of sync (player report, Europe disc on Windows, custom 120 fps; branch sound-sync, 2026-12-21): what can make sound late,
      two faults of the output fixed, the delay now in the recording. The player's own cause is NOT known; nothing here was run in the game.**
@@ -6591,6 +6600,10 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
        on a made-up device: 80 ms hitch, device gone for 3.5 s, a device that dies at once; the old file never reopens). The same thread on this PC's
        HDAUDIO output, silent, 9 s: queue 15 ms, delay 35-36 ms, back at 35 ms after a 300 ms stop. tools/tests/test_perf_report_sound.py.
        cellAudio.c and sys_event.c pass a syntax check for Android; not compiled for Linux or macOS. setup/selftest_patches.py ok.
+     - 2026-12-22, a raised queue came down after two minutes, not one: the half second in which it refills counted as "near empty" and spoilt the first
+       minute. That half second is left out now (audio_hold.h). In the model a 30 ms hitch is undone 60.5 s after it; not run in the game.
+     - Open, older than this fix: a stall of 10 to 48 ms of the whole program adds silence of about its own length (the Windows loop mixes the missed blocks back to
+       back and the game has filled only one of them). Over 50 ms adds none.
      - Next report: "voice synthesis behind" at the marks = CPU; "missed" = the game's mixer starved; delay growing from the first to the last
        minute = the output; all flat = Bluetooth / the TV, or a freeze during a cutscene.
 

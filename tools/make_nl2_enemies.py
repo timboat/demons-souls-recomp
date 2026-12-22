@@ -16,8 +16,9 @@ folder: nothing in game/ is changed). The disc has all the pieces but never join
 --coll N       give every enemy collision part N instead (104-147 on the US disc; 112 = what fix 322 tested)
 --no-ai, --no-navmesh   leave that part out (to find out in the game which part does what)
 
-Reach the area with DES_WARP_AT=<sec>:7,1,999 or the mod menu's Teleport page. Not tested in the game yet: whether
-the enemies now chase and attack.
+Reach the area with DES_WARP_AT=<sec>:7,1,999 or the mod menu's Teleport page. Tested in the game with the USA disc
+(2026-12-22): the enemies stand, notice, chase, attack and can be killed, and none falls. Not tested: the Asian, Japanese
+and European discs, breaking a candelabra, a full walk through the level (docs/NOTES.md fix 344 has the details).
 """
 import argparse
 import os
