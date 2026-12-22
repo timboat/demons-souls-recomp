@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The mouse in the game's menus, the game side (NOTES fixes 93, 338): the pointing block that the lifted-code patches add
+"""The mouse in the game's menus, the game side (NOTES fixes 93, 338, 362): the pointing block that the lifted-code patches add
 to ppu_recomp_086.cpp is taken out of each patch, compiled with a small fake game (memory, dialogs, item rectangles,
 the few game functions it calls) and driven step by step. No game files, no window.
     python -B tools/tests/test_menu_pointing.py
@@ -83,18 +83,22 @@ static void sys_draw(void)
 }
 static void step_sys(int n) { while (n--) { gate(SYS, 0x78); gate(SYS, 0x79); sys_draw(); des_pt_step(0x40); } }
 static uint32_t tabp(void) { return vm_read32(MGR + 0x14 + 0xC9 * 4); }
-static int tab_moves;
+static int down(uint32_t dlg, uint32_t id) { return (int)des_pt_input(dlg, id, 1); }   /* the key is down */
+static int tab_moves, tab_sounds, opened;
 static void step_shop(int n, int listens)
 {
     while (n--) {
         gate(LIST, 0x78);
         const uint32_t left = gate(LIST, 0x7B), right = gate(LIST, 0x7A), press = gate(LIST, 0x82) | gate(LIST, 0x83);
         CHECK(!press && !(left && right));
+        if (down(LIST, 0x88)) opened++;          /* confirm is down in every step: how many of them the list sees */
+        CHECK(!des_pt_sound(0x64) && down(LIST, 0x89) && down(BAR, 0x88));   /* only this list's confirm and sound 0 */
         if (listens && (left || right)) {   /* the game's step: skips empty tabs, no wrap */
             int t = (int)tabp();
             const int by = listens == 2 ? 3 : 1;   /* 2: a list that moves by three, past the clicked tab */
             for (int k = t + (right ? by : -by); k >= 0 && k < 7; k += right ? 1 : -1) if (!vm_read32(DIM + 4 * k)) { t = k; break; }
             vm_write32(MGR + 0x14 + 0xC9 * 4, (uint32_t)t); tab_moves++;
+            if (!des_pt_sound(0)) tab_sounds++;   /* func_0072D970 as patched */
         }
         char nm[24];
         for (int k = 0; k < 7; k++) { snprintf(nm, sizeof nm, "tab_cursor0_%d", k); draw(BAR, nm, 2 + 101 * k, 2, 96 + 101 * k, 79); }
@@ -184,7 +188,34 @@ int main(void)
     step_shop(20, 1); CHECK(tab_moves == 2 && tabp() == 4);
     /* and the next click counts again */
     tabs++; step_shop(20, 1); CHECK(tabp() == 0);
+    /* fix 362: a click on a far tab and straight on to row 2. On the way no row is an item, none is selected and confirm
+     * is not down; when the tab is there the arrow selects its row and confirm works again. One sound for the click. */
+    CHECK(tabp() == 0); vm_write32(LIST + 0x100, 0);
+    TAB(6); step_shop(2, 1); CHECK(hit == 4);
+    tabs++; tab_moves = tab_sounds = opened = 0;
+    { const int m0 = moved; int n = 0;
+      for (; tabp() != 6; n++) {
+          step_shop(1, 1); if (!n) point(400, 340);
+          CHECK(hit == (n ? 0 : 4) && !opened && row() == 0 && moved == m0 && n < 20);
+      }
+      CHECK(n == 11 && tab_moves == 6 && tab_sounds == 1);
+      step_shop(2, 1); CHECK(hit == 0 && !opened && row() == 0);   /* the list settles */
+      step_shop(1, 1); CHECK(hit == 2 && opened == 1 && row() == 2);
+      step_shop(1, 1); CHECK(hit == 1 && opened == 2); }
+    /* a second tab clicked on the way: straight there, and that click has its own sound */
+    TAB(0); step_shop(2, 1); tabs++; tab_moves = tab_sounds = 0; step_shop(5, 1); CHECK(tabp() == 3);
+    TAB(5); step_shop(1, 1); CHECK(hit == 4); tabs++; step_shop(12, 1);
+    CHECK(tabp() == 5 && tab_sounds == 2 && hit == 4);
+    /* the d-pad's own switches and moves are heard, before and after */
+    CHECK(!des_pt_sound(0)); step_shop(1, 1); CHECK(!des_pt_sound(0));
+    /* a click on the tab that is shown holds nothing back; nor does a list that does not switch, once given up */
+    TAB(5); step_shop(4, 1); tabs++; opened = 0; step_shop(3, 1); CHECK(opened == 3);
+    TAB(1); step_shop(2, 1); tabs++; step_shop(20, 0); opened = 0; step_shop(3, 0); CHECK(opened == 3 && tabp() == 5);
+    /* a popup over the list on the way: when the list is back its rows and confirm work at once */
+    tabs++; step_shop(2, 1); vm_write32(LIST + 0xA0, 0); step_shop(20, 0); vm_write32(LIST + 0xA0, 0x80000000u);
+    point(400, 340); opened = 0; step_shop(2, 1); CHECK(opened == 2 && hit == 1);
     /* another dialog's tabs, or dimmed ones, are not this list's */
+    TAB(0); step_shop(2, 1);
     vm_write32(BAR + 0x108, 0x6C); step_shop(3, 1); CHECK(hit == 0);
     vm_write32(BAR + 0x108, 0xC9); vm_write8(BAR + 0x100, 1); step_shop(3, 1); CHECK(hit == 0);
     return 0;
