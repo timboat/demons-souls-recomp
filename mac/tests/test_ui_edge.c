@@ -130,10 +130,13 @@ static void test_draw_state(void)
 
 int main(void)
 {
-    assert(rsx_ui_edge_parse(NULL) == 0 && rsx_ui_edge_parse("") == 0 && rsx_ui_edge_parse("0") == 0 && rsx_ui_edge_parse("x") == 0);
+    assert(rsx_ui_edge_parse("off") == 0 && rsx_ui_edge_parse("0") == 0);   /* the way back */
+    assert(rsx_ui_edge_parse(NULL) == RSX_UI_EDGE_CLAMP && rsx_ui_edge_parse("") == RSX_UI_EDGE_CLAMP &&
+           rsx_ui_edge_parse("x") == RSX_UI_EDGE_CLAMP);
     assert(rsx_ui_edge_parse("clamp") == 1 && rsx_ui_edge_parse("1") == 1 && rsx_ui_edge_parse("texel") == 2 &&
-           rsx_ui_edge_parse("inset") == 3 && rsx_ui_edge_parse("4") == 4 && rsx_ui_edge_parse("11") == 0);
-    assert(rsx_ui_edge_mode() == RSX_UI_EDGE_OFF);   /* the default */
+           rsx_ui_edge_parse("inset") == 3 && rsx_ui_edge_parse("4") == 4 && rsx_ui_edge_parse("11") == RSX_UI_EDGE_CLAMP);
+    if (!getenv("DES_UI_EDGE") && !getenv("LD_UI_EDGE"))
+        assert(rsx_ui_edge_mode() == RSX_UI_EDGE_CLAMP);   /* the default */
     test_sprites();
     test_draw_state();
     puts("ui edge: ok");

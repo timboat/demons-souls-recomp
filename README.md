@@ -226,7 +226,7 @@ shortcut). Without the launcher, set the switches before running `PLAY.bat`.
 
 Window size, picture shape and the upscale filter need a game build that has them; an older build ignores them.
 Also: `DES_MOVIES=0` skips movies, `DES_FULLSCREEN=1` starts fullscreen, `DES_CUT_BLEND=0` restores the 30 fps
-cutscene camera. Saves go to `gamedata/`, logs to `logs/`.
+cutscene camera, `DES_UI_EDGE=off` restores the old sampling of HUD and menu edges above 1x. Saves go to `gamedata/`, logs to `logs/`.
 
 ### Controls
 
