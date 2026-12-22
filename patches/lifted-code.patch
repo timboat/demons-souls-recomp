@@ -4520,6 +4520,34 @@ diff -ruN a/recompiled/ppu_recomp_093.cpp b/recompiled/ppu_recomp_093.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -51730,8 +51732,11 @@
+         { g_trampoline_fn = (void(*)(void*))func_010CE568; return; }
+ }
+ 
++extern "C" void ds_jobs_order(ppu_context* ctx);   /* ds_lock_native.cpp */
++extern "C" void ds_jobs_wake(ppu_context* ctx, void (*post)(ppu_context*), uint64_t queue, uint64_t control);
+ void func_010CE738(ppu_context* ctx) {
+     PPU_MM_SNAP
++        ds_jobs_order(ctx);   /* PORT PATCH, NOTES fix 375: broadphase jobs before integrate jobs; off by default */
+         { int64_t a = (int32_t)ctx->gpr[4]; int64_t b = (int64_t)0; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
+         ctx->gpr[0] = ctx->lr;
+         vm_write64(ctx->gpr[1] + -0x70, ctx->gpr[1]); ctx->gpr[1] += -0x70;
+@@ -53127,6 +53132,7 @@
+         vm_write32(ctx->gpr[11] + 0x8, ctx->gpr[0]);
+         ctx->gpr[3] = vm_read32(ctx->gpr[26] + 0x74);
+         ctx->lr = 0x010CF9FC; func_010D4808(ctx); DRAIN_TRAMPOLINE(ctx);
++        ds_jobs_wake(ctx, func_010D4808, ctx->gpr[26], ctx->gpr[30]);   /* PORT PATCH, NOTES fix 375: wake an SPU thread for every collide task; off by default */
+         /* nop */;
+         goto loc_010CF8EC;
+ loc_010CFA04:
+@@ -54022,6 +54028,7 @@
+         vm_write32(ctx->gpr[30] + 0x8, ctx->gpr[0]);
+         ctx->gpr[3] = vm_read32(ctx->gpr[27] + 0x74);
+         ctx->lr = 0x010D0664; func_010D4808(ctx); DRAIN_TRAMPOLINE(ctx);
++        ds_jobs_wake(ctx, func_010D4808, ctx->gpr[27], ctx->gpr[30]);   /* PORT PATCH, NOTES fix 375: wake an SPU thread for every collide task; off by default */
+         /* nop */;
+         goto loc_010D0230;
+ loc_010D066C:
 diff -ruN a/recompiled/ppu_recomp_094.cpp b/recompiled/ppu_recomp_094.cpp
 --- a/recompiled/ppu_recomp_094.cpp	2026-10-31 08:09:13.843049400 -0700
 +++ b/recompiled/ppu_recomp_094.cpp	2026-10-31 08:09:20.022450500 -0700
