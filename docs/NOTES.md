@@ -6837,3 +6837,31 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       of the picture. A longer way forward leaves it behind the player (to -5, 6 it looked at the rows). Look at a picture before measuring.
     - The user's way in, a copy of his PLAY_TEST_LEVEL.bat run by cmd (muted, saves copied, god mode off): DES_TEST_LEVEL=go brought him to the start point by itself; both rows by fire bomb; out to 1-1 and
       in again: 305 whole; a deadly fall: YOU DIED, back at the level's start with 305 whole. The Fireball spell sets off a row too. The saved pipeline list was on: 1132 of 1132.
+
+373. **The step in which many objects break: native code for its costly parts, rest poses for the test level (user's wish; branch opt-spawn, 2026-12-22; all switches off, no game build and no game run yet).**
+    - **The test level was harsher than any real map.** From level 5 on (1,000 counted pieces; those of a new break count twice at first, so 500) the game puts most pieces straight to a recorded place of rest: MAP/BREAKOBJ/<map>.breakobj, a record per
+      object of the map. Area 99 has no such file, so on our level every piece fell. make_test_level.py now writes one (`--rest-poses on|off`, on by default): recordings of the same models from the 20 real files, the
+      flattest first, up to eight in turn. By the tool's own count 8,032 of the 8,534 pieces rest at once in a big break. The game never asks for the file in area 99 (compare with 0x62 in func_0034E338);
+      now it does when the file is there (ds_test_level_poses). So speed figures from before this fix and after it are not comparable.
+    - Format, checked on all 20 files (read and written back byte-equal): "OBJB", 0x08051701, u32 number of objects, then one bit field over all objects in the order of the MSB, lowest bit first: a u16 with
+      the break type in bits 13-15 (1 in 3,647 records, 2 in the other 28; the breaks looked at use 1) and the size, u8 pieces, 8 bytes a piece (direction, angle, place in 1/64 m; the lowest bit set = this piece goes on moving).
+    - Perf log (DES_PERF, US disc): "queue <objects> <pieces> <new> <at rest> <out> <level>" for a physics step that puts in, leaves out or takes out ten pieces or more. It answers the open question of whether real maps
+      add as many bodies as the test level did. tools/perf_report.py passes over the line.
+    - **DES_BREAK_NATIVE=1 the native code, 2 compare, 0 the lifted code (default)**, for three functions; each also alone: DES_BREAK_BATCHADD (func_01242970: up to 64 new bodies into Havok's broadphase),
+      DES_BREAK_PAIRS (func_015C1CD0: which new pairs may collide; the game's filter func_001CAD78 worked out in place), DES_BREAK_CLONE (func_001E19F8: layer, friction, damping of a clone's pieces).
+      Code: project/ds_break_native.cpp. Anything it does not know goes to the lifted code, with one line in the log. Lists still grow through the program's own functions.
+    - Compare: "[break] compare <what>: N calls, N items, N calls differ, N left to the lifted code" at the first call and every 10 s, and the first ten differences in words. The program's own answer counts.
+    - The game's memory is the same byte for byte with one exception: with more than 256 bodies open along the x axis the lifted broadphase borrows memory for its own lists and the native one does not, so a list that
+      grows in that call can land at another address. The unit test compares contents, not addresses.
+    - **DES_BREAK_SPREAD=<n>, off, not the same result:** when more than 600 new pieces wait at the start of a physics step, about n go in, whole objects in their order, the rest in the next steps. Pieces to be taken
+      out never wait. Held pieces stand still for those steps, and at level 5 and more they can be put to rest without having moved. For the case that the native code is not enough.
+    - Build option: DES_PPU_BREAK_O2=1 with BUILD.bat (CMake DS_PPU_BREAK_O2): lifted units 020 022 097 098 101 102 103 104 105 123 at -O2 instead of -O1.
+    - Not written: func_001E1060 (its loop runs over constraints; loose pieces have none, a guess) and func_001E3000 (nearly all calls of other functions, whose order is fixed). What else of the clone is worth it has to
+      come from stack samples.
+    - Unit test, tools/tests/test_break_native.py (made-up data, needs a compiler and a build folder: DES_TEST_PORT=<port/recompiled>, else skipped): 100 worlds of up to 700 bodies in batches of 1 to 64 and one of 8,000,
+      with many equal positions and with markers; 11,932 pairs; 6,199 pieces of clones; all the same. Compare mode finds each of the faults made on purpose. Time there, on a PC in use, so only a rough idea:
+      a batch of 64 among 1,000 to 2,000 bodies 228 us lifted, 46 us native; among 4,000 to 8,000 bodies 1,216 and 107 us; a pair 0.081 and 0.049 us; a clone's piece 0.17 and 0.09 us. The lifted text there
+      had not gone through lift_opt.py, which the Windows build uses, so the gain in the game will be smaller (a guess).
+    - Other tests: tools/tests/test_make_test_level.py (25, with DES_TEST_GAME also the real files), setup/tests/test_perf_flags.py. The patch applies to clean copies of units 020 027 105 123; the four units after
+      lift_opt.py and both project files pass a syntax check; CMake configures with the option on.
+    - Not checked: any build or run of the game, the poses on screen, the compare modes on real breaks. US disc only: the other discs' patches have no hooks, so the switches do nothing there.

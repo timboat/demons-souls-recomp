@@ -414,6 +414,11 @@ def perf_flags(avx2):
         f.append('-DDS_PPU_HAVOK_O2=' + ('ON' if havok else 'OFF'))
         if havok:
             say('  Havok PPU units at -O2 (DES_PPU_HAVOK_O2=1)')
+        # fix 373, a test switch too: the units a big break runs in
+        brk = os.environ.get('DES_PPU_BREAK_O2', '').strip() == '1'
+        f.append('-DDS_PPU_BREAK_O2=' + ('ON' if brk else 'OFF'))
+        if brk:
+            say('  PPU units of a big break at -O2 (DES_PPU_BREAK_O2=1)')
         if v3 and not cpu_has_v3():
             say('  DES_MARCH=1: this CPU lacks part of x86-64-v3, so the exe built here will refuse to start on it')
         say('  lifted code: ' + ('lift_opt' if '-DDS_LIFT_OPT=ON' in f else 'as lifted')
