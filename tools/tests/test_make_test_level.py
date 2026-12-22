@@ -17,7 +17,8 @@ import make_random as mr                        # noqa: E402
 import make_test_level as tl                    # noqa: E402
 from test_make_item_catalog import bnd3         # noqa: E402
 
-PERF_SPOT = tl.SECTIONS[0]['spots'][101][:2]    # break_ab.ps1 -Spot testlevel stands here
+PERF_SPOT = (-12.0, -45.0)          # break_ab.ps1 -Spot testlevel stands here for the three breaks
+CHAIN_SPOT = tl.SECTIONS[0]['spots'][102][:2]   # and here for the explosions
 
 
 def level(count=300, tiles=2):
@@ -103,6 +104,21 @@ class Layout(unittest.TestCase):
         """break_ab.ps1 breaks the nearest 10, 50 and 150 objects of the medium level: none of them may explode."""
         objects = sorted(tl.layout(tl.SIZES['medium'])[0], key=lambda o: math.dist((o['x'], o['z']), PERF_SPOT))
         self.assertTrue(all(o['id'] == -1 for o in objects[:210]))
+        self.assertFalse(tl.SILENT & {o['model'] for o in objects[:150]})
+
+    def test_the_spots_see_what_they_are_for(self):
+        """Both perf spots look along +z: what breaks must be in the picture (35 degrees to each side, camera 4 m behind)."""
+        objects = tl.layout(tl.SIZES['medium'])[0]
+        seen = lambda o, spot: abs(math.degrees(math.atan2(o['x'] - spot[0], o['z'] - spot[1] + 4))) < 35 and o['z'] > spot[1] - 4
+        near = sorted(objects, key=lambda o: math.dist((o['x'], o['z']), PERF_SPOT))
+        for n, least in ((10, 10), (50, 40), (150, 80)):
+            self.assertGreaterEqual(sum(seen(o, PERF_SPOT) for o in near[:n]), least)
+        ex = [o for o in objects if o['id'] in range(2001, 2021) or o['id'] in range(2023, 2032)]
+        self.assertGreaterEqual(sum(seen(o, CHAIN_SPOT) for o in ex), 20)
+
+    def test_silent_models_only_in_the_sample_row(self):
+        for o in tl.layout(tl.SIZES['medium'])[0]:
+            self.assertTrue(o['model'] not in tl.SILENT or o['group'].startswith('one of each'))
 
 
 class Msb(unittest.TestCase):
@@ -133,6 +149,7 @@ class Msb(unittest.TestCase):
                 ('h0000B0', 0x48, '>I', 0, 'display groups'),
                 ('h0000B0', 0x1C, '>f', 1.0, 'floor pieces and their collision'),
                 ('c2110_0000', ('data', 0x1C), '>i', 3, 'collision part 3'),
+                ('c0000_0000', 0x24, '>f', 0.0, 'does not look along +z'),
                 ('c0000_0000', ('base', 0), '>i', 998, 'no player part 999')):
             bad = tl.check_msb(change(msb, find, off, fmt, value))[0]
             self.assertTrue(any(text in b for b in bad), (find, text, bad))
@@ -189,6 +206,25 @@ class Files(unittest.TestCase):
             self.assertIsNone(mr.find(usr, 'MAP', 'M99_70_00_00'))
             self.assertEqual(os.listdir(os.path.join(usr, 'SCRIPT')), [])
             self.assertEqual(sorted(os.listdir(t)), ['game', 'level'])
+
+    def test_the_fallback_block(self):
+        with tempfile.TemporaryDirectory() as t:
+            usr = fake_game(os.path.join(t, 'game'))
+            try:
+                tl.use_block(60)
+                files = tl.build(usr)[0]
+            finally:
+                tl.use_block(70)
+            self.assertEqual(len(files), 12)
+            self.assertTrue(all('70' not in f for f in files))
+            self.assertEqual(files['MAP/M99_60_00_00/m99_60_00_00.mcp'][0x10:0x14].hex(), '633c0000')
+            self.assertIn(b'Initialize_m99_60_00_00(proxy)', files['SCRIPT/m99_60_00_00.lua'])
+            self.assertFalse([f for f, b in files.items() if b'm99_70' in b])
+
+    def test_effect_sounds(self):
+        mark = bytes.fromhex('4b000000030001000000030000000400010000003e000000')
+        self.assertEqual(tl.effect_sounds(b'xx' + mark + struct.pack('<i', 96108) + b'x' + mark + struct.pack('<i', 7)), [96108, 7])
+        self.assertEqual(tl.effect_sounds(b'nothing'), [])
 
     def test_a_shared_file_is_not_written_through(self):
         with tempfile.TemporaryDirectory() as t:

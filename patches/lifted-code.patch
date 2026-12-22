@@ -1966,6 +1966,22 @@ diff -ruN a/recompiled/ppu_recomp_030.cpp b/recompiled/ppu_recomp_030.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -10428,6 +10430,7 @@
+         goto loc_003DDEB8;
+ }
+ 
++extern "C" uint64_t ds_test_level_sfx_area(uint64_t area);   /* ds_break_test.cpp */
+ void func_003DDF38(ppu_context* ctx) {
+     PPU_MM_SNAP
+         uint64_t _cs_27 = ctx->gpr[27];
+@@ -10435,6 +10438,7 @@
+         uint64_t _cs_29 = ctx->gpr[29];
+         uint64_t _cs_30 = ctx->gpr[30];
+         uint64_t _cs_31 = ctx->gpr[31];
++        ctx->gpr[3] = ds_test_level_sfx_area(ctx->gpr[3]);   /* the explosions' sounds are in Boletaria's bank, not in that of the developers' test area 99 (PORT PATCH, NOTES fix 366) */
+         vm_write64(ctx->gpr[1] + -0xD0, ctx->gpr[1]); ctx->gpr[1] += -0xD0;
+         ctx->gpr[0] = ctx->lr;
+         vm_write64(ctx->gpr[1] + 0xB0, ctx->gpr[28]);
 diff -ruN a/recompiled/ppu_recomp_031.cpp b/recompiled/ppu_recomp_031.cpp
 --- a/recompiled/ppu_recomp_031.cpp	2026-10-31 08:09:11.217139100 -0700
 +++ b/recompiled/ppu_recomp_031.cpp	2026-10-31 08:09:16.977993400 -0700

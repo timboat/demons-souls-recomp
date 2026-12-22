@@ -332,12 +332,18 @@ PageState world_page_state(bool player_known)
     s.spots = &g_spots;
     return s;
 }
-/* Our own test level (docs/TEST_LEVEL.md): offered only when its launcher asks for it (DES_TEST_LEVEL=1: it uses save
- * folders of its own) and the game folder has it. DES_TEST_LEVEL=go also warps there once the save is loaded. */
+/* Our own test level (docs/TEST_LEVEL.md): offered only when it is asked for (DES_TEST_LEVEL=1) and the game folder has it,
+ * and only with a save folder of its own: without PS3_GAMEDATA_ROOT the program uses ./gamedata, the player's normal saves,
+ * and arriving in the level saves the game there. DES_TEST_LEVEL=go also warps there once the save is loaded. */
 static bool test_level_installed()
 {
     const char* e = getenv("DES_TEST_LEVEL");
     if (!e || (*e != '1' && strcmp(e, "go")) || !ppu_vfs_root) return false;
+    const char* root = getenv("PS3_GAMEDATA_ROOT");
+    if (!root || !*root) {
+        fprintf(stderr, "[modmenu] teleport: no test level: set PS3_GAMEDATA_ROOT to a save folder of its own first (docs/TEST_LEVEL.md)\n");
+        return false;
+    }
     const std::string f = std::string(ppu_vfs_root) + "/PS3_GAME/USRDIR/MAP/M99_70_00_00/m99_70_00_00.arealoadlist";
     FILE* h = fopen(f.c_str(), "rb");
     if (h) fclose(h);

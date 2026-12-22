@@ -9,6 +9,8 @@
   python tools/make_test_level.py ... --tiles <n>          floor tiles of 100 x 100 m (default: one more than the sections use)
   python tools/make_test_level.py ... --check              builds nothing: reads the level in the output folder again and
                                                            checks every reference in it
+  python tools/make_test_level.py ... --block 60           the same level in place of the disc's own m99_60_00_00 (only in the
+                                                           output folder): for the case that the new block 70 does not load
 
 The source folder is only read. The same options and game files always give the same bytes. The level has its own saves
 (PS3_GAMEDATA_ROOT, see docs/TEST_LEVEL.md): a save made in it must never get into a normal game, which has no such map.
@@ -16,7 +18,7 @@ The source folder is only read. The same options and game files always give the 
 The parts of the level come from the disc: the floor, its collision and navmesh from the developers' test map
 m99_99_98_10, the objects from OBJ/, the ground texture and light of area 99. New are the map file (MSB), the script and
 the load list. Which objects stand where is plain data: SECTIONS below. x = to the right, z = ahead, in metres; the player
-arrives at the near end of the section's tile (z = -45) and looks along +z.
+arrives at the near end of the section's tile (z = -45) and looks along +z (yaw 180: yaw 0 looks along -z).
 """
 import argparse
 import math
@@ -47,6 +49,9 @@ MODELS = {
     'o6242': (57, 'wood'), 'o6245': (70, 'barrel cart'), 'o6750': (49, 'stone'), 'o6751': (49, 'stone'),
     'o6752': (45, 'stone'),
 }
+# Models whose sounds are in the bank of another area (ds_se_m04, ds_se_m06), so they break without one here. They stand only in
+# the row "one of each": a group that is timed has to make its noise too.
+SILENT = {'o4211', 'o4215', 'o4217', 'o6750', 'o6751', 'o6752'}
 # Objects that explode when fire touches them -> BehaviorParam row of the explosion (Boletaria's own two kinds: fire damage
 # 155 / 165, half a second after the hit, radius 1.5 / 3 m). Every one of these gets an entity id and an event flag.
 EXPLOSIVE = {'o0140': 10190, 'o0141': 10200}
@@ -73,13 +78,13 @@ def group(name, at, step, size, models, grow=True, every_other=None):
 # and script text in build_lua, both take the section dict. Then make the level again and run --check.
 SECTIONS = [
     dict(name='break field', tile=0, ids=2001, flags=13101, spots={
-        101: (0, -22, 'the middle of the crates, the pottery and the heavy objects'),
-        102: (0, 20, 'between the two rows of powder barrels and the mixed block'),
+        101: (0, -22, 'between the crates and the close rows, the heavy heap ahead'),
+        102: (0, 0, 'before the two rows of powder barrels and the mixed block'),
         103: (0, 38, 'the sample row'),
     }, groups=[
         group('crates and barrels', (-5, -38), (-1.6, 1.6), (12, 10), ['o0106', 'o0105']),
-        group('pottery, close rows', (5, -38), (1.2, 2.5), (12, 4), ['o4215', 'o4211']),
-        group('heavy heap', (-5, -14), (-2.1, 2.5), (5, 5), ['o2402', 'o6750', 'o6242', 'o2400']),
+        group('crates and barrels, close rows', (5, -38), (1.2, 2.5), (12, 4), ['o0105', 'o0106']),
+        group('heavy heap', (-5, -14), (-2.1, 2.5), (5, 5), ['o2402', 'o6245', 'o6242', 'o2400']),
         group('small powder barrels, a chain', (-5, 14), (-1.2, 0), (10, 1), ['o0140'], grow=False),
         group('big powder barrels, a chain', (-5, 27), (-2.5, 0), (10, 1), ['o0141'], grow=False),
         group('one of each, 5 m apart', (-37.5, 44), (5, 0), (16, 1),
@@ -207,7 +212,7 @@ def build_msb(objects, tiles, lift):
                             owner_data(first_hit), eid=OWNER, draw=(0, 0, 0, 0)))
     for i, (eid, (x, z), tile) in enumerate(spots):
         b = bytearray(part_entry('c0000_%04d' % i, PLAYER_T, i, at['c0000'], (x, 0, tile * TILE + z), bytes(0x10), eid=eid,
-                                 draw=(0, 0, 0, 0), light=PLAYER_LIGHT))
+                                 draw=(0, 0, 0, 0), light=PLAYER_LIGHT, yaw=180.0))        # 0 would look along -z
         struct.pack_into('>I', b, struct.unpack_from('>I', b, 0x58)[0] + 8, 0x02000200)
         parts.append(bytes(b))
     parts += [part_entry(tile_name('h0000B0', i), HIT_T, i, at['h0000B0'], (0, 0, TILE * i), hit_data(), disp=(1, 0, 0, 0))
@@ -321,7 +326,7 @@ def describe(objects, tiles):
          'Keep the saves made here apart from your normal ones: a game folder without this level cannot load them.', '',
          '%d objects that break, %d loose pieces if all do, %d explode, %d models, %d floor tiles of 100 x 100 m' % (
              len(flat), pieces(flat), sum(o['id'] != -1 for o in flat), len({o['model'] for o in flat}), tiles),
-         'warp 99,70,<point>: 999 = the start (x %g, z %g)' % START]
+         'warp 99,%d,<point>: 999 = the start (x %g, z %g), looking along +z' % (MAP_ID >> 16 & 255, *START)]
     for i, (s, objs) in enumerate(zip(SECTIONS, objects)):
         L += ['', 'section %d: %s (tile %d, middle at z %g)' % (i + 1, s['name'], s['tile'], s['tile'] * TILE)]
         L += ['  point %d  x %6.1f  z %6.1f  %s' % (k, v[0], s['tile'] * TILE + v[1], v[2]) for k, v in sorted(s['spots'].items())]
@@ -373,6 +378,7 @@ def read_parts(msb):
         _, kind, idx, model = struct.unpack_from('>4i', e, 0)
         bo, to = struct.unpack_from('>2I', e, 0x58)
         out.append(dict(name=mr.ent_name(e), kind=kind, index=idx, model=model, pos=struct.unpack_from('>3f', e, 0x14),
+                        yaw=struct.unpack_from('>f', e, 0x24)[0],
                         draw=struct.unpack_from('>4I', e, 0x38), disp=struct.unpack_from('>4I', e, 0x48),
                         id=struct.unpack_from('>i', e, bo)[0], data=e[to:]))
     return out
@@ -422,6 +428,8 @@ def check_msb(b):
             '%s stands beside the floor' % p['name'])
         if p['kind'] in (FLOOR_T, OBJECT_T, HIT_T):
             say(p['draw'] == (1, 0, 0, 0), '%s: draw groups' % p['name'])
+        if p['kind'] == PLAYER_T:
+            say(p['yaw'] == 180.0, '%s does not look along +z' % p['name'])
         if p['kind'] == HIT_T:
             say(p['disp'] == (1, 0, 0, 0), '%s: display groups' % p['name'])
     obj = [p['pos'] for p in parts if p['kind'] == OBJECT_T]
@@ -457,6 +465,17 @@ def check_lua(lua, parts, models):
     if not any(p['kind'] == ENEMY_T and p['id'] == OWNER for p in parts):
         bad.append('no character %d to own the explosions' % OWNER)
     return bad
+
+
+def effect_sounds(ffx):
+    """The sounds an effect plays: action 0x4B, one number. 230 of the 243 such numbers in the disc's effect bundles are names
+    in its sound banks (the others are 970006000 and 777777775)."""
+    mark = bytes.fromhex('4b000000030001000000030000000400010000003e000000')
+    return [struct.unpack_from('<i', ffx, m.end())[0] for m in re.finditer(re.escape(mark), ffx)]
+
+
+def sound_names(usr, bank):
+    return set(re.findall(rb'[a-z]\d{9}', mr.rd(need(usr, 'SOUND', bank + '.mosb'))))
 
 
 def check(game, out):
@@ -507,7 +526,7 @@ def check(game, out):
     param = lambda name, d_: mr.Param(mr.bundle_entry(bnd, name), defs[d_])
     objp, npc, beh = param('objectparam', 'ObjectParam'), param('npcparam', 'NpcParam'), param('behaviorparam', 'BehaviorParam')
     think, bul, atk = param('npcthinkparam', 'NpcThinkParam'), param('bullet', 'BulletParam'), param('atkparam_npc', 'AtkParam')
-    boxes = {}
+    boxes, heard = {}, sound_names(usr, 'ds_se_main') | sound_names(usr, 'ds_se_m02')    # what is loaded here: ds_test_level_sfx_area
     for n, t in models:
         if t == M_OBJECT:
             row = int(n[1:])
@@ -517,6 +536,7 @@ def check(game, out):
             ids, boxes[n] = set(ob), struct.unpack_from('>6f', ob[200], 0x28)
             say({100, 200, 201, 300, 301} <= ids, '%s has no broken model, no pieces or no texture of its own: %s' % (n, sorted(ids)))
             say(row in objp.rows and objp.get(row, 'hp') == 1, '%s: ObjectParam gives it no single hit point' % n)
+            say(any(s[:5] == n.encode() for s in heard) == (n not in SILENT), '%s: the SILENT list is wrong about its sounds' % n)
         elif t == M_CHR:
             say(mr.find(usr, 'CHR', n, n + '.chrbnd.dcx') is not None, 'missing: CHR/%s/%s.chrbnd.dcx' % (n, n))
     rects = [(p['name'], p['pos'][0], p['pos'][2], boxes[models[p['model']][0]]) for p in parts if p['kind'] == OBJECT_T]
@@ -532,7 +552,11 @@ def check(game, out):
         say(b2 in bul.rows and bul.get(b2, 'atkId_Bullet') in atk.rows, 'behaviour %d leads to no explosion' % r)
         fx = b'f%07d.ffx' % bul.get(b2, 'sfxId_Bullet') if b2 in bul.rows else b'?'
         p = mr.find(usr, 'SFX', 'ds_sfxbnd_m02.ffxbnd')
-        say(p and fx in mr.rd(p), 'the m02 effects have no %s' % fx.decode())
+        ffx = [e['data'] for e in sf.Bnd3(mr.rd(p)).entries if e['name'].endswith('\\' + fx.decode())] if p else []
+        say(ffx, 'the m02 effects have no %s' % fx.decode())
+        for d in ffx:
+            snd = effect_sounds(d)
+            say(snd and all(b's%09d' % s in heard for s in snd), '%s: no sound for it in ds_se_main and ds_se_m02: %s' % (fx.decode(), snd))
     for p in parts:
         if p['kind'] == HIT_T:
             for page in struct.unpack_from('>16h', p['data'], 0x18):
@@ -550,6 +574,11 @@ def object_count(v):
     return n
 
 
+def use_block(block):
+    global BLOCK, MAP_ID
+    BLOCK, MAP_ID = 'm99_%02d_00_00' % block, 99 << 24 | block << 16
+
+
 def main():
     ap = argparse.ArgumentParser(description='Our own test level %s, made from your game folder (developer tool)' % BLOCK)
     ap.add_argument('game', nargs='?', default=os.path.join(ROOT, 'game'))
@@ -557,8 +586,10 @@ def main():
     ap.add_argument('--files-only', action='store_true', help="only the level's files, not a complete game folder")
     ap.add_argument('--objects', type=object_count, default=SIZES['medium'], help='small, medium, large or a number from 50 to 450')
     ap.add_argument('--tiles', type=int, choices=range(1, 21), metavar='1..20')
+    ap.add_argument('--block', type=int, choices=(60, 70), default=70, help="60: in place of the disc's m99_60_00_00 (a fallback)")
     ap.add_argument('--check', action='store_true', help='only check the level that is in the output folder')
     a = ap.parse_args()
+    use_block(a.block)
     usr = os.path.join(a.game, mr.USR)
     if not os.path.isdir(usr):
         sys.exit('%s is not a game folder (no %s in it)' % (a.game, mr.USR))

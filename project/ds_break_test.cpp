@@ -257,10 +257,11 @@ void step(ppu_context* ctx)
 
 }   // namespace
 
-/* From the lifted func_00515728 (patches/lifted-code.patch), which loads an area's visual effects,
- * SFX/ds_sfxbnd_mNN.ffxbnd (r3 = area). The game knows no such bundle for the developers' test area 99, and the disc has
- * none, so nothing there showed an explosion's fire: our test level (docs/TEST_LEVEL.md) borrows Boletaria's. No level
- * a player can reach in the normal game is in area 99. */
+/* From two lifted functions (patches/lifted-code.patch), r3 = area. func_00515728 loads an area's visual effects,
+ * SFX/ds_sfxbnd_mNN.ffxbnd: the game knows no such bundle for the developers' test area 99, and the disc has none. func_003DDF38
+ * loads its sounds, SOUND/ds_se_mNN and ds_bgm_mNN: those of area 99 hold two names, and not s000096108, the bang of both
+ * powder barrels. So an explosion there would be invisible and silent: our test level (docs/TEST_LEVEL.md) borrows
+ * Boletaria's. No level a player can reach in the normal game is in area 99. */
 extern "C" uint64_t ds_test_level_sfx_area(uint64_t area) { return (uint32_t)area == 99 ? 2 : area; }
 
 /* from br_step (ds_boss_rush.cpp): the top of every game step, on the game thread */
