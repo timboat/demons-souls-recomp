@@ -385,10 +385,10 @@ index 0000000..6b18214
 +#endif /* PS3EMU_TIMER_SLACK_H */
 diff --git a/libs/audio/audio_hold.h b/libs/audio/audio_hold.h
 new file mode 100644
-index 0000000..106d47f
+index 0000000..ca88c5a
 --- /dev/null
 +++ b/libs/audio/audio_hold.h
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,110 @@
 +/* How much sound the mixing thread keeps queued in front of the device (cellAudio.c; Demon's Souls NOTES
 + * fix 345). Plain functions, so tests/test_audio_hold.c checks them without a device.
 + *
@@ -479,6 +479,23 @@ index 0000000..106d47f
 +    if (queued > h->target + h->block) return 1;
 +    if (queued + h->block < h->target) return -1;
 +    return 0;
++}
++
++/* When to mix the next block (Demon's Souls NOTES fix 378). *due is the schedule on real time, moved on by a step
++ * here; the return value is the time to wait for. The game is woken once for every block and writes
++ * the next one then. A thread that came late used to mix the missed blocks at once: the game had filled only the
++ * first of them, so a stall of 10 to 48 ms added silence of about its own length. Now two blocks are never less
++ * than three quarters of a period apart: the missed ones follow a third faster than normal, the game fills each
++ * of them, and the schedule is back on real time after about three times the stall. full: the queue is over its
++ * level (audio_hold_steer = 1). What is still missing then was lost while the device ran dry, and making it up
++ * would only put more sound in front of the device: the schedule starts again from here. */
++static inline double audio_next_mix(double* due, double now, double step, double period, int full)
++{
++    const double soonest = now + 0.75 * period;
++    *due += step;
++    if (*due >= soonest) return *due;
++    if (full) return *due = now + step;
++    return soonest;
 +}
 +
 +#endif
@@ -627,7 +644,7 @@ index 0000000..7a9213a
 +
 +#endif
 diff --git a/libs/audio/cellAudio.c b/libs/audio/cellAudio.c
-index 02b751b..2339888 100644
+index 02b751b..24db1d1 100644
 --- a/libs/audio/cellAudio.c
 +++ b/libs/audio/cellAudio.c
 @@ -31,6 +31,9 @@ extern int      sys_event_queue_push_by_id(uint32_t queue_id,
@@ -1142,7 +1159,7 @@ index 02b751b..2339888 100644
  static unsigned __stdcall audio_mix_thread_func(void* arg)
  {
      (void)arg;
-@@ -585,31 +877,101 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
+@@ -585,31 +877,106 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
       * dropped the surplus: 20% of the audio thrown away, and a guest mixer
       * (GH3's FMOD) that could not keep ahead of the read index played gaps.
       * With no device, pace on the performance counter instead. */
@@ -1157,8 +1174,9 @@ index 02b751b..2339888 100644
 +     * QPC. AUDIO_DEVICE_PACED=1 brings the old loop back. */
      LARGE_INTEGER qf, q0; QueryPerformanceFrequency(&qf); QueryPerformanceCounter(&q0);
 +    const double period = (double)CELL_AUDIO_BLOCK_SAMPLES * (double)qf.QuadPart / CELL_AUDIO_SAMPLE_RATE;
-+    double due = (double)q0.QuadPart;
++    double due = (double)q0.QuadPart, mark = due;   /* the schedule on real time; when to mix the next block */
 +    const int device_paced = getenv("AUDIO_DEVICE_PACED") ? 1 : 0;
++    const int burst = getenv("AUDIO_BURST") ? 1 : 0;   /* =1: missed blocks all at once, as before fix 378 */
 +#if AUDIO_BACKEND_WASAPI
 +    /* The queue level the clock steers to. Every frame queued is that much later at the speaker:
 +     * the old half-full 60 ms buffer (~30 ms, drifting to its 3/4 edge = 45 ms within minutes -- the
@@ -1213,7 +1231,7 @@ index 02b751b..2339888 100644
 -            if (now.QuadPart - due > qf.QuadPart / 20)
 -                q0.QuadPart = now.QuadPart -
 -                    (long long)(blocks * CELL_AUDIO_BLOCK_SAMPLES * qf.QuadPart / CELL_AUDIO_SAMPLE_RATE);
-+            const double left = due - (double)now.QuadPart;
++            const double left = mark - (double)now.QuadPart;
 +            if (left > 0) {
 +                /* 1 ms sleeps (the process runs timeBeginPeriod(1)), then yield to the mark */
 +                if (left > (double)qf.QuadPart / 667) Sleep(1); else SwitchToThread();
@@ -1221,9 +1239,10 @@ index 02b751b..2339888 100644
 +            }
 +            /* More than 50 ms behind (a hitch, a debugger stop, the device
 +             * just went away): drop the backlog instead of mixing it in a burst. */
-+            const int dropped = -left > (double)qf.QuadPart / 20;
++            const int dropped = (double)now.QuadPart - due > (double)qf.QuadPart / 20;
 +            if (dropped) { due = (double)now.QuadPart; sec.late++; }
 +            double step = period;
++            int full = 0;
 +#if AUDIO_BACKEND_WASAPI
 +            if (room >= 0) {
 +                const UINT32 queued = s_wasapi_buf_frames - (UINT32)room;
@@ -1240,14 +1259,17 @@ index 02b751b..2339888 100644
 +                            fprintf(stderr, "[cellAudio] a calm minute: queue now held at %.1f ms\n", hold.target / 48.0);
 +                    }
 +                }
-+                step += period / 16 * audio_hold_steer(&hold, queued);   /* device slower / faster than QPC */
++                const int steer = audio_hold_steer(&hold, queued);   /* device slower / faster than QPC */
++                step += period / 16 * steer;
++                full = steer > 0;
 +                const float q_ms = queued / 48.0f;
 +                sec_q += q_ms; sec.q_max = q_ms > sec.q_max ? q_ms : sec.q_max;
 +                sec.q_min = !sec_q_n++ || q_ms < sec.q_min ? q_ms : sec.q_min;
 +                g_audio_q_sum += queued; g_audio_q_n++; if (queued < g_audio_q_min) g_audio_q_min = queued;
 +            }
 +#endif
-+            due += step;
++            /* A shorter hitch: the missed blocks one after the other, not at once (audio_hold.h). */
++            mark = burst ? (due += step) : audio_next_mix(&due, (double)now.QuadPart, step, period, full);
          }
          blocks++;
          /* Mix and submit one block */
@@ -1259,7 +1281,7 @@ index 02b751b..2339888 100644
          /* AUDIO_PEAK=1: report the mixed block's peak amplitude periodically so
           * "is any port producing sound" is answerable (LBP Bink movie audio). */
          { static int _ap = -1; if (_ap < 0) _ap = getenv("AUDIO_PEAK") ? 1 : 0;
-@@ -621,8 +983,17 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
+@@ -621,8 +988,17 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
          /* AUDIO_WAV=<file>: append the final mix as raw f32le stereo 48 kHz
           * (ffmpeg -f f32le -ar 48000 -ac 2 -i <file>). */
          { static FILE* _wf = (FILE*)-1;
@@ -1278,7 +1300,7 @@ index 02b751b..2339888 100644
          audio_backend_submit(s_mix_buffer, CELL_AUDIO_BLOCK_SAMPLES);
          /* AUDIO_RATE=1: blocks mixed vs real time, and frames dropped. */
          { static int on = -1; if (on < 0) on = getenv("AUDIO_RATE") ? 1 : 0;
-@@ -631,39 +1002,220 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
+@@ -631,39 +1007,225 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
              { int nz = 0; for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * 2; i++) if (s_mix_buffer[i] != 0.0f) { nz = 1; break; }
                if (!nz) z++; }
              if (now - t0 >= 5000) {
@@ -1358,8 +1380,9 @@ index 02b751b..2339888 100644
 + * PS3_AUDIO_TARGET_MS (default 20) +/- one block by stretching or shrinking
 + * the period by 1/16 when the device clock drifts, a device that runs dry
 + * raises the target one block (to at most 60 ms) and a calm minute lowers it
-+ * again (audio_hold.h), and more than 50 ms behind drops the
-+ * backlog instead of mixing it in a burst. AUDIO_DEVICE_PACED=1 brings the old
++ * again (audio_hold.h), more than 50 ms behind drops the
++ * backlog instead of mixing it in a burst, and after a shorter hitch the missed
++ * blocks follow a third faster, never at once. AUDIO_DEVICE_PACED=1 brings the old
 + * loop back; AUDIO_RATE=1 reports the rate, the queue and the underruns. */
  static void* audio_mix_thread_func(void* arg)
  {
@@ -1393,24 +1416,26 @@ index 02b751b..2339888 100644
 +    audio_hold_init(&hold, target, target > target_max ? target : target_max, CELL_AUDIO_BLOCK_SAMPLES,
 +                    (uint64_t)(audio_now_ns() / 1e6));
 +    const int rate_log = getenv("AUDIO_RATE") ? 1 : 0;
++    const int burst = getenv("AUDIO_BURST") ? 1 : 0;   /* =1: missed blocks all at once, as before fix 378 */
 +    double quiet_until = 0;   /* a stall of the thread itself (the process was frozen): not the device's fault */
 +    int was_quiet = 0;
-+    double due = audio_now_ns(), last_mix = 0, worst_gap = 0, t_log = due;
++    double due = audio_now_ns(), mark = due, last_mix = 0, worst_gap = 0, t_log = due;   /* due: the schedule on real time, mark: when to mix */
 +    unsigned long long blocks = 0, n_log = 0, under_log = 0, late_drops = 0, miss_log = 0;
 +    double q_sum = 0; u32 q_min = 0xFFFFFFFFu; unsigned q_n = 0;
 +
      while (s_mix_thread_running) {
 +        double now = audio_now_ns();
-+        const double left = due - now;
++        const double left = mark - now;
 +        if (left > 0) {
 +            if (left > 1.5e6) { struct timespec ts = { 0, 1000000 }; nanosleep(&ts, NULL); }
 +            else if (left > 2e5) sched_yield();
 +            continue;
 +        }
-+        const int dropped = -left > 50e6;
++        const int dropped = now - due > 50e6;
 +        if (dropped) { due = now; late_drops++; }   /* a hitch: no burst to catch up */
 +        if (-left > 1e9) quiet_until = now + 1e9;         /* the process was frozen (Android cached it): the queue ran empty with it */
 +        double step = period;
++        int full = 0;
 +        if (have_dev) {
 +            u32 queued = audio_backend_queued_samples();
 +            /* The device was not being fed on purpose (the app in the background, a reopen, a frozen process):
@@ -1436,10 +1461,12 @@ index 02b751b..2339888 100644
 +                    fprintf(stderr, "[cellAudio] %s: queue now held at %.1f ms\n",
 +                            hold.target > before ? "device ran dry" : "a calm minute", hold.target / 48.0);
 +            }
-+            step += period / 16 * audio_hold_steer(&hold, queued);   /* device slower / faster */
++            const int steer = audio_hold_steer(&hold, queued);   /* device slower / faster */
++            step += period / 16 * steer;
++            full = steer > 0;
 +            q_sum += queued; q_n++; if (queued < q_min) q_min = queued;
 +        }
-+        due += step;
++        mark = burst ? (due += step) : audio_next_mix(&due, now, step, period, full);   /* audio_hold.h */
 +        if (last_mix > 0 && now - last_mix > worst_gap) worst_gap = now - last_mix;
 +        last_mix = now;
 +        blocks++; n_log++;
@@ -1506,7 +1533,7 @@ index 02b751b..2339888 100644
          }
      }
  
-@@ -739,7 +1291,10 @@ s32 cellAudioInit(void)
+@@ -739,7 +1301,10 @@ s32 cellAudioInit(void)
      memset(s_notify_queues, 0, sizeof(s_notify_queues));
      mutex_init(&s_audio_mutex);
  
@@ -1518,7 +1545,7 @@ index 02b751b..2339888 100644
          printf("[cellAudio] WARNING: Audio backend init failed, continuing silently\n");
          /* Don't fail -- games should still run without audio */
      }
-@@ -934,6 +1489,33 @@ s32 cellAudioPortStop(u32 portNum)
+@@ -934,6 +1499,33 @@ s32 cellAudioPortStop(u32 portNum)
      return CELL_OK;
  }
  
@@ -1554,14 +1581,15 @@ index 02b751b..2339888 100644
      uint32_t tag_ea = (uint32_t)(uintptr_t)tag;
 diff --git a/libs/audio/tests/test_audio_hold.c b/libs/audio/tests/test_audio_hold.c
 new file mode 100644
-index 0000000..36ac46a
+index 0000000..c074315
 --- /dev/null
 +++ b/libs/audio/tests/test_audio_hold.c
-@@ -0,0 +1,131 @@
-+/* The level the mixing thread holds in front of the device (audio_hold.h; Demon's Souls NOTES fix 345), on a
+@@ -0,0 +1,172 @@
++/* The level the mixing thread holds in front of the device (audio_hold.h; Demon's Souls NOTES fixes 345, 378), on a
 + * model of the loop in cellAudio.c: one block every 5.33 ms, a device that takes `bite` frames at a time, a
 + * hitch of the mixing thread. The old rule (raise on every block mixed while the queue is low,
-+ * never lower) runs beside it as the control.
++ * never lower) runs beside it as the control. For short hitches the game is in the model too: it writes one
++ * block GAME_MS after each wake, and a block mixed before that is silent.
 + *
 + *   clang -std=gnu17 libs/audio/tests/test_audio_hold.c -o test_audio_hold && ./test_audio_hold
 + */
@@ -1572,7 +1600,10 @@ index 0000000..36ac46a
 +#define BLOCK 256u
 +#define PERIOD (1000.0 * BLOCK / 48000.0)   /* ms */
 +
-+typedef struct { double end_ms; double silent_ms; double mean_q_ms; unsigned dry; } Result;
++#define GAME_MS 1.5
++typedef struct { double end_ms; double silent_ms; double mean_q_ms; unsigned dry; double empty_ms, off_ms; } Result;
++/* empty_ms = blocks the game had not written yet; off_ms = blocks made against real time, at the end. */
++static int g_burst;   /* 1 = the missed blocks at once, the loop before fix 378 */
 +
 +/* Runs `secs` seconds; at each of n hitch times the thread sleeps hitch_ms. The device consumes `rate`
 + * frames a ms in bites. mean_q_ms = the queue over the last 5 s, silent_ms = what the device played dry. */
@@ -1581,12 +1612,13 @@ index 0000000..36ac46a
 +{
 +    AudioHold h;
 +    audio_hold_init(&h, base, max, BLOCK, 0);
-+    double now = 0, due = 0, q = base, dev_next = bite / rate, silent = 0, sum = 0;
-+    long blocks = 0, cnt = 0;
++    double now = 0, due = 0, mark = 0, q = base, dev_next = bite / rate, silent = 0, sum = 0;
++    long blocks = 0, cnt = 0, empty = 0;
++    double last = -1000;
 +    int k = 0;
 +    while (now < secs * 1000.0) {
 +        if (k < n && now >= at[k] * 1000.0) { now += hitch_ms; k++; }
-+        if (now < due) now = due;
++        if (now < mark) now = mark;
 +        while (dev_next <= now) {
 +            if (q < bite) { silent += (bite - q) / rate; q = 0; } else q -= bite;
 +            dev_next += bite / rate;
@@ -1599,12 +1631,14 @@ index 0000000..36ac46a
 +            else if (q < BLOCK / 2 && h.target + BLOCK <= h.max) h.target += BLOCK;   /* the old rule */
 +        }
 +        step += PERIOD / 16 * audio_hold_steer(&h, (uint32_t)q);
-+        due += step;
++        mark = fixed && !g_burst ? audio_next_mix(&due, now, step, PERIOD, audio_hold_steer(&h, (uint32_t)q) > 0) : (due += step);
++        if (now - last < GAME_MS) empty++;
++        last = now;
 +        q += BLOCK;
 +        blocks++;
 +        if (now > secs * 1000.0 - 5000.0) { sum += q - BLOCK; cnt++; }
 +    }
-+    return (Result){ h.target / 48.0, silent, cnt ? sum / cnt / 48.0 : 0, h.dry };
++    return (Result){ h.target / 48.0, silent, cnt ? sum / cnt / 48.0 : 0, h.dry, empty * PERIOD, blocks * PERIOD - now };
 +}
 +
 +static void both(const char* what, uint32_t base, uint32_t max, uint32_t bite, double rate, double secs,
@@ -1661,6 +1695,40 @@ index 0000000..36ac46a
 +      printf("  low %u times\n", f.dry);
 +      assert(f.dry < 40); }
 +
++    /* A stall of the whole program, 6 to 48 ms (fix 378): what is heard as silence, the mean over the moment it
++     * comes in the device's 10 ms and the block's 5.33 ms. The burst loses the stall's own length once more. The
++     * blocks stay on real time but for what the device played dry, and the queue comes back to its level. */
++    for (int host = 0; host < 2; host++) {
++        const uint32_t base = host ? 960 : 720, max = host ? 2880 : 1440, bite = host ? 256 : 480;
++        for (double hitch = 6; hitch < 50; hitch += hitch < 10 ? 2 : hitch < 45 ? 5 : 3) {
++            double was[2] = { 0, 0 }, is[2] = { 0, 0 }, q0 = 0, q1 = 0, qb = 0, off = 0; int n = 0;
++            for (double t = 10; t < 10.032; t += 0.0013, n++) {
++                g_burst = 1; const Result a = run(1, base, max, bite, 48, 20, &t, 1, hitch);
++                g_burst = 0; const Result b = run(1, base, max, bite, 48, 20, &t, 1, hitch);
++                const Result c = run(1, base, max, bite, 48, 20, &t, 0, 0);
++                was[0] += a.silent_ms; was[1] += a.empty_ms; is[0] += b.silent_ms; is[1] += b.empty_ms;
++                q0 += c.mean_q_ms; q1 += b.mean_q_ms - (b.end_ms - base / 48.0); qb += a.mean_q_ms - (a.end_ms - base / 48.0);
++                const double o1 = b.off_ms - c.off_ms;
++                if (o1 < off) off = o1;
++                assert(b.empty_ms == 0);
++                assert(o1 > -b.silent_ms - 11.0 && o1 < (b.end_ms - base / 48.0) + 11.0);
++            }
++            printf("%s, a %2.0f ms stall: at once: dry %4.1f + empty blocks %4.1f ms, queue %4.1f | one by one: dry %4.1f + %3.1f ms, queue %4.1f (no stall %4.1f), blocks %5.1f ms off at worst\n",
++                   host ? "sdl" : "windows", hitch, was[0] / n, was[1] / n, qb / n, is[0] / n, is[1] / n, q1 / n, q0 / n, off);
++            assert(is[0] + is[1] < was[0] + was[1] + 0.01);
++            assert(q1 / n > q0 / n - 5.4 && q1 / n < q0 / n + 5.4);
++        }
++    }
++    /* Jitter: every block up to 4 ms late, for a minute. The blocks stay on real time. */
++    { double due = 0, mark = 0, now = 0; long n = 0; unsigned r = 1;
++      while (now < 60000) {
++          r = r * 1103515245u + 12345u;
++          now = (mark > now ? mark : now) + (r >> 16 & 1023) / 256.0 * ((r >> 27 & 7) == 0);
++          mark = audio_next_mix(&due, now, PERIOD, PERIOD, 0); n++;
++      }
++      printf("jitter up to 4 ms on one block in eight, no device: %.2f ms off after a minute\n", n * PERIOD - now);
++      assert(n * PERIOD - now > -6 && n * PERIOD - now < 6); }
++
 +    /* Linux, macOS, Android (SDL): 20 ms held, 60 ms at most, bites of 256 frames. */
 +    both("sdl, one 60 ms hitch, 60 s", 960, 2880, 256, 48, 60, one, 1, 60, &o, &f);
 +    assert(o.end_ms > 40.0 && f.end_ms == 20.0 && f.silent_ms <= o.silent_ms);
@@ -1687,6 +1755,153 @@ index 0000000..36ac46a
 +          assert(x.mean_q_ms < 26.0 && x.silent_ms < 25.0);
 +      } }
 +    printf("test_audio_hold: ok\n");
++    return 0;
++}
+diff --git a/libs/audio/tests/test_audio_posix_loop.c b/libs/audio/tests/test_audio_posix_loop.c
+new file mode 100644
+index 0000000..97242e9
+--- /dev/null
++++ b/libs/audio/tests/test_audio_posix_loop.c
+@@ -0,0 +1,141 @@
++/* The Linux / macOS / Android mixing thread of cellAudio.c against a made-up output device and a made-up game
++ * (Demon's Souls NOTES fix 378): stalls of 10 to 45 ms, with the missed blocks at once (AUDIO_BURST=1) and one by
++ * one. The loop's own text is taken out of cellAudio.c, so this runs on Windows too and needs no SDL. The device takes
++ * 256 frames at a time. From the ps3recomp root:
++ *
++ *   python -c "s=open('libs/audio/cellAudio.c').read(); a=s.index('static unsigned long long s_posix_underruns'); b=s.index('#endif\n\nstatic int audio_start_mix_thread'); open('posix_loop.inc','w').write(s[a:b])"
++ *   clang -std=gnu17 -D_CRT_SECURE_NO_WARNINGS -I. -Ilibs/audio libs/audio/tests/test_audio_posix_loop.c -o t && ./t
++ * (-lwinmm on Windows, -lpthread elsewhere)
++ */
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include "audio_hold.h"
++#ifdef _WIN32
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++#include <mmsystem.h>
++#include <time.h>
++#define CLOCK_MONOTONIC 1
++static double ms_now(void) { LARGE_INTEGER f, c; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c); return (double)c.QuadPart * 1000.0 / (double)f.QuadPart; }
++static int fake_clock(int id, struct timespec* t) { (void)id; const double n = ms_now() * 1e6; t->tv_sec = (time_t)(n / 1e9); t->tv_nsec = (long)(n - (double)t->tv_sec * 1e9); return 0; }
++#define clock_gettime fake_clock
++#define nanosleep(a, b) ((void)(a), Sleep(1))
++#define sched_yield SwitchToThread
++#define usleep(us) Sleep((us) / 1000)
++static void ms_sleep(int ms) { Sleep((DWORD)ms); }
++static CRITICAL_SECTION f_cs;
++#define LOCK() EnterCriticalSection(&f_cs)
++#define UNLOCK() LeaveCriticalSection(&f_cs)
++static int set_burst(int on) { return _putenv(on ? "AUDIO_BURST=1" : "AUDIO_BURST="); }
++#else
++#include <dirent.h>
++#include <pthread.h>
++#include <sched.h>
++#include <time.h>
++#include <unistd.h>
++static double ms_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6; }
++static void ms_sleep(int ms) { usleep((useconds_t)ms * 1000); }
++static pthread_mutex_t f_cs = PTHREAD_MUTEX_INITIALIZER;
++#define LOCK() pthread_mutex_lock(&f_cs)
++#define UNLOCK() pthread_mutex_unlock(&f_cs)
++static int set_burst(int on) { return on ? setenv("AUDIO_BURST", "1", 1) : unsetenv("AUDIO_BURST"); }
++#endif
++typedef uint32_t u32;
++#define CELL_AUDIO_BLOCK_SAMPLES 256
++#define CELL_AUDIO_SAMPLE_RATE 48000
++
++/* ---- the device: 256 frames every 5.33 ms ---- */
++static float  s_mix_buffer[CELL_AUDIO_BLOCK_SAMPLES * 2];
++static volatile int s_mix_thread_running, f_stall_ms, f_ended;
++static unsigned char f_sound[65536];
++static double f_t0, f_ticks, f_queue, f_in, f_empty, f_dry;
++static unsigned long long s_notify_missed, f_blocks;
++static void drain(void)
++{
++    const double n = (double)(long long)((ms_now() - f_t0) * 48.0 / 256.0);
++    for (; f_ticks < n; f_ticks += 1.0) {
++        const double take = f_queue < 256 ? f_queue : 256;
++        for (double k = 0; k < take; k += 1.0) f_empty += !f_sound[(long long)(f_in - f_queue + k) & 65535];
++        f_dry += 256 - take; f_queue -= take;
++    }
++}
++static void audio_backend_submit(const float* s, u32 n)
++{
++    LOCK(); drain();
++    for (u32 k = 0; k < n; k++) f_sound[(long long)(f_in + k) & 65535] = s[2 * k] != 0.0f;
++    f_in += n; f_queue += n; UNLOCK();
++}
++static u32 audio_backend_queued_samples(void) { LOCK(); drain(); const u32 q = (u32)f_queue; UNLOCK(); return q; }
++static int audio_backend_room(void) { return 4096; }
++static int audio_backend_quiet(void) { return 0; }
++static int audio_backend_watchdog(u32 q, u32 t) { (void)q; (void)t; return 0; }
++static void audio_submit_silence(u32 n) { float z[512] = { 0 }; for (; n; ) { const u32 k = n < 256 ? n : 256; audio_backend_submit(z, k); n -= k; } }
++static void sys_event_spu_backlog(uint32_t* a, uint32_t* b) { *a = 1; *b = 0; }
++int ps3_audio_thread_realtime(void) { return 0; }
++
++/* ---- the game: woken once a block, it has written the next one GAME_MS later ---- */
++#define GAME_MS 1.5
++static double f_woken;
++static void audio_notify_event_queues(void) { f_woken = ms_now(); f_blocks++; }
++static void stall(void)   /* the whole program stands still, the game too; on the mixing thread, whenever it reads the clock */
++{
++    if (!f_stall_ms) return;
++    const double t = ms_now(); const int h = f_stall_ms; f_stall_ms = 0; ms_sleep(h);
++    if (t - f_woken < GAME_MS) f_woken += ms_now() - t;
++}
++static int mixer_clock(int id, struct timespec* t) { stall(); return clock_gettime(id, t); }
++static void audio_mix_one_block(void)
++{ const float v = ms_now() - f_woken >= GAME_MS ? 0.25f : 0.0f; for (int i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * 2; i++) s_mix_buffer[i] = v; }
++
++/* the loop itself, without its own headers */
++#undef clock_gettime
++#define clock_gettime mixer_clock
++#include "posix_loop.inc"
++
++#ifdef _WIN32
++static DWORD WINAPI mixer(LPVOID p) { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); audio_mix_thread_func(p); f_ended = 1; return 0; }
++static void go(void) { CloseHandle(CreateThread(NULL, 0, mixer, NULL, 0, NULL)); }
++#else
++static void* mixer(void* p) { audio_mix_thread_func(p); f_ended = 1; return NULL; }
++static void go(void) { pthread_t t; pthread_create(&t, NULL, mixer, NULL); pthread_detach(t); }
++#endif
++
++static double heard(void) { LOCK(); drain(); const double v = (f_empty + f_dry) / 48.0; UNLOCK(); return v; }
++static double stalls(int burst, double* queue)
++{
++    static const int ms[] = { 10, 15, 20, 30, 45 };
++    const char* what = burst ? "missed blocks at once" : "one by one";
++    double sum = 0, q = 0;
++    set_burst(burst);
++    f_t0 = ms_now(); f_ticks = f_queue = 0; f_ended = 0; s_mix_thread_running = 1; go();
++    ms_sleep(500);
++    const double t0 = ms_now(); const unsigned long long b0 = f_blocks; const double d0 = f_dry;
++    for (int i = 0; i < 5; i++) {
++        double one = 0;
++        for (int r = 0; r < 4; r++) { ms_sleep(293); const double was = heard(); f_stall_ms = ms[i]; ms_sleep(300); one += heard() - was; }
++        printf("  %s, a %d ms stall: %.1f ms of silence\n", what, ms[i], one / 4);
++        sum += one;
++    }
++    for (int i = 0; i < 100; i++) { q += audio_backend_queued_samples() / 48.0; ms_sleep(7); }
++    *queue = q / 100;
++    printf("  %s: %.0f ms of silence in 20 stalls, queue %.1f ms after them; blocks %.1f ms off real time, %.1f ms played dry\n", what, sum, *queue,
++           (double)(f_blocks - b0) * 256 / 48.0 - (ms_now() - t0), (f_dry - d0) / 48.0);
++    s_mix_thread_running = 0;
++    while (!f_ended) ms_sleep(1);
++    return sum;
++}
++
++int main(void)
++{
++    setvbuf(stdout, NULL, _IONBF, 0);
++#ifdef _WIN32
++    timeBeginPeriod(1); InitializeCriticalSection(&f_cs);
++#endif
++    double qa, qb;
++    const double was = stalls(1, &qa), is = stalls(0, &qb);
++    if (!(is < was * 0.6) || qb < 14 || qb > 63) { printf("FAIL\n"); return 1; }
++    printf("test_audio_posix_loop: ok\n");
 +    return 0;
 +}
 diff --git a/libs/audio/tests/test_audio_stall.c b/libs/audio/tests/test_audio_stall.c
@@ -1805,16 +2020,18 @@ index 0000000..e66b075
 +}
 diff --git a/libs/audio/tests/test_audio_wasapi_loop.c b/libs/audio/tests/test_audio_wasapi_loop.c
 new file mode 100644
-index 0000000..a606046
+index 0000000..8a7aab6
 --- /dev/null
 +++ b/libs/audio/tests/test_audio_wasapi_loop.c
-@@ -0,0 +1,161 @@
-+/* The Windows mixing thread of cellAudio.c against a made-up output device (Demon's Souls NOTES fix 345): no
+@@ -0,0 +1,226 @@
++/* The Windows mixing thread of cellAudio.c against a made-up output device (Demon's Souls NOTES fixes 345, 378): no
 + * sound hardware is touched. The device takes 480 frames every 10 ms of real time. Checked: a hitch of the
 + * thread leaves the target where it was, a device that goes away is opened again, the performance lines say so.
 + *
 + *   clang -std=gnu17 -D_CRT_SECURE_NO_WARNINGS -Iinclude -Ilibs/audio libs/audio/tests/test_audio_wasapi_loop.c
 + *         -lole32 -lwinmm -o test_audio_wasapi_loop.exe && ./test_audio_wasapi_loop.exe
++ * A made-up game writes one block after each wake, as the real one does. Stalls of 10 to 45 ms, with the missed blocks
++ * at once (AUDIO_BURST=1) and one by one: the silence in what the device played, and the level of the queue after it.
 + * -DOLD_LOOP leaves out what a cellAudio.c from before the fix does not have (it then only prints).
 + */
 +#define WIN32_LEAN_AND_MEAN
@@ -1835,6 +2052,8 @@ index 0000000..a606046
 +static int      f_gone, f_refuse, f_opens, f_hitch_ms;
 +static double   f_t0, f_ticks, f_queue, f_played;
 +static BYTE     f_buf[4096 * 8];
++static BYTE     f_sound[65536];                /* per frame handed over: 1 = it holds sound */
++static double   f_in, f_empty, f_dry;          /* frames handed over; played as silence: empty ones, none there */
 +static double ms_now(void) { LARGE_INTEGER f, c; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c);
 +                             return (double)c.QuadPart * 1000.0 / (double)f.QuadPart; }
 +static void drain(void)
@@ -1842,6 +2061,8 @@ index 0000000..a606046
 +    const double n = (double)(long long)((ms_now() - f_t0) / 10.0);
 +    for (; f_ticks < n; f_ticks += 1.0) {
 +        const double take = f_queue < 480 ? f_queue : 480;
++        for (double k = 0; k < take; k += 1.0) f_empty += !f_sound[(long long)(f_in - f_queue + k) & 65535];
++        f_dry += 480 - take;
 +        f_queue -= take; f_played += take;
 +    }
 +}
@@ -1867,7 +2088,9 @@ index 0000000..a606046
 +static HRESULT STDMETHODCALLTYPE c_svc(IAudioClient*, const IID*, void**);
 +static IAudioClientVtbl cv; static IAudioClient fc = { &cv };
 +static HRESULT STDMETHODCALLTYPE r_get(IAudioRenderClient* t, UINT32 n, BYTE** b) { (void)t; (void)n; *b = f_buf; return S_OK; }
-+static HRESULT STDMETHODCALLTYPE r_rel(IAudioRenderClient* t, UINT32 n, DWORD f) { (void)t; (void)f; EnterCriticalSection(&f_lock); f_queue += n; LeaveCriticalSection(&f_lock); return S_OK; }
++static HRESULT STDMETHODCALLTYPE r_rel(IAudioRenderClient* t, UINT32 n, DWORD f) { (void)t; (void)f; EnterCriticalSection(&f_lock);
++  for (UINT32 k = 0; k < n; k++) f_sound[(long long)(f_in + k) & 65535] = ((float*)f_buf)[2 * k] != 0.0f;
++  f_in += n; f_queue += n; LeaveCriticalSection(&f_lock); return S_OK; }
 +static IAudioRenderClientVtbl rv; static IAudioRenderClient fr = { &rv };
 +static HRESULT STDMETHODCALLTYPE k_freq(IAudioClock* t, UINT64* f) { (void)t; *f = 48000; return S_OK; }
 +static HRESULT STDMETHODCALLTYPE k_pos(IAudioClock* t, UINT64* p, UINT64* at)   /* 20 ms more between buffer and speaker */
@@ -1896,7 +2119,22 @@ index 0000000..a606046
 +void spu_lockline_unlock(void) {}
 +void ps3_hle_register_ctx(uint32_t n, const char* s, void (*f)(ppu_context*)) { (void)n; (void)s; (void)f; }
 +static int f_events;
-+int sys_event_queue_push_by_id(uint32_t q, uint64_t a, uint64_t b, uint64_t c, uint64_t d) { (void)q; (void)a; (void)b; (void)c; (void)d; f_events++; return 0; }
++static HANDLE f_wake;   /* the game's event queue: two places */
++int sys_event_queue_push_by_id(uint32_t q, uint64_t a, uint64_t b, uint64_t c, uint64_t d)
++{ (void)q; (void)a; (void)b; (void)c; (void)d; f_events++; return ReleaseSemaphore(f_wake, 1, NULL) ? 0 : 1; }
++static float f_ring[8 * CELL_AUDIO_BLOCK_SAMPLES * 2];
++static DWORD WINAPI f_game(LPVOID p)   /* the block at the read index, a millisecond or two after the wake */
++{
++    (void)p;
++    for (;;) {
++        WaitForSingleObject(f_wake, INFINITE);
++        Sleep(1);
++        mutex_lock(&s_audio_mutex);
++        BYTE* b = (BYTE*)(f_ring + (s_ports[0].read_index % 8) * CELL_AUDIO_BLOCK_SAMPLES * 2);
++        for (int k = 0; k < CELL_AUDIO_BLOCK_SAMPLES * 2; k++) { b[4 * k] = 0x3E; b[4 * k + 1] = 0x80; }   /* 0.25, big-endian */
++        mutex_unlock(&s_audio_mutex);
++    }
++}
 +uint32_t sys_event_find_queue_by_key(uint64_t k) { (void)k; return 1; }
 +uint32_t sys_event_queue_create_direct(uint64_t k, int32_t n) { (void)k; (void)n; return 1; }
 +void sys_event_spu_backlog(uint32_t* a, uint32_t* b) { *a = 1; *b = 0; }
@@ -1912,10 +2150,36 @@ index 0000000..a606046
 +}
 +#define CHECK(x) do { if (!(x)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #x); fflush(stdout); ExitProcess(1); } } while (0)
 +
++static const int k_stall[] = { 10, 15, 20, 30, 45 };
++static double stalls(const char* what, double* queue)   /* returns the silence heard, ms, over all stalls */
++{
++    double sum = 0, q_sum = 0; int q_n = 0;
++    Sleep(500);
++    for (int i = 0; i < 5; i++) {
++        double one = 0;
++        for (int r = 0; r < 4; r++) {
++            Sleep(293);
++            EnterCriticalSection(&f_lock); drain(); const double was = f_empty + f_dry; LeaveCriticalSection(&f_lock);
++            f_hitch_ms = k_stall[i];
++            Sleep(300);
++            EnterCriticalSection(&f_lock); drain(); one += (f_empty + f_dry - was) / 48.0; LeaveCriticalSection(&f_lock);
++        }
++        printf("  %s, a %d ms stall: %.1f ms of silence\n", what, k_stall[i], one / 4);
++        sum += one;
++    }
++    for (int i = 0; i < 100; i++) { EnterCriticalSection(&f_lock); drain(); q_sum += f_queue / 48.0; q_n++; LeaveCriticalSection(&f_lock); Sleep(7); }
++    *queue = q_sum / q_n;
++    printf("  %s: %.0f ms of silence in 20 stalls, queue %.1f ms after them\n", what, sum, *queue);
++    return sum;
++}
++
 +int main(void)
 +{
 +    timeBeginPeriod(1);
 +    InitializeCriticalSection(&f_lock);
++    f_wake = CreateSemaphoreW(NULL, 0, 2, NULL);
++    s_ports[0].in_use = s_ports[0].running = 1; s_ports[0].buffer = f_ring;
++    s_ports[0].param.nChannel = 2; s_ports[0].param.nBlock = 8; s_ports[0].param.level = 1.0f;
 +#define F(v, m, f) v.m = (void*)f
 +    F(cv, QueryInterface, ok_qi); F(cv, AddRef, ref1); F(cv, Release, ref1); cv.Initialize = c_init; cv.GetBufferSize = c_size;
 +    cv.GetStreamLatency = c_lat; cv.GetCurrentPadding = c_pad; cv.GetMixFormat = c_mix; cv.GetDevicePeriod = c_per;
@@ -1929,6 +2193,22 @@ index 0000000..a606046
 +    mutex_init(&s_audio_mutex);
 +    s_notify_queues[0].in_use = 1; s_notify_queues[0].key = 1;
 +    CHECK(audio_backend_init() == 0);
++    CloseHandle(CreateThread(NULL, 0, f_game, NULL, 0, NULL));
++    double q_was, q_is;
++    _putenv("AUDIO_BURST=1");
++    CHECK(audio_start_mix_thread() == 0);
++    const double was = stalls("missed blocks at once", &q_was);
++    audio_stop_mix_thread();
++    Sleep(200);
++    _putenv("AUDIO_BURST=");
++    CHECK(audio_start_mix_thread() == 0);
++    const double is = stalls("one by one", &q_is);
++#ifndef OLD_LOOP
++    CHECK(is < was * 0.6);
++    CHECK(q_is > 9 && q_is < 31);   /* held between 15 and 25.7 ms, a block either way */
++#endif
++    audio_stop_mix_thread();
++    Sleep(200);
 +    CHECK(audio_start_mix_thread() == 0);
 +    Sleep(3000);
 +    lines("steady");
@@ -6996,7 +7276,7 @@ index 00000000..d9edd4de
 +
 +#endif /* PS3RECOMP_VDEC_MF_H */
 diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
-index afdd93d..299a527 100644
+index afdd93d..f39522a 100644
 --- a/libs/input/cellPad.c
 +++ b/libs/input/cellPad.c
 @@ -9,6 +9,23 @@
@@ -7204,14 +7484,10 @@ index afdd93d..299a527 100644
 +/* No vibration while the game's window does not have the focus (Demon's Souls NOTES fix 331). s_rumble
 + * keeps what the title last asked for: the motors get zero until the focus is back, then that again. */
 +static int s_rumble_muted;
- 
--/* The two host motor levels (0-65535) for a PS3 actuator request. */
--static void pad_rumble_levels(u8 small_on, u8 large, u16* lo, u16* hi)
++
 +/* Strength in percent from PS3_RUMBLE / PS3_RUMBLE_STRENGTH: 0 = off. */
 +static int pad_rumble_strength_from(const char* on, const char* strength)
- {
--    *lo = (u16)(large * 257u);
--    *hi = small_on ? 0xFFFFu : 0u;
++{
 +    if (on && on[0] == '0' && on[1] == 0) return 0;
 +    if (!strength || !*strength) return 100;
 +    char* end = NULL;
@@ -7233,11 +7509,15 @@ index afdd93d..299a527 100644
 +    }
 +    return s;
 +}
-+
+ 
+-/* The two host motor levels (0-65535) for a PS3 actuator request. */
+-static void pad_rumble_levels(u8 small_on, u8 large, u16* lo, u16* hi)
 +/* The two host motor levels (0-65535) for a PS3 actuator request, at `pct`
 + * percent strength. */
 +static void pad_rumble_levels(u8 small_on, u8 large, int pct, u16* lo, u16* hi)
-+{
+ {
+-    *lo = (u16)(large * 257u);
+-    *hi = small_on ? 0xFFFFu : 0u;
 +    unsigned long l = (unsigned long)large * 257ul * (unsigned long)pct / 100ul;
 +    unsigned long h = small_on ? 65535ul * (unsigned long)pct / 100ul : 0;
 +    *lo = (u16)(l > 65535ul ? 65535ul : l);
@@ -7399,7 +7679,7 @@ index afdd93d..299a527 100644
      HWND fg = GetForegroundWindow();
      if (!fg) return 0;
      DWORD pid = 0;
-@@ -277,23 +537,743 @@ static int pad_host_window_focused(void)
+@@ -277,23 +537,778 @@ static int pad_host_window_focused(void)
      return pid == GetCurrentProcessId();
  }
  
@@ -7761,11 +8041,29 @@ index afdd93d..299a527 100644
 +static volatile LONG s_hit_state = -1;
 +static volatile LONG s_tab_clicks;
 +unsigned ps3_host_tab_clicks(void) { return (unsigned)s_tab_clicks; }
-+void ps3_host_point_hit(int state) { InterlockedExchange(&s_hit_state, state); }
++/* Which arrow position that state was found for (NOTES fix 379): the game asks for the position in one step and
++ * publishes the state in the next, so a click right after a move used to be judged by what the arrow had left. Polls
++ * number the positions; the state carries the first one the game took in its step. */
++#define PAD_HIT_NEAR 20                              /* layout units * 10: the same place */
++#define PAD_HIT_WAIT 8                               /* fresh reports to wait for the state of a click's own position */
++static volatile LONG s_ptr_polls;                    /* positions published */
++static int s_read_set; static LONG s_read_poll; static LONG64 s_read_pos;   /* game thread: this step's first look */
++static volatile LONG s_hit_poll; static volatile LONG64 s_hit_pos;
++static int pad_pos_near(LONG64 a, LONG64 b)
++{ return labs((LONG)(a >> 32) - (LONG)(b >> 32)) <= PAD_HIT_NEAR && labs((LONG)(a & 0xFFFFFFFF) - (LONG)(b & 0xFFFFFFFF)) <= PAD_HIT_NEAR; }
++void ps3_host_point_hit(int state)
++{
++    InterlockedExchange(&s_hit_state, state);   /* before its position: a poll in between waits once more */
++    if (!s_read_set) return;
++    InterlockedExchange64(&s_hit_pos, s_read_pos); InterlockedExchange(&s_hit_poll, s_read_poll);
++    s_read_set = 0;
++}
 +int ps3_host_pointer_pos(float* x, float* y)
 +{
++    const LONG n = s_ptr_polls;
 +    const LONG64 p = s_ptr_pos;
 +    if (!s_ptr_inside) return 0;
++    if (!s_read_set) { s_read_set = 1; s_read_poll = n; s_read_pos = p; }
 +    *x = (float)(LONG)(p >> 32) / 10.0f; *y = (float)(LONG)(p & 0xFFFFFFFF) / 10.0f;
 +    return 1;
 +}
@@ -7867,6 +8165,28 @@ index afdd93d..299a527 100644
 +    *ry = (int)(diry * m * 127.0 + (diry < 0 ? -0.5 : 0.5));
 +}
 +
++/* Where the arrow is now: client pixels, the client area, menu units. 1 = over the game picture. *test: PAD_TEST_CLIENT. */
++static int pad_arrow_now(int scr, POINT* q, RECT* cr, float* gx, float* gy, int* test)
++{
++    static struct { double t; int x, y; } tc[16]; static int ntc = -1;
++    if (ntc < 0) { ntc = 0; const char* e = getenv("PAD_TEST_CLIENT");
++        while (e && *e && ntc < 16) { double t; int x, y;
++            if (sscanf(e, "%lf:%d,%d", &t, &x, &y) == 3) { tc[ntc].t = t; tc[ntc].x = x; tc[ntc].y = y; ntc++; }
++            e = strchr(e, ';'); if (e) e++; } }
++    HWND g = pad_game_hwnd();
++    int have = 0;
++    memset(cr, 0, sizeof *cr); memset(q, 0, sizeof *q);
++    *gx = *gy = 0; *test = ntc;
++    if (g && GetClientRect(g, cr) && cr->right > 0 && cr->bottom > 0) {
++        if (ntc) {   /* TEST: the last scripted point that has started */
++            const double t = pad_clock(s_key_t0);
++            for (int i = 0; i < ntc; i++) if (t >= tc[i].t) { q->x = tc[i].x; q->y = tc[i].y; have = 1; }
++        } else if ((scr || GetForegroundWindow() == g) && GetCursorPos(q) && ScreenToClient(g, q))
++            have = 1;
++    }
++    return have && ps3_host_client_to_guest(q->x, q->y, cr->right, cr->bottom, gx, gy);
++}
++
 +static int pad_stick_moved(u8 v);
 +static void pad_poll_keyboard_souls(PadHostState* hs, int mouse_ok)
 +{
@@ -7930,6 +8250,11 @@ index afdd93d..299a527 100644
 +    for (int i = KB_BUTTONS; i < KB_N; i++)
 +        if (pad_kb_down(i)) btns |= s_kb[i].btn;
 +    int menu_click = 0;   /* a confirm / back press edge: cancels queued wheel notches */
++    const int pointing = pad_point_on() && menu && !s_mouse_cap;
++    RECT cr; POINT q; float gx = 0, gy = 0; int ntc = 0;   /* one look at the arrow for the click and for the position */
++    const int inside = pointing && pad_arrow_now(scr, &q, &cr, &gx, &gy, &ntc);
++    const LONG x10 = (LONG)(gx * 10.0f), y10 = (LONG)(gy * 10.0f);
++    const LONG64 pos10 = ((LONG64)x10 << 32) | (LONG64)(ULONG)y10;
 +    if (!menu) lr_was = 0;
 +    if (menu) {
 +        const int lmb = pad_game_down(VK_LBUTTON), rmb = pad_game_down(VK_RBUTTON);   /* whatever they are bound to */
@@ -7953,21 +8278,27 @@ index afdd93d..299a527 100644
 +                                                            * or two: a fast move + click must not be dropped) */
 +            static LONG decide_mark;
 +            static LONG pulse_mark; static int pulse = 0;
++            static LONG click_poll; static LONG64 click_pos;
++            const LONG hit_poll = s_hit_poll; const LONG64 hit_pos = s_hit_pos;   /* before the state */
 +            const int st = (int)s_hit_state;
++            if (lmb && !lmb_prev) { click_poll = s_ptr_polls + 1; click_pos = inside ? pos10 : s_ptr_pos; }
++            /* the state is for the click's own place, or was found after it (fix 379) */
++            const int settled = st <= 0 || (LONG)(hit_poll - click_poll) >= 0 || pad_pos_near(hit_pos, click_pos);
 +            if (lmb && !lmb_prev) {
 +                static int lg = -1;
 +                if (lg < 0) { const char* e = getenv("DES_POINT_LOG"); lg = (e && *e && *e != '0') ? 1 : 0; }
-+                if (lg) fprintf(stderr, "[pt-click] t=%.2f hit=%d (%s)\n", s_key_t0 ? pad_clock(s_key_t0) : 0.0, st,
-+                                st == 2 ? "other item: select, then confirm" : st == 0 ? "no item (yet): deciding" :
++                if (lg) fprintf(stderr, "[pt-click] t=%.2f hit=%d (%s)\n", s_key_t0 ? pad_clock(s_key_t0) : 0.0, settled ? st : 0,
++                                !settled ? "the arrow has just moved: deciding" : st == 2 ? "other item: select, then confirm" : st == 0 ? "no item (yet): deciding" :
 +                                st == 1 ? "selected item: confirm" : st == 4 ? "tab" : "not a pointing menu: confirm");
-+                if (st == 4) { InterlockedIncrement(&s_tab_clicks); mode = 2; }
++                if (!settled || st == 0) { mode = 4; decide_mark = s_pad_reports; }
++                else if (st == 4) { InterlockedIncrement(&s_tab_clicks); mode = 2; }
 +                else if (st == 2) { InterlockedIncrement(&s_ptr_seq); InterlockedExchange(&s_ptr_auth, 1); mode = 3; wait = 30; }
-+                else if (st == 0) { mode = 4; decide_mark = s_pad_reports; }
 +                else mode = 1;
 +            }
 +            lmb_prev = lmb;
 +            if (mode == 4) {   /* no item under the click yet: look again for up to 3 fresh reports */
-+                if (st == 2) { InterlockedIncrement(&s_ptr_seq); InterlockedExchange(&s_ptr_auth, 1); mode = 3; wait = 30; }
++                if (!settled) { if ((unsigned)(s_pad_reports - decide_mark) >= PAD_HIT_WAIT) mode = lmb ? 2 : 0; }
++                else if (st == 2) { InterlockedIncrement(&s_ptr_seq); InterlockedExchange(&s_ptr_auth, 1); mode = 3; wait = 30; }
 +                else if (st == 4) { InterlockedIncrement(&s_tab_clicks); mode = lmb ? 2 : 0; }
 +                else if (st == 1 || st < 0) { mode = lmb ? 1 : 0; if (!lmb) { pulse = 1; pulse_mark = s_pad_reports; } }
 +                else if ((unsigned)(s_pad_reports - decide_mark) >= 3u) mode = lmb ? 2 : 0;
@@ -8027,23 +8358,7 @@ index afdd93d..299a527 100644
 +    hs->buttons = btns;
 +    hs->connected = 1;
 +
-+    if (pad_point_on() && menu && !s_mouse_cap) {   /* pointing: where the arrow is in menu units */
-+        static struct { double t; int x, y; } tc[16]; static int ntc = -1;
-+        if (ntc < 0) { ntc = 0; const char* e = getenv("PAD_TEST_CLIENT");
-+            while (e && *e && ntc < 16) { double t; int x, y;
-+                if (sscanf(e, "%lf:%d,%d", &t, &x, &y) == 3) { tc[ntc].t = t; tc[ntc].x = x; tc[ntc].y = y; ntc++; }
-+                e = strchr(e, ';'); if (e) e++; } }
-+        HWND g = pad_game_hwnd();
-+        RECT cr; POINT q; int have = 0;
-+        if (g && GetClientRect(g, &cr) && cr.right > 0 && cr.bottom > 0) {
-+            if (ntc) {   /* TEST: the last scripted point that has started */
-+                const double t = pad_clock(s_key_t0);
-+                for (int i = 0; i < ntc; i++) if (t >= tc[i].t) { q.x = tc[i].x; q.y = tc[i].y; have = 1; }
-+            } else if ((scr || GetForegroundWindow() == g) && GetCursorPos(&q) && ScreenToClient(g, &q))
-+                have = 1;
-+        }
-+        float gx = 0, gy = 0;
-+        const int inside = have && ps3_host_client_to_guest(q.x, q.y, cr.right, cr.bottom, &gx, &gy);
++    if (pointing) {   /* where the arrow is in menu units */
 +        /* A move = the arrow moved 3+ client pixels in the same client area (a resize, Alt+Enter or a letterbox
 +         * change moves the picture under a resting arrow: that is not the player pointing). The published position
 +         * always follows the current mapping. After keys, the wheel or the pad took over it takes 12 menu units from
@@ -8052,8 +8367,8 @@ index afdd93d..299a527 100644
 +        static LONG last_cx = -100000, last_cy = -100000, last_cw, last_ch, epoch = -1;
 +        if (epoch != s_menu_epoch) { epoch = s_menu_epoch; last_cx = last_cy = -100000; }   /* a menu opened / refocus */
 +        if (cr.right != last_cw || cr.bottom != last_ch) { last_cw = cr.right; last_ch = cr.bottom; last_cx = last_cy = -100000; }
-+        const LONG x10 = (LONG)(gx * 10.0f), y10 = (LONG)(gy * 10.0f);
-+        if (inside) InterlockedExchange64(&s_ptr_pos, ((LONG64)x10 << 32) | (LONG64)(ULONG)y10);
++        if (inside) InterlockedExchange64(&s_ptr_pos, pos10);
++        InterlockedIncrement(&s_ptr_polls);
 +        InterlockedExchange(&s_ptr_inside, inside);
 +        const LONG need = taken && cr.bottom / 60 > 3 ? cr.bottom / 60 : 3;
 +        if (inside && (labs(q.x - last_cx) >= need || labs(q.y - last_cy) >= need)) {
@@ -8156,7 +8471,7 @@ index afdd93d..299a527 100644
      static const struct { int vk; u16 btn; } map[] = {
          { VK_UP,     CELL_PAD_CTRL_UP },      { VK_DOWN,  CELL_PAD_CTRL_DOWN },
          { VK_LEFT,   CELL_PAD_CTRL_LEFT },    { VK_RIGHT, CELL_PAD_CTRL_RIGHT },
-@@ -306,7 +1286,7 @@ static void pad_poll_keyboard(void)
+@@ -306,7 +1321,7 @@ static void pad_poll_keyboard(void)
  
      u16 btns = 0;
      for (unsigned i = 0; i < sizeof map / sizeof map[0]; i++)
@@ -8165,7 +8480,7 @@ index afdd93d..299a527 100644
  
      hs->buttons   = btns;
      hs->connected = 1;
-@@ -317,10 +1297,100 @@ static void pad_poll_keyboard(void)
+@@ -317,10 +1332,100 @@ static void pad_poll_keyboard(void)
      hs->analog_rx = hs->analog_ry = 128;
      hs->trigger_l2 = (u8)((btns & CELL_PAD_CTRL_L2) ? 255 : 0);
      hs->trigger_r2 = (u8)((btns & CELL_PAD_CTRL_R2) ? 255 : 0);
@@ -8268,7 +8583,7 @@ index afdd93d..299a527 100644
            fflush(stdout); } }
  }
  #endif
-@@ -334,28 +1404,120 @@ static void pad_poll_keyboard(void)
+@@ -334,28 +1439,120 @@ static void pad_poll_keyboard(void)
  #define PAD_EMPTY_RECHECK_MS 1000
  static unsigned long long s_pad_empty_until[PAD_MAX_HOST_PORTS];
  
@@ -8395,7 +8710,7 @@ index afdd93d..299a527 100644
          XINPUT_GAMEPAD* gp = &state.Gamepad;
  
          /* Map XInput buttons to PS3 CELL_PAD_CTRL_* */
-@@ -377,44 +1539,68 @@ static void pad_poll_xinput(void)
+@@ -377,44 +1574,68 @@ static void pad_poll_xinput(void)
          if (gp->wButtons & XINPUT_GAMEPAD_A)              btns |= CELL_PAD_CTRL_CROSS;
          if (gp->wButtons & XINPUT_GAMEPAD_X)              btns |= CELL_PAD_CTRL_SQUARE;
  
@@ -8435,7 +8750,7 @@ index afdd93d..299a527 100644
 -        s_host_state[i].press_r1       = (btns & CELL_PAD_CTRL_R1)       ? 255 : 0;
 +        pad_digital_pressure(&t[i]);
 +        act[i] = pad_xi_state_active(&t[i]);
-     }
++    }
 +
 +    /* PlayStation pads XInput does not see (SDL2.dll), then which pad is behind which port. */
 +    pws_update(now);
@@ -8446,7 +8761,7 @@ index afdd93d..299a527 100644
 +        sdl_ok[k] = s_pws_pad[k] != NULL;
 +        if (sdl_ok[k]) pad_read_sdl(k, &u[k]);
 +        sdl_act[k] = sdl_ok[k] && pad_xi_state_active(&u[k]);
-+    }
+     }
 +
 +    const int p0 = pwr_pick_port0(&s_route, s_xi_port0_slot, follow, ok, act, sdl_ok, sdl_act, now);
 +    if (p0 >= 0 && p0 != s_xi_port0_slot) {
@@ -8487,7 +8802,7 @@ index afdd93d..299a527 100644
  }
  
  #endif /* PAD_BACKEND_XINPUT */
-@@ -443,14 +1629,37 @@ static u8 pad_sdl_trigger_to_u8(int raw)
+@@ -443,14 +1664,37 @@ static u8 pad_sdl_trigger_to_u8(int raw)
      return (u8)val;
  }
  
@@ -8528,7 +8843,7 @@ index afdd93d..299a527 100644
      r->sent_ms = on ? pad_now_ms() : 0;
  }
  
-@@ -500,6 +1709,32 @@ static void pad_sdl_close(int p, int gone)
+@@ -500,6 +1744,32 @@ static void pad_sdl_close(int p, int gone)
      pad_host_release(&s_host_state[p]);
  }
  
@@ -8561,7 +8876,7 @@ index afdd93d..299a527 100644
  /* Open every game controller SDL lists that no port has yet. */
  static void pad_sdl_scan(void)
  {
-@@ -507,29 +1742,39 @@ static void pad_sdl_scan(void)
+@@ -507,29 +1777,39 @@ static void pad_sdl_scan(void)
      for (int idx = 0; idx < n; idx++) {
          if (!SDL_IsGameController(idx)) continue;
          const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(idx);
@@ -8609,7 +8924,7 @@ index afdd93d..299a527 100644
      }
  }
  
-@@ -541,6 +1786,14 @@ static void pad_sdl_hotplug(int force)
+@@ -541,6 +1821,14 @@ static void pad_sdl_hotplug(int force)
      int got;
      /* SDL_JOYAXISMOTION (0x600) up to the touch events (0x700): every
       * joystick and game controller event, which only this file uses. */
@@ -8624,7 +8939,7 @@ index afdd93d..299a527 100644
      while ((got = SDL_PeepEvents(ev, 32, SDL_GETEVENT, SDL_JOYAXISMOTION, SDL_JOYAXISMOTION + 0xFF)) > 0)
          for (int i = 0; i < got; i++)
              if (ev[i].type == SDL_JOYDEVICEADDED || ev[i].type == SDL_JOYDEVICEREMOVED ||
-@@ -560,11 +1813,54 @@ static void pad_sdl_hotplug(int force)
+@@ -560,11 +1848,54 @@ static void pad_sdl_hotplug(int force)
      pad_sdl_scan();
  }
  
@@ -8679,7 +8994,7 @@ index afdd93d..299a527 100644
      for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) {
          SDL_GameController* gc = s_sdl_controllers[i];
          if (!gc) {
-@@ -575,43 +1871,65 @@ static void pad_poll_sdl2(void)
+@@ -575,43 +1906,65 @@ static void pad_poll_sdl2(void)
  
          s_host_state[i].connected = 1;
  
@@ -8774,7 +9089,7 @@ index afdd93d..299a527 100644
  
          /* Pressure: SDL has digital buttons, so 0 or 255 */
          s_host_state[i].press_up       = (btns & CELL_PAD_CTRL_UP)       ? 255 : 0;
-@@ -625,10 +1943,12 @@ static void pad_poll_sdl2(void)
+@@ -625,10 +1978,12 @@ static void pad_poll_sdl2(void)
          s_host_state[i].press_l1       = (btns & CELL_PAD_CTRL_L1)       ? 255 : 0;
          s_host_state[i].press_r1       = (btns & CELL_PAD_CTRL_R1)       ? 255 : 0;
      }
@@ -8787,7 +9102,7 @@ index afdd93d..299a527 100644
      if (!s_sdl_inited) {
          if (SDL_WasInit(SDL_INIT_GAMECONTROLLER) == 0) {
              /* The game is not always the focused app: on macOS its window
-@@ -643,13 +1963,30 @@ static void pad_init_backend(void)
+@@ -643,13 +1998,30 @@ static void pad_init_backend(void)
               * cared. SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=0 in the
               * environment still wins over this. */
              SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -8818,7 +9133,7 @@ index afdd93d..299a527 100644
      /* Open any controllers already connected */
      pad_sdl_hotplug(1);
  }
-@@ -684,7 +2021,13 @@ static void pad_shutdown_backend(void)
+@@ -684,7 +2056,13 @@ static void pad_shutdown_backend(void)
  static unsigned long long pad_now_ms(void)
  {
  #ifdef _WIN32
@@ -8833,7 +9148,7 @@ index afdd93d..299a527 100644
  #else
      struct timespec ts;
      clock_gettime(CLOCK_MONOTONIC, &ts);
-@@ -693,6 +2036,536 @@ static unsigned long long pad_now_ms(void)
+@@ -693,6 +2071,565 @@ static unsigned long long pad_now_ms(void)
  #endif
  }
  
@@ -9001,12 +9316,30 @@ index afdd93d..299a527 100644
 +        fprintf(stderr, "[menu] mask %08X -> %08X%s\n", old, mask,
 +                (mask & PAD_MENU_GATE) ? "  (menu open: mouse = menu controls)" : "");
 +}
-+void ps3_host_point_hit(int state) { atomic_store(&s_hit_state, state); }
++/* Which arrow position that state was found for (NOTES fix 379), as on Windows: the game asks for the position in one
++ * step and publishes the state in the next, so a click right after a move used to be judged by what the arrow had left. */
++#define PAD_HIT_NEAR 20                      /* layout units * 10: the same place */
++#define PAD_HIT_WAIT 8                       /* fresh reports to wait for the state of a click's own position */
++static _Atomic unsigned  s_ptr_polls;        /* positions published */
++static int s_read_set; static unsigned s_read_poll; static long long s_read_pos;   /* game thread: this step's first look */
++static _Atomic unsigned  s_hit_poll;
++static _Atomic long long s_hit_pos;
++static int pad_pos_near(long long a, long long b)
++{ return abs((int)(a >> 32) - (int)(b >> 32)) <= PAD_HIT_NEAR && abs((int)(a & 0xFFFFFFFF) - (int)(b & 0xFFFFFFFF)) <= PAD_HIT_NEAR; }
++void ps3_host_point_hit(int state)
++{
++    atomic_store(&s_hit_state, state);       /* before its position: a poll in between waits once more */
++    if (!s_read_set) return;
++    atomic_store(&s_hit_pos, s_read_pos); atomic_store(&s_hit_poll, s_read_poll);
++    s_read_set = 0;
++}
 +unsigned ps3_host_tab_clicks(void) { return atomic_load(&s_tab_clicks); }
 +int ps3_host_pointer_pos(float* x, float* y)
 +{
-+    if (!atomic_load(&s_ptr_inside)) return 0;
++    const unsigned n = atomic_load(&s_ptr_polls);
 +    const long long p = atomic_load(&s_ptr_pos);
++    if (!atomic_load(&s_ptr_inside)) return 0;
++    if (!s_read_set) { s_read_set = 1; s_read_poll = n; s_read_pos = p; }
 +    *x = (float)(int)(p >> 32) / 10.0f; *y = (float)(int)(p & 0xFFFFFFFF) / 10.0f;
 +    return 1;
 +}
@@ -9119,21 +9452,31 @@ index afdd93d..299a527 100644
 +         * Modes: 0 idle, 1 confirm while held, 2 dropped, 3 waiting for the selection,
 +         * 4 deciding (the hit state lags the arrow by a step or two). */
 +        static int mode, wait, lmb_prev, pulse;
-+        static unsigned decide_mark, pulse_mark;
++        static unsigned decide_mark, pulse_mark, click_poll;
++        static long long click_pos;
++        const unsigned hit_poll = atomic_load(&s_hit_poll);   /* before the state */
++        const long long hit_pos = atomic_load(&s_hit_pos);
 +        const int st = atomic_load(&s_hit_state);
 +        const unsigned reports = atomic_load(&s_pad_reports);
 +        if (lmb && !lmb_prev) {
++            click_poll = atomic_load(&s_ptr_polls) + 1u;
++            click_pos = valid ? ((long long)px << 32) | (long long)(unsigned)py : atomic_load(&s_ptr_pos);
++        }
++        /* the state is for the click's own place, or was found after it (fix 379) */
++        const int settled = st <= 0 || (int)(hit_poll - click_poll) >= 0 || pad_pos_near(hit_pos, click_pos);
++        if (lmb && !lmb_prev) {
 +            static int lg = -1;
 +            if (lg < 0) { const char* e = getenv("DES_POINT_LOG"); lg = (e && *e && *e != '0') ? 1 : 0; }
-+            if (lg) fprintf(stderr, "[pt-click] hit=%d\n", st);
-+            if (st == 4) { atomic_fetch_add(&s_tab_clicks, 1u); mode = 2; }
++            if (lg) fprintf(stderr, "[pt-click] hit=%d%s\n", settled ? st : 0, settled ? "" : " (the arrow has just moved: deciding)");
++            if (!settled || st == 0) { mode = 4; decide_mark = reports; }
++            else if (st == 4) { atomic_fetch_add(&s_tab_clicks, 1u); mode = 2; }
 +            else if (st == 2) { atomic_fetch_add(&s_ptr_seq, 1u); atomic_store(&s_ptr_auth, 1); mode = 3; wait = 30; }
-+            else if (st == 0) { mode = 4; decide_mark = reports; }
 +            else mode = 1;
 +        }
 +        lmb_prev = lmb;
 +        if (mode == 4) {
-+            if (st == 2) { atomic_fetch_add(&s_ptr_seq, 1u); atomic_store(&s_ptr_auth, 1); mode = 3; wait = 30; }
++            if (!settled) { if (reports - decide_mark >= PAD_HIT_WAIT) mode = lmb ? 2 : 0; }
++            else if (st == 2) { atomic_fetch_add(&s_ptr_seq, 1u); atomic_store(&s_ptr_auth, 1); mode = 3; wait = 30; }
 +            else if (st == 4) { atomic_fetch_add(&s_tab_clicks, 1u); mode = lmb ? 2 : 0; }
 +            else if (st == 1 || st < 0) { mode = lmb ? 1 : 0; if (!lmb) { pulse = 1; pulse_mark = reports; } }
 +            else if (reports - decide_mark >= 3u) mode = lmb ? 2 : 0;
@@ -9184,6 +9527,7 @@ index afdd93d..299a527 100644
 +        const unsigned now_epoch = atomic_load(&s_menu_epoch);
 +        if (epoch != now_epoch) { epoch = now_epoch; last_x = last_y = -100000; }
 +        if (valid) atomic_store(&s_ptr_pos, ((long long)px << 32) | (long long)(unsigned)py);
++        atomic_fetch_add(&s_ptr_polls, 1u);
 +        atomic_store(&s_ptr_inside, valid);
 +        const int need = taken ? 120 : 20;
 +        if (valid && (abs(px - last_x) >= need || abs(py - last_y) >= need)) {
@@ -9370,7 +9714,7 @@ index afdd93d..299a527 100644
  static void pad_poll_backend(void)
  {
      static unsigned long long s_last_ms = 0;
-@@ -706,17 +2579,68 @@ static void pad_poll_backend(void)
+@@ -706,17 +2643,68 @@ static void pad_poll_backend(void)
      for (int _i = 0; _i < PAD_MAX_HOST_PORTS; _i++) s_data_fresh[_i] = 1;
  
  #if PAD_BACKEND_XINPUT
@@ -9441,7 +9785,7 @@ index afdd93d..299a527 100644
  /* ---------------------------------------------------------------------------
   * API implementations
   * -----------------------------------------------------------------------*/
-@@ -735,6 +2659,7 @@ s32 cellPadInit(u32 max_connect)
+@@ -735,6 +2723,7 @@ s32 cellPadInit(u32 max_connect)
      if (max_connect == 0 || max_connect > 127)
          return CELL_PAD_ERROR_INVALID_PARAMETER;
  
@@ -9449,7 +9793,7 @@ index afdd93d..299a527 100644
      s_pad_initialized = 1;
      s_max_connect = max_connect > CELL_PAD_MAX_PORT_NUM ? CELL_PAD_MAX_PORT_NUM : max_connect;
      memset(s_port_setting, 0, sizeof(s_port_setting));
-@@ -742,7 +2667,9 @@ s32 cellPadInit(u32 max_connect)
+@@ -742,7 +2731,9 @@ s32 cellPadInit(u32 max_connect)
          pad_host_release(&s_host_state[i]);
  
      pad_lock();
@@ -9459,7 +9803,7 @@ index afdd93d..299a527 100644
      pad_unlock();
  
      /* Do an initial poll to detect connected controllers */
-@@ -765,7 +2692,9 @@ s32 cellPadEnd(void)
+@@ -765,7 +2756,9 @@ s32 cellPadEnd(void)
          return CELL_PAD_ERROR_NOT_OPENED;
  
      pad_lock();
@@ -9469,7 +9813,7 @@ index afdd93d..299a527 100644
      pad_unlock();
  
      s_pad_initialized = 0;
-@@ -786,6 +2715,86 @@ void cellPad_poll(void)
+@@ -786,6 +2779,86 @@ void cellPad_poll(void)
   * were fixed.) These used to be redeclared here with a 64-bit address
   * parameter, which conflicts with the header now that it is included. */
  
@@ -9556,7 +9900,7 @@ index afdd93d..299a527 100644
  s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
  {
      { static int _once = 0;
-@@ -865,6 +2874,7 @@ skip_inject: ;
+@@ -865,6 +2938,7 @@ skip_inject: ;
          len = CELL_PAD_LEN_CHANGE_PRESS_ON;
  
      data->len = len;
@@ -9564,7 +9908,7 @@ index afdd93d..299a527 100644
      /* Finalize this call's packet freshness before any injected hold budget
       * advances. len=0 drain reads still build the ordinary payload, but do
       * not consume a PAD_FILE report. See the emission contract below. */
-@@ -875,6 +2885,20 @@ skip_inject: ;
+@@ -875,6 +2949,20 @@ skip_inject: ;
              if (!s_data_fresh[port_no]) data->len = 0;   /* nothing new: end the drain */
              else                        s_data_fresh[port_no] = 0;
          }
@@ -9585,7 +9929,7 @@ index afdd93d..299a527 100644
      }
      /* button[0] is reserved and 0 on hardware; button[1] carries the pad mode
       * in its high nibble (0x7) and len/2 in its low one. GH3 drops any packet
-@@ -947,13 +2971,33 @@ skip_inject: ;
+@@ -947,13 +3035,33 @@ skip_inject: ;
                    held[i]--;
                    data->button[CELL_PAD_BTN_OFFSET_DIGITAL1] |= (u16)(ev[i].mask & 0xFF);
                    data->button[CELL_PAD_BTN_OFFSET_DIGITAL2] |= (u16)((ev[i].mask >> 8) & 0xFF);
@@ -9621,7 +9965,7 @@ index afdd93d..299a527 100644
      /* PAD_FILE=<path> -- closed-loop input. Each poll, if the file holds a
       * button mask (same encoding as PAD_SCRIPT), press it for a fixed number
       * of positive guest reports and empty the file on admission. A driver
-@@ -967,6 +3011,7 @@ skip_inject: ;
+@@ -967,6 +3075,7 @@ skip_inject: ;
       *   echo 0x0040 4 > pad.txt  # DOWN for 4 reports (menus auto-repeat a
       *                            # long hold; the default is 40)
       */
@@ -9629,7 +9973,7 @@ index afdd93d..299a527 100644
      { static int s_pf = -1; static char pf_path[512];
        static unsigned held_mask = 0; static int held_n = 0;
        if (s_pf < 0) { const char* e = getenv("PAD_FILE");
-@@ -978,11 +3023,25 @@ skip_inject: ;
+@@ -978,11 +3087,25 @@ skip_inject: ;
                if (f) {
                    char buf[64]; buf[0] = 0;
                    if (fgets(buf, sizeof buf, f)) {
@@ -9660,7 +10004,7 @@ index afdd93d..299a527 100644
                    }
                    fclose(f);
                    if (held_n > 0) { FILE* w = fopen(pf_path, "wb"); if (w) fclose(w); }
-@@ -1015,6 +3074,30 @@ skip_inject: ;
+@@ -1015,6 +3138,30 @@ skip_inject: ;
        if (s_st && pad_clock(s_t0) >= s_from && pad_clock(s_t0) < s_until) { hs->analog_lx = s_v[0]; hs->analog_ly = s_v[1];
                    hs->analog_rx = s_v[2]; hs->analog_ry = s_v[3];
                    hs->connected = 1; }
@@ -9691,7 +10035,7 @@ index afdd93d..299a527 100644
        /* PAD_SWEEP=<seconds per step>: walk the sticks through a fixed set of
         * deflections instead of holding one. Guessing a single stick position and
         * re-running costs ~5 minutes a try; a sweep answers "can input move the
-@@ -1042,8 +3125,16 @@ skip_inject: ;
+@@ -1042,8 +3189,16 @@ skip_inject: ;
                  fprintf(stderr, "[PADSWEEP] step %d: l=(%u,%u) r=(%u,%u)%c", k,
                          steps[k][0], steps[k][1], steps[k][2], steps[k][3], 10); } }
          } } }
@@ -9710,7 +10054,7 @@ index afdd93d..299a527 100644
      data->button[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_X]  = hs->analog_lx;
      data->button[CELL_PAD_BTN_OFFSET_ANALOG_LEFT_Y]  = hs->analog_ly;
  
-@@ -1092,6 +3183,8 @@ skip_inject: ;
+@@ -1092,6 +3247,8 @@ skip_inject: ;
          data->button[CELL_PAD_BTN_OFFSET_SENSOR_Z] = 512;
          data->button[CELL_PAD_BTN_OFFSET_SENSOR_G] = 512;
      }
@@ -9719,7 +10063,7 @@ index afdd93d..299a527 100644
      }  /* end connected block */
  
  emit:
-@@ -1122,6 +3215,21 @@ emit:
+@@ -1122,6 +3279,21 @@ emit:
       * PAD_ALWAYS_CHANGE=1 restores the old always-a-packet behaviour. */
      {
          unsigned int ea = (unsigned int)(uintptr_t)data_guest;
@@ -9741,7 +10085,7 @@ index afdd93d..299a527 100644
          vm_write32((unsigned long long)ea + 0, (unsigned int)data->len);   /* len (s32) */
          for (int _i = 0; _i < CELL_PAD_MAX_CODES; _i++)                    /* button[] u16 */
              vm_write16((unsigned long long)ea + 4 + (unsigned int)_i * 2, data->button[_i]);
-@@ -1395,31 +3503,40 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
+@@ -1395,31 +3567,40 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
  
      param = GUEST_PTR(param, CellPadActParam*);
  
@@ -11579,11 +11923,11 @@ index 00000000..10aed4ce
 +#endif
 diff --git a/libs/input/tests/test_menu_mouse.c b/libs/input/tests/test_menu_mouse.c
 new file mode 100644
-index 0000000..2bdf620
+index 0000000..d7b4d45
 --- /dev/null
 +++ b/libs/input/tests/test_menu_mouse.c
-@@ -0,0 +1,135 @@
-+/* The mouse in the game's menus (Demon's Souls NOTES fixes 89, 93, 338): what a left click becomes for each hit
+@@ -0,0 +1,197 @@
++/* The mouse in the game's menus (Demon's Souls NOTES fixes 89, 93, 338, 379): what a left click becomes for each hit
 + * state the game publishes, and when the arrow may move the selection again after keys or the wheel.
 + *
 + * Windows only. From the ps3recomp root:
@@ -11640,23 +11984,25 @@ index 0000000..2bdf620
 +static unsigned polls(int n) { unsigned b = 0; while (n--) b |= poll(); return b; }
 +static void at(int x, int y) { s_arrow.x = x; s_arrow.y = y; }
 +static int points(void) { float x, y; unsigned s; return ps3_host_pointer(&x, &y, &s); }
++/* One step of the game: it asks where the arrow is, finds the state, publishes it. */
++static void hit(int state) { float x, y; ps3_host_pointer_pos(&x, &y); ps3_host_point_hit(state); }
 +static void leave(void) { ps3_host_point_hit(-1); ps3_host_menu_state(0); memset(s_down, 0, sizeof s_down); polls(20); }
 +
 +static void test_title(void)
 +{
 +    /* PRESS START: a click anywhere is START (never CROSS), once, also while it is still held on the next screen */
-+    leave(); ps3_host_menu_state(8); ps3_host_point_hit(3); at(100, 100);
++    leave(); ps3_host_menu_state(8); hit(3); at(100, 100);
 +    assert(polls(3) == 0);
 +    s_down[VK_LBUTTON] = 1;
 +    assert(poll() == CELL_PAD_CTRL_START);
-+    ps3_host_point_hit(1);   /* NEW GAME / LOAD GAME, the arrow on the selected one */
++    hit(1);   /* NEW GAME / LOAD GAME, the arrow on the selected one */
 +    polls(2);
 +    assert(polls(30) == 0);
 +    s_down[VK_LBUTTON] = 0; assert(polls(3) == 0);
 +    s_down[VK_LBUTTON] = 1; assert(polls(2) == CELL_PAD_CTRL_CROSS);
 +    s_down[VK_LBUTTON] = 0; polls(5);
 +    /* a click shorter than a report still reaches the game; the arrow in a black bar and menu mask 0 do not matter */
-+    leave(); ps3_host_point_hit(3); at(20, 100); polls(2);
++    leave(); hit(3); at(20, 100); polls(2);
 +    s_down[VK_LBUTTON] = 1; unsigned b = poll(); s_down[VK_LBUTTON] = 0;
 +    assert(b == CELL_PAD_CTRL_START && poll() == CELL_PAD_CTRL_START);
 +    polls(3); assert(polls(5) == 0);
@@ -11665,36 +12011,36 @@ index 0000000..2bdf620
 +}
 +static void test_items(void)
 +{
-+    leave(); ps3_host_menu_state(0x40); at(300, 300); ps3_host_point_hit(0); polls(3);
++    leave(); ps3_host_menu_state(0x40); at(300, 300); hit(0); polls(3);
 +    /* no item: nothing */
 +    s_down[VK_LBUTTON] = 1; assert(polls(10) == 0); s_down[VK_LBUTTON] = 0; polls(3);
 +    /* the selected item: confirm */
-+    ps3_host_point_hit(1);
++    hit(1);
 +    s_down[VK_LBUTTON] = 1; assert(polls(2) == CELL_PAD_CTRL_CROSS); s_down[VK_LBUTTON] = 0; polls(3);
 +    /* another item: a new pointer move for the game, confirmed once the game has moved there */
-+    ps3_host_point_hit(2);
++    hit(2);
 +    float x, y; unsigned s0 = (unsigned)s_ptr_seq, s1;
 +    s_down[VK_LBUTTON] = 1; assert(poll() == 0); s_down[VK_LBUTTON] = 0;
 +    assert(ps3_host_pointer(&x, &y, &s1) && s1 == s0 + 1);
 +    assert(poll() == 0);
-+    ps3_host_point_hit(1);
++    hit(1);
 +    assert(polls(3) == CELL_PAD_CTRL_CROSS); assert(polls(5) == 0);
 +    /* a tab: one tab click for the game, no confirm; also when the hit state comes a step late */
 +    const unsigned t0 = ps3_host_tab_clicks();
-+    ps3_host_point_hit(4);
++    hit(4);
 +    s_down[VK_LBUTTON] = 1; assert(polls(10) == 0); s_down[VK_LBUTTON] = 0; assert(polls(5) == 0);
 +    assert(ps3_host_tab_clicks() == t0 + 1);
-+    ps3_host_point_hit(0);
++    hit(0);
 +    s_down[VK_LBUTTON] = 1; assert(poll() == 0); s_down[VK_LBUTTON] = 0;
-+    ps3_host_point_hit(4); assert(polls(5) == 0);
++    hit(4); assert(polls(5) == 0);
 +    assert(ps3_host_tab_clicks() == t0 + 2);
 +    /* a menu without pointing: confirm anywhere */
-+    ps3_host_point_hit(-1);
++    hit(-1);
 +    s_down[VK_LBUTTON] = 1; assert(polls(2) == CELL_PAD_CTRL_CROSS); s_down[VK_LBUTTON] = 0; polls(3);
 +}
 +static void test_authority(void)
 +{
-+    leave(); ps3_host_menu_state(0x40); ps3_host_point_hit(0); at(500, 500); polls(2);
++    leave(); ps3_host_menu_state(0x40); hit(0); at(500, 500); polls(2);
 +    assert(!points());                     /* a menu opens under a resting arrow */
 +    at(502, 500); poll(); assert(!points());
 +    at(504, 500); poll(); assert(points());
@@ -11709,12 +12055,72 @@ index 0000000..2bdf620
 +    at(710, 530); poll(); assert(!points());
 +    at(718, 530); poll(); assert(points());
 +}
++/* The game as it runs: a poll, then a step that publishes what the last step found and looks at the arrow's new place.
++ * Tabs in the upper part of the screen, the items below them; 1 = the selected one. on_way: a clicked tab is on its way
++ * (fix 362), the items are none. */
++static int g_found, g_sel, g_on_way;
++static int g_opened;          /* the confirms the game saw begin, as 100 + the item selected then */
++static unsigned g_was, g_seq;
++static int g_polls = 1;      /* pad reports in one step of the game: 1, or 2 when it runs at half the pad's rate */
++static unsigned step(void)
++{
++    const unsigned b = polls(g_polls);
++    float x, y; unsigned s;
++    ps3_host_point_hit(g_found);
++    g_found = 0;
++    if (ps3_host_pointer_pos(&x, &y)) {
++        const int item = y < 150 ? -1 : (int)(y - 150) / 100;
++        g_found = item < 0 ? (x < 700 ? 4 : 0) : g_on_way ? 0 : item == g_sel ? 1 : 2;
++        if (item >= 0 && !g_on_way && ps3_host_pointer(&x, &y, &s) && s != g_seq) { g_seq = s; g_sel = item; }
++    }
++    if ((b & CELL_PAD_CTRL_CROSS) && !(g_was & CELL_PAD_CTRL_CROSS)) g_opened = 100 + g_sel;
++    g_was = b;
++    return b;
++}
++static void steps(int n) { while (n--) step(); }
++/* The arrow goes to x, y and the button is pressed `between` polls later, held for `held` polls; menu units. */
++static void click_at(int x, int y, int between, int held)
++{
++    at(x * 3 / 2, y * 3 / 2); steps(between);
++    s_down[VK_LBUTTON] = 1; steps(held); s_down[VK_LBUTTON] = 0; steps(12);
++}
++static void test_fast_clicks(void)
++{
++    for (g_polls = 1; g_polls < 3; g_polls++) for (int between = 0; between < 4; between++) for (int held = 1; held < 7; held += 2) {
++        leave(); ps3_host_menu_state(0x40); g_found = 0; g_sel = 0; g_on_way = 0; g_was = 0;
++        at(300, 150); steps(5);                                   /* on a tab, no click */
++        unsigned t0 = ps3_host_tab_clicks();
++        g_opened = 0; click_at(400, 360, between, held);          /* straight to the third item */
++        assert(ps3_host_tab_clicks() == t0 && g_opened == 102);
++        g_opened = 0; click_at(200, 100, between, held);          /* and back up to a tab: nothing opens */
++        assert(ps3_host_tab_clicks() == t0 + 1 && !g_opened);
++        g_opened = 0; click_at(500, 100, between, held);          /* from tab to tab */
++        assert(ps3_host_tab_clicks() == t0 + 2 && !g_opened);
++        g_on_way = 1; click_at(400, 260, between, held);          /* fix 362: an item while the tab is on its way */
++        assert(ps3_host_tab_clicks() == t0 + 2 && !g_opened);
++        g_on_way = 0; steps(5); assert(!g_opened);
++        click_at(400, 260, between, held); assert(g_opened == 101);
++        g_opened = 0; click_at(400, 262, between, held);          /* the selected one, again */
++        assert(g_opened == 101);
++        g_opened = 0; click_at(900, 100, between, held);          /* beside everything */
++        assert(ps3_host_tab_clicks() == t0 + 2 && !g_opened);
++    }
++    g_polls = 1;
++    /* an arrow that keeps moving while the button goes down still clicks */
++    leave(); ps3_host_menu_state(0x40); g_found = 0; g_sel = 0; g_was = 0; g_opened = 0;
++    at(450, 150); steps(5);
++    const unsigned t0 = ps3_host_tab_clicks();
++    for (int i = 0; i < 12; i++) { at(450 + i * 12, 390 + i * 4); if (i == 3) s_down[VK_LBUTTON] = 1; if (i == 5) s_down[VK_LBUTTON] = 0; step(); }
++    steps(12);
++    assert(ps3_host_tab_clicks() == t0 && g_opened == 101);
++}
 +int main(void)
 +{
 +    _putenv("PAD_KEY_SCRIPT="); _putenv("DES_POINT="); _putenv("PAD_MENU_MOUSE=");
 +    test_title();
 +    test_items();
 +    test_authority();
++    test_fast_clicks();
 +    printf("test_menu_mouse: ok\n");
 +    return 0;
 +}
