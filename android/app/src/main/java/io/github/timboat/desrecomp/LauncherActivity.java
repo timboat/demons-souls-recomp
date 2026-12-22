@@ -1,6 +1,7 @@
 package io.github.timboat.desrecomp;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -33,8 +34,8 @@ import java.util.Map;
 
 /**
  * The first screen: the choices the desktop launchers offer that make sense on a phone or a handheld (the game
- * mode, the frame rate, a few picture filters), then Play. The choices are kept in files/launcher.ini, KEY=VALUE
- * lines that android_main.cpp applies before files/des.ini -- so a des.ini still overrides any of them, and the
+ * mode, the frame rate, a few picture filters, the graphics driver on Adreno), then Play. The choices are kept in
+ * files/launcher.ini, KEY=VALUE lines that android_main.cpp applies before files/des.ini -- so a des.ini still overrides any of them, and the
  * screen says so when it does. Drawn by hand like TouchControls (no layout files); a D-pad or stick moves, A or
  * Enter chooses, Start plays; touch works on every choice.
  *
@@ -68,6 +69,7 @@ public class LauncherActivity extends Activity {
         super.onActivityResult(request, result, data);
         if (request == SetupScreen.PICK && setup != null)
             setup.picked(result == RESULT_OK && data != null ? data.getData() : null);
+        if (request == GpuDriver.PICK && result == RESULT_OK && data != null) GpuDriver.importFrom(this, data.getData());
     }
 
     private void hideBars() {
@@ -101,6 +103,8 @@ public class LauncherActivity extends Activity {
         final String[] labels, values, hints;
         final boolean[] off;          // a choice that cannot be taken now (boss rush without its files)
         int sel;
+        int action = -1, kept;        // a chip that is a button, not a choice; the choice it leaves as it is
+        int choice() { return sel == action ? kept : sel; }
         final RectF[] chip;
         Opt(String title, String key, String[] labels, String[] values, String[] hints) {
             this.title = title; this.key = key; this.labels = labels; this.values = values; this.hints = hints;
@@ -140,6 +144,7 @@ public class LauncherActivity extends Activity {
         private final Typeface sans = Typeface.create("sans-serif-medium", Typeface.NORMAL);
         private final RectF playBtn = new RectF();
         private Bitmap art;
+        private Opt driver;           // the graphics driver row; null when the device is not an Adreno one
         private int focus;            // a row of opts, or opts.size() = Play
         private float u = 40;         // a twentieth of the height, in pixels
 
@@ -189,6 +194,16 @@ public class LauncherActivity extends Activity {
                     new String[] { "Asks for the screen's 120 Hz mode when it has one: a late frame is shown sooner.",
                             "Leaves the screen at the rate the system picks." }));
 
+            if (GpuDriver.adreno()) {
+                driver = new Opt("Graphics driver", GpuDriver.KEY,
+                        new String[] { "System", "Custom", "Choose file" }, new String[] { "", GpuDriver.CUSTOM, "" },
+                        new String[] { "", "", "A or a tap opens the file picker. Takes a driver package for Adreno (a .zip with a "
+                                + "meta.json), such as Mesa Turnip. It runs inside this app: use one from a source you trust." });
+                driver.action = 2;
+                driverInstalled();
+                opts.add(driver);
+            }
+
             Map<String, String> ini = readIni(new File(dir, "launcher.ini"));
             for (Opt o : opts) {
                 String v = ini.get(o.key);
@@ -197,6 +212,17 @@ public class LauncherActivity extends Activity {
             }
             Map<String, String> des = readIni(new File(dir, "des.ini"));
             for (Opt o : opts) if (des.containsKey(o.key)) overridden.add(o.title);
+            for (Opt o : opts) o.kept = o.sel;
+            if (driver != null) {
+                String failed = driver.sel == 1 || GpuDriver.CUSTOM.equals(des.get(GpuDriver.KEY)) ? GpuDriver.lastFailure(ctx) : null;
+                if (failed != null) {   // back to the system's until the player chooses it again
+                    GpuDriver.note(failed + " The system driver is chosen again. Custom tries it once more.");
+                    driver.sel = driver.kept = 0;
+                    save();
+                }
+                GpuDriver.sOnChange = this::driverChanged;
+                driverChanged();
+            }
 
             try {
                 File pic = new File(gameDir, "PS3_GAME/PIC1.PNG");   // the disc's own picture, read from your game files
@@ -209,16 +235,46 @@ public class LauncherActivity extends Activity {
             focus = needAccess || (haveGame && haveLib) ? opts.size() : 0;
         }
 
+        /** The driver row's texts and what can be chosen in it, by what is installed. */
+        private void driverInstalled() {
+            final String no = GpuDriver.blocked(getContext()), name = GpuDriver.installed(getContext());
+            driver.off[1] = no != null || name == null;
+            driver.off[2] = no != null;
+            driver.hints[0] = "The device's own graphics driver." + (no != null ? " " + no : "");
+            driver.hints[1] = name + ". If a start with it fails, the app goes back to the system driver.";
+        }
+
+        /** An import has ended, or this screen is new. */
+        private void driverChanged() {
+            driverInstalled();
+            if (!GpuDriver.busy() && GpuDriver.takeFresh()) {
+                String done = GpuDriver.note();
+                choose(driver, 1);
+                GpuDriver.note(done);
+            }
+            invalidate();
+        }
+
+        private void pickDriver() {
+            if (GpuDriver.busy()) return;
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+            try { startActivityForResult(i, GpuDriver.PICK); }
+            catch (ActivityNotFoundException e) { GpuDriver.note("This device has no file picker."); invalidate(); }
+        }
+
         private void save() {
             try (FileWriter w = new FileWriter(new File(dir, "launcher.ini"))) {
                 w.write("# Written by the app's first screen. des.ini beside it overrides these lines.\n");
-                for (Opt o : opts) if (!o.values[o.sel].isEmpty()) w.write(o.key + "=" + o.values[o.sel] + "\n");
+                for (Opt o : opts) if (!o.values[o.choice()].isEmpty()) w.write(o.key + "=" + o.values[o.choice()] + "\n");
             } catch (Exception e) { /* the game then starts with its defaults */ }
         }
 
         private void choose(Opt o, int i) {
             if (i < 0 || i >= o.labels.length || o.off[i]) return;
             o.sel = i;
+            if (i != o.action) o.kept = i;
+            if (o == driver) GpuDriver.note(null);
+            if (o == driver && i == 1) GpuDriver.allow(getContext());
             save();
             invalidate();
         }
@@ -235,7 +291,7 @@ public class LauncherActivity extends Activity {
                         Uri.parse("package:" + getPackageName())));
                 return;
             }
-            if (!haveGame || !haveLib) return;
+            if (!haveGame || !haveLib || GpuDriver.busy()) return;
             save();
             play();
         }
@@ -256,6 +312,7 @@ public class LauncherActivity extends Activity {
                 case KeyEvent.KEYCODE_SPACE:
                     if (e.getRepeatCount() > 0) return true;
                     if (focus == n) go();
+                    else if (opts.get(focus).sel == opts.get(focus).action) pickDriver();
                     else { Opt o = opts.get(focus); int i = o.sel; do { i = (i + 1) % o.labels.length; } while (o.off[i] && i != o.sel); choose(o, i); }
                     return true;
                 default: return super.onKeyDown(code, e);
@@ -270,7 +327,12 @@ public class LauncherActivity extends Activity {
             for (int r = 0; r < opts.size(); r++) {
                 Opt o = opts.get(r);
                 for (int i = 0; i < o.chip.length; i++)
-                    if (o.chip[i].contains(x, y)) { focus = r; choose(o, i); return true; }
+                    if (o.chip[i].contains(x, y)) {
+                        focus = r;
+                        choose(o, i);
+                        if (i == o.action && !o.off[i]) pickDriver();
+                        return true;
+                    }
             }
             return true;
         }
@@ -333,6 +395,7 @@ public class LauncherActivity extends Activity {
             else if (!haveGame)
                 y = para(c, "The game files are not on this device yet. On the computer that built the app, run "
                         + "android/push_game.sh with this device connected.", lx, y, colW, 0.66f * u, WARN);
+            if (GpuDriver.note() != null) y = para(c, GpuDriver.note(), lx, y, colW, 0.6f * u, WARN) + 0.3f * u;
             if (!overridden.isEmpty())
                 para(c, "des.ini on this device sets " + String.join(", ", overridden)
                         + " itself: its values win over the choices here.", lx, y, colW, 0.6f * u, WARN);
@@ -352,7 +415,7 @@ public class LauncherActivity extends Activity {
 
             // Right: the settings, one row each; the focused one is marked and explained underneath.
             final float rx = W * 0.44f, rw = W - rx - 1.6f * u;
-            final float rowH = 2.05f * u, top = 2.2f * u, labelW = 6.3f * u;
+            final float rowH = (opts.size() > 6 ? 1.85f : 2.05f) * u, top = 2.2f * u, labelW = 6.3f * u;
             for (int r = 0; r < opts.size(); r++) {
                 Opt o = opts.get(r);
                 final float ry = top + r * rowH;
@@ -363,10 +426,10 @@ public class LauncherActivity extends Activity {
                 for (int i = 0; i < o.labels.length; i++) {
                     RectF b = o.chip[i];
                     b.set(rx + labelW + i * (cw + 0.3f * u), ry + 0.15f * u, rx + labelW + i * (cw + 0.3f * u) + cw, ry + 1.55f * u);
-                    final boolean on = o.sel == i;
+                    final boolean on = o.sel == i, kept = o.choice() == i;
                     p.setStyle(Paint.Style.FILL); p.setColor(on ? (f ? GOLD : 0xFF4A4334) : 0x66101012);
                     c.drawRoundRect(b, 0.14f * u, 0.14f * u, p);
-                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(Math.max(1.5f, u * 0.035f)); p.setColor(on ? GOLD : LINE);
+                    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(Math.max(1.5f, u * 0.035f)); p.setColor(on || kept ? GOLD : LINE);
                     c.drawRoundRect(b, 0.14f * u, 0.14f * u, p);
                     p.setStyle(Paint.Style.FILL); p.setTypeface(sans); p.setTextSize(0.68f * u); p.setLetterSpacing(0.02f);
                     p.setTextAlign(Paint.Align.CENTER);
@@ -382,7 +445,7 @@ public class LauncherActivity extends Activity {
                 para(c, o.hints[o.sel], rx, hy + 0.5f * u, rw, 0.62f * u, INK);
             } else {
                 StringBuilder s = new StringBuilder();
-                for (Opt o : opts) { if (s.length() > 0) s.append("  ·  "); s.append(o.title).append(": ").append(o.labels[o.sel]); }
+                for (Opt o : opts) { if (s.length() > 0) s.append("  ·  "); s.append(o.title).append(": ").append(o.labels[o.choice()]); }
                 para(c, s.toString(), rx, hy + 0.5f * u, rw, 0.58f * u, DIM);
             }
         }

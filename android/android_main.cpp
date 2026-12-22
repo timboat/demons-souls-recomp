@@ -13,6 +13,7 @@
 //   files/launcher.ini                     the first screen's choices (LauncherActivity), KEY=VALUE lines
 //   files/game_bossrush, files/bossrush    boss rush's changed files and its timer font and saves
 //                                          (android/push_bossrush.sh; DES_BOSS_RUSH=1)
+//                                          (DES_GPU_DRIVER=custom: the player's own graphics driver, gpu_driver.cpp)
 //   files/des.ini                          optional KEY=VALUE lines that override the settings below
 //                                          (lines starting with # are comments; KEY= with nothing unsets)
 //

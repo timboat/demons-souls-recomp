@@ -28,6 +28,7 @@ public class DeSActivity extends SDLActivity {
 
     @Override
     public void loadLibraries() {
+        GpuDriver.prepare(this);   // nothing unless a custom graphics driver is chosen
         if (GameLibrary.isBundled(this)) { super.loadLibraries(); return; }
         File dir = GameLibrary.install(this);
         SDL.loadLibrary("SDL2", this);

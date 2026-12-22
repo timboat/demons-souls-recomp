@@ -6660,3 +6660,27 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       attacked; no crash, no missing models, 60 fps. A few stops landed outside the map. Not tested: a long play session, other platforms.
     - The enemies of an existing run change with this (same seed, another draw); its items do not.
     - Test: tools/tests/test_make_random_enemies.py.
+
+365. **Android: a graphics driver of the player's choice on Adreno, off by default (branch android-gpu-driver, 2026-12-22; compiled for syntax and unit-tested, never built or run on a device).**
+    - The first screen has a row "Graphics driver" on Adreno devices (/dev/kgsl-3d0 exists): System, Custom, Choose file. The player picks an adrenotools
+      package (.zip with meta.json); no driver is bundled, linked or recommended. DES_GPU_DRIVER=custom in launcher.ini or des.ini.
+    - DriverPackage.java checks it before it replaces an installed one: no unsafe path in the zip, no name twice, at most 256 files and 256 MB, meta.json at
+      the top with schemaVersion 1, name, minApi and libraryName, every .so a 64-bit ARM shared object, and the driver itself has the HMI symbol Android's
+      loader asks for (a Linux build of Mesa has not). Only the top-level .so files are unpacked, read-only, into the app's private storage.
+    - libadrenotools 8fae8ce and liblinkernsbypass aa39758 (BSD-2-Clause) are fetched by android/build_deps.sh, pinned by commit and sha256, and built as
+      libraries of their own. libmain.so does not link them: libadrenotools.so runs code when it is loaded that crashes on Android 17 (its issue 26), so
+      android/gpu_driver.cpp opens it only for a chosen driver, on Adreno, below API 37. A build where it cannot be fetched only lacks the row.
+    - Its README asks for useLegacyPackaging = true, which would unpack the 330 MB libmain.so as well. Instead the two hook libraries it needs are copied
+      out of the APK into private storage before the game starts, and that folder is what it is given. Unproven until it runs on a device.
+    - rsx_vulkan_backend.c (Android only, three weak hooks): a loader from the app instead of the system's libvulkan; the surface made on SDL's native
+      window with that loader (SDL makes surfaces only with the system's); the pipeline cache file named by the driver's UUID as well. With the option off
+      the calls are the ones from before.
+    - Falling back to the system's driver, with a toast, a log line and a line on the first screen: not Adreno, Android 17+, no driver, load failure, no
+      device, no picture surface. libadrenotools quietly takes the system's driver when the file does not load, so /proc/self/maps is asked whether the
+      chosen file is really there. For crashes, gpu_driver/state.txt says "starting" from before the load until 300 frames were shown; a start that finds
+      it there does not load the driver again until the player chooses Custom once more. An app closed by hand before the picture counts as a failed start,
+      and a crash after 300 frames does not.
+    - SDL still loads the system's libvulkan for its window, so both drivers are in the process; only one gets an instance.
+    - Tested on the PC: 31 good and bad packages against DriverPackage.java, the fallback rules (static_asserts), all Java against android-35, the changed
+      C / C++ and libadrenotools' sources with the NDK's -fsyntax-only, the patch on a clean base. Not tested: the native libraries' build, the APK, any
+      device, any driver, and whether a driver other than Qualcomm's helps at all (the Thor is limited by its processor).

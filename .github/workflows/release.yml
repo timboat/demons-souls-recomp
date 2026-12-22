@@ -239,8 +239,9 @@ jobs:
           android/build_apk.sh shell
           rm -f "$DES_KEYSTORE"
           apk=android/app/build/outputs/apk/app-shell.apk
-          libs=$(unzip -Z1 "$apk" | grep '^lib/' | sort)
-          test "$libs" = "lib/arm64-v8a/libSDL2.so"   # no game library, nothing else native
+          libs=$(unzip -Z1 "$apk" | grep '^lib/' | LC_ALL=C sort)
+          # no game library: SDL2 and libadrenotools (a custom graphics driver on Adreno, fix 365), nothing else native
+          test "$libs" = "$(printf 'lib/arm64-v8a/%s\n' libSDL2.so libadrenotools.so libhook_impl.so libmain_hook.so)"
           cp "$apk" DemonsSouls-android-shell.apk     # not "DemonsSoulsRecomp-*": setup/update.py's names
           gh release upload "$TAG" DemonsSouls-android-shell.apk --clobber
 
