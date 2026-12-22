@@ -1,4 +1,5 @@
-"""Tests for the test level generator (tools/make_test_level.py, NOTES fix 366): made-up data only, no game files.
+"""Tests for the test level generator (tools/make_test_level.py, NOTES fix 366): made-up data only. One test more reads the
+20 rest pose files of a real game folder, when DES_TEST_GAME names one.
 
   python3 tools/tests/test_make_test_level.py
 """
@@ -42,6 +43,18 @@ def flver(low=0.0):
     return b'FLVER\0'.ljust(0x28, b'\0') + struct.pack('>6f', -.5, low, -.5, .5, 1, .5) + bytes(64)
 
 
+def pose(x=1.0, y=0.0, z=0.0, moving=0):
+    """The 8 bytes of one loose piece, as the game packs them."""
+    q = [round(v * 64) & 0x1FFF for v in (x, y, z)]
+    return bytes((1, 2, 3)) + (q[0] << 27 | q[1] << 14 | q[2] << 1 | moving).to_bytes(5, 'big')
+
+
+def fake_poses(objects):
+    """One recording an object: its number is in the x of the first piece."""
+    flat = [o for sec in objects for o in sec]
+    return tl.write_poses(len(flat), {i: (1, [pose(2 + i % 50, .1)] + [pose()] * (tl.MODELS[o['model']][0] - 1)) for i, o in enumerate(flat)})
+
+
 def fake_game(root):
     usr = os.path.join(root, mr.USR)
     d = os.path.join(usr, 'MAP', tl.FLOOR.upper())
@@ -60,7 +73,87 @@ def fake_game(root):
             f.write(bnd3({200: flver(-0.17 if m == 'o6752' else 0)}))
     with open(os.path.join(usr, 'EBOOT.elf'), 'wb') as f:
         f.write(b'program')
+    os.makedirs(os.path.join(usr, 'MAP', 'BREAKOBJ'))
+    objects = tl.layout(130)                            # stands in for a real map with every model in it
+    for n, b in ((('BREAKOBJ', 'm02_00_00_00.breakobj'), fake_poses(objects)),
+                 (('MAPSTUDIO', 'm02_00_00_00.msb'), tl.build_msb(objects, 1, {}))):
+        with open(os.path.join(usr, 'MAP', *n), 'wb') as f:
+            f.write(b)
     return usr
+
+
+class RestPoses(unittest.TestCase):
+    def test_places(self):
+        for want in ((0, 0, 0, False), (3.25, -1.5, 63.984375, True), (-64, 63.984375, -0.015625, False)):
+            self.assertEqual(tl.pose_place(pose(*want)), want)
+
+    def test_there_and_back(self):
+        poses = {0: (1, [pose()]), 8: (2, [pose(i / 8) for i in range(255)]), 9: (1, [pose()] * 32)}
+        b = tl.write_poses(10, poses)
+        self.assertEqual(b[8:14].hex(), '0000000a0103')               # ten objects; bits 0, 8 and 9
+        self.assertEqual(b[14:17].hex(), '200b01')                    # type 1, 11 bytes, 1 piece
+        self.assertEqual(tl.read_poses(b), (10, poses))
+        self.assertEqual(tl.write_poses(*tl.read_poses(b)), b)
+
+    def test_broken_files(self):
+        b = tl.write_poses(10, {3: (1, [pose()] * 4)})
+        for bad in (b'', b[:11], b[:13], b[:14], b[:-1], b + b'x', b'x' + b[1:], b[:16] + b'\5' + b[17:]):
+            with self.assertRaises(ValueError):
+                tl.read_poses(bad)
+        for poses in ({10: (1, [pose()])}, {0: (1, [])}, {0: (8, [pose()])}, {0: (1, [pose()] * 256)}):
+            with self.assertRaises(ValueError):
+                tl.write_poses(10, poses)
+
+    def test_which_recordings(self):
+        flat, high, slope, never = [pose()] * 4, [pose(y=.5)] + [pose()] * 3, [pose(y=-2)] * 4, [pose(moving=1)] * 3 + [pose()]
+        heap = [pose(x=0)] * 4                                       # all in one place: nobody recorded it
+        self.assertEqual(tl.flat_poses([never, high, heap, slope, flat]), [flat, high])
+        self.assertEqual(len(tl.flat_poses([flat] * 20)), tl.POSE_CHOICE)
+
+    def test_every_object_has_poses_that_fit(self):
+        objects = tl.layout(130)
+        msb = tl.build_msb(objects, 1, {})
+        _, models, parts = tl.check_msb(msb)
+        with tempfile.TemporaryDirectory() as t:
+            recorded = tl.disc_poses(fake_game(os.path.join(t, 'game')))
+        b = tl.level_poses(objects, recorded)
+        self.assertEqual(tl.check_poses(b, parts, models), [])
+        n, poses = tl.read_poses(b)
+        self.assertEqual((n, len(poses)), (sum(map(len, objects)),) * 2)
+        first = [poses[i][1][0] for i, o in enumerate(o for sec in objects for o in sec) if o['model'] == 'o0105']
+        self.assertEqual(len(set(first)), min(tl.POSE_CHOICE, len(first)))        # not all alike
+        self.assertIn('for 9 objects', tl.check_poses(tl.write_poses(9, {}), parts, models)[0])
+        wrong = dict(poses)
+        wrong[4] = 1, [pose()]
+        del wrong[7]
+        self.assertEqual(len(tl.check_poses(tl.write_poses(n, wrong), parts, models)), 2)
+        self.assertEqual(tl.check_poses(b'x', parts, models), ['not a breakobj file'])
+        with self.assertRaises(SystemExit):
+            tl.level_poses(objects, dict(recorded, o0106=[]))
+
+    def test_without_them(self):
+        with tempfile.TemporaryDirectory() as t:
+            usr = fake_game(os.path.join(t, 'game'))
+            files, objects, tiles = tl.build(usr)
+            rel = 'MAP/BREAKOBJ/m99_70_00_00.breakobj'
+            bare = tl.build(usr, poses=False)[0]
+            self.assertEqual({k: v for k, v in files.items() if k != rel}, bare)
+            self.assertIn(b'rest poses for all objects', tl.describe(objects, tiles, files[rel]))
+            self.assertIn(b'no rest poses', tl.describe(objects, tiles))
+            out = os.path.join(t, 'level')
+            tl.write(os.path.join(t, 'game'), out, files, b'x', True)
+            self.assertIsNotNone(mr.find(os.path.join(out, mr.USR), *rel.split('/')))
+            tl.write(os.path.join(t, 'game'), out, bare, b'x', True)
+            self.assertIsNone(mr.find(os.path.join(out, mr.USR), *rel.split('/')))
+
+    @unittest.skipUnless(os.environ.get('DES_TEST_GAME'), 'DES_TEST_GAME names no game folder')
+    def test_the_real_files(self):
+        folder = mr.find(os.path.join(os.environ['DES_TEST_GAME'], mr.USR), 'MAP', 'BREAKOBJ')
+        names = [f for f in os.listdir(folder) if f.lower().endswith('.breakobj') and not f.lower().startswith('m99')]
+        self.assertEqual(len(names), 20)
+        for f in names:
+            b = mr.rd(os.path.join(folder, f))
+            self.assertEqual(tl.write_poses(*tl.read_poses(b)), b, f)
 
 
 class Layout(unittest.TestCase):
@@ -215,7 +308,7 @@ class Files(unittest.TestCase):
                 files = tl.build(usr)[0]
             finally:
                 tl.use_block(70)
-            self.assertEqual(len(files), 12)
+            self.assertEqual(len(files), 13)
             self.assertTrue(all('70' not in f for f in files))
             self.assertEqual(files['MAP/M99_60_00_00/m99_60_00_00.mcp'][0x10:0x14].hex(), '633c0000')
             self.assertIn(b'Initialize_m99_60_00_00(proxy)', files['SCRIPT/m99_60_00_00.lua'])

@@ -1,8 +1,11 @@
-/* Demon's Souls: breakable objects (docs/NOTES.md fix 363). Four things, all off unless asked for:
+/* Demon's Souls: breakable objects (docs/NOTES.md fix 363). Five things, all off unless asked for:
  *
  *  - DES_PERF=1 (a recording): "# <us> debris <pieces> <level>" in the perf log whenever the number of loose debris
  *    pieces the physics is moving, or the game's own reduction level, changes. A recording made by a player then
  *    says when things were broken, and how much of it was still moving in a slow frame.
+ *  - DES_PERF=1, too: "# <us> queue <objects> <pieces> <new> <at rest> <out> <level>" when a physics step finds ten or more
+ *    pieces to put in, leave out or take out: the objects whose physics changed, all their pieces, those that go into the
+ *    world now, those that stay out (they have their recorded rest pose), those taken out, and the game's level (fix 373).
  *  - DES_DEBRIS_LOD=<n>: use the game's own debris reduction earlier. The game counts the moving pieces every step
  *    (func_0024E0B0) and takes level = pieces / 200. When the level changes it calls func_00247448 for every broken
  *    object: at level L only one piece in 2^L keeps collision layer 14, the others go to layer 15; from level 5 on
@@ -18,7 +21,8 @@
  *    powder barrel), <owner> the character that owns it (default 400, the test level's). Its fire sets off a powder
  *    barrel's own event, so one id is enough to start a chain.
  *
- * And always there: ds_test_level_sfx_area and ds_test_level_bundle, for the lifted code (fix 366, docs/TEST_LEVEL.md).
+ * And always there: ds_test_level_sfx_area, ds_test_level_bundle and ds_test_level_poses, for the lifted code (fixes 366, 373,
+ * docs/TEST_LEVEL.md).
  *
  * Object manager = *(*(*(TOC[-0x788C]) - 0x7E64)): +0x188 number of objects, +0x18C their pointers, +0x26C pieces
  * moving in the last step, +0x270 level, +0x274 list of broken objects still updated (+0x10 next, +0x14 object).
@@ -231,6 +235,31 @@ void init(ppu_context* ctx)
     g_state = 1;
 }
 
+/* The queue at the start of a physics step (func_001E80F8, r3): +0xC / +0x10 its entries, each an object's pieces:
+ * +4 flags (0x8000 queued, 0x4000 the bodies changed), +0x14 their system (+8 list of bodies), +0x18 8 bytes for each body (word 1,
+ * 0xC000: 0x8000 = wanted in the world); a body in the world has something at +8. Class01859D90_vf02_001DFD58 decides the same way. */
+void count_queue(ppu_context* ctx)
+{
+    const uint32_t q = (uint32_t)ctx->gpr[3], begin = vm_read32(q + 0xC), end = vm_read32(q + 0x10);
+    if (!plausible(begin) || end <= begin || end - begin > 0x40000u) return;
+    int objects = 0, all = 0, in = 0, rest = 0, out = 0;
+    for (uint32_t p = begin; p != end; p += 4) {
+        const uint32_t o = ptr(p), sys = o ? ptr(o + 0x14) : 0;
+        if (!sys || (vm_read32(o + 4) & 0xC000u) != 0xC000u) continue;
+        const uint32_t bodies = vm_read32(sys + 8), state = vm_read32(o + 0x18);
+        const int n = (int32_t)vm_read32(sys + 0xC);
+        objects++;
+        for (int i = 0; i < n && i < 4096; i++, all++) {
+            const bool there = vm_read32(vm_read32(bodies + 4 * (uint32_t)i) + 8) != 0;
+            const bool want = (vm_read32(state + 8 * (uint32_t)i + 4) & 0xC000u) == 0x8000u;
+            in += want && !there; rest += !want && !there; out += there && !want;
+        }
+    }
+    if (in + rest + out < 10) return;
+    const uint32_t mgr = object_manager(ctx);
+    ps3_perf_note("queue %d %d %d %d %d %d", objects, all, in, rest, out, mgr ? (int32_t)vm_read32(mgr + 0x270) : -1);
+}
+
 void step(ppu_context* ctx)
 {
     const uint32_t mgr = object_manager(ctx);
@@ -269,15 +298,26 @@ extern "C" uint64_t ds_test_level_sfx_area(uint64_t area) { return (uint32_t)are
  * had no script at all. Our test level brings SCRIPT/m99.luabnd.dcx.sdat. Without that file it stays as it was: the AI scripts
  * are then read one by one, and a request for a missing bundle would stop that. */
 extern "C" const char* ppu_vfs_root;
-extern "C" int ds_test_level_bundle(void)
+static int game_has(const char* rel)
 {
     if (!ppu_vfs_root) return 0;
     char f[1024];
-    snprintf(f, sizeof f, "%s/PS3_GAME/USRDIR/SCRIPT/m99.luabnd.dcx.sdat", ppu_vfs_root);
+    snprintf(f, sizeof f, "%s/PS3_GAME/USRDIR/%s", ppu_vfs_root, rel);
     FILE* h = fopen(f, "rb");
     if (h) fclose(h);
     return h != NULL;
 }
+extern "C" int ds_test_level_bundle(void) { return game_has("SCRIPT/m99.luabnd.dcx.sdat"); }
+
+/* Also from func_0034E338 (fix 373): it loads breakobj:/<map>.breakobj, the recorded rest places of the pieces of broken objects,
+ * for the maps of every area up to 98. Our test level brings one of its own; without it area 99 stays as it was. */
+extern "C" int ds_test_level_poses(void)
+{
+    return game_has("MAP/BREAKOBJ/m99_70_00_00.breakobj") || game_has("MAP/BREAKOBJ/m99_60_00_00.breakobj");
+}
+
+/* from ds_brk_queue (ds_break_native.cpp), at the top of func_001E80F8. Its module's TOC is the one checked in init. */
+extern "C" void ds_break_count_queue(ppu_context* ctx) { if (g_perf && g_state == 1) count_queue(ctx); }
 
 /* from br_step (ds_boss_rush.cpp): the top of every game step, on the game thread */
 extern "C" void ds_break_step_here(void)
