@@ -4,8 +4,8 @@
 
 Needs a C++ compiler (clang++, clang-cl or g++, or $CXX) and the runtime's folder (deps/ps3recomp, or $DES_TEST_DEPS). The lock itself
 is tested with that alone. The job queue part takes the program's own addJob and finishAddJobAndGetNextJob, with our hooks in
-them, from port/recompiled or from the folder in DES_TEST_PORT, once with the lifter's own text and once with what
-tools/lift_opt.py makes of it; without a build folder it is skipped. It runs at the lowest priority on two cores.
+them, from port/recompiled or from the folder in DES_TEST_PORT, with the lifter's own text and with what
+tools/lift_opt.py makes of it for Windows and for Android; without a build folder it is skipped. It runs at the lowest priority on two cores.
 """
 import glob
 import os
@@ -153,6 +153,10 @@ class JobQueue(Base):
 class JobQueueLiftOpt(JobQueue):
     PASSES = 'drain,mem,so,cs,cr'                   # project/CMakeLists.txt's for Windows
     FLAGS = ['-msse4.1'] if sys.platform == 'win32' or os.uname().machine in ('x86_64', 'i686') else []
+
+
+class JobQueueAndroid(JobQueueLiftOpt):
+    PASSES = 'drain,mem,so,cs,cr,noalias,vscr,vbyte,nan,tail'       # Android's (built for this machine here); Mac's are these but noalias
 
 
 if __name__ == '__main__':

@@ -31,6 +31,8 @@ int spu_coh_is_reserved(uint32_t ea) { return g_bits[ea >> 10] >> (ea >> 7 & 7) 
 void spu_coh_notify_write(uint32_t ea);
 /* what the runtime's ppu_memory.h refers to */
 uint32_t g_ww_lo, g_ww_hi; int g_resv_store_active; void ps3_ww_report_inline(uint32_t, uint64_t, int) {} void ppu_resv_break_store(uint64_t) {}
+/* the runtime's nap: r3 microseconds */
+int64_t sys_timer_usleep(ppu_context* c) { std::this_thread::sleep_for(std::chrono::microseconds(c->gpr[3])); return 0; }
 int cellSyncMutexTryLock(void* m);
 int cellSyncMutexUnlock(void* m);
 int cellSyncMutexInitialize(void* m);
@@ -138,14 +140,29 @@ struct Spu {
 extern "C" void spu_coh_notify_write(uint32_t a) { for (Spu* s : g_spu) if (s && s->held && s->ea == (a & ~127u)) s->held = false; }
 
 /* ------------------------------------------------------------------------------------------------ a PPU thread at a critical section */
-static const uint32_t CS = 0x00100000u, LOOP = 0x00200004u, OTHER = 0x00200104u;
+static const uint32_t CS = 0x00100000u, LOOP = 0x00200014u, OTHER = 0x00200104u, LOOP2 = 0x00200204u, GIVEUP = 0x00200314u;
 static std::mutex g_lw;                                            /* the lwmutex at cs + 0x10 */
 static std::atomic<unsigned long long> g_sleeps{0};
 static void guest_text()
 {
-    const uint32_t loop[5] = { 0xE8410028u, 0x3960008Du, 0x2F830000u, 0x38600001u, 0x409EFFF0u }, once[5] = { 0xE8410028u, 0x2F830000u, 0x409E0010u, 0x38000001u, 0x60000000u };
-    for (uint32_t i = 0; i < 5; i++) for (uint32_t a : { LOOP, 0x010CF834u, 0x010D000Cu }) vm_write32(a + 4 * i, loop[i]);
+    /* sc; mr r3,r29; bl; [the return address] ld; li; cmpwi; li; bne to the sc */
+    const uint32_t loop[8] = { 0x44000002u, 0x7FA3EB78u, 0x48000001u, 0xE8410028u, 0x3960008Du, 0x2F830000u, 0x38600001u, 0x409EFFE4u };
+    /* mr r3,r29; bl; [the return address] ld; li; cmpwi; li; beq out; sc; b to the mr */
+    const uint32_t loop2[9] = { 0x7FA3EB78u, 0x48000001u, 0xE8410028u, 0x3960008Du, 0x2F830000u, 0x38600001u, 0x419E0070u, 0x44000002u, 0x4BFFFFE0u };
+    const uint32_t once[5] = { 0xE8410028u, 0x2F830000u, 0x409E0010u, 0x38000001u, 0x60000000u };
+    for (uint32_t i = 0; i < 8; i++) for (uint32_t a : { LOOP, 0x010CF834u, 0x010D000Cu }) vm_write32(a - 12 + 4 * i, loop[i]);
+    for (uint32_t i = 0; i < 9; i++) vm_write32(LOOP2 - 8 + 4 * i, loop2[i]);
     for (uint32_t i = 0; i < 5; i++) vm_write32(OTHER + 4 * i, once[i]);
+    /* tries that sleep and then give up, one change each: they must not be taken over */
+    for (uint32_t k = 0; k < 5; k++) {
+        for (uint32_t i = 0; i < 9; i++) vm_write32(GIVEUP + 0x40 * k - 8 + 4 * i, loop2[i]);
+        for (uint32_t i = 0; k < 2 && i < 8; i++) vm_write32(GIVEUP + 0x40 * k - 12 + 4 * i, loop[i]);
+    }
+    vm_write32(GIVEUP + 0x00 + 16, 0x409E0020u);                   /* bne to somewhere else */
+    vm_write32(GIVEUP + 0x40 - 12, 0x60000000u);                   /* no sc where the bne goes */
+    vm_write32(GIVEUP + 0x80 + 24, 0x4BFFFFC0u);                   /* a branch to further back, over a counter */
+    vm_write32(GIVEUP + 0xC0 + 24, 0x38600000u);                   /* return 0 after the sleep */
+    vm_write32(GIVEUP + 0x100 + 16, 0x409E0070u);                  /* sleeps after a success */
 }
 static int try_lock(ppu_context* c)                                /* ps3_hle_call for this import */
 {
@@ -240,6 +257,8 @@ static void ticket_tests()
     new_cs(5);
     CHECK(!call(CS, OTHER) && lock_word() == 0x00050005u, "another kind of call was taken over");
     CHECK(!call(CS, OTHER) && !call(0, LOOP) && !call(CS + 2, LOOP) && !call(CS, 0) && !call(CS, LOOP + 1) && lock_word() == 0x00050005u, "a call it must not take");
+    for (uint32_t k = 0; k < 5; k++) CHECK(!call(CS, GIVEUP + 0x40 * k) && !call(CS, GIVEUP + 0x40 * k) && lock_word() == 0x00050005u, "a try that gives up was taken over, %u", k);
+    CHECK(call(CS, LOOP2) && lock_word() == 0x00050006u, "the loop's other form was not taken over");
 
     g_now = "a holder that keeps it for 6 ms";
     new_cs(9);
@@ -252,14 +271,32 @@ static void ticket_tests()
     s.release(CS); p.join();
     CHECK(lock_word() == 0x000B000Bu, "after it: %08X", lock_word());
 
+    /* an SPU's release is a copy of 128 bytes, and the lock word is at its front: the call may come back only after the last byte. The
+     * copy is made slow here, and it carries a new value at its end. */
+    g_now = "a release that is copied slowly";
+    for (int k = 0; k < 20; k++) {
+        new_cs(9); vm_write32(CS + 0x7C, 1); s.take(CS); in = 0;
+        std::thread u([&] { ppu_context x; memset(&x, 0, sizeof x); x.gpr[3] = CS; x.lr = LOOP; ds_lock_try(&x); in = (int)vm_read32(CS + 0x7C); });
+        while (lock_word() != 0x0009000Bu) yield_core();
+        if (k & 1) std::this_thread::sleep_for(std::chrono::milliseconds(3));      /* it naps by now */
+        spu_lockline_lock();
+        memcpy(s.line, vm_base + CS, 128); s.h(CS, 10); s.line[0x7F] = 2;
+        memcpy(vm_base + CS, s.line, 16); busy(500); memcpy(vm_base + CS + 16, s.line + 16, 112);
+        spu_lockline_unlock();
+        u.join();
+        CHECK(in == 2, "round %d: back in the middle of the SPU's copy", k);
+    }
+
     g_now = "made new while waiting";
-    const unsigned long long again = g_again;
-    new_cs(9); s.take(CS); in = 0;
-    std::thread q([&] { enter(CS, 1); in = 1; leave(CS); });
-    while (lock_word() != 0x0009000Bu) yield_core();
-    cellSyncMutexInitialize((void*)(uintptr_t)CS);
-    q.join();
-    CHECK(in == 1 && lock_word() == 0x00010001u && g_again == again + 1, "made new: %08X, %llu", lock_word(), g_again - again);
+    for (uint32_t at : { 9u, 0xFFFFu }) {                          /* the second one waits with number 0, which is served after that */
+        const unsigned long long again = g_again;
+        new_cs((uint16_t)at); s.take(CS); in = 0;
+        std::thread q([&] { enter(CS, 1); in = 1; leave(CS); });
+        while (lock_word() != (at << 16 | (uint16_t)(at + 2))) yield_core();
+        cellSyncMutexInitialize((void*)(uintptr_t)CS);
+        q.join();
+        CHECK(in == 1 && lock_word() == 0x00010001u && g_again == again + 1, "made new: %08X, %llu", lock_word(), g_again - again);
+    }
     g_spu[0] = nullptr;
 
     g_now = "mode 2 finds a wrong owner";
@@ -541,7 +578,7 @@ int main(int argc, char** argv)
     g_spu_coh_bits = g_bits;
 #endif
     guest_text();
-    watch(40);
+    watch(60);
     const int what = argc > 1 ? atoi(argv[1]) : 1;
     if (what == 1) ticket_tests();
 #ifdef LIFTED

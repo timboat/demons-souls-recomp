@@ -30,7 +30,6 @@
 #include <windows.h>
 #else
 #include <sched.h>
-#include <time.h>
 #endif
 
 extern "C" {
@@ -41,6 +40,7 @@ void spu_lockline_lock(void);                                          /* runtim
 void spu_lockline_unlock(void);
 int  spu_coh_is_reserved(uint32_t ea);
 void spu_coh_notify_write(uint32_t ea);
+int64_t sys_timer_usleep(ppu_context* ctx);                             /* runtime/syscalls/sys_timer.c */
 int  ds_lock_try(ppu_context* ctx);
 void ds_jobs_wake(ppu_context* ctx, void (*post)(ppu_context*), uint64_t queue, uint64_t control);
 void ds_jobs_order(ppu_context* ctx);
@@ -81,10 +81,12 @@ inline uint32_t* word(uint32_t ea) { return (uint32_t*)(vm_base + ea); }
 inline uint16_t freed_of(uint32_t w) { return (uint16_t)(w >> 16); }
 inline uint16_t order_of(uint32_t w) { return (uint16_t)w; }
 
-/* Is this call the loop "try, and on a miss sys_timer_usleep(1) and try again"? The five instructions behind it say so:
- * ld r2,40(r1); li r11,0x8D (the syscall sys_timer_usleep); cmpwi cr7,r3,0; li r3,1 (its argument); a branch on cr7's equal bit.
- * 104 of the US disc's 113 calls look like that, the four of the job queue among them; the other nine branch first, and keep the
- * lifted way. The answer is kept per return address. */
+/* Is this call the loop "try, and on a miss sys_timer_usleep(1) and try again", without a way out? The code behind it says so:
+ * ld r2,40(r1); li r11,0x8D (the syscall sys_timer_usleep); cmpwi cr7,r3,0; li r3,1 (its argument), and then either
+ *   bne cr7 back to the sc that stands three instructions before the return address (sc; r3 = the lock; bl), or
+ *   beq cr7 out; sc; b back to "r3 = the lock".
+ * 104 of the US disc's 113 calls look like that (101 and 3), the four of the job queue among them; the other nine branch first, and
+ * keep the lifted way. The same 104 in the programs of the Asia and Japan discs. The answer is kept per return address. */
 bool ds_lock_site(uint32_t lr)
 {
     static std::atomic<uint32_t> known[256];          /* the address, bit 0 = yes, bit 1 = no */
@@ -92,10 +94,11 @@ bool ds_lock_site(uint32_t lr)
     std::atomic<uint32_t>& k = known[(lr >> 2) & 255u];
     const uint32_t v = k.load(std::memory_order_relaxed);
     if ((v & ~3u) == lr) return (v & 1u) != 0;
-    uint32_t c[5];
-    memcpy(c, vm_base + lr, sizeof c);
-    const bool yes = swap32(c[0]) == 0xE8410028u && swap32(c[1]) == 0x3960008Du && swap32(c[2]) == 0x2F830000u &&
-                     swap32(c[3]) == 0x38600001u && swap32(c[4]) >> 26 == 16u && (swap32(c[4]) >> 16 & 31u) == 30u;
+    uint32_t c[10];                                   /* c[3] is the one at the return address */
+    memcpy(c, vm_base + lr - 12, sizeof c);
+    for (uint32_t& i : c) i = swap32(i);
+    const bool yes = c[3] == 0xE8410028u && c[4] == 0x3960008Du && c[5] == 0x2F830000u && c[6] == 0x38600001u &&
+                     ((c[7] == 0x409EFFE4u && c[0] == 0x44000002u) || (c[7] >> 16 == 0x419Eu && c[8] == 0x44000002u && c[9] == 0x4BFFFFE0u));
     k.store(lr | (yes ? 1u : 2u), std::memory_order_relaxed);
     return yes;
 }
@@ -145,20 +148,18 @@ void yield_core()
     sched_yield();
 #endif
 }
-void nap()
+/* 0.2 ms with the runtime's precise timer. Not Sleep(1): that is 1 to 16 ms, and if our number comes up in the meantime every SPU
+ * thread behind us stands still for the rest of it. r3 is free here: it becomes the call's result. */
+void nap(ppu_context* ctx)
 {
-#ifdef _WIN32
-    Sleep(1);
-#else
-    const struct timespec t = { 0, 200000 };
-    nanosleep(&t, nullptr);
-#endif
+    ctx->gpr[3] = 200;
+    sys_timer_usleep(ctx);
 }
 
-/* order + 1, and the number it had. Under the lock-line lock with a notice to the SPUs, as cellSync.c does it: a PUTLLC compares and
+/* order + 1, and the word it had. Under the lock-line lock with a notice to the SPUs, as cellSync.c does it: a PUTLLC compares and
  * then copies the whole 128-byte line under that lock, so this change is either seen by it or comes after it, never lost. The SPUs
  * only ever see a word that some take or release made: this is their own "take", bit for bit (order wraps by itself). */
-uint16_t take_ticket(uint32_t ea)
+uint32_t take_ticket(uint32_t ea)
 {
     spu_lockline_lock();
     uint32_t raw = __atomic_load_n(word(ea), __ATOMIC_RELAXED), g;
@@ -166,14 +167,17 @@ uint16_t take_ticket(uint32_t ea)
     while (!__atomic_compare_exchange_n(word(ea), &raw, swap32((g & 0xFFFF0000u) | (uint16_t)(g + 1u)), false, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED));
     if (spu_coh_is_reserved(ea)) spu_coh_notify_write(ea);
     spu_lockline_unlock();
-    return order_of(g);
+    return g;
 }
 
 /* Waits until it is our turn. Returns false if the lock was made new meanwhile (cellSyncMutexInitialize sets it to 0): our number is
  * then no longer among those handed out and not served yet, nobody will ever call it, and the caller takes a new one.
+ * The holder before us may be an SPU: its release is a PUTLLC, a copy of 128 bytes, and the new number can be seen before the copy is
+ * over (and on ARM before what the holder wrote earlier). The copy is made under the lock-line lock, so to take that lock once after
+ * our number came up means that all of it is there. TryLock changed the word under that lock and so had the same guarantee.
  * The holder needs a few microseconds, so: look again with short pauses for 50 us, then give the core away between looks, and after
  * 2 ms (a holder that has no core at all) sleep in between, so a PC with few cores is not kept from running the holder. */
-bool wait_turn(uint32_t ea, uint16_t mine, uint32_t lr)
+bool wait_turn(ppu_context* ctx, uint32_t ea, uint16_t mine, uint32_t lr)
 {
     const unsigned long long t0 = ps3_qpc_us();
     bool said = false;
@@ -181,12 +185,12 @@ bool wait_turn(uint32_t ea, uint16_t mine, uint32_t lr)
         for (int i = 0; i < 16; i++) {
             const uint32_t g = swap32(__atomic_load_n(word(ea), __ATOMIC_ACQUIRE));
             const uint16_t ahead = (uint16_t)(mine - freed_of(g));
-            if (!ahead) return true;
-            if (ahead >= (uint16_t)(order_of(g) - freed_of(g))) return false;
+            if (ahead >= (uint16_t)(order_of(g) - freed_of(g))) return false;      /* asked first: made new, 0 is served and nobody's */
+            if (!ahead) { spu_lockline_lock(); spu_lockline_unlock(); return true; }
             relax(ahead < 8 ? 8 * ahead : 64);
         }
         const unsigned long long us = ps3_qpc_us() - t0;
-        if (us >= 2000) nap();
+        if (us >= 2000) nap(ctx);
         else if (us >= 50) yield_core();
         if (us >= 2000000 && !said) {                 /* never seen; the word tells who is missing */
             said = true;
@@ -208,10 +212,10 @@ extern "C" int ds_lock_try(ppu_context* ctx)
     unsigned long long t0 = 0;
     const uint64_t ft0 = PS3_FT_ON() ? ps3_ft_now() : 0;
     for (;;) {
-        const uint16_t mine = take_ticket(ea);
-        if (freed_of(swap32(__atomic_load_n(word(ea), __ATOMIC_ACQUIRE))) == mine) break;
+        const uint32_t was = take_ticket(ea);
+        if (freed_of(was) == order_of(was)) break;    /* it was free */
         if (!t0) t0 = ps3_qpc_us();
-        if (wait_turn(ea, mine, lr)) break;
+        if (wait_turn(ctx, ea, order_of(was), lr)) break;
         g_again++;
     }
     /* the waits show in PS3_FTRACE as calls of this import (the runtime makes no spans for fast handlers) */
