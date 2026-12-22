@@ -6606,7 +6606,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
      - 2026-12-22, a raised queue came down after two minutes, not one: the half second in which it refills counted as "near empty" and spoilt the first
        minute. That half second is left out now (audio_hold.h). In the model a 30 ms hitch is undone 60.5 s after it; not run in the game.
      - Open, older than this fix: a stall of 10 to 48 ms of the whole program adds silence of about its own length (the Windows loop mixes the missed blocks back to
-       back and the game has filled only one of them). Over 50 ms adds none.
+       back and the game has filled only one of them). Over 50 ms adds none. Cured in fix 378.
      - Next report: "voice synthesis behind" at the marks = CPU; "missed" = the game's mixer starved; delay growing from the first to the last
        minute = the output; all flat = Bluetooth / the TV, or a freeze during a cutscene.
 
@@ -6944,3 +6944,40 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Read only, the PPU part: func_012905B8 (broad phase of a list of bodies, one island: a guess) has one loop per body (StGatherAabbs: 8 bytes unpacked and 6 words written, func_011AFAB8 only for a body whose stored box is empty), then one sweep call, then per pair work in
       func_015C1E98 / 015C1C10 / 015C1CD0. Before it adds or removes agents it spins on a byte (0x01290880) until the export of an SPU job is done, so part of its time is waiting and no PPU change helps that. func_011DE908 (after the jobs) works
       per pair between islands and not per body: duplicates, a quicksort with a called comparator (0x011DC480), one agent added per pair (func_011F3FF0, func_011E8B28, func_0122EFE8, func_0128FD68), one removed per pair (func_0122EE70, func_011E91C0); then the post-collide callback. The names of the parts are the game's own timer names.
+378. **Sound: a stall of 10 to 48 ms added silence as long as the stall (branch small-faults, 2026-12-22; tests with a made-up device and game, not built into the game yet).**
+    - Older than 345. Seen in the game by stopping the whole process: 10 ms = 1 silent block of 5.33 ms, 20 ms = 3, 30 ms = 5 or 6, 48 ms = 8; over 50 ms none (the backlog is dropped there).
+    - Cause (both loops in cellAudio.c): up to 50 ms behind, the missed blocks were mixed at once. The game writes one block for each wake, so only the first of them held sound. A model with
+      that rule gives the same counts as the game.
+    - Now (audio_next_mix in audio_hold.h, both loops): two blocks are never less than three quarters of a period (4 ms) apart. The missed blocks follow a third faster than normal, the game fills each one, and
+      the schedule is back on real time after about three times the stall. The schedule (`due`) is kept apart from the time of the next block (`mark`), so nothing is lost to jitter. When the queue is a block over its
+      level, the rest of the debt is dropped: that is the time the device played dry, and it would only make the sound later. Over 50 ms: as before.
+    - Review, same day: counted from the moment the block is mixed, the 4 ms made a thread that is late by more than 1.3 ms on every block slower than real time (in the model: 1.6 ms late = 178 blocks a second instead of
+      187.5 and 3 s of silence a minute, where the old loop had none). So a thread more than a period behind and less than half a period late counts them from the time the block was due, with at least 2.7 ms from now: clean up to
+      2.6 ms late on every block. Late by more than that on every block, the sound still runs slow (a guess: no PC that plays the game does that).
+    - Not `due = now` with the 1/16 steering, the first idea: the stall's time is then lost from the schedule, and lateness of 1 to 4 ms on one block in eight adds up to more than a second a minute.
+    - `AUDIO_BURST=1` = the old way, to compare in the same program.
+    - Tests: test_audio_hold.c (model, 6 to 48 ms at 25 moments each, jitter, late on every block), test_audio_wasapi_loop.c (the real Windows thread), test_audio_posix_loop.c (new: the text of the Linux / macOS / Android loop; run
+      on Windows). Silence for a stall of 10 / 15 / 20 / 30 / 45 ms: Windows loop 6.7 / 14.1 / 20.2 / 37.2 / 57.5 ms before, 0 / 0 / 0 / 1.9 / 18.8 after; the other loop 6.7 / 14.7 / 18.7 / 29.7 / 49.3 before,
+      0 / 0 / 0 / 1.7 / 4.0 after. What is left is the device running dry: the queue holds 15 ms (20 on the others, more after a dry-out), it cannot hide more. The queue's level after the stalls is as before.
+    - Limits: a stall that begins in the millisecond between a wake and the game's write can still leave one empty block. If the game needs more than 4 ms from a wake to its block, blocks in the catch-up are empty (a guess
+      from the counts above: it needs about 1 to 2 ms on this PC). The voices (synth2) must work a third faster for up to 0.15 s; at 62% of real time they can, on a CPU where they need over 75% they
+      come late for a moment (voice= in the perf log).
+    - To check in the game: `stall2` of testenv/nb_results/saves-sound/tools (finish.py stall2, then sil.py stall2), once as it is and once with AUDIO_BURST=1; voice= and missed= at the stalls; sndan.py on a normal run.
+
+379. **Menu: a click right after leaving a tab was taken as a click on the tab (branch small-faults, 2026-12-22; unit tests only, not run in the game).**
+    - Seen at 30 fps in the test of 362: the arrow went from a tab to a row, the click came in the same pad poll, nothing opened. The hit state is what the game found in its last step, for the arrow's last place; the click rule
+      in cellPad.c (both copies) used it as it was. The other way round is worse: a click on a tab right after leaving the selected row opened that row's item.
+    - Now each hit state carries the arrow position it was found for: the first one the game asked for in that step (ps3_host_pointer_pos), taken over when the state is published (ps3_host_point_hit). No change in the lifted code.
+      A click whose own position is more than 2 menu units away from it waits for a state found after the click, as a click on "no item yet" already did: usually one report. After 12 reports without one it is dropped.
+      A click with the arrow at rest is judged at once, as before.
+    - Review, same day: the same holds for the state "no item". A quick click from beside the list to a row or a tab was dropped after 3 reports, before the game had looked there, when the pad is read twice in a step (a third of
+      such clicks in the test, also before this fix). The 3 reports now have to be over with a state found for the click's place. A state found without a look at the arrow (a menu still opening) holds for any place, so a click then is
+      dropped after 3 reports as before.
+    - Fix 362 stands: while a clicked tab is on its way the rows are no items, and an item click then is dropped after 3 reports, also when it comes in the same poll as the move off the tab (before, that click was a second tab
+      click with no tab under it, which stopped the switch half way: from the code).
+    - Tests: libs/input/tests/test_menu_mouse.c plays the game's side one step late (moves and clicks 0 to 3 polls apart, held 1 to 5, one to three reports a step; tab to item, item to tab, tab to tab, item with the tab on its
+      way, beside everything, a moving arrow; and 15,000 random clicks at any moment of a step). The old file fails it. The same scenes on the text of the macOS / Linux copy: passes (60,000 random clicks), the old one fails (run once, not kept).
+    - DES_POINT_LOG=1: such a click is logged "hit=0 (the arrow has just moved: deciding)".
+    - To check in the game: t1 of testenv/nb_results/menu-tabs at 30 fps (the click at 74.11 s must open the row), the e1b pair, check_tabs.py on both.
+    - Launcher, same branch: "Antisserrilhamento" broke in the narrow Quality rows (now "Antisserrilhado" there); "Desligado" beside the Contrast, Vignette and Film grain sliders ran over the card's edge (the value keeps its
+      room, the slider takes the rest); the tails of p and g in the Play page's labels were cut by a pixel. Seen on a plain page with the launcher's own style sheet, before and after; not in the launcher.
