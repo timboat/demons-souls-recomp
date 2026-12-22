@@ -13,7 +13,7 @@ import build  # noqa: E402
 
 def flags(env, avx2=True, nt=True, v3_cpu=True):
     """(flags, printed text) with a given environment, host kind and CPU answer."""
-    clean = {k: v for k, v in os.environ.items() if not k.startswith(('DES_MARCH', 'DES_LIFT_OPT', 'DES_PPU_HAVOK_O2'))}
+    clean = {k: v for k, v in os.environ.items() if not k.startswith(('DES_MARCH', 'DES_LIFT_OPT', 'DES_PPU_HAVOK_O2', 'DES_SPU_'))}
     clean.update(env)
     out = io.StringIO()
     with mock.patch.dict(os.environ, clean, clear=True), mock.patch.object(build.os, 'name', 'nt' if nt else 'posix'), \
@@ -69,8 +69,25 @@ class PerfFlags(unittest.TestCase):
 
     def test_linux_prints_nothing_and_adds_no_lift_opt(self):
         f, text = flags({}, nt=False)
-        self.assertEqual(f, ['-DDS_MARCH_V3=OFF'])
+        self.assertEqual(f[0], '-DDS_MARCH_V3=OFF')
+        self.assertTrue(all(x.startswith('-DDS_SPU_R') and x.endswith(('=OFF', '=0')) for x in f[1:]), f)
         self.assertEqual(text, '')
+
+    def test_spu_switches_are_opt_in(self):
+        f, text = flags({})
+        for o in ('RZ_ONLY', 'RZ_SELECT', 'RZ_CHECK', 'REGIONS', 'REGIONS_CHECK'):
+            self.assertIn('-DDS_SPU_%s=OFF' % o, f)
+        self.assertNotIn('SPU', text)
+        f, text = flags({'DES_SPU_RZ': '1', 'DES_SPU_REGIONS': '6,7', 'DES_SPU_REGIONS_CHECK': '1', 'DES_SPU_REGIONS_BLOCKS': '40'})
+        for o in ('RZ_ONLY=ON', 'RZ_SELECT=OFF', 'RZ_CHECK=OFF', 'REGIONS=6,7', 'REGIONS_CHECK=ON', 'REGIONS_BLOCKS=40'):
+            self.assertIn('-DDS_SPU_' + o, f)
+        self.assertIn('round toward zero', text)
+        self.assertIn('-DDS_SPU_RZ_CHECK=ON', flags({'DES_SPU_RZ': 'check'})[0])
+        self.assertIn('-DDS_SPU_RZ_ONLY=OFF', flags({'DES_SPU_RZ': '1'}, avx2=False)[0])
+        self.assertIn('-DDS_SPU_REGIONS_CHECK=OFF', flags({'DES_SPU_REGIONS_CHECK': '1'})[0])
+        for bad in ({'DES_SPU_RZ': 'yes'}, {'DES_SPU_REGIONS': '6;7'}, {'DES_SPU_REGIONS_BLOCKS': '-1'}):
+            with self.assertRaises(SystemExit):
+                flags(bad)
 
 
 if __name__ == '__main__':

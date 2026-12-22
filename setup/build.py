@@ -418,7 +418,34 @@ def perf_flags(avx2):
             say('  DES_MARCH=1: this CPU lacks part of x86-64-v3, so the exe built here will refuse to start on it')
         say('  lifted code: ' + ('lift_opt' if '-DDS_LIFT_OPT=ON' in f else 'as lifted')
             + (', x86-64-v3 (DES_MARCH=1)' if v3 else (', baseline x86-64 + AVX2' if avx2 else ', baseline x86-64')))
-    return f
+    return f + spu_perf_flags(avx2)
+
+
+def spu_perf_flags(avx2):
+    """fix 374, test switches for the SPU code, all off unless asked for. Always passed: CMake keeps the last value.
+    DES_SPU_RZ=1 | select | check; DES_SPU_REGIONS=1 or a list of images (6,7,8); DES_SPU_REGIONS_BLOCKS=N;
+    DES_SPU_REGIONS_CHECK=1."""
+    env = lambda k: os.environ.get(k, '').strip().lower()
+    rz = env('DES_SPU_RZ')
+    if rz not in ('', '0', '1', 'select', 'check'):
+        sys.exit('DES_SPU_RZ=%s: 0, 1, select or check' % rz)
+    rg = env('DES_SPU_REGIONS')
+    rg = {'': 'OFF', '0': 'OFF', '1': 'ON'}.get(rg, rg)
+    if rg not in ('OFF', 'ON') and not re.fullmatch(r'\d+(,\d+)*', rg):
+        sys.exit('DES_SPU_REGIONS=%s: 0, 1 or image numbers like 6,7,8' % rg)
+    blocks = env('DES_SPU_REGIONS_BLOCKS') or '0'
+    if not blocks.isdigit():
+        sys.exit('DES_SPU_REGIONS_BLOCKS=%s: a number' % blocks)
+    rg_check = env('DES_SPU_REGIONS_CHECK') == '1' and rg != 'OFF'
+    if rz not in ('', '0'):
+        say('  SPU floats: round toward zero mode (DES_SPU_RZ=%s)%s' % (rz, '' if avx2 else ': ignored, it needs AVX2'))
+        rz = rz if avx2 else ''
+    if rg != 'OFF':
+        say('  SPU loops rewritten in images %s%s' % ('6,7,8' if rg == 'ON' else rg, ', compare build' if rg_check else ''))
+    on = lambda b: 'ON' if b else 'OFF'
+    return ['-DDS_SPU_RZ_ONLY=' + on(rz == '1'), '-DDS_SPU_RZ_SELECT=' + on(rz == 'select'),
+            '-DDS_SPU_RZ_CHECK=' + on(rz == 'check'), '-DDS_SPU_REGIONS=' + rg, '-DDS_SPU_REGIONS_BLOCKS=' + blocks,
+            '-DDS_SPU_REGIONS_CHECK=' + on(rg_check)]
 
 
 # --- cross toolchain: clang-cl + lld-link + xwin (Linux; Windows with DS_XWIN=1) -----------------
