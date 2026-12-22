@@ -6660,3 +6660,24 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       attacked; no crash, no missing models, 60 fps. A few stops landed outside the map. Not tested: a long play session, other platforms.
     - The enemies of an existing run change with this (same seed, another draw); its items do not.
     - Test: tools/tests/test_make_random_enemies.py.
+
+362. **Category tabs with the mouse: no item opens from a tab on the way, one sound for a click (branch menu-tabs; unit tests only, not run in the game).**
+    Continues 338. Found by its game test: a click on a far tab of the inventory, then one on an item 0.13 s later, opened an item of a tab in
+    between, and the jump played one cursor sound for each tab. Code: the pointing block in ppu_recomp_086 and the sound hook in
+    ppu_recomp_046 (lifted-code patches: US, Europe, Asia / Japan 1.04). No change in the runtime (cellPad.c).
+    - Cause: the clicked tab is reached one tab every 2 steps with the list's own left / right key. In between the list shows each tab's
+      items, and its rows were items for the mouse as always.
+    - While the tab is on its way, and for 2 steps after the last switch, no row is an item (hit state 0), the arrow selects none, and the
+      list's confirm key (0x88) is answered "not down", so Enter / E and the pad cannot open one either. An item click in that time is
+      dropped, unless the tab arrives within the 3 pad reports for which cellPad.c looks again: then it counts for the clicked tab's list. The arrow's row
+      is selected when the tab is there. Back, and a click on another tab, work at once.
+    - Sound: the switch and its func_0072D970(0) run in the step in which the key was answered (all six lists that call the tab switch
+      func_007413E8 do so in the lifted code; seen in the game's log for the inventory and the vendor). des_pt_sound now returns 1 for sound 0 in such a step
+      once this click has had its sound, and func_0072D970 returns at its entry. Other sounds, and the d-pad's own tab switches, are not touched.
+    - Not done: a jump straight to the tab (writing the menu parameter). The game first saves the list position under the parameter's old
+      value and tells the tab bar by message, so a parameter changed from outside would save it under the wrong tab.
+    - Asia / Japan 1.00: pointing is off there, not changed.
+    - Tests: tools/tests/test_menu_pointing.py on all four patches (seven broken variants of the change each fail it). The US patch was applied to a copy of the lifted
+      files 046 and 086, put through lift_opt.py, and both files compile (syntax check). Europe and 1.04 have the same changed lines but were not applied to
+      their lifted code. setup/selftest_patches.py passes.
+    - To confirm in the game: the click pair above, and one sound for a far tab, in the inventory and at a vendor (DES_POINT_LOG=1 marks the ones left out "muted").

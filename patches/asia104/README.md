@@ -43,7 +43,8 @@ can be called supported.
    -> 226 of 227 hunks.
 5. Apply auto.patch to a copy of the unpatched 1.04 lift; by hand, the one hunk the porter cannot place (its context
    starts with the blank line before the function and it adds a line inside it): in `func_0072EAD0` (USA
-   func_0072D970, identical) after `PPU_MM_SNAP`, `des_pt_sound((uint32_t)ctx->gpr[3]);   /* PORT DEBUG */`.
+   func_0072D970, identical) after `PPU_MM_SNAP`, `if (des_pt_sound((uint32_t)ctx->gpr[3])) return;` (with
+   the comment it has in the USA patch).
 6. `tools/mkpatch_lift.py <unpatched 1.04 port> <patched copy> patches/lifted-code-asia104.patch "<header>"`.
 
 `--addr` (USA=1.04), each checked from code or contents, not taken from the map alone:
