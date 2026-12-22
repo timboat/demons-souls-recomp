@@ -6661,7 +6661,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - The enemies of an existing run change with this (same seed, another draw); its items do not.
     - Test: tools/tests/test_make_random_enemies.py.
 
-361. **Crash 1 to 2 s after the start with the saved pipeline list (fix 326); DES_UI_EDGE=clamp is the default (branch pso-crash, 2026-12-22; reviewed and syntax-checked, not built or run yet).**
+361. **Crash 1 to 2 s after the start with the saved pipeline list (fix 326); DES_UI_EDGE=clamp is the default (branch pso-crash, 2026-12-22; built and run on Windows: 120 starts, no crash).**
     - Seen in the next-batch tests: 10 of about 93 starts with the list on died with 0xC0000005 or 0xC0000374, or stopped without a message, often after
       "[pso-fail] create hr=0x80004005 / 0x80070057 / 0x8007000E". 0 of 19 starts with LD_PSO_LIST=0 did. (19 good starts alone prove little at that rate: 12% by chance.)
     - Cause: AddRef and Release of an ID3DBlob in d3dcompiler_47.dll are not atomic. AddRef is mov eax,[rcx+8] / inc eax / mov [rcx+8],eax, for blobs of D3DCreateBlob
@@ -6685,8 +6685,21 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       inventory bar from 53 / 105 / 70 (of 255) to 0 / -1 / 0; 1x shows -2. The log always has one line at the first quad draw:
       "[ui-edge] mode clamp (DES_UI_EDGE=not set, the default; off, clamp, texel, inset or point), only above 1x".
     - Tests: libs/video/tests/test_blob_cache.c (threads on the real cache header; `--old` counts the lost references of the old way), mac/tests/test_ui_edge.c.
-      Both pass a syntax check. Neither has been run, and the renderer has not been built with this change. `clamp` was run in the game on Windows (Direct3D 12) only, not on
-      Vulkan or Metal.
+      Both pass on Windows; `--old 8` shows the lost references. `clamp` was run in the game on Windows (Direct3D 12) only, not on Vulkan or Metal.
+    - Game test (2026-12-22, RTX 4090, 834 pipelines in the list, 6 s a start, old and new program in turns). Bad = a crash or a "[pso-fail]" line.
+
+      | Program | Starts | Bad |
+      |---|---|---|
+      | with this fix, defaults | 60 | 0 |
+      | with this fix, LD_PSO_THREADS=8 | 30 | 0 |
+      | with this fix, RSX_SHADER_PRELOAD=0 | 20 | 0 |
+      | with this fix, a fresh copy of the program each time (cold driver cache) | 10 | 0 |
+      | before (d99da58), defaults | 30 | 3 |
+      | before, a fresh copy each time | 10 | 0 |
+
+      The three bad ones were the known fault: "[pso-fail] create hr=0x80004005", then a crash on rsx_pso_list or on a D3D background thread, or 0xC0000374 (heap damage).
+      With an empty shader cache a 150 s run and the two starts after it were clean (207 of 207 rebuilt). At 2x with DES_UI_EDGE unset the seams measure as with
+      `clamp`, with `off` as before, and 1x is unchanged. Not run: an AMD or Intel card, Proton.
     - To judge a start by its log: "N of N saved pipelines rebuilt" is the normal line. "M of N ..., the rest continues in the background" is no fault: the 2 s wait ran out, as the first
       start after a new build or a driver update can do. A crash, a "[pso-fail]" line or a start without any "[pso-list]" line is.
 
