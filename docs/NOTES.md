@@ -7323,3 +7323,8 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - 56 million vectors on the Thor against the scalar reference, 0 differ (both settings of VSCR[NJ], every pair of special values). tools/tests/neon_shim knows the new operations and gives Arm's NaN.
     - Instructions in Havok's contact functions, with 446: 0124A108 18,800 to 12,089; 0124C948 22,261 to 14,171; 012550A8 25,090 to 19,975; 01260F38 15,344 to 11,737; 01258160 9,660 to 5,299. Time in the game: not measured.
 448. **Android: DES_PERF_HINT=2 reports the work of the busiest thread, not the frame time.** At a held 30 the frame time says "just on time" for ever, so the system never learns there is room (or none). Default stays 1 until an A/B shows a gain.
+449. **Android: two faults from reading 434 and 436 again (branch android-next, 2026-12-23).** Found by reading, not seen in the game.
+    - Without display timing (DES_PACE_TIMES=0, or a driver that has none) the render thread could ask for the next image while two frames were not presented yet: one in the queue, one just taken out of it by the present thread.
+      With one spare image Vulkan does not promise a third, and the wait held the lock the present needed: a hang. The frame taken out counts now. A search over every order of the two threads' steps finds the hang with
+      the old rule (3, 4 and 5 images) and none with the new one; test_vulkan_pace.c checks the number of images that are out. The Thor has display timing and does not come here.
+    - The disc's list was marked as done although the driver's cache could not be written (full storage): it was never built again, and the hitches of 436 stayed. Now only a written file ends it.
