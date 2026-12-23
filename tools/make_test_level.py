@@ -7,6 +7,8 @@
   python tools/make_test_level.py ... --files-only         only the level's own files, in the same folder structure
   python tools/make_test_level.py ... --objects small|medium|large|<50..450>    how full section 1 is (default medium)
   python tools/make_test_level.py ... --tiles <n>          floor tiles of 100 x 100 m (default: one more than the sections use)
+  python tools/make_test_level.py ... --rest-poses off     without the recorded rest poses of the loose pieces (fix 373): a break
+                                                           of 500 pieces and more is then far dearer than in a real map
   python tools/make_test_level.py ... --check              builds nothing: reads the level in the output folder again and
                                                            checks every reference in it
   python tools/make_test_level.py ... --block 60           the same level in place of the disc's own m99_60_00_00 (only in the
@@ -40,6 +42,8 @@ FLOOR = 'm99_99_98_10'                     # a flat 100 x 100 m floor, y = 0
 TILE = 100.0
 STAMP = 'TEST_LEVEL.txt'
 BUNDLE = 'SCRIPT/m99.luabnd.dcx.sdat'      # the name the game opens; a plain DCX there is fine (fix 335)
+
+POSES = 'MAP/BREAKOBJ/%s.breakobj'         # where the pieces of broken objects come to rest (NOTES fix 373)
 
 # ------------------------------------------------------------------------------------------------- the level as data
 
@@ -279,6 +283,123 @@ def patch_mcp(b, tiles):
     return bytes(b)
 
 
+# ---------------------------------------------------------------------------------------------------------- rest poses
+
+# MAP/BREAKOBJ/<map>.breakobj, read from func_0024DB68 and func_001E3000 (NOTES fix 373): "OBJB", 0x08051701, the number of
+# objects in the map file (all of them, in its order), one bit per object (the lowest bit first) for "has poses", then for each
+# of those: u16 = break type << 13 | size of this record, u8 = number of pieces, and 8 bytes for each piece:
+#   s8 x, s8 y of the axis and u8 angle of the rotation, then 40 bits: x, y and z of 13 bits, 1/64 m from the object's own
+#   position, in the world's directions (the object's yaw is part of the recording), and the lowest bit: 1 = the piece goes on
+#   moving, 0 = it is at rest there, out of the physics
+# From level 5 on (1000 counted pieces; those of a new break count twice at first) the game puts the pieces of broken objects
+# there at once. Without the file they all go on moving.
+POSE_MAGIC = struct.pack('>2I', 0x4F424A42, 0x08051701)
+BREAK_TYPE = 1                             # what func_002484C8 breaks everything with
+POSE_CHOICE = 8                            # the flattest recordings of a model are used in turn
+
+
+def read_poses(b):
+    """-> (number of objects, {object: (break type, [8 bytes, ...])}). ValueError when the file is not whole."""
+    if len(b) < 12 or b[:8] != POSE_MAGIC:
+        raise ValueError('not a breakobj file')
+    n = struct.unpack_from('>I', b, 8)[0]
+    at, out = 12 + (n + 7) // 8, {}
+    if n > 0xFFFF or len(b) < at:
+        raise ValueError('breakobj file cut short')
+    for i in range(n):
+        if b[12 + i // 8] >> (i % 8) & 1:
+            if at + 3 > len(b):
+                raise ValueError('breakobj file cut short')
+            head, pieces = struct.unpack_from('>HB', b, at)
+            size = head & 0x1FFF
+            if size != 3 + 8 * pieces or at + size > len(b):
+                raise ValueError('breakobj: object %d: %d bytes for %d pieces' % (i, size, pieces))
+            out[i] = head >> 13, [b[k:k + 8] for k in range(at + 3, at + size, 8)]
+            at += size
+    if at != len(b):
+        raise ValueError('breakobj: %d bytes too many' % (len(b) - at))
+    return n, out
+
+
+def write_poses(n, poses):
+    bits, body = bytearray((n + 7) // 8), b''
+    for i in sorted(poses):
+        kind, pieces = poses[i]
+        if not 0 <= i < n or not 0 <= kind < 8 or not 0 < len(pieces) < 256:
+            raise ValueError('breakobj: object %d' % i)
+        bits[i // 8] |= 1 << i % 8
+        body += struct.pack('>HB', kind << 13 | 3 + 8 * len(pieces), len(pieces)) + b''.join(pieces)
+    return POSE_MAGIC + struct.pack('>I', n) + bytes(bits) + body
+
+
+def pose_place(p):
+    """(x, y, z, goes on moving) of one piece, in metres from its object."""
+    s16 = lambda v: ((v & 0xFFFF) ^ 0x8000) - 0x8000
+    return (s16(p[3] << 8 | p[4] & 0xF8) / 512, s16(p[4] << 13 | p[5] << 5 | p[6] >> 6 << 3) / 512,
+            s16(p[6] << 10 | (p[7] & 0xFE) << 2) / 512, bool(p[7] & 1))
+
+
+def flat_poses(sets):
+    """The recordings to use on our flat floor, the flattest first. Not those where most pieces never came to rest (nobody
+    recorded them), nor those that fell down a slope or an edge."""
+    rows = []
+    for k, pieces in enumerate(sets):
+        at = [pose_place(p) for p in pieces]
+        low, high = min(a[1] for a in at), max(a[1] for a in at)
+        if 2 * sum(a[3] for a in at) <= len(at) and low > -0.5 and max(math.hypot(a[0], a[2]) for a in at) > 0.5:
+            rows.append((high - low, k))
+    return [sets[k] for _, k in sorted(rows)[:POSE_CHOICE]]
+
+
+def disc_poses(usr):
+    """{model: [pieces of one recording, ...]} for our models, from every map of the disc that has them."""
+    out = {m: [] for m in MODELS}
+    folder = need(usr, 'MAP', 'BREAKOBJ')
+    for f in sorted(os.listdir(folder), key=str.lower):
+        name = f.split('.')[0]
+        if not f.lower().endswith('.breakobj') or name.lower().startswith('m99'):
+            continue
+        n, poses = read_poses(mr.rd(os.path.join(folder, f)))
+        msb = mr.msb_read(mr.rd(need(usr, 'MAP', 'MAPSTUDIO', name + '.msb')))
+        models = [mr.ent_name(e) for e in mr.msb_section(msb, 'MODEL_PARAM_ST')[2]]
+        objs = [models[p['model']] for p in read_parts(msb) if p['kind'] == OBJECT_T]
+        if len(objs) != n:
+            raise SystemExit('%s: %d objects, its map has %d' % (f, n, len(objs)))
+        for i, (kind, pieces) in poses.items():
+            if kind == BREAK_TYPE and objs[i] in out and len(pieces) == MODELS[objs[i]][0]:
+                out[objs[i]].append(pieces)
+    return out
+
+
+def level_poses(objects, recorded):
+    """The level's own file: every object gets one of its model's recordings, in turn."""
+    good, used, out = {m: flat_poses(s) for m, s in recorded.items()}, {}, {}
+    flat = [o for sec in objects for o in sec]
+    for i, o in enumerate(flat):
+        m = o['model']
+        if not good.get(m):
+            raise SystemExit('no recorded rest pose for %s in the maps of this game folder' % m)
+        k = used[m] = used.get(m, -1) + 1
+        out[i] = BREAK_TYPE, good[m][k % len(good[m])]
+    return write_poses(len(flat), out)
+
+
+def check_poses(b, parts, models):
+    bad = []
+    try:
+        n, poses = read_poses(b)
+    except ValueError as e:
+        return [str(e)]
+    objs = [models[p['model']][0] for p in parts if p['kind'] == OBJECT_T]
+    if n != len(objs):              # the game then uses none of them
+        return ['the rest poses are for %d objects, the map has %d' % (n, len(objs))]
+    for i, m in enumerate(objs):
+        kind, pieces = poses.get(i, (None, []))
+        if kind != BREAK_TYPE or len(pieces) != MODELS.get(m, (0,))[0]:
+            bad.append('object %d (%s): break type %s, %d pieces in the rest poses' % (i, m, kind, len(pieces)))
+    return bad
+
+
 # --------------------------------------------------------------------------------------------------------------- build
 
 def need(usr, *parts):
@@ -298,7 +419,7 @@ def stand_height(flver):
     return round(max(0.0, -low), 2)
 
 
-def build(usr, count=SIZES['medium'], tiles=None):
+def build(usr, count=SIZES['medium'], tiles=None, poses=True):
     """-> ({path under USRDIR: bytes}, layout(), tiles)"""
     objects = layout(count)
     tiles = tiles or max(s['tile'] for s in SECTIONS) + 2
@@ -317,6 +438,8 @@ def build(usr, count=SIZES['medium'], tiles=None):
     files['MAP/MAPSTUDIO/%s.msb' % BLOCK] = build_msb(objects, tiles, lift)
     files['SCRIPT/%s.lua' % BLOCK] = build_lua(objects)
     files['SCRIPT/%s_eventboss.lua' % BLOCK] = build_eventboss()
+    if poses:
+        files[POSES % BLOCK] = level_poses(objects, disc_poses(usr))
     return files, objects, tiles
 
 
@@ -327,14 +450,19 @@ def bundle(usr, files):
     return nl2.script_bundle(nl2.world_bundles(usr), events, mr.ai_needs(nl2.params(usr)[1], {OWNER_THINK}))[0]
 
 
-def describe(objects, tiles):
-    """TEST_LEVEL.txt: what stands where."""
+def describe(objects, tiles, poses=None):
+    """TEST_LEVEL.txt: what stands where. poses = the level's breakobj file, if it has one."""
     pieces = lambda os_: sum(MODELS[o['model']][0] for o in os_)
     flat = [o for sec in objects for o in sec]
+    rest = 'no rest poses (--rest-poses off): a big break is dearer than in a real map'
+    if poses:
+        all_ = [p for _, ps in read_poses(poses)[1].values() for p in ps]
+        rest = 'rest poses for all objects; %d of the %d pieces rest at once in a big break' % (sum(not p[7] & 1 for p in all_), len(all_))
     L = ['Test level %s (tools/make_test_level.py, docs/TEST_LEVEL.md). A developer tool.' % BLOCK,
          'Keep the saves made here apart from your normal ones: a game folder without this level cannot load them.', '',
          '%d objects that break, %d loose pieces if all do, %d explode, %d models, %d floor tiles of 100 x 100 m' % (
              len(flat), pieces(flat), sum(o['id'] != -1 for o in flat), len({o['model'] for o in flat}), tiles),
+         rest,
          'warp 99,%d,<point>: 999 = the start (x %g, z %g), looking along +z' % (MAP_ID >> 16 & 255, *START)]
     for i, (s, objs) in enumerate(zip(SECTIONS, objects)):
         L += ['', 'section %d: %s (tile %d, middle at z %g)' % (i + 1, s['name'], s['tile'], s['tile'] * TILE)]
@@ -376,6 +504,10 @@ def write(game, out, files, text, files_only):
             hit = next((x for x in os.listdir(cur) if x.lower() == p.lower()), None) if os.path.isdir(cur) else None
             cur = os.path.join(cur, hit or p)
         put(os.path.join(cur, parts[-1]), data)
+    if POSES % BLOCK not in files:                 # made with them before, now without
+        old = mr.find(os.path.join(out, mr.USR), *(POSES % BLOCK).split('/')) if os.path.isdir(os.path.join(out, mr.USR)) else None
+        if old:
+            os.remove(old)
 
 
 # --------------------------------------------------------------------------------------------------------------- check
@@ -510,6 +642,9 @@ def check(game, out):
         return bad, [], []
     b, models, parts = check_msb(msb)
     bad += b + check_lua(lua, parts, models)
+    poses = mr.find(lvl, *(POSES % BLOCK).split('/'))
+    if poses:                                      # there may be none: --rest-poses off
+        bad += check_poses(mr.rd(poses), parts, models)
     packed = mine(*BUNDLE.split('/'))
     if packed:
         inside = {mr.script_name(e): e['data'] for e in sf.Bnd3(sf.dcx_decompress(packed)[0]).entries}
@@ -602,6 +737,8 @@ def main():
     ap.add_argument('--objects', type=object_count, default=SIZES['medium'], help='small, medium, large or a number from 50 to 450')
     ap.add_argument('--tiles', type=int, choices=range(1, 21), metavar='1..20')
     ap.add_argument('--block', type=int, choices=(60, 70), default=70, help="60: in place of the disc's m99_60_00_00 (a fallback)")
+    ap.add_argument('--rest-poses', choices=('on', 'off'), default='on',
+                    help='on (default): pieces of a big break rest at once, as in the real maps; off: they all go on moving')
     ap.add_argument('--check', action='store_true', help='only check the level that is in the output folder')
     a = ap.parse_args()
     use_block(a.block)
@@ -609,9 +746,9 @@ def main():
     if not os.path.isdir(usr):
         sys.exit('%s is not a game folder (no %s in it)' % (a.game, mr.USR))
     if not a.check:
-        files, objects, tiles = build(usr, a.objects, a.tiles)
+        files, objects, tiles = build(usr, a.objects, a.tiles, a.rest_poses == 'on')
         files[BUNDLE] = bundle(usr, files)
-        text = describe(objects, tiles)
+        text = describe(objects, tiles, files.get(POSES % BLOCK))
         write(a.game, a.out, files, text, a.files_only)
         print(text.decode().replace('\r\n', '\n'))
         print('wrote %d files, %d bytes, to %s' % (len(files), sum(map(len, files.values())), os.path.abspath(a.out)))

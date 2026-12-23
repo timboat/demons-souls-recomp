@@ -16,7 +16,7 @@ fallback `--block 60`.
 folder of its own, as below, and never copy a save made there into your normal game. Without `PS3_GAMEDATA_ROOT` the
 program uses your normal saves; `DES_TEST_LEVEL` then does nothing but say so. **`DES_WARP_AT` has no such guard.**
 On Android the app always sets a save folder, so there `des.ini` must name `PS3_GAMEDATA_ROOT` itself, or the switch does
-nothing. The level works there (AYN Thor, 2026-12-23, NOTES fix 380). For a test app beside the usual one: the level's 13 files
+nothing. The level works there (AYN Thor, 2026-12-23, NOTES fix 430). For a test app beside the usual one: the level's 13 files
 (`--files-only`) in that app's `files/game`, or `DES_APP_SUFFIX=.next android/push_game.sh game_testlevel`, and in its `des.ini`
 `PS3_GAMEDATA_ROOT=testlevel/gamedata` (a folder beside `des.ini`), `DES_MODMENU=1` and `DES_TEST_LEVEL=go`.
 
@@ -27,7 +27,8 @@ python tools/make_test_level.py                      game/ -> game_testlevel/ (h
 python tools/make_test_level.py --objects large      small 130, medium 300 (default), large 430 objects, or a number from 50 to 450
 python tools/make_test_level.py --tiles 3            more empty floor (100 x 100 m each)
 python tools/make_test_level.py --check              build nothing, check every reference in game_testlevel
-python tools/make_test_level.py <game> --out <dir> --files-only      only the level's 13 files
+python tools/make_test_level.py <game> --out <dir> --files-only      only the level's 14 files
+python tools/make_test_level.py --rest-poses off     without the recorded rest poses (below)
 python tools/make_test_level.py --out game_testlevel60 --block 60    a fallback: the same level in place of the disc's m99_60_00_00 (warp 99,60,999)
 ```
 
@@ -76,6 +77,16 @@ that one barrel. Leave the level and come back, or die, and everything is whole 
 
 Fire, smoke and sounds are Boletaria's: area 99 has none of its own. Pottery, metal and stone (o4211, o4215, o4217, o6750,
 o6751, o6752) break in silence, their sounds belong to areas 4 and 6, so they stand only in the sample row.
+
+## Rest poses
+
+The real maps come with a recording of where the pieces of every object fall (`MAP/BREAKOBJ`). When a break leaves more than
+500 loose pieces, the game puts most of the new ones straight to those places, and they cost nothing more. Up to fix 366 the
+test level had no such file, so big breaks were dearer in it than in any real map. Now the tool makes one (NOTES fix 373): every
+object gets one of up to eight recordings of its model from the real maps of your game folder, the flattest ones, in turn. 8,032
+of the 8,534 pieces rest at once in a big break; the others go on moving, as recorded. **Not yet seen in the game.**
+`--rest-poses off` leaves the file out: use that to compare with measurements made before fix 373. The game program
+needs fix 373 too (it never asks for the file in area 99 otherwise).
 
 ## Set things off at a given second
 

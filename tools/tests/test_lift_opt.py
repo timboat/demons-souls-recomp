@@ -1238,13 +1238,25 @@ class NoaliasAndRawTests(unittest.TestCase):
     def fn(self, extra=()):
         return '\n'.join(['void func_00001000(ppu_context* ctx) {', I + 'PPU_MM_SNAP'] + list(extra) + ['}', ''])
 
-    def test_noalias_marks_every_lifted_function(self):
+    def test_noalias_marks_the_lifted_functions(self):
         text = self.fn() + 'void __attribute__((weak)) func_00002000(ppu_context* ctx) {\n}\nvoid helper(ppu_context* ctx) {\n}\n'
         out = L.opt_chunk(text, {'noalias'})
         self.assertIn('void func_00001000(ppu_context* __restrict ctx) {', out)
         self.assertIn('void __attribute__((weak)) func_00002000(ppu_context* __restrict ctx) {', out)
         self.assertIn('void helper(ppu_context* ctx) {', out)        # not a lifted function: untouched
         self.assertEqual(L.opt_chunk(out, {'noalias'}), out)           # idempotent
+
+    def test_noalias_leaves_out_what_reaches_the_context_another_way(self):
+        # ppu_stwcx32 finds the reservation through g_active_ctx: with __restrict the store in front of it is dead (NOTES fix 394)
+        def out(line):
+            return L.opt_chunk(self.fn([I + line]), {'noalias'})
+        for line in ('{ uint64_t ea = ctx->gpr[3]; ctx->gpr[9] = vm_read32(ea); ctx->reserve_addr = (uint32_t)ea; }',
+                     'int _sc = ppu_stwcx32(ea, (uint32_t)ctx->gpr[0], (uint32_t)ctx->gpr[4]);', 'if (DS_SETJMP(ctx) || setjmp(buf)) return;',
+                     'br_step();', '{ void hook(void); hook(); }'):
+            self.assertNotIn('__restrict', out(line), line)
+        for line in ('ctx->gpr[3] = vm_read32(ctx->gpr[4] + 8);', 'func_00002000(ctx); DRAIN_TRAMPOLINE(ctx);', 'ps3_indirect_call(ctx);',
+                     'ps3_hle_call(0x12345678u, ctx);', 'if (ds_draw_copy(ctx)) return;', 'vmx_vaddfp(&ctx->vr[1], &ctx->vr[2], &ctx->vr[3], ctx->vscr);'):
+            self.assertIn('(ppu_context* __restrict ctx) {', out(line), line)
 
     def test_noalias_off_leaves_header_alone(self):
         self.assertEqual(L.opt_chunk(self.fn(), {'cs', 'cr'}), self.fn())

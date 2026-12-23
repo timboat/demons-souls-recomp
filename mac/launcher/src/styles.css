@@ -703,6 +703,8 @@ select.pad-pick { min-width: 0; width: auto; margin-left: 6px; padding: 3px 28px
 .set-card .opt-label {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
   font-size: 13.5px; font-weight: 500; line-height: 1.2; min-width: 0; overflow-wrap: anywhere;
+  /* room for the tails of p and g inside the clipped box, without a taller row */
+  padding-bottom: 2px; margin-bottom: -2px;
 }
 .set-card select { min-width: 112px; width: 158px; flex: 0 3 158px; padding: 4px 26px 4px 9px; font-size: 13px; text-overflow: ellipsis; }
 .set-card input[type=text], .set-card input[type=number] { min-width: 96px; width: 158px; flex: 0 3 158px; padding: 4px 9px; font-size: 13px; }
@@ -750,11 +752,13 @@ details.more[open] > summary .chev { transform: rotate(90deg); }
 .more-body.cols > .opt { break-inside: avoid; }
 .more-body .slider { width: 220px; }
 .more-body .opt select { min-width: 180px; }
-.more-body.cols .slider { width: 170px; }
+/* the value beside it is a number or a word ("Desligado"): it keeps its room, the slider takes the rest */
+.more-body.cols .slider { width: 190px; }
+.more-body.cols .slider input { min-width: 0; }
 .more-body.cols .opt select { min-width: 150px; }
 .more-body.cols .opt { gap: 16px; }
 .more-body.cols .opt-text { flex: 1 1 auto; }
-.more-body.cols .slider output { min-width: 40px; }
+.more-body.cols .slider output { min-width: 60px; }
 @media (max-width: 1059px) { .more-body.cols { column-count: 1; } }
 .status-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 32px; }
 @media (max-width: 1059px) { .status-cols { grid-template-columns: minmax(0, 1fr); } }

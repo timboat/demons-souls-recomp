@@ -70,7 +70,7 @@ option(DS_LIFT_OPT "Optimise the lifted PPU code with tools/lift_opt.py" ${DS_LI
 # set it was tested with until they have been checked there.
 if(ANDROID)
     set(DS_LIFT_OPT_PASSES_DEFAULT "drain,mem,so,cs,cr,noalias,vscr,vbyte,nan,tail")
-elseif(CMAKE_HOST_WIN32 AND WIN32)   # without noalias: with `__restrict ctx` the clang-cl build hangs at the first guest calls (fix 324)
+elseif(CMAKE_HOST_WIN32 AND WIN32)   # without noalias until it has been played more (fixes 324 and 394)
     set(DS_LIFT_OPT_PASSES_DEFAULT "drain,mem,so,cs,cr")
 elseif(DS_MAC_ARM64)   # Android's arm64 passes without noalias (fix 346)
     set(DS_LIFT_OPT_PASSES_DEFAULT "drain,mem,so,cs,cr,vscr,vbyte,nan,tail")
@@ -227,6 +227,49 @@ if(PORT_ENABLE_SPU AND PORT_SPU_INPUTS)
          "${PS3RECOMP_DIR}/runtime/spu/spu_dispatch_mt.c")
 elseif(PORT_ENABLE_SPU)
     file(GLOB SPU_LIFTED CONFIGURE_DEPENDS "${SPU_DIR}/*/spu_recomp.c")
+    # NOTES fix 374: DS_SPU_REGIONS = ON (the physics images 6, 7 and 8) or a list of image numbers: those images are
+    # compiled from tools/spu_regions.py's copy under the build folder (their loops with the SPU registers in locals).
+    # Read at configure time, so run CMake again after a fresh lift. OFF until it is measured.
+    set(DS_SPU_REGIONS "OFF" CACHE STRING "SPU images whose loops tools/spu_regions.py rewrites: OFF, ON or e.g. 6,7,8")
+    set(DS_SPU_REGIONS_BLOCKS "0" CACHE STRING "also rewrite straight SPU blocks of this many statements or more (0 = none)")
+    option(DS_SPU_REGIONS_CHECK "a test build: compare the rewritten SPU loops with the lifted ones while playing" OFF)
+    if(SPU_LIFTED AND DS_SPU_REGIONS AND NOT DS_SPU_REGIONS STREQUAL "OFF")
+        if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+            message(FATAL_ERROR "DS_SPU_REGIONS needs clang (musttail)")
+        endif()
+        set(DS_RG_IMAGES "${DS_SPU_REGIONS}")
+        if(DS_RG_IMAGES MATCHES "^(ON|1|TRUE|YES)$")
+            set(DS_RG_IMAGES "6,7,8")
+        endif()
+        string(REPLACE ";" "," DS_RG_IMAGES "${DS_RG_IMAGES}")
+        set(DS_RG_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/../tools/spu_regions.py")
+        set(DS_RG_DIR "${CMAKE_BINARY_DIR}/spu_opt")
+        set(DS_RG_CHECK)
+        if(DS_SPU_REGIONS_CHECK)
+            set(DS_RG_CHECK --check)
+        endif()
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        execute_process(COMMAND "${Python3_EXECUTABLE}" "${DS_RG_SCRIPT}" "${SPU_DIR}" "${DS_RG_DIR}"
+                                --images "${DS_RG_IMAGES}" --blocks "${DS_SPU_REGIONS_BLOCKS}" ${DS_RG_CHECK}
+                        RESULT_VARIABLE DS_RG_RC OUTPUT_VARIABLE DS_RG_OUT ERROR_VARIABLE DS_RG_ERR)
+        if(NOT DS_RG_RC EQUAL 0)
+            message(FATAL_ERROR "tools/spu_regions.py failed:\n${DS_RG_OUT}${DS_RG_ERR}")
+        endif()
+        string(STRIP "${DS_RG_OUT}" DS_RG_OUT)
+        message(STATUS "${DS_RG_OUT}")
+        set(DS_RG_LIST "")
+        foreach(f IN LISTS SPU_LIFTED)
+            get_filename_component(d "${f}" DIRECTORY)
+            get_filename_component(d "${d}" NAME)
+            if(EXISTS "${DS_RG_DIR}/${d}/spu_recomp.c")
+                set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${f}" "${DS_RG_SCRIPT}")
+                list(APPEND DS_RG_LIST "${DS_RG_DIR}/${d}/spu_recomp.c")
+            else()
+                list(APPEND DS_RG_LIST "${f}")
+            endif()
+        endforeach()
+        set(SPU_LIFTED ${DS_RG_LIST})
+    endif()
     if(SPU_LIFTED)
         list(LENGTH SPU_LIFTED SPU_IMAGE_COUNT)
         message(STATUS "Lifted SPU:      ${SPU_IMAGE_COUNT} image(s)")
@@ -268,6 +311,42 @@ if(DS_MARCH_V3 AND DS_AVX2 AND MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     set(DS_V3_FLAGS "/clang:-march=x86-64-v3;/clang:-ffp-contract=off;/clang:-fno-math-errno")
     message(STATUS "x86-64-v3:       lifted PPU + SPU code")
 endif()
+# NOTES fix 374: SPU single precision with the CPU at round toward zero (runtime/spu/spu_x86_rz.h) in place of the
+# widened exact forms; the same bits, fewer instructions. x86-64 with AVX2 + FMA3 only; boot_main.cpp then refuses to
+# start on a CPU without FMA (DS_REQUIRE_FMA). All off until measured; at most one of them:
+#   DS_SPU_RZ_ONLY    the build to ship: only the new forms are in the SPU code
+#   DS_SPU_RZ_SELECT  both forms in one exe, SPU_FLOAT_RZ=1 at run time picks the new ones (a branch at every op, so
+#                     this is for finding a fault, not for timing)
+#   DS_SPU_RZ_CHECK   the new forms, every 7th op of a thread also done the exact way and compared (slow)
+option(DS_SPU_RZ_ONLY "SPU floats: round toward zero mode only" OFF)
+option(DS_SPU_RZ_SELECT "SPU floats: both forms, SPU_FLOAT_RZ=1 at run time" OFF)
+option(DS_SPU_RZ_CHECK "SPU floats: round toward zero mode, compared with the exact forms while playing" OFF)
+set(DS_SPU_RZ_DEF "")
+if(DS_SPU_RZ_CHECK)
+    set(DS_SPU_RZ_DEF SPU_FLOAT_RZ_CHECK)
+elseif(DS_SPU_RZ_SELECT)
+    set(DS_SPU_RZ_DEF SPU_X86_RZ)
+elseif(DS_SPU_RZ_ONLY)
+    set(DS_SPU_RZ_DEF SPU_FLOAT_RZ_ONLY)
+endif()
+if(DS_SPU_RZ_DEF)
+    if(NOT DS_AVX2 OR NOT CMAKE_C_COMPILER_ID MATCHES "Clang" OR NOT (MSVC OR CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$"))
+        message(WARNING "DS_SPU_RZ_*: needs clang, x86-64 and DS_AVX2=ON; the exact forms are built")
+        set(DS_SPU_RZ_DEF "")
+    else()
+        if(MSVC)
+            set(DS_SPU_RZ_OPTS "-mavx2;-mfma;/clang:-ffp-contract=off")
+        else()
+            set(DS_SPU_RZ_OPTS "-mavx2;-mfma;-ffp-contract=off")
+        endif()
+        message(STATUS "SPU floats:      round toward zero mode (${DS_SPU_RZ_DEF})")
+        # The mode switch and the interpreter live in the runtime library: they must be built the same way.
+        set_property(SOURCE "${PS3RECOMP_DIR}/runtime/spu/spu_channels.c" "${PS3RECOMP_DIR}/runtime/spu/spu_interp.c"
+                     DIRECTORY "${PS3RECOMP_DIR}" APPEND PROPERTY COMPILE_OPTIONS ${DS_SPU_RZ_OPTS})
+        set_property(SOURCE "${PS3RECOMP_DIR}/runtime/spu/spu_channels.c" "${PS3RECOMP_DIR}/runtime/spu/spu_interp.c"
+                     DIRECTORY "${PS3RECOMP_DIR}" APPEND PROPERTY COMPILE_DEFINITIONS ${DS_SPU_RZ_DEF})
+    endif()
+endif()
 if(DS_BOOT_HARNESS)
     set(DS_RUNNER "${PS3RECOMP_DIR}/runtime/ppu/tests/boot_main.cpp")
 else()
@@ -290,6 +369,12 @@ set(DS_SOURCES
     ds_modmenu_spawnpage.cpp   # the mod menu's Spawn page: clone a placed enemy part with the game's creators (pure part: ds_modmenu_spawnpage.h)
     ds_modmenu_spawn.cpp   # spawn research spike: live character list dump (DES_MODMENU_TEST_SPAWN)
     ds_break_test.cpp   # fixes 363, 366: breakable objects: debris lines in the perf log, DES_DEBRIS_LOD, DES_BREAK_AT and DES_BOOM_AT (tests); effects in the test area 99
+    ds_break_native.cpp   # fix 373: native code for the costly parts of a big break (DES_BREAK_NATIVE, DES_BREAK_SPREAD), off by default
+    ds_phys_native.cpp   # fix 376: Havok's broadphase update and the sort of the pairs natively (DES_PHYS_NATIVE, off)
+    ds_draw_native.cpp   # fix 372: HighGraphics' bone palette, pose and constant upload natively (DES_DRAW_NATIVE, off)
+    ds_lock_native.cpp   # fix 375: the lock of Havok's job queue in turn, waking its SPU threads (DES_LOCK_TICKET, DES_JOBS_WAKE, DES_JOBS_ORDER, off)
+    ds_fx_spu.cpp   # fix 377: the two hot particle functions of SPU images 2 to 5 natively (DES_FX_SPU, off)
+    ds_fx_native.cpp   # fix 377: HighGraphics' own particle vertices natively (DES_FX_NATIVE, off)
     ds_coop.cpp   # co-op step 1: summon between two copies through a key file (DES_COOP)
     ds_coop_server.cpp   # co-op Host / Join: the host's built-in server, the guest's line to it
     ds_upnp.cpp   # co-op Host / Join: ask the host's router to forward the co-op ports (UPnP IGD / NAT-PMP)
@@ -301,6 +386,9 @@ set(DS_SOURCES
 )
 if(DS_V3_FLAGS)   # boot_main.cpp's start-up check for the CPU the lifted code needs
     set_property(SOURCE ${DS_RUNNER} APPEND PROPERTY COMPILE_DEFINITIONS DS_REQUIRE_V3)
+endif()
+if(DS_SPU_RZ_DEF)   # and for the FMA the round-toward-zero SPU code needs
+    set_property(SOURCE ${DS_RUNNER} APPEND PROPERTY COMPILE_DEFINITIONS DS_REQUIRE_FMA)
 endif()
 # the mod menu's text uses stb_truetype.h (public domain), which lives with the font library
 set_source_files_properties(ds_modmenu_ui.cpp PROPERTIES INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/libs/font")
@@ -332,7 +420,7 @@ endif()
 if(SPU_SOURCES)
     set_source_files_properties(${SPU_SOURCES} PROPERTIES
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu"
-        COMPILE_DEFINITIONS SPU_USE_DISPATCH_MT)
+        COMPILE_DEFINITIONS "SPU_USE_DISPATCH_MT;${DS_SPU_RZ_DEF}")
     if(NOT MSVC OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         # /GS-: no stack cookies in the lifted SPU code (355 checks in the
         # command dispatcher alone). -msse4.1: the runtime library is built
@@ -364,6 +452,9 @@ if(SPU_SOURCES)
             list(APPEND DS_SPU_OPTS "-mavx2")
         endif()
         list(APPEND DS_SPU_OPTS ${DS_V3_FLAGS})
+        if(DS_SPU_RZ_DEF)
+            list(APPEND DS_SPU_OPTS ${DS_SPU_RZ_OPTS})
+        endif()
         set_source_files_properties(${SPU_SOURCES} PROPERTIES COMPILE_OPTIONS "${DS_SPU_OPTS}")
     endif()
 endif()
@@ -517,17 +608,64 @@ set(DS_PPU_O2_UNITS 013 014 015 016 040 056 061 074 075 116 126 CACHE STRING
 # cmake -DDS_PPU_HAVOK_O2=ON; DS_PPU_HAVOK_O2_UNITS for another list (102 103 104 = bodies, world, contacts).
 option(DS_PPU_HAVOK_O2 "Also build the Havok PPU units at -O2 (NOTES fix 363)" OFF)
 set(DS_PPU_HAVOK_O2_UNITS 092 105 106 107 CACHE STRING "The units DS_PPU_HAVOK_O2 adds")
+# Fix 373 (off: not measured yet): the units a big break runs in -- 020 022 the clones and the queue, 097 098 101 Havok's memory and
+# lists, 091 mesh and convex shapes, 093 job queue, 102 103 104 bodies, world and contacts, 105 broadphase, 123 pair filter. The two lists may be on together.
+option(DS_PPU_BREAK_O2 "Also build the PPU units of a big break at -O2 (NOTES fix 373)" OFF)
+set(DS_PPU_BREAK_O2_UNITS 020 022 091 093 097 098 101 102 103 104 105 123 CACHE STRING "The units DS_PPU_BREAK_O2 adds")
+# Fix 382 (off): the units of particles and draw calls that HighGraphics runs in besides the list above while hundreds of
+# pieces and the effects of an explosion are drawn -- 036 067 draw queue, 112 113 115 117 125 particle shapes; and those the main
+# thread makes and moves the effects in -- 086 111 114 119 124.
+option(DS_PPU_DRAW_O2 "Also build the PPU units of particles and draw calls at -O2 (NOTES fix 382)" OFF)
+set(DS_PPU_DRAW_O2_UNITS 036 067 086 111 112 113 114 115 117 119 124 125 CACHE STRING "The units DS_PPU_DRAW_O2 adds")
 set(DS_PPU_O2_ALL ${DS_PPU_O2_UNITS})
+if(DS_PPU_DRAW_O2)
+    list(APPEND DS_PPU_O2_ALL ${DS_PPU_DRAW_O2_UNITS})
+    list(REMOVE_DUPLICATES DS_PPU_O2_ALL)
+    message(STATUS "PPU units of particles and draw calls at -O2 (DS_PPU_DRAW_O2): ${DS_PPU_DRAW_O2_UNITS}")
+endif()
 if(DS_PPU_HAVOK_O2)
     list(APPEND DS_PPU_O2_ALL ${DS_PPU_HAVOK_O2_UNITS})
     list(REMOVE_DUPLICATES DS_PPU_O2_ALL)
     message(STATUS "Havok PPU units at -O2 (DS_PPU_HAVOK_O2): ${DS_PPU_HAVOK_O2_UNITS}")
+endif()
+if(DS_PPU_BREAK_O2)
+    list(APPEND DS_PPU_O2_ALL ${DS_PPU_BREAK_O2_UNITS})
+    list(REMOVE_DUPLICATES DS_PPU_O2_ALL)
+    message(STATUS "PPU units of a big break at -O2 (DS_PPU_BREAK_O2): ${DS_PPU_BREAK_O2_UNITS}")
 endif()
 foreach(u IN LISTS DS_PPU_O2_ALL)
     if(MSVC)
         set_source_files_properties("${RECOMP_DIR}/ppu_recomp_${u}.cpp" PROPERTIES COMPILE_OPTIONS "/w;/bigobj${DS_PPU_SIMD};-O2")
     else()
         set_source_files_properties("${RECOMP_DIR}/ppu_recomp_${u}.cpp" PROPERTIES COMPILE_OPTIONS "-w;-ffp-contract=off${DS_PPU_SIMD}${DS_PPU_OPT_FLAGS_SEMI};-O2")
+    endif()
+endforeach()
+# Fix 372: the native forms of three HighGraphics functions; intrinsics, so -O2 (its SSE4.1 / FMA functions carry their
+# own target attribute) and no contraction of a multiply and an add into one rounding.
+if(MSVC)
+    set_source_files_properties(ds_draw_native.cpp PROPERTIES COMPILE_OPTIONS "/clang:-ffp-contract=off;-O2")
+else()
+    set_source_files_properties(ds_draw_native.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off;-O2")
+endif()
+
+# Fix 373: a hand-written loop over thousands of bodies; no AVX2, it has to run on every PC.
+if(MSVC)
+    set_source_files_properties(ds_break_native.cpp PROPERTIES COMPILE_OPTIONS "-O2;/clang:-ffp-contract=off")
+else()
+    set_source_files_properties(ds_break_native.cpp PROPERTIES COMPILE_OPTIONS "-O2;-ffp-contract=off")
+endif()
+
+# Fix 376: the same for the walks through the end points; integers only.
+set_source_files_properties(ds_phys_native.cpp PROPERTIES COMPILE_OPTIONS "-O2")
+# Fix 375: a handler asked at every cellSyncMutexTryLock.
+set_source_files_properties(ds_lock_native.cpp PROPERTIES COMPILE_OPTIONS "-O2")
+# Fix 377: hand-written loops with intrinsics (their functions carry their own target attribute, no AVX2) and exact
+# rounding. ds_fx_spu.cpp reads the SPU context.
+foreach(f IN ITEMS ds_fx_spu.cpp ds_fx_native.cpp)
+    if(MSVC)
+        set_source_files_properties(${f} PROPERTIES COMPILE_OPTIONS "/clang:-ffp-contract=off;-O2")
+    else()
+        set_source_files_properties(${f} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off;-O2")
     endif()
 endforeach()
 

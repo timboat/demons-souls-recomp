@@ -273,7 +273,7 @@ diff -ruN a/recompiled/ppu_recomp_009.cpp b/recompiled/ppu_recomp_009.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
-@@ -38897,8 +38899,659 @@
+@@ -38897,8 +38899,662 @@
          return;
  }
  
@@ -548,8 +548,11 @@ diff -ruN a/recompiled/ppu_recomp_009.cpp b/recompiled/ppu_recomp_009.cpp
 +    }
 +    *ctx = save;
 +}
++extern "C" void ps3_ft_step(ppu_context* ctx, int begin);   /* ppu_loader.cpp: PS3_FTRACE_DETAIL (fix 371) */
  void func_0001B8D0(ppu_context* ctx) {
      PPU_MM_SNAP
++    struct FtStep { ppu_context* c; ~FtStep() { ps3_ft_step(c, 0); } } _ft{ ctx };
++    ps3_ft_step(ctx, 1);
 +    br_step();
 +    des_coop_step(ctx);
 +    /* Boss rush starting souls (project/ds_boss_rush.cpp): added to the player's game data, souls at +0x78.
@@ -988,6 +991,28 @@ diff -ruN a/recompiled/ppu_recomp_012.cpp b/recompiled/ppu_recomp_012.cpp
          ctx->gpr[3] = ppc_rldicl(ctx->gpr[0], 0, 32);
          ctx->gpr[6] = (int64_t)(int32_t)(0);
          if (((ctx->cr >> 1) & 1)) goto loc_0003B450;
+@@ -33688,8 +33693,13 @@
+         { g_trampoline_fn = (void(*)(void*))func_00046AA8; return; }
+ }
+ 
++/* PORT DEBUG, NOTES fix 371: the begin and end calls of the game's own profiler, empty in the release build but still made round
++ * every part of the step and of HighGraphics' frame. PS3_FTRACE_DETAIL=1 records them (ppu_loader.cpp). */
++extern "C" int ps3_ft_part_begin(ppu_context* ctx);
++extern "C" void ps3_ft_part_end(ppu_context* ctx);
+ void func_00046AA8(ppu_context* ctx) {
+     PPU_MM_SNAP
++        ps3_ft_part_begin(ctx);
+         return;
+         /* nop */;
+         { g_trampoline_fn = (void(*)(void*))func_00046AB0; return; }
+@@ -33697,6 +33707,7 @@
+ 
+ void func_00046AB0(ppu_context* ctx) {
+     PPU_MM_SNAP
++        ps3_ft_part_end(ctx);
+         return;
+         /* nop */;
+         { g_trampoline_fn = (void(*)(void*))func_00046AB8; return; }
 diff -ruN a/recompiled/ppu_recomp_013.cpp b/recompiled/ppu_recomp_013.cpp
 --- a/recompiled/ppu_recomp_013.cpp	2026-10-31 08:09:10.529943400 -0700
 +++ b/recompiled/ppu_recomp_013.cpp	2026-10-31 08:09:16.132503800 -0700
@@ -1006,6 +1031,17 @@ diff -ruN a/recompiled/ppu_recomp_013.cpp b/recompiled/ppu_recomp_013.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -17440,8 +17442,10 @@
+         { g_trampoline_fn = (void(*)(void*))func_0006DF60; return; }
+ }
+ 
++extern "C" int ds_palette_set(ppu_context* ctx);   /* project/ds_draw_native.cpp */
+ void func_0006DF60(ppu_context* ctx) {
+     PPU_MM_SNAP
++        if (ds_palette_set(ctx)) return;   /* PORT PATCH: the bone palette, DES_DRAW_NATIVE (fix 372) */
+         uint64_t _cs_15 = ctx->gpr[15];
+         uint64_t _cs_16 = ctx->gpr[16];
+         uint64_t _cs_17 = ctx->gpr[17];
 diff -ruN a/recompiled/ppu_recomp_014.cpp b/recompiled/ppu_recomp_014.cpp
 --- a/recompiled/ppu_recomp_014.cpp	2026-10-31 08:09:10.569222100 -0700
 +++ b/recompiled/ppu_recomp_014.cpp	2026-10-31 08:09:16.183433700 -0700
@@ -1090,6 +1126,17 @@ diff -ruN a/recompiled/ppu_recomp_015.cpp b/recompiled/ppu_recomp_015.cpp
          if (((ctx->cr >> 2) & 1)) goto loc_000CBC6C;
          ctx->gpr[0] = vm_read32(ctx->gpr[31] + 0x10);
          ctx->gpr[26] = (int64_t)(int32_t)(0);
+@@ -45978,8 +46003,10 @@
+         return;
+ }
+ 
++extern "C" int ds_model_bones(ppu_context* ctx);   /* project/ds_draw_native.cpp */
+ void func_000EF3A8(ppu_context* ctx) {
+     PPU_MM_SNAP
++        if (ds_model_bones(ctx)) return;   /* PORT PATCH: the bones of a new pose, DES_DRAW_NATIVE (fix 372) */
+         uint64_t _cs_14 = ctx->gpr[14];
+         uint64_t _cs_15 = ctx->gpr[15];
+         uint64_t _cs_16 = ctx->gpr[16];
 diff -ruN a/recompiled/ppu_recomp_016.cpp b/recompiled/ppu_recomp_016.cpp
 --- a/recompiled/ppu_recomp_016.cpp
 +++ b/recompiled/ppu_recomp_016.cpp
@@ -1526,8 +1573,8 @@ diff -ruN a/recompiled/ppu_recomp_017.cpp b/recompiled/ppu_recomp_017.cpp
          /* nop */;
          ctx->gpr[3] = (int64_t)(int32_t)(0x11);
 diff -ruN a/recompiled/ppu_recomp_020.cpp b/recompiled/ppu_recomp_020.cpp
---- a/recompiled/ppu_recomp_020.cpp	2026-10-31 08:09:10.797354000 -0700
-+++ b/recompiled/ppu_recomp_020.cpp	2026-10-31 08:09:16.464832500 -0700
+--- a/recompiled/ppu_recomp_020.cpp
++++ b/recompiled/ppu_recomp_020.cpp
 @@ -242,12 +242,14 @@
  
  /* Drain pending trampolines after any call that might set g_trampoline_fn.
@@ -1543,6 +1590,49 @@ diff -ruN a/recompiled/ppu_recomp_020.cpp b/recompiled/ppu_recomp_020.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -7755,8 +7757,10 @@
+         goto loc_001D2DC8;
+ }
+ 
++extern "C" void ds_phys_threads(ppu_context* ctx);   /* project/ds_phys_native.cpp */
+ void func_001D2E68(ppu_context* ctx) {
+     PPU_MM_SNAP
++        ds_phys_threads(ctx);   /* PORT PATCH, NOTES fix 383: DES_PHYS_THREADS, the number of PPU threads of Havok's step; off by default */
+         uint64_t _cs_29 = ctx->gpr[29];
+         uint64_t _cs_31 = ctx->gpr[31];
+         vm_write64(ctx->gpr[1] + -0x90, ctx->gpr[1]); ctx->gpr[1] += -0x90;
+@@ -25544,6 +25548,7 @@
+         return;
+ }
+ 
++extern "C" int ds_brk_clone_setup(ppu_context* ctx, void (*self)(ppu_context*));   /* ds_break_native.cpp */
+ void func_001E19F8(ppu_context* ctx) {
+     PPU_MM_SNAP
+         uint64_t _cs_22 = ctx->gpr[22];
+@@ -25556,6 +25561,7 @@
+         uint64_t _cs_29 = ctx->gpr[29];
+         uint64_t _cs_30 = ctx->gpr[30];
+         uint64_t _cs_31 = ctx->gpr[31];
++        if (ds_brk_clone_setup(ctx, func_001E19F8)) return;   /* PORT PATCH, NOTES fix 373: layer, friction and damping of a clone's pieces, native; off by default */
+         vm_write64(ctx->gpr[1] + -0xD0, ctx->gpr[1]); ctx->gpr[1] += -0xD0;
+         ctx->gpr[0] = ctx->lr;
+         vm_write64(ctx->gpr[1] + 0x90, ctx->gpr[25]);
+@@ -33227,6 +33233,7 @@
+         { g_trampoline_fn = (void(*)(void*))func_001E80F8; return; }
+ }
+ 
++extern "C" int ds_brk_queue(ppu_context* ctx, void (*self)(ppu_context*));   /* ds_break_native.cpp */
+ void func_001E80F8(ppu_context* ctx) {
+     PPU_MM_SNAP
+         uint64_t _cs_26 = ctx->gpr[26];
+@@ -33235,6 +33242,7 @@
+         uint64_t _cs_29 = ctx->gpr[29];
+         uint64_t _cs_30 = ctx->gpr[30];
+         uint64_t _cs_31 = ctx->gpr[31];
++        if (ds_brk_queue(ctx, func_001E80F8)) return;   /* PORT PATCH, NOTES fix 373: the physics queue: DES_PERF counts, DES_BREAK_SPREAD; off by default */
+         vm_write64(ctx->gpr[1] + -0x140, ctx->gpr[1]); ctx->gpr[1] += -0x140;
+         ctx->gpr[0] = ctx->lr;
+         vm_write64(ctx->gpr[1] + 0x138, ctx->gpr[31]);
 diff -ruN a/recompiled/ppu_recomp_021.cpp b/recompiled/ppu_recomp_021.cpp
 --- a/recompiled/ppu_recomp_021.cpp	2026-10-31 08:09:10.833303300 -0700
 +++ b/recompiled/ppu_recomp_021.cpp	2026-10-31 08:09:16.511581800 -0700
@@ -1912,15 +2002,16 @@ diff -ruN a/recompiled/ppu_recomp_027.cpp b/recompiled/ppu_recomp_027.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
-@@ -25663,6 +25665,7 @@
+@@ -25663,6 +25665,8 @@
          goto loc_0034E274;
  }
  
 +extern "C" int ds_test_level_bundle(void);   /* ds_break_test.cpp */
++extern "C" int ds_test_level_poses(void);   /* ds_break_test.cpp */
  void func_0034E338(ppu_context* ctx) {
      PPU_MM_SNAP
          uint64_t _cs_14 = ctx->gpr[14];
-@@ -25771,7 +25774,7 @@
+@@ -25771,7 +25775,7 @@
          vm_write32(ctx->gpr[31] + 0x14, ctx->gpr[28]);
          ctx->gpr[0] = vm_read32(ctx->gpr[9] + 0x4);
          { int64_t a = (int32_t)ctx->gpr[0]; int64_t b = (int64_t)0x63; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
@@ -1929,6 +2020,15 @@ diff -ruN a/recompiled/ppu_recomp_027.cpp b/recompiled/ppu_recomp_027.cpp
          ctx->lr = 0x0034E494; func_00B39FD0(ctx); DRAIN_TRAMPOLINE(ctx);
          /* nop */;
          ctx->gpr[29] = ctx->gpr[1] + (int64_t)(0x7C);
+@@ -26019,7 +26023,7 @@
+         ctx->gpr[27] = ctx->gpr[27] + (int64_t)(1);
+         ctx->gpr[0] = vm_read32(ctx->gpr[9] + 0x4);
+         { int64_t a = (int32_t)ctx->gpr[0]; int64_t b = (int64_t)0x62; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
+-        if (((ctx->cr >> 2) & 1)) goto loc_0034E800;
++        if (((ctx->cr >> 2) & 1) && !ds_test_level_poses()) goto loc_0034E800;   /* area 99 has no rest poses for broken pieces; our test level has (PORT PATCH, NOTES fix 373) */
+         ctx->lr = 0x0034E830; func_00B39FD0(ctx); DRAIN_TRAMPOLINE(ctx);
+         /* nop */;
+         ctx->gpr[29] = ctx->gpr[1] + (int64_t)(0x70);
 diff -ruN a/recompiled/ppu_recomp_028.cpp b/recompiled/ppu_recomp_028.cpp
 --- a/recompiled/ppu_recomp_028.cpp	2026-10-31 08:09:11.087992400 -0700
 +++ b/recompiled/ppu_recomp_028.cpp	2026-10-31 08:09:16.833785200 -0700
@@ -2821,8 +2921,8 @@ diff -ruN a/recompiled/ppu_recomp_055.cpp b/recompiled/ppu_recomp_055.cpp
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
 diff -ruN a/recompiled/ppu_recomp_056.cpp b/recompiled/ppu_recomp_056.cpp
---- a/recompiled/ppu_recomp_056.cpp	2026-10-31 08:09:12.248625800 -0700
-+++ b/recompiled/ppu_recomp_056.cpp	2026-10-31 08:09:18.231473700 -0700
+--- a/recompiled/ppu_recomp_056.cpp
++++ b/recompiled/ppu_recomp_056.cpp
 @@ -242,12 +242,14 @@
  
  /* Drain pending trampolines after any call that might set g_trampoline_fn.
@@ -2838,6 +2938,28 @@ diff -ruN a/recompiled/ppu_recomp_056.cpp b/recompiled/ppu_recomp_056.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -58773,8 +58775,10 @@
+         { g_trampoline_fn = (void(*)(void*))func_0094FB58; return; }
+ }
+ 
++extern "C" int ds_draw_sin(ppu_context* ctx);   /* project/ds_draw_native.cpp */
+ void func_0094FB58(ppu_context* ctx) {
+     PPU_MM_SNAP
++        if (ds_draw_sin(ctx)) return;   /* PORT PATCH: the sine, DES_DRAW_NATIVE (fix 380) */
+         uint64_t _cs_30 = ctx->gpr[30];
+         { float ftmp = (float)ctx->fpr[1]; uint32_t tmp; memcpy(&tmp, &ftmp, 4); vm_write32(ctx->gpr[1] + -0x20, tmp); }
+         ctx->gpr[11] = ctx->gpr[1] + (int64_t)(-128);
+@@ -58863,8 +58867,10 @@
+         { g_trampoline_fn = (void(*)(void*))func_0094FCA8; return; }
+ }
+ 
++extern "C" int ds_draw_cos(ppu_context* ctx);   /* project/ds_draw_native.cpp */
+ void func_0094FCA8(ppu_context* ctx) {
+     PPU_MM_SNAP
++        if (ds_draw_cos(ctx)) return;   /* PORT PATCH: the cosine, DES_DRAW_NATIVE (fix 380) */
+         uint64_t _cs_30 = ctx->gpr[30];
+         { float ftmp = (float)ctx->fpr[1]; uint32_t tmp; memcpy(&tmp, &ftmp, 4); vm_write32(ctx->gpr[1] + -0x20, tmp); }
+         ctx->gpr[11] = ctx->gpr[1] + (int64_t)(-128);
 diff -ruN a/recompiled/ppu_recomp_057.cpp b/recompiled/ppu_recomp_057.cpp
 --- a/recompiled/ppu_recomp_057.cpp	2026-10-31 08:09:12.285376600 -0700
 +++ b/recompiled/ppu_recomp_057.cpp	2026-10-31 08:09:18.273659300 -0700
@@ -2893,8 +3015,8 @@ diff -ruN a/recompiled/ppu_recomp_059.cpp b/recompiled/ppu_recomp_059.cpp
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
 diff -ruN a/recompiled/ppu_recomp_060.cpp b/recompiled/ppu_recomp_060.cpp
---- a/recompiled/ppu_recomp_060.cpp	2026-10-31 08:09:12.395686500 -0700
-+++ b/recompiled/ppu_recomp_060.cpp	2026-10-31 08:09:18.419746800 -0700
+--- a/recompiled/ppu_recomp_060.cpp
++++ b/recompiled/ppu_recomp_060.cpp
 @@ -1,6 +1,7 @@
  /* Auto-generated by ppu_lifter.py -- do not edit by hand. */
  #include "ppu_recomp.h"
@@ -2918,8 +3040,19 @@ diff -ruN a/recompiled/ppu_recomp_060.cpp b/recompiled/ppu_recomp_060.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
-@@ -47936,6 +47939,24 @@
+@@ -47934,8 +47937,36 @@
+         goto loc_00A16220;
+ }
  
++/* DES_LATE_FRAME=1 (PORT PATCH fix 384): this loop waits for two vblanks a frame. A frame that is over them already gets
++ * its vblank at once and not at the next point of the vblank grid (cellGcm_late_frame in cellGcmSys.c). */
++extern "C" void cellGcm_frame_out(void);
++extern "C" void cellGcm_late_frame(void);
++static int des_late_frame(void)
++{
++    static const int on = [] { const char* e = getenv("DES_LATE_FRAME"); return e && *e == '1' ? 1 : 0; }();
++    return on;
++}
  void func_00A16360(ppu_context* ctx) {
      PPU_MM_SNAP
 +    /* DES_FRAME_INTERVAL=<n> (PORT PATCH, not lifted code): this sets the vblank target of the next
@@ -2940,12 +3073,21 @@ diff -ruN a/recompiled/ppu_recomp_060.cpp b/recompiled/ppu_recomp_060.cpp
 +      if (on == 1 && vm_read32(0x018C8DB4) == 0x3D088889u) {
 +          vm_write32(0x018C8DB4, 0x3C888889u);   /* 1/60 */
 +          fprintf(stderr, "[des] 60 fps step: game step 1/30 -> 1/60 s\n"); on = 2; } }
++    if (des_late_frame()) cellGcm_frame_out();   /* PORT PATCH fix 384 */
          uint64_t _cs_30 = ctx->gpr[30];
          ctx->gpr[0] = vm_read8(ctx->gpr[3] + 0x9);
          ctx->gpr[11] = vm_read8(ctx->gpr[3] + 0xA);
+@@ -48071,6 +48102,7 @@
+         ctx->gpr[4] = ctx->gpr[4] | 0x86A0;
+         if (((ctx->cr >> 1) & 1)) goto loc_00A164EC;
+         ctx->gpr[3] = vm_read32(ctx->gpr[30] + -0x7FEC);
++        if (des_late_frame()) cellGcm_late_frame();   /* PORT PATCH fix 384 */
+         ctx->lr = 0x00A164E8; func_00B0A428(ctx); DRAIN_TRAMPOLINE(ctx);
+         /* nop */;
+ loc_00A164EC:
 diff -ruN a/recompiled/ppu_recomp_061.cpp b/recompiled/ppu_recomp_061.cpp
---- a/recompiled/ppu_recomp_061.cpp	2026-10-31 08:09:12.437077600 -0700
-+++ b/recompiled/ppu_recomp_061.cpp	2026-10-31 08:09:18.474258100 -0700
+--- a/recompiled/ppu_recomp_061.cpp
++++ b/recompiled/ppu_recomp_061.cpp
 @@ -242,12 +242,14 @@
  
  /* Drain pending trampolines after any call that might set g_trampoline_fn.
@@ -2961,6 +3103,17 @@ diff -ruN a/recompiled/ppu_recomp_061.cpp b/recompiled/ppu_recomp_061.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -39986,8 +39988,10 @@
+         { g_trampoline_fn = (void(*)(void*))func_00A43718; return; }
+ }
+ 
++extern "C" int ds_box_visible(ppu_context* ctx);   /* project/ds_draw_native.cpp */
+ void func_00A43718(ppu_context* ctx) {
+     PPU_MM_SNAP
++        if (ds_box_visible(ctx)) return;   /* PORT PATCH: a box against the view, DES_DRAW_NATIVE (fix 380) */
+         uint64_t _cs_30 = ctx->gpr[30];
+         vm_write64(ctx->gpr[1] + -0x10, ctx->gpr[30]);
+         { uint32_t v[4]; for(int i=0;i<4;i++) v[i]=(uint32_t)(int32_t)0; ppu_vstu4(&ctx->vr[0],v); }
 diff -ruN a/recompiled/ppu_recomp_062.cpp b/recompiled/ppu_recomp_062.cpp
 --- a/recompiled/ppu_recomp_062.cpp	2026-10-31 08:09:12.475490300 -0700
 +++ b/recompiled/ppu_recomp_062.cpp	2026-10-31 08:09:18.525106600 -0700
@@ -3404,6 +3557,17 @@ diff -ruN a/recompiled/ppu_recomp_075.cpp b/recompiled/ppu_recomp_075.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -2844,8 +2846,10 @@
+         return;
+ }
+ 
++extern "C" int ds_const_upload(ppu_context* ctx);   /* project/ds_draw_native.cpp */
+ void func_00CFEC70(ppu_context* ctx) {
+     PPU_MM_SNAP
++        if (ds_const_upload(ctx)) return;   /* PORT PATCH: the shader constants, DES_DRAW_NATIVE (fix 372) */
+         uint64_t _cs_16 = ctx->gpr[16];
+         uint64_t _cs_17 = ctx->gpr[17];
+         uint64_t _cs_18 = ctx->gpr[18];
 diff -ruN a/recompiled/ppu_recomp_076.cpp b/recompiled/ppu_recomp_076.cpp
 --- a/recompiled/ppu_recomp_076.cpp	2026-10-31 08:09:13.016602300 -0700
 +++ b/recompiled/ppu_recomp_076.cpp	2026-10-31 08:09:19.171661000 -0700
@@ -4420,6 +4584,34 @@ diff -ruN a/recompiled/ppu_recomp_093.cpp b/recompiled/ppu_recomp_093.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -51730,8 +51732,11 @@
+         { g_trampoline_fn = (void(*)(void*))func_010CE568; return; }
+ }
+ 
++extern "C" void ds_jobs_order(ppu_context* ctx);   /* ds_lock_native.cpp */
++extern "C" void ds_jobs_wake(ppu_context* ctx, void (*post)(ppu_context*), uint64_t queue, uint64_t control);
+ void func_010CE738(ppu_context* ctx) {
+     PPU_MM_SNAP
++        ds_jobs_order(ctx);   /* PORT PATCH, NOTES fix 375: broadphase jobs before integrate jobs; off by default */
+         { int64_t a = (int32_t)ctx->gpr[4]; int64_t b = (int64_t)0; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
+         ctx->gpr[0] = ctx->lr;
+         vm_write64(ctx->gpr[1] + -0x70, ctx->gpr[1]); ctx->gpr[1] += -0x70;
+@@ -53127,6 +53132,7 @@
+         vm_write32(ctx->gpr[11] + 0x8, ctx->gpr[0]);
+         ctx->gpr[3] = vm_read32(ctx->gpr[26] + 0x74);
+         ctx->lr = 0x010CF9FC; func_010D4808(ctx); DRAIN_TRAMPOLINE(ctx);
++        ds_jobs_wake(ctx, func_010D4808, ctx->gpr[26], ctx->gpr[30]);   /* PORT PATCH, NOTES fix 375: wake an SPU thread for every collide task; off by default */
+         /* nop */;
+         goto loc_010CF8EC;
+ loc_010CFA04:
+@@ -54022,6 +54028,7 @@
+         vm_write32(ctx->gpr[30] + 0x8, ctx->gpr[0]);
+         ctx->gpr[3] = vm_read32(ctx->gpr[27] + 0x74);
+         ctx->lr = 0x010D0664; func_010D4808(ctx); DRAIN_TRAMPOLINE(ctx);
++        ds_jobs_wake(ctx, func_010D4808, ctx->gpr[27], ctx->gpr[30]);   /* PORT PATCH, NOTES fix 375: wake an SPU thread for every collide task; off by default */
+         /* nop */;
+         goto loc_010D0230;
+ loc_010D066C:
 diff -ruN a/recompiled/ppu_recomp_094.cpp b/recompiled/ppu_recomp_094.cpp
 --- a/recompiled/ppu_recomp_094.cpp	2026-10-31 08:09:13.843049400 -0700
 +++ b/recompiled/ppu_recomp_094.cpp	2026-10-31 08:09:20.022450500 -0700
@@ -4600,6 +4792,30 @@ diff -ruN a/recompiled/ppu_recomp_103.cpp b/recompiled/ppu_recomp_103.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -41691,6 +41693,7 @@
+         { g_trampoline_fn = (void(*)(void*))func_011DE908; return; }
+ }
+ 
++extern "C" int ds_phys_sort(ppu_context* ctx, uint32_t data, int n, uint32_t cmp);   /* ds_phys_native.cpp */
+ void func_011DE908(ppu_context* ctx) {
+     PPU_MM_SNAP
+         uint64_t _cs_14 = ctx->gpr[14];
+@@ -41955,6 +41958,7 @@
+         ctx->gpr[11] = vm_read64(ctx->gpr[1] + 0xD78);
+         ctx->gpr[9] = vm_read32(ctx->gpr[11] + 0x4);
+         ctx->gpr[25] = vm_read32(ctx->gpr[11] + 0x0);
++        if (ds_phys_sort(ctx, (uint32_t)ctx->gpr[25], (int32_t)ctx->gpr[9], vm_read32(ctx->gpr[2] + -0xA90))) ctx->gpr[9] = 1;   /* PORT PATCH, NOTES fix 376: sorted natively, which leaves nothing to do here; off by default */
+         { int64_t a = (int32_t)ctx->gpr[9]; int64_t b = (int64_t)1; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
+         if ((!((ctx->cr >> 2) & 1))) goto loc_011DF228;
+         ctx->gpr[9] = ctx->gpr[9] + (int64_t)(-1);
+@@ -42414,6 +42418,7 @@
+         ctx->gpr[11] = vm_read64(ctx->gpr[1] + 0xD70);
+         ctx->gpr[9] = vm_read32(ctx->gpr[11] + 0x4);
+         ctx->gpr[25] = vm_read32(ctx->gpr[11] + 0x0);
++        if (ds_phys_sort(ctx, (uint32_t)ctx->gpr[25], (int32_t)ctx->gpr[9], vm_read32(ctx->gpr[2] + -0xA90))) ctx->gpr[9] = 1;   /* PORT PATCH, NOTES fix 376: sorted natively, which leaves nothing to do here; off by default */
+         { int64_t a = (int32_t)ctx->gpr[9]; int64_t b = (int64_t)1; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
+         if ((!((ctx->cr >> 2) & 1))) goto loc_011DF3FC;
+         ctx->gpr[26] = ctx->gpr[9] + (int64_t)(-1);
 diff -ruN a/recompiled/ppu_recomp_104.cpp b/recompiled/ppu_recomp_104.cpp
 --- a/recompiled/ppu_recomp_104.cpp	2026-10-31 08:09:14.277427300 -0700
 +++ b/recompiled/ppu_recomp_104.cpp	2026-10-31 08:09:20.459219600 -0700
@@ -4636,6 +4852,38 @@ diff -ruN a/recompiled/ppu_recomp_105.cpp b/recompiled/ppu_recomp_105.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -31587,6 +31589,7 @@
+         goto loc_0123D91C;
+ }
+ 
++extern "C" int ds_phys_sweep(ppu_context* ctx, void (*self)(ppu_context*));   /* ds_phys_native.cpp */
+ void func_0123DB40(ppu_context* ctx) {
+     PPU_MM_SNAP
+         uint64_t _cs_14 = ctx->gpr[14];
+@@ -31607,6 +31610,7 @@
+         uint64_t _cs_29 = ctx->gpr[29];
+         uint64_t _cs_30 = ctx->gpr[30];
+         uint64_t _cs_31 = ctx->gpr[31];
++        if (ds_phys_sweep(ctx, func_0123DB40)) return;   /* PORT PATCH, NOTES fix 376: moved bodies in the broadphase, native; off by default */
+         ctx->gpr[6] = ppc_rlw64(ctx->gpr[6], 2, 0, 29, 0, 0);
+         ctx->gpr[0] = ctx->lr;
+         vm_write64(ctx->gpr[1] + -0x130, ctx->gpr[1]); ctx->gpr[1] += -0x130;
+@@ -37164,6 +37168,7 @@
+         goto loc_01241EB0;
+ }
+ 
++extern "C" int ds_brk_batch_add(ppu_context* ctx, void (*self)(ppu_context*));   /* ds_break_native.cpp */
+ void func_01242970(ppu_context* ctx) {
+     PPU_MM_SNAP
+         uint64_t _cs_14 = ctx->gpr[14];
+@@ -37184,6 +37189,7 @@
+         uint64_t _cs_29 = ctx->gpr[29];
+         uint64_t _cs_30 = ctx->gpr[30];
+         uint64_t _cs_31 = ctx->gpr[31];
++        if (ds_brk_batch_add(ctx, func_01242970)) return;   /* PORT PATCH, NOTES fix 373: a batch of bodies into the broadphase, native; off by default */
+         ctx->gpr[12] = ctx->cr;
+         vm_write64(ctx->gpr[1] + -0x570, ctx->gpr[1]); ctx->gpr[1] += -0x570;
+         vm_write64(ctx->gpr[1] + 0x4E0, ctx->gpr[14]);
 diff -ruN a/recompiled/ppu_recomp_106.cpp b/recompiled/ppu_recomp_106.cpp
 --- a/recompiled/ppu_recomp_106.cpp	2026-10-31 08:09:14.377162100 -0700
 +++ b/recompiled/ppu_recomp_106.cpp	2026-10-31 08:09:20.561922100 -0700
@@ -4816,6 +5064,28 @@ diff -ruN a/recompiled/ppu_recomp_115.cpp b/recompiled/ppu_recomp_115.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -51811,8 +51813,10 @@
+         { g_trampoline_fn = (void(*)(void*))func_014553A8; return; }
+ }
+ 
++extern "C" int ds_fx_billboards_own(ppu_context* ctx);   /* project/ds_fx_native.cpp */
+ void func_014553A8(ppu_context* ctx) {
+     PPU_MM_SNAP
++        if (ds_fx_billboards_own(ctx)) return;   /* PORT PATCH: the vertices of particles with a matrix, DES_FX_NATIVE (fix 395) */
+         uint64_t _cs_14 = ctx->gpr[14];
+         uint64_t _cs_15 = ctx->gpr[15];
+         uint64_t _cs_16 = ctx->gpr[16];
+@@ -54971,8 +54975,10 @@
+         { g_trampoline_fn = (void(*)(void*))func_01458358; return; }
+ }
+ 
++extern "C" int ds_fx_billboards(ppu_context* ctx);   /* project/ds_fx_native.cpp */
+ void func_01458358(ppu_context* ctx) {
+     PPU_MM_SNAP
++        if (ds_fx_billboards(ctx)) return;   /* PORT PATCH: the vertices of particles, DES_FX_NATIVE (fix 377) */
+         uint64_t _cs_14 = ctx->gpr[14];
+         uint64_t _cs_15 = ctx->gpr[15];
+         uint64_t _cs_16 = ctx->gpr[16];
 diff -ruN a/recompiled/ppu_recomp_116.cpp b/recompiled/ppu_recomp_116.cpp
 --- a/recompiled/ppu_recomp_116.cpp	2026-10-31 08:09:14.837044000 -0700
 +++ b/recompiled/ppu_recomp_116.cpp	2026-10-31 08:09:21.029538300 -0700
@@ -4960,6 +5230,22 @@ diff -ruN a/recompiled/ppu_recomp_123.cpp b/recompiled/ppu_recomp_123.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -13069,6 +13071,7 @@
+         return;
+ }
+ 
++extern "C" int ds_brk_pairs(ppu_context* ctx);   /* ds_break_native.cpp */
+ void func_015C1CD0(ppu_context* ctx) {
+     PPU_MM_SNAP
+         uint64_t _cs_24 = ctx->gpr[24];
+@@ -13079,6 +13082,7 @@
+         uint64_t _cs_29 = ctx->gpr[29];
+         uint64_t _cs_30 = ctx->gpr[30];
+         uint64_t _cs_31 = ctx->gpr[31];
++        if (ds_brk_pairs(ctx)) return;   /* PORT PATCH, NOTES fix 373: the filter for new pairs, native; off by default */
+         { int64_t a = (int32_t)ctx->gpr[5]; int64_t b = (int64_t)0; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
+         ctx->gpr[0] = ctx->lr;
+         vm_write64(ctx->gpr[1] + -0xC0, ctx->gpr[1]); ctx->gpr[1] += -0xC0;
 diff -ruN a/recompiled/ppu_recomp_124.cpp b/recompiled/ppu_recomp_124.cpp
 --- a/recompiled/ppu_recomp_124.cpp	2026-10-31 08:09:15.211875800 -0700
 +++ b/recompiled/ppu_recomp_124.cpp	2026-10-31 08:09:21.415014700 -0700
@@ -5014,7 +5300,18 @@ diff -ruN a/recompiled/ppu_recomp_126.cpp b/recompiled/ppu_recomp_126.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
-@@ -40106,9 +40108,12 @@
+@@ -22903,8 +22905,10 @@
+         return;
+ }
+ 
++extern "C" int ds_draw_copy(ppu_context* ctx);   /* project/ds_draw_native.cpp */
+ void func_01666594(ppu_context* ctx) {
+     PPU_MM_SNAP
++        if (ds_draw_copy(ctx)) return;   /* PORT PATCH: the game's memcpy, DES_DRAW_NATIVE (fix 396) */
+         { uint64_t a = (uint64_t)ctx->gpr[5]; uint64_t b = (uint64_t)0x7; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
+         ctx->gpr[3] = ppc_rldicl(ctx->gpr[3], 0, 32);
+         ctx->gpr[4] = ppc_rldicl(ctx->gpr[4], 0, 32);
+@@ -40106,9 +40110,12 @@
          ctx->gpr[3] = (int64_t)(int32_t)(0);
          return;
  }
@@ -5028,7 +5325,7 @@ diff -ruN a/recompiled/ppu_recomp_126.cpp b/recompiled/ppu_recomp_126.cpp
          ctx->gpr[3] = ctx->gpr[3] + (int64_t)(0xF);
          ctx->gpr[3] = ppc_rldicr(ctx->gpr[3], 0, 59);
          ctx->gpr[1] = vm_read64(ctx->gpr[3] + 0x0);
-@@ -40190,6 +40195,7 @@
+@@ -40190,6 +40197,7 @@
          ctx->gpr[3] = (int64_t)(int32_t)(0);
          { uint64_t result = ~ctx->gpr[4] + ctx->gpr[3] + 1; ctx->xer = (ctx->xer & ~(1u << 29)) | ((ctx->gpr[3] >= ctx->gpr[4]) ? (1u << 29) : 0); ctx->gpr[0] = result; }
          { uint64_t ca = (ctx->xer >> 29) & 1; uint64_t result = ctx->gpr[4] + ca; ctx->xer = (ctx->xer & ~(1u << 29)) | ((result < ctx->gpr[4]) ? (1u << 29) : 0); ctx->gpr[3] = result; }
@@ -5090,8 +5387,8 @@ diff -ruN a/spu/spu_0000_at_01760280/spu_recomp.c b/spu/spu_0000_at_01760280/spu
          if (ctx->gpr[2]._u32[0] != 0) { SPU_DIRECT(ctx, 0xC20C, spu_0000_at_01760280_spu_func_0000C20C); }
          spu_ls_write128(ctx, ctx->gpr[1]._u32[0] + -0x100, ctx->gpr[4]);
 diff -ruN a/spu/spu_0001_at_0176C200/spu_recomp.c b/spu/spu_0001_at_0176C200/spu_recomp.c
---- a/spu/spu_0001_at_0176C200/spu_recomp.c	2026-11-07 22:03:58.127322000 -0700
-+++ b/spu/spu_0001_at_0176C200/spu_recomp.c	2026-11-12 15:00:00.000000000 -0700
+--- a/spu/spu_0001_at_0176C200/spu_recomp.c
++++ b/spu/spu_0001_at_0176C200/spu_recomp.c
 @@ -1,6 +1,116 @@
  /* Auto-generated by spu_lifter.py -- do not edit by hand. */
  #include "spu_recomp.h"
@@ -5209,7 +5506,17 @@ diff -ruN a/spu/spu_0001_at_0176C200/spu_recomp.c b/spu/spu_0001_at_0176C200/spu
  
  
  void spu_0001_at_0176C200_spu_func_00003010(spu_context* ctx) {
-@@ -1680,7 +1790,7 @@
+@@ -1634,7 +1744,9 @@
+         { SPU_DIRECT(ctx, 0x4618, spu_0001_at_0176C200_spu_func_00004618); }
+ }
+ 
++extern void des_dqf_forget(void);
+ void spu_0001_at_0176C200_spu_func_00004618(spu_context* ctx) {
++        des_dqf_forget();   /* PORT PATCH fix 381: a pop of the lifted chain */
+         ctx->gpr[58] = spu_il(0);
+         spu_wrch(ctx, 69, ctx->gpr[58]);
+         /* nop */;
+@@ -1680,7 +1792,7 @@
          spu_wrch(ctx, MFC_LSA, ctx->gpr[82]);
          spu_wrch(ctx, MFC_EAL, ctx->gpr[14]);
          ctx->gpr[6] = spu_il(180);
@@ -5218,7 +5525,7 @@ diff -ruN a/spu/spu_0001_at_0176C200/spu_recomp.c b/spu/spu_0001_at_0176C200/spu
          ctx->gpr[2] = spu_rdch(ctx, MFC_RdAtomicStat);
          ctx->gpr[76] = spu_ls_read128(ctx, 0x13400);
          ctx->gpr[10] = spu_ori(ctx->gpr[85], 0);
-@@ -1741,6 +1851,7 @@
+@@ -1741,6 +1853,7 @@
  }
  
  void spu_0001_at_0176C200_spu_func_00004808(spu_context* ctx) {
@@ -5226,7 +5533,7 @@ diff -ruN a/spu/spu_0001_at_0176C200/spu_recomp.c b/spu/spu_0001_at_0176C200/spu
          ctx->gpr[5] = spu_andi(ctx->gpr[5], 255);
          ctx->gpr[3] = spu_ila(0x13340);
          ctx->gpr[4] = spu_ila(0x13380);
-@@ -2456,7 +2567,9 @@
+@@ -2456,7 +2569,9 @@
  
  void spu_0001_at_0176C200_spu_func_00005120(spu_context* ctx) {
          /* branch hint (ignored) */;
@@ -5237,11 +5544,302 @@ diff -ruN a/spu/spu_0001_at_0176C200/spu_recomp.c b/spu/spu_0001_at_0176C200/spu
          spu_wrch(ctx, SPU_WrEventAck, ctx->gpr[5]);
          ctx->gpr[60] = spu_rotqbyi(ctx->gpr[4], 8);
          ctx->gpr[59] = spu_shlqbyi(ctx->gpr[60], 4);
-@@ -18487,3 +18600,427 @@
+@@ -4953,7 +5068,128 @@
+         { SPU_DIRECT(ctx, 0x7348, spu_0001_at_0176C200_spu_func_00007348); }
+ }
+ 
++/* PORT PATCH (Demon's Souls NOTES fix 397): two loops of the dispatcher that mostly find nothing to do, with DES_DISPQ_FAST
++ * (DES_DISPQ_LOOPS=0 = lifted). Both only do rounds that are not the last; the lifted loop does that one and leaves every
++ * register as it always did.
++ *  - 8E18: the 512 vertex constants of a draw against what the renderer was given last: 32 rounds of 8 quadwords, a bit for
++ *    each one that differs (r56, r57), and the shadow (r22) becomes the new block (r67). It comes from the end down.
++ *  - 7348: the 16 texture units: those with nothing new are passed over. Its own operations, on locals.
++ * DES_DISPQ_FAST=2 compares: the result is kept, the state put back, and the lifted loop looks when it gets there. */
++static int des_dqf_mode(void);
++static int des_dql_mode(void)
++{
++    static int m = -1;
++    if (m < 0) { const char* e = getenv("DES_DISPQ_LOOPS"); m = e && *e == '0' ? 0 : des_dqf_mode(); }
++    return m;
++}
++typedef struct { int left; uint32_t round; u128 r[8]; uint32_t at; uint8_t ls[4096]; } des_dql_check;
++static SPU_THREAD_LOCAL des_dql_check s_dql[2];
++static unsigned long long s_dql_n[2], s_dql_rounds[2], s_dql_bad[2];
++static void des_dql_say(int k)
++{
++    static unsigned long long next = 4096;
++    if (s_dql_n[0] + s_dql_n[1] >= next) {
++        next *= 2;
++        fprintf(stderr, "[dispq-loops] compared: constants %llu (%llu rounds), %llu with differences; texture units %llu (%llu passed over), %llu with differences\n",
++                s_dql_n[0], s_dql_rounds[0], s_dql_bad[0], s_dql_n[1], s_dql_rounds[1], s_dql_bad[1]);
++    }
++    (void)k;
++}
++typedef unsigned long long des_v2 __attribute__((vector_size(16)));
++typedef unsigned __int128 des_q;
++static inline des_q des_q_of(u128 v) { return (des_q)((uint64_t)v._u32[0] << 32 | v._u32[1]) << 64 | ((uint64_t)v._u32[2] << 32 | v._u32[3]); }
++static inline u128 des_q_to(des_q q) { u128 v; v._u32[0] = (uint32_t)(q >> 96); v._u32[1] = (uint32_t)(q >> 64); v._u32[2] = (uint32_t)(q >> 32); v._u32[3] = (uint32_t)q; return v; }
++/* four quadwords: the bits of those that differ, and b = a */
++static inline uint32_t des_shadow_4(const uint8_t* a, uint8_t* b, const uint32_t* k)
++{   /* without a branch: which ones differ is anybody's guess */
++    des_v2 x[4], y[4];
++    uint32_t s = 0;
++    memcpy(x, a, 64); memcpy(y, b, 64);
++    for (int i = 0; i < 4; i++) { const des_v2 d = x[i] ^ y[i]; s |= k[i] & (0u - (uint32_t)((d[0] | d[1]) != 0)); }
++    memcpy(b, x, 64);
++    return s;
++}
++static int des_shadow_run(spu_context* ctx)
++{
++    const uint32_t a0 = ctx->gpr[67]._u32[0], b0 = ctx->gpr[22]._u32[0];
++    const u128 z = ctx->gpr[23];
++    if ((z._u32[0] | z._u32[1] | z._u32[2] | z._u32[3]) || ((a0 | b0) & 15u) || a0 < 2048u || b0 < 2048u || a0 > SPU_LS_SIZE - 2048u ||
++        b0 > SPU_LS_SIZE - 2048u || (a0 < b0 ? b0 - a0 : a0 - b0) < 4096u) return 0;
++    /* the comparison's answer is in the first word: the other three words of a constant always go in */
++    const uint32_t k[4] = { ctx->gpr[27]._u32[0], ctx->gpr[26]._u32[0], ctx->gpr[25]._u32[0], ctx->gpr[24]._u32[0] };
++    u128 r = spu_or(spu_or(ctx->gpr[27], ctx->gpr[26]), spu_or(ctx->gpr[25], ctx->gpr[24])); r._u32[0] = 0;
++    const des_q rest = des_q_of(r);
++    des_q lo = des_q_of(ctx->gpr[56]), hi = des_q_of(ctx->gpr[57]);
++    const uint8_t* a = ctx->ls + a0; uint8_t* b = ctx->ls + b0;
++    for (int n = 31; n; n--) {
++        a -= 64; b -= 64;
++        lo = lo >> 4 | rest | (des_q)des_shadow_4(a, b, k) << 96;
++        hi = hi >> 4 | rest | (des_q)des_shadow_4(a + 0x800, b + 0x800, k) << 96;
++    }
++    ctx->gpr[56] = des_q_to(lo); ctx->gpr[57] = des_q_to(hi);
++    ctx->gpr[22] = spu_ai(ctx->gpr[22], -64 * 31 / 4); ctx->gpr[22] = spu_ai(ctx->gpr[22], -64 * 31 / 4); ctx->gpr[22] = spu_ai(ctx->gpr[22], -64 * 31 / 4); ctx->gpr[22] = spu_ai(ctx->gpr[22], -64 * 31 / 4);
++    ctx->gpr[67] = spu_ai(ctx->gpr[67], -64 * 31 / 4); ctx->gpr[67] = spu_ai(ctx->gpr[67], -64 * 31 / 4); ctx->gpr[67] = spu_ai(ctx->gpr[67], -64 * 31 / 4); ctx->gpr[67] = spu_ai(ctx->gpr[67], -64 * 31 / 4);
++    ctx->gpr[23] = spu_il(31);
++    return 31;
++}
++static int des_units_skip(spu_context* ctx)
++{
++    const u128 r40 = ctx->gpr[40], r41 = ctx->gpr[41], r42 = ctx->gpr[42], r43 = ctx->gpr[43], r44 = ctx->gpr[44];
++    u128 r30 = ctx->gpr[30], r31 = ctx->gpr[31], r32 = ctx->gpr[32], r34 = ctx->gpr[34], r37 = ctx->gpr[37], r39 = ctx->gpr[39], r36 = ctx->gpr[36];
++    int n = 0;
++    for (; n < 16; n++) {
++        const u128 next = spu_ai(r37, 1);
++        if (spu_ceqi(next, 16)._u32[0] != 0) break;                /* the last unit */
++        const u128 r17 = spu_ls_read128(ctx, r30._u32[0]), r19 = spu_ls_read128(ctx, r30._u32[0] + 0x10);
++        const u128 r66 = spu_ls_read128(ctx, r31._u32[0]), r67 = spu_ls_read128(ctx, r31._u32[0] + 0x50);
++        const u128 a16 = spu_ls_read128(ctx, r31._u32[0] + 0x10), a20 = spu_ls_read128(ctx, r31._u32[0] + 0x20);
++        const u128 r59 = spu_a(r41, spu_shlqbyi(spu_andc(r44, spu_ceqbi(r17, 1)), 4)), r10 = spu_xori(spu_ceqi(r19, 0), -1);
++        const u128 r15 = spu_selb(spu_shufb(r66, r67, r40), r17, r42);
++        const u128 r16 = spu_shufb(a16, spu_ai(a16, 4), r59), r20 = spu_shufb(a20, r10, r43), r33 = spu_shlqbyi(r66, 12);
++        const u128 r35 = spu_ceq(spu_ls_read128(ctx, r32._u32[0] + 0x30), r17);
++        const u128 r54 = spu_nand(spu_ceq(spu_ls_read128(ctx, r32._u32[0] + 0x40), r19), r35);
++        const u128 new0 = spu_xori(spu_ceq(spu_ls_read128(ctx, r32._u32[0]), r15), -1), new1 = spu_xori(spu_ceq(spu_ls_read128(ctx, r32._u32[0] + 0x10), r16), -1);
++        const u128 new2 = spu_xori(spu_ceq(spu_ls_read128(ctx, r32._u32[0] + 0x20), r20), -1), new5 = spu_xori(spu_ceq(spu_ls_read128(ctx, r32._u32[0] + 0x50), r33), -1);
++        if (spu_gb(spu_or(spu_or(new0, new1), spu_or(new2, new5)))._u32[0] | (r10._u32[0] & spu_gb(r54)._u32[0])) break;
++        r34 = spu_or(r34, spu_rotmi(r35, -16));
++        r37 = next; r32 = spu_ai(r32, 96); r31 = spu_ai(r31, 96); r30 = spu_ai(r30, 32); r39 = spu_ai(r39, 4); r36 = spu_ai(r36, 32);
++    }
++    if (n) { ctx->gpr[30] = r30; ctx->gpr[31] = r31; ctx->gpr[32] = r32; ctx->gpr[34] = r34; ctx->gpr[36] = r36; ctx->gpr[37] = r37; ctx->gpr[39] = r39; }
++    return n;
++}
++static const uint8_t DES_DQL_REGS[2][8] = { { 22, 23, 56, 57, 67, 24, 25, 26 }, { 30, 31, 32, 34, 36, 37, 39, 27 } };
++static uint32_t des_dql_at(const spu_context* ctx, int k)          /* what of the local store is looked at, too: the shadow; the list's end */
++{ return k ? (ctx->gpr[27]._u32[0] + 8u) & 0x3FFF0u : ctx->gpr[22]._u32[0] - 2048u; }
++/* the loop k is entered (or, in a comparison, comes round) */
++static void des_dql_enter(spu_context* ctx, int k)
++{
++    const int m = des_dql_mode();
++    if (m == 1) { if (k) des_units_skip(ctx); else des_shadow_run(ctx); return; }
++    if (!m) return;
++    des_dql_check* c = &s_dql[k];
++    const uint32_t round = ctx->gpr[k ? 37 : 23]._u32[0], size = k ? 16 : 4096;
++    if (c->left) {
++        if (round != c->round) return;
++        int bad = memcmp(c->ls, ctx->ls + c->at, size) != 0;
++        for (int i = 0; i < 8; i++) if (memcmp(&c->r[i], &ctx->gpr[DES_DQL_REGS[k][i]], 16)) bad |= 2 << i;
++        c->left = 0; s_dql_n[k]++; s_dql_rounds[k] += c->round;
++        if (bad && s_dql_bad[k]++ < 8) fprintf(stderr, "[dispq-loops] DIFFERENCE %s, round %u: 0x%X\n", k ? "texture units" : "constants", c->round, bad);
++        des_dql_say(k);
++        return;
++    }
++    if (round) return;
++    u128 was[8]; static SPU_THREAD_LOCAL uint8_t ls[4096];
++    const uint32_t at = k || (ctx->gpr[22]._u32[0] >= 2048u && ctx->gpr[22]._u32[0] <= SPU_LS_SIZE - 2048u) ? des_dql_at(ctx, k) : 0;
++    for (int i = 0; i < 8; i++) was[i] = ctx->gpr[DES_DQL_REGS[k][i]];
++    memcpy(ls, ctx->ls + at, size);
++    if (!(k ? des_units_skip(ctx) : des_shadow_run(ctx))) return;
++    c->left = 1; c->at = at; c->round = ctx->gpr[k ? 37 : 23]._u32[0];
++    memcpy(c->ls, ctx->ls + at, size); memcpy(ctx->ls + at, ls, size);
++    for (int i = 0; i < 8; i++) { c->r[i] = ctx->gpr[DES_DQL_REGS[k][i]]; ctx->gpr[DES_DQL_REGS[k][i]] = was[i]; }
++}
++
+ void spu_0001_at_0176C200_spu_func_00007348(spu_context* ctx) {
++        des_dql_enter(ctx, 1);   /* PORT PATCH fix 397 */
+         ctx->gpr[23] = spu_ori(ctx->gpr[30], 0);
+         ctx->gpr[17] = spu_ls_read128(ctx, ctx->gpr[30]._u32[0] + 0x0);
+         ctx->gpr[25] = spu_ori(ctx->gpr[32], 0);
+@@ -6803,6 +7039,7 @@
+ 
+ void spu_0001_at_0176C200_spu_func_00008E18(spu_context* ctx) {
+ loc_00008E18:
++        if (ctx->gpr[23]._u32[0] == 0 || ctx->gpr[23]._u32[0] == 31) des_dql_enter(ctx, 0);   /* PORT PATCH fix 397 */
+         ctx->gpr[17] = spu_ai(ctx->gpr[22], -64);
+         ctx->gpr[42] = spu_rotqmbii(ctx->gpr[56], -4);
+         ctx->gpr[16] = spu_ai(ctx->gpr[67], -64);
+@@ -18487,3 +18724,608 @@
      for (const spu_func_entry* e = spu_function_table; e->func; ++e)
          spu_register_function(e->addr, e->func);
  }
 +
++/* PORT PATCH (Demon's Souls NOTES fix 381): DES_DISPQ_FAST=1, on top of DES_DISPQ_BATCH=1. Two things more:
++ *  - What the GETLLAR saw stays good: every entry between the cursor of that pass and the producer it saw is final until
++ *    the cursor has passed it, whichever line it is in and whatever commands lie between. So the state lives on across the
++ *    other handlers, and a new line is fetched with its GET alone; GETLLAR and PUTLLC run again when the cursor has
++ *    reached that producer (or left the range: the ring's start).
++ *  - A run of commands 7 and 8 is done in one go: their local-store writes, the pop's (LS 0x13560, the cursor) and
++ *    3C90's word at 0x1335C, without the register chain. The cursor goes to main memory once: with the next ordinary
++ *    pop, or at the end of the run when there is none. Then r5, r80 and r81 are what the chain leaves; the
++ *    other registers it uses are loaded again before anybody reads them.
++ * DES_DISPQ_FAST=2 = the same, and one run in 32 is done twice: fast on a copy, then by the chain from main memory, and
++ * the whole local store (but the stack below r1, the queue line and the entry buffer) and the kept registers compared. */
++typedef struct {
++    spu_context* ctx; int ok; uint32_t ea, c0, prod, r85;
++    int chk_left; uint32_t chk_n;
++    uint8_t line[128], llar[128];
++} des_dqf_state;
++static SPU_THREAD_LOCAL des_dqf_state s_dqf;
++static uint8_t* s_dqf_ls; static u128 s_dqf_r[128];
++static unsigned long long s_dqf_runs, s_dqf_cmds, s_dqf_lines, s_dqf_chk, s_dqf_chkcmds, s_dqf_bad;
++static int des_dqf_mode(void)
++{
++    static int m = -1;
++    if (m < 0) {
++        const char* e = getenv("DES_DISPQ_FAST");
++        m = e && (*e == '1' || *e == '2') && !e[1] && des_dispq_batch_mode() == 1 ? *e - '0' : 0;
++        if (m == 2 && !(s_dqf_ls = (uint8_t*)malloc(2 * SPU_LS_SIZE))) m = 1;
++        if (m) fprintf(stderr, "[dispq-fast] on%s\n", m == 2 ? ", one run in 32 compared with the chain" : "");
++        else if (e && *e > '0') fprintf(stderr, "[dispq-fast] off: it needs DES_DISPQ_BATCH=1\n");
++    }
++    return m;
++}
++/* the entry under cursor c is one that the last GETLLAR's producer covers */
++static int des_dqf_covers(const des_dqf_state* S, uint32_t c)
++{
++    return c >= S->c0 && c != S->prod && (S->prod > c || S->prod < S->c0) && !(c & 15u);
++}
++static int des_dqf_valid(const spu_context* ctx, const des_dqf_state* S, uint32_t c)
++{
++    return S->ok && S->ctx == ctx && des_dqf_covers(S, c) && ctx->gpr[82]._u32[0] == 0x13480u &&
++           ctx->gpr[85]._u32[0] == S->r85 && memcmp(ctx->ls + 0x13480, S->llar, 128) == 0;
++}
++static void des_dqf_line(spu_context* ctx, des_dqf_state* S, uint32_t c)
++{   /* 4694's GET of the entry's line */
++    if ((c & ~127u) == S->ea) return;
++    spu_wrch(ctx, MFC_LSA, ctx->gpr[85]);
++    spu_wrch(ctx, MFC_EAL, spu_andi(spu_ls_read128(ctx, 0x13400), -128));
++    spu_wrch(ctx, MFC_Size, spu_il(128));
++    spu_wrch(ctx, MFC_TagID, spu_il(0));
++    spu_wrch(ctx, MFC_Cmd, spu_il(64));
++    spu_wrch(ctx, MFC_WrTagMask, spu_il(1));
++    spu_wrch(ctx, MFC_WrTagUpdate, spu_il(2));
++    (void)spu_rdch(ctx, MFC_RdTagStat);
++    memcpy(S->line, ctx->ls + (S->r85 & 0x3FFFFu), 128);
++    S->ea = c & ~127u;
++    s_dqf_lines++;
++}
++static void des_dqf_publish(spu_context* ctx)
++{   /* the cursor PUT of 4694 through C358 / C438 / C490 / C408 / C418 */
++    const u128 q = spu_ls_read128(ctx, 0x13400);
++    spu_wrch(ctx, MFC_LSA, spu_ila(0x13400));
++    spu_wrch(ctx, MFC_EAH, spu_rotqbyi(q, 8));
++    spu_wrch(ctx, MFC_EAL, spu_rotqbyi(q, 12));
++    spu_wrch(ctx, MFC_Size, spu_il(16));
++    spu_wrch(ctx, MFC_TagID, spu_il(0));
++    spu_wrch(ctx, MFC_Cmd, spu_il(32));
++    spu_wrch(ctx, MFC_WrTagMask, spu_il(1));
++    spu_wrch(ctx, MFC_WrTagUpdate, spu_il(1));
++    (void)spu_rdch(ctx, MFC_RdTagStat);
++}
++/* commands 7 and 8 from the cursor on, at most max; how many were done */
++static unsigned des_dqf_run(spu_context* ctx, des_dqf_state* S, unsigned max)
++{
++    const uint32_t table = ctx->gpr[84]._u32[0];
++    unsigned n = 0;
++    uint32_t c = des_dispq_ls32(ctx, 0x13400);
++    u128 e = ctx->gpr[5], r80 = ctx->gpr[80];
++    if (ctx->gpr[83]._u32[0] & 255u) return 0;
++    while (n < max && des_dqf_covers(S, c)) {
++        des_dqf_line(ctx, S, c);
++        const uint8_t* q = S->line + (c & 127u);
++        const uint32_t op = q[3] - 1u;
++        if (op > 36u) break;
++        const uint32_t pc = des_dispq_ls32(ctx, (table + 4 * op) & 0x3FFFCu);
++        if (pc != 0x4958u && pc != 0x49C0u) break;
++        if (!(des_dispq_ls32(ctx, 0x13384) > des_dispq_ls32(ctx, 0x13388))) break;      /* 3C90's rare branch: the chain sees to it */
++        if (!n && !(des_dispq_plain(ctx, 0x4958u, spu_0001_at_0176C200_spu_func_00004958) &&
++                    des_dispq_plain(ctx, 0x49C0u, spu_0001_at_0176C200_spu_func_000049C0))) break;
++        memcpy(ctx->ls + 0x13560, q, 16);
++        c += 16;
++        { const uint32_t b = __builtin_bswap32(c); memcpy(ctx->ls + 0x13400, &b, 4); }
++        e = spu_ls_read128(ctx, 0x13560);
++        const uint32_t base = des_dispq_ls32(ctx, 0x13390);
++        if (pc == 0x4958u) {
++            const uint32_t at = 4 * e._u32[1] + base + 10320u;
++            memcpy(ctx->ls + (at & 0x3FFFCu), q + 8, 4);
++            r80 = spu_ls_read128(ctx, 0x133A0);
++            const u128 t = spu_ls_read128(ctx, (e._u32[1] & 240u) + 0x12D60u);
++            const u128 old = spu_ls_read128(ctx, r80._u32[0]);
++            spu_ls_write128(ctx, r80._u32[0], spu_or(spu_shufb(t, t, spu_andi(spu_rotqbyi(e, 4), 15)), old));
++        } else {
++            const uint32_t at = 4 * (24 * e._u32[1] + e._u32[2]) + base + 10672u;
++            memcpy(ctx->ls + (at & 0x3FFFCu), q + 12, 4);
++            spu_ls_write128(ctx, (e._u32[1] & 16u) + des_dispq_ls32(ctx, 0x133A0) + 16u, spu_il(1));
++        }
++        memcpy(ctx->ls + 0x1335C, ctx->ls + 0x13388, 4);
++        n++;
++    }
++    if (n) { ctx->gpr[5] = spu_andi(e, 255); ctx->gpr[80] = r80; ctx->gpr[81] = spu_andi(ctx->gpr[83], 255); }
++    return n;
++}
++void des_dqf_forget(void) { s_dqf.ok = 0; s_dqf.chk_left = 0; }
++static void des_dqf_stats(void)
++{
++    static unsigned long long next = 1ull << 22;
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("DES_DISPQ_BATCH_STATS"); on = (e && *e == '1') || des_dqf_mode() == 2; }
++    if (!on || s_dqb_full + s_dqb_hit < next) return;
++    next *= 2;
++    fprintf(stderr, "[dispq-fast] GETLLAR passes %llu, chain passes without %llu, lines fetched alone %llu, runs %llu with %llu commands; "
++            "compared %llu runs with %llu commands, %llu with differences\n", s_dqb_full, s_dqb_hit, s_dqf_lines, s_dqf_runs, s_dqf_cmds,
++            s_dqf_chk, s_dqf_chkcmds, s_dqf_bad);
++}
++/* DES_DISPQ_FAST=2: the fast run's result kept, the state put back; the chain does the same commands and this compares */
++static int des_dqf_check_begin(spu_context* ctx, des_dqf_state* S)
++{
++    static SPU_THREAD_LOCAL u128 r[128];
++    const des_dqf_state was = *S;
++    memcpy(s_dqf_ls, ctx->ls, SPU_LS_SIZE); memcpy(r, ctx->gpr, sizeof r);
++    const unsigned n = des_dqf_run(ctx, S, 200);
++    if (!n) return 0;
++    memcpy(s_dqf_ls + SPU_LS_SIZE, ctx->ls, SPU_LS_SIZE); memcpy(s_dqf_r, ctx->gpr, sizeof r);
++    memcpy(ctx->ls, s_dqf_ls, SPU_LS_SIZE); memcpy(ctx->gpr, r, sizeof r);
++    *S = was; S->ok = 0; S->chk_left = (int)n; S->chk_n = n;
++    return 1;
++}
++static void des_dqf_check_end(spu_context* ctx, des_dqf_state* S)
++{
++    const uint32_t sp = ctx->gpr[1]._u32[0] & 0x3FFF0u, buf = ctx->gpr[85]._u32[0] & 0x3FF80u;
++    uint8_t* const w = s_dqf_ls + SPU_LS_SIZE;
++    uint32_t bad = 0, first = 0;
++    for (uint32_t a = 0; a < SPU_LS_SIZE; a += 16) {
++        if (memcmp(w + a, ctx->ls + a, 16) == 0 || (a & ~127u) == 0x13480u || (a & ~127u) == buf || (a < sp + 0x20u && a + 0x400u >= sp)) continue;
++        if (!bad++) first = a;
++    }
++    int reg = -1;
++    for (int k = 0; k < 128; k++) if ((k == 1 || k == 5 || k >= 80) && memcmp(&s_dqf_r[k], &ctx->gpr[k], 16)) reg = k;
++    s_dqf_chk++; s_dqf_chkcmds += S->chk_n;
++    if (!bad && reg < 0) return;
++    if (++s_dqf_bad <= 16)
++        fprintf(stderr, "[dispq-fast] DIFFERENCE after %u commands: %u quadwords, first LS 0x%05X fast %08X %08X %08X %08X chain %08X %08X %08X %08X, register %d\n",
++                S->chk_n, bad, first, __builtin_bswap32(*(uint32_t*)(w + first)), __builtin_bswap32(*(uint32_t*)(w + first + 4)),
++                __builtin_bswap32(*(uint32_t*)(w + first + 8)), __builtin_bswap32(*(uint32_t*)(w + first + 12)), des_dispq_ls32(ctx, first),
++                des_dispq_ls32(ctx, first + 4), des_dispq_ls32(ctx, first + 8), des_dispq_ls32(ctx, first + 12), reg);
++}
 +/* GENERATED by gen_dispq.py from this file's own lifted functions -- see the PORT PATCH note above. */
 +static int des_dispq_native(spu_context* ctx, int entry)
 +{
@@ -5252,6 +5850,8 @@ diff -ruN a/spu/spu_0001_at_0176C200/spu_recomp.c b/spu/spu_0001_at_0176C200/spu
 +    int bt_ok = 0, bt_skip = 0, bt_verify = 0;
 +    uint32_t bt_ea = 0, bt_c0 = 0, bt_prod = 0, bt_r85 = 0;
 +    uint8_t bt_line[128], bt_llar[128], bt_llar_last[128];
++    const int dq_fast = des_dqf_mode();   /* fix 381 */
++    des_dqf_state* const S = &s_dqf;
 +    { extern void ps3_hot_thread(int); ps3_hot_thread(1); }   /* PORT PATCH fix 132: the dispatcher's own core */
 +L_4808:
 +    if (!des_dispq_gate(ctx)) { if (entry) return 0; goto HANDOFF_4808; }
@@ -5282,7 +5882,28 @@ diff -ruN a/spu/spu_0001_at_0176C200/spu_recomp.c b/spu/spu_0001_at_0176C200/spu
 +    des_dispq_impossible(ctx, 0x4808); return 1;   /* fell off 00004808 */
 +L_4618:
 +    bt_skip = bt_verify = 0;
-+    if (bt_mode && bt_ok) {
++    if (dq_fast) {   /* fix 381 */
++        if (S->chk_left && !--S->chk_left) des_dqf_check_end(ctx, S);
++        uint32_t c = des_dispq_ls32(ctx, 0x13400);
++        if (S->chk_left || !des_dqf_valid(ctx, S, c)) S->ok = 0;
++        else {
++            static SPU_THREAD_LOCAL unsigned turn;
++            if (dq_fast == 2 && (++turn & 31u) == 0 && des_dqf_check_begin(ctx, S)) { }   /* counted down on the way back here */
++            else {
++                const unsigned n = iter < DES_DISPQ_BURST ? des_dqf_run(ctx, S, DES_DISPQ_BURST - iter) : 0;
++                if (n) { s_dqf_runs++; s_dqf_cmds += n; iter += n; c = des_dispq_ls32(ctx, 0x13400); idle = 0; }
++                if (des_dqf_valid(ctx, S, c)) {
++                    des_dqf_line(ctx, S, c);
++                    memcpy(bt_line, S->line, 128);
++                    bt_skip = 1;
++                } else {
++                    if (n) des_dqf_publish(ctx);
++                    S->ok = 0;
++                }
++            }
++        }
++        des_dqf_stats();
++    } else if (bt_mode && bt_ok) {
 +        const uint32_t c = des_dispq_ls32(ctx, 0x13400);
 +        const int prod_in_line = (bt_prod & ~127u) == bt_ea;
 +        if ((c & ~127u) == bt_ea && c >= bt_c0 && c != bt_prod && (!prod_in_line || c < bt_prod) &&
@@ -5377,6 +5998,10 @@ diff -ruN a/spu/spu_0001_at_0176C200/spu_recomp.c b/spu/spu_0001_at_0176C200/spu
 +            else if (!bt_verify) {   /* a full pass: this line is the batch's from here */
 +                if (bt_mode) {
 +                    s_dqb_full++;
++                    if (dq_fast && !S->chk_left) {
++                        S->ctx = ctx; S->ok = 1; S->ea = c & ~127u; S->c0 = c; S->prod = des_dispq_ls32(ctx, 0x13480); S->r85 = ctx->gpr[85]._u32[0];
++                        memcpy(S->line, got, 128); memcpy(S->llar, ctx->ls + 0x13480, 128);
++                    }
 +                    bt_ok = 1; bt_ea = c & ~127u; bt_c0 = c; bt_prod = des_dispq_ls32(ctx, 0x13480);
 +                    bt_r85 = ctx->gpr[85]._u32[0];
 +                    memcpy(bt_line, got, 128);
@@ -5665,6 +6290,50 @@ diff -ruN a/spu/spu_0001_at_0176C200/spu_recomp.c b/spu/spu_0001_at_0176C200/spu
 +    ctx->pc = 0x4808; g_spu_trampoline_fn = spu_0001_at_0176C200_spu_func_00004808;
 +    return 1;
 +}
+diff -ruN a/spu/spu_0002_at_0177CF00/spu_recomp.c b/spu/spu_0002_at_0177CF00/spu_recomp.c
+--- a/spu/spu_0002_at_0177CF00/spu_recomp.c
++++ b/spu/spu_0002_at_0177CF00/spu_recomp.c
+@@ -106,6 +106,7 @@
+ }
+ 
+ void spu_0002_at_0177CF00_spu_func_00003328(spu_context* ctx) {
++        { extern int ds_fx_spu_move(spu_context*, void (*)(spu_context*)); if (ds_fx_spu_move(ctx, spu_0002_at_0177CF00_spu_func_00003328)) return; }   /* NOTES fix 377 */
+         ctx->gpr[16] = spu_il(-928);
+         ctx->gpr[12] = spu_ls_read128(ctx, 0xA5E0);
+         /* nop */;
+diff -ruN a/spu/spu_0003_at_01784E00/spu_recomp.c b/spu/spu_0003_at_01784E00/spu_recomp.c
+--- a/spu/spu_0003_at_01784E00/spu_recomp.c
++++ b/spu/spu_0003_at_01784E00/spu_recomp.c
+@@ -106,6 +106,7 @@
+ }
+ 
+ void spu_0003_at_01784E00_spu_func_00003328(spu_context* ctx) {
++        { extern int ds_fx_spu_move(spu_context*, void (*)(spu_context*)); if (ds_fx_spu_move(ctx, spu_0003_at_01784E00_spu_func_00003328)) return; }   /* NOTES fix 377 */
+         ctx->gpr[16] = spu_il(-928);
+         ctx->gpr[12] = spu_ls_read128(ctx, 0xA4E0);
+         /* nop */;
+diff -ruN a/spu/spu_0004_at_0178CC00/spu_recomp.c b/spu/spu_0004_at_0178CC00/spu_recomp.c
+--- a/spu/spu_0004_at_0178CC00/spu_recomp.c
++++ b/spu/spu_0004_at_0178CC00/spu_recomp.c
+@@ -5852,6 +5852,7 @@
+ }
+ 
+ void spu_0004_at_0178CC00_spu_func_00007DF8(spu_context* ctx) {
++        { extern int ds_fx_spu_cluster(spu_context*, void (*)(spu_context*), int); if (ds_fx_spu_cluster(ctx, spu_0004_at_0178CC00_spu_func_00007DF8, 0)) return; }   /* NOTES fix 377 */
+         ctx->gpr[13] = spu_il(-1936);
+         ctx->gpr[12] = spu_ls_read128(ctx, 0x34300);
+         /* nop */;
+diff -ruN a/spu/spu_0005_at_0179CD00/spu_recomp.c b/spu/spu_0005_at_0179CD00/spu_recomp.c
+--- a/spu/spu_0005_at_0179CD00/spu_recomp.c
++++ b/spu/spu_0005_at_0179CD00/spu_recomp.c
+@@ -7211,6 +7211,7 @@
+ }
+ 
+ void spu_0005_at_0179CD00_spu_func_00008E48(spu_context* ctx) {
++        { extern int ds_fx_spu_cluster(spu_context*, void (*)(spu_context*), int); if (ds_fx_spu_cluster(ctx, spu_0005_at_0179CD00_spu_func_00008E48, 1)) return; }   /* NOTES fix 377 */
+         ctx->gpr[79] = spu_il(-2448);
+         ctx->gpr[12] = spu_ls_read128(ctx, 0x357A0);
+         ctx->gpr[13] = spu_ori(ctx->gpr[1], 0);
 diff -ruN a/spu/spu_0006_at_017AE200/spu_recomp.c b/spu/spu_0006_at_017AE200/spu_recomp.c
 --- a/spu/spu_0006_at_017AE200/spu_recomp.c	2026-11-12 00:00:00.000000000 -0700
 +++ b/spu/spu_0006_at_017AE200/spu_recomp.c	2026-11-12 00:00:00.000000000 -0700

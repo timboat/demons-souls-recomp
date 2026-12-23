@@ -6606,7 +6606,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
      - 2026-12-22, a raised queue came down after two minutes, not one: the half second in which it refills counted as "near empty" and spoilt the first
        minute. That half second is left out now (audio_hold.h). In the model a 30 ms hitch is undone 60.5 s after it; not run in the game.
      - Open, older than this fix: a stall of 10 to 48 ms of the whole program adds silence of about its own length (the Windows loop mixes the missed blocks back to
-       back and the game has filled only one of them). Over 50 ms adds none.
+       back and the game has filled only one of them). Over 50 ms adds none. Cured in fix 378.
      - Next report: "voice synthesis behind" at the marks = CPU; "missed" = the game's mixer starved; delay growing from the first to the last
        minute = the output; all flat = Bluetooth / the TV, or a freeze during a cutscene.
 
@@ -6876,28 +6876,320 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - The user's way in, a copy of his PLAY_TEST_LEVEL.bat run by cmd (muted, saves copied, god mode off): DES_TEST_LEVEL=go brought him to the start point by itself; both rows by fire bomb; out to 1-1 and
       in again: 305 whole; a deadly fall: YOU DIED, back at the level's start with 305 whole. The Fireball spell sets off a row too. The saved pipeline list was on: 1132 of 1132.
 
-380. **Android: first runs of this version on the AYN Thor, and what they showed (branch android-next, 2026-12-23, test app beside the usual one, USA disc, built without a profile).**
-    - It runs: title, a test save, Boletaria 1-1 (980 draws) and the Nexus at 30.0 fps, 40 from the first screen at 40.0. At 60 the archstone of 1-1 gave 56 to 58.6 fps for the 30 s that were
-      measured. The process uses 2.67 cores at 30 fps there, main (ba4d4fc) 2.65 to 2.68: no difference.
-    - Fixed: **after a trip to the home screen the picture was smaller and stretched by 11%**, until the next start; main has this too. Android lays the window out twice on the way back, 1920x970 beside its
-      bars and 80 ms later 1920x1080, and the swapchain was made in between. A present only answers VK_SUBOPTIMAL_KHR, which is normal here. Now every present compares the window's size (SDL's)
-      with the one its swapchain was made for (vk_android_resized). The surface itself still answers 1920x970 then, so the swapchain takes SDL's size. Away for 1, 3, 10 and 60 s and with the screen off: right each time.
-    - Fixed: the mod menu's Items page was empty, because only the desktop setup makes items.tsv. push_game.sh makes it now (2,066 items). The build in Termux does not yet.
-    - Fixed: push_game.sh a second time ended with an error after the copy: chmod on files the game had written itself (*.sdat.dec).
-    - Fixed: two log lines that reported a fault where there was none: "the foreground event never came" on every normal return (the event comes just after the focus), and "FAILED" of the
-      timer slack check for the app's Java threads. The check now knows the game's threads by name (ts_game_thread) and fails only for those; test_timer_slack.c has both cases (passed on the Thor).
-    - First seen on a device, and right: the recorder (files, MARK, stop, SHARE RECORDING, pull_perf.sh, report), the mod menu's size and all five pages, a teleport from it, the Graphics driver row with System
-      (no driver was loaded: that part of fix 365 is still untested), the test level and its save folder rule.
-    - Breaks at 30 fps: 200 objects at once in Stonefang (3,047 pieces) 29.6 fps over 5 s, worst frame 109 ms; the test level, 150 objects (3,858 pieces) 25.9, its small row of barrels exploding 17.8 (worst frame 121 ms).
-    - The randomiser has no row on the first screen. Its changed files (25, 7.5 MB) work through PS3_GAME_OVERLAY / PS3_GAME_OVERLAY_FROM and a PS3_GAMEDATA_ROOT of their own in des.ini: 1-1 had Assassins and Gargoyles.
-      The test level does not work that way: the mod menu looks for it in the game folder itself.
-    - Open: some seconds after a return the sound runs up to 0.35 s late and catches up within about 10 s; the version before does the same. First visits to a place stall for 130 to 490 ms while pipelines are built.
-    - Speed against main (ba4d4fc), alternating runs of the same save, frame times of every frame: no scene is slower. Standing in 1-1 at 60: 57.6 fps both (5 runs each, 10 s). Walking there at 60: 55.8 and 55.9
-      (3 each, but the heat limit cut half of the runs to 3 to 7 s). 28 and then 200 objects (3,299 pieces) broken in Stonefang at 60: 48.7 and 49.4 (7 each, 10 to 13 s), longest frame about 118 ms in both. At 30: 30.00
-      standing, 29.8 to 29.9 walking, 29.3 to 29.5 with the breaks (2 each). A long session at 60 was not measured.
-    - For later: in the frame of a break 16 to 25 ms of SPU thread time (all threads together) go to VirtualQuery, which reads /proc/self/maps here: the first DMA to each new 64 KB page asks it (mfc_ea_commit_page_slow).
-    - Heat: at 60 fps the CPU as a whole (cpuss sensors) reached 80 C after about a minute in 1-1, single cores 95. At 30 it stayed at about 65 to 70 there. So no long run at 60 was made.
-    - Not tested: touch controls (the Thor's own pad hides them), a custom driver, boss rush, the European, Asian and Japanese discs, other devices.
+371. **A timeline of the frames with many breaking objects, and stack samples on Windows (user's wish: explosions and broken things must not touch the frame rate; branch break-opt, 2026-12-22; built and run on Windows, off by default).**
+    - `PS3_FTRACE_DETAIL=1` beside `PS3_FTRACE=<start s>:<seconds>:<file>` also records who woke whom (syscalls that signal, events put into a queue, the store that ended an SPU's reservation), when a task was
+      handed to a host thread, waits for Havok's SPU ticket lock, the game step, and the begin and end calls of the game's own profiler (func_00046AA8 and func_00046AB0, empty in the release build but still
+      called; hooks in units 011 and 012 of lifted-code.patch, US disc only). Every line has three more numbers: the object, the CPU time (Windows only) and the host thread. The D3D12 backend records Present and
+      the render thread's waits round it. Without PS3_FTRACE each hook is a load and a branch. tools/ftrace_report.py of the runtime reads old and new files.
+    - `PS3_TPROF=<file>`, `PS3_TPROF_AT=<s>:<s>[,...]`, `PS3_TPROF_INTERVAL_US` (500), `PS3_TPROF_WHO=<PPU thread>` now work on Windows x64: a sampler thread stops each thread that used CPU, copies the top of its stack
+      and walks it with the exe's unwind tables. PS3_FTRACE has to record too (its clock and thread names). The names come from a linker map (CMAKE_EXE_LINKER_FLAGS=/MAP).
+    - tools/ftrace_frames.py: what the worst frames were made of, walked backwards from Present along the wake-ups; `--totals` also gives waits by kind and SPU time by image. tools/tprof_samples.py: ms of CPU by
+      function and thread. Both know the test level's events (b1 b2 b3 chain all). tools/tests/test_ftrace_frames.py runs them on a made-up trace.
+    - What it showed at 120 fps on the test level without rest poses (one run each, so rough): with 150 objects broken main waits 43 ms a frame for physics; there the one Havok PPU thread works 15 ms and polls the job
+      queue's mutex for 14 ms, and the collide threads have an empty queue for more than half of their time. That led to fixes 375 and 376. In the chain of barrels it is the particles (fix 377).
+    - A switch of this branch that made the mutex wait in turn (PS3_TRYLOCK_TICKET) is gone again: fix 375 does it with checks.
+    - Not known: how much a recording itself slows a run. 60 fps was not recorded. Not tried on Linux, macOS or Android, where the CPU column stays 0 and the sampler keeps its old form or does not exist.
+372. **The drawing side of many broken pieces: native bone palette, pose bones and constant upload, and SIMD vector compares (branch opt-hg, 2026-12-22; compared in the game, speed not known).**
+    - Why: in the barrel rows of fix 363 HighGraphics is at 99% of a core, 14.8 to 15.5 ms a frame at about 855 draws, roughly 28 us for each draw more. The goal is under 7.5 ms. What those 28 us
+      are is not known yet: no stack samples of that moment exist.
+    - Vector compares (always on, runtime/ppu/ppu_vmx.h): vcmpeqfp, vcmpgefp, vcmpgtfp and vcmpbfp now have an SSE4.1 and a NEON form next to the scalar one, like the other operations of fix 54.
+      Result and CR6 are the same by proof of the unit test; PPU_VMX_FAST=0 gives the scalar form (with everything else of fix 54). tools/tests/test_vmx_cmp.py: 110,592 special and 52,000,008
+      random compares, at -O1 and -O2, against the scalar form and against a second model of the bits: 0 differences. vcmpeqfp 9.2 -> 1.7 ns at -O1. The first form, one call per compare with
+      16-byte loads, was slower than the scalar one inside the palette function (a load right after four 4-byte stores waits); two 8-byte loads and the check inlined cured that.
+    - `DES_DRAW_NATIVE=0/1/2` (off, on, compare; off by default), project/ds_draw_native.cpp, US disc:
+      palette = func_0006DF60 (bones of a draw into the shader's constant shadow, only what changed, with the dirty bits), bones = func_000EF3A8 (the bones of a new pose for one draw entity),
+      constants = func_00CFEC70 (dirty constants as commands into the ring to the SPU dispatcher). `DES_DRAW_NATIVE_PARTS`: the sum of 1 palette, 2 bones, 4 constants; 7 by default.
+      The commands in the ring are the same bytes in the same order. The write position of the ring moves once at the end of a run, at a wrap and before every wait, not once per command.
+      Each function starts with one line, `if (ds_x(ctx)) return;`. Another TOC than the US disc's, or PPU_VMX_FAST=0: the lifted code stays.
+    - Compare mode: the native code runs into a buffer, then the lifted code runs and stays, then memory, registers and CR are compared. Every 10 s one line per part, "[draw] compare palette: N calls, N with
+      differences, N not compared"; the first 10 differences in full as "[draw] DIFFERENCE". Not compared: a constant upload that would have had to wait for room in the ring.
+    - tools/tests/test_draw_native.py takes the lifted text of the three functions from port/recompiled and compares with made-up data, 20,000 cases each, for the plain text and after the lift passes of
+      Windows and of the others: memory, registers and the stream a reader takes from the ring are the same, in mode 1 and in mode 2; 200,000 uploads with a second thread reading at the same time.
+      11 faults put in on purpose were all found. It needs an own lifted tree, or it skips.
+    - Times of the unit test (one core, made-up data, the game was in use at the same time): palette of 28 bones 2,100 -> 200 ns, 1,300 to 1,700 -> 120 ns for a pose, constants of a draw
+      about 300 -> 200 ns. Guess from that: 2 to 3 us less per draw with bones, 2 to 3 ms of the 15. That alone does not reach 7.5 ms.
+    - Not written: a cache of whole palettes for pieces at rest. One shader's shadow serves many objects in turn, so the palette before is mostly another object's, and comparing the source bones costs as much
+      as the native calculation (145 ns when nothing changed).
+    - Found, not changed (who marks the bones of a broken object as new): bits 63 and 62 of draw entity +0x90 come from func_000EEE58, the handler of draw command 0x8028. DsModel queues that command in an
+      update when bit 0 or 1 of model +0x54 or of +0x50 is set. func_00245AA8, the update of a broken object, sets bit 1 of +0x54 in every step while the object has its physics (object +0x94), also when only one
+      of its pieces still moves or none does, and then all bones are copied and the box is made new. When func_001E2D78 counts no moving piece the physics goes and with it the mark. The constructors of
+      DsModel set +0x50 to 0; no other writer of +0x50 was found, but not every indirect one can be excluded. So a retired object should cost no new pose, a half resting one costs all of it. A test
+      "no piece of this object moved in this step" belongs in func_00245AA8, before the mark.
+    - How to measure: stacks first (tools of fix 363, `break_ab.ps1 -Spot testlevel -Mode stacks -Arms base -Rounds 1`) to see whether HighGraphics works or waits. Then DES_DRAW_NATIVE=2 over a whole run: 0 with
+      differences in every line. Then 0 against 1, three rounds in turn, HighGraphics' ms a frame during the barrel rows and in the quiet part before. No gain above the spread: it stays off or goes.
+    - Not checked: any build, any run, the NEON forms on an arm64 device (see the review). The EU, Asian and Japanese patches have no hooks.
+    - Review (second reader, the same day): the lifted text of the three functions read line by line against the native forms; five other random seeds, 100,000 cases for each function: 0 differences. The logic of
+      the NEON forms now runs on an x86 PC through tools/tests/neon_shim/arm_neon.h (the intrinsics in plain C; test_neon_forms in both tests): 0 differences. That says nothing about arm64 speed. No fault found
+      in the code. For measuring: the tools of fix 363 start the program without PLAY.bat, so their base arm still has DES_DISPQ_BATCH off and is not what a player gets.
+    - DES_DISPQ_BATCH=1 (fix 150) is now set by PLAY.bat, mac/play.sh and linux/play.sh (Proton) when the variable is not set; native Linux and Android had it already. In a commit of its own, so it can be left
+      out. What speaks for it: fix 150's runs (199 M entries compared at 1-1 and 187 M on the tour, 0 mismatches; 24.7 -> 29.2 pictures a second at 1-1 on a laptop). Not done: a verify run
+      (DES_DISPQ_BATCH=3) while many objects break, any run on a Mac. The program's own default is still off: a test that starts the program without a launcher sets the variable itself.
+    - **Compared in the game (break-all, 2026-12-22, test level and Stonefang's barrel room, 8 runs):** DES_DRAW_NATIVE=2 gave 0 differences and nothing left out: 6.9 M bone palettes, 42,000 sets of pose bones and
+      9.4 M constant uploads in the largest run.
+373. **The step in which many objects break: native code for its costly parts, rest poses for the test level (user's wish; branch opt-spawn, 2026-12-22; all switches off, compared in the game, speed not known).**
+    - **The test level was harsher than any real map.** From level 5 on (1,000 counted pieces; those of a new break count twice at first, so 500) the game puts most pieces straight to a recorded place of rest: MAP/BREAKOBJ/<map>.breakobj, a record per
+      object of the map. Area 99 has no such file, so on our level every piece fell. make_test_level.py now writes one (`--rest-poses on|off`, on by default): recordings of the same models from the 20 real files, the
+      flattest first, up to eight in turn. By the tool's own count 8,032 of the 8,534 pieces rest at once in a big break. The game never asks for the file in area 99 (compare with 0x62 in func_0034E338);
+      now it does when the file is there (ds_test_level_poses). So speed figures from before this fix and after it are not comparable.
+    - Format, checked on all 20 files (read and written back byte-equal): "OBJB", 0x08051701, u32 number of objects, then one bit field over all objects in the order of the MSB, lowest bit first: a u16 with
+      the break type in bits 13-15 (1 in 3,647 records, 2 in the other 28; the breaks looked at use 1) and the size, u8 pieces, 8 bytes a piece (direction, angle, place in 1/64 m; the lowest bit set = this piece goes on moving).
+    - Perf log (DES_PERF, US disc): "queue <objects> <pieces> <new> <at rest> <out> <level>" for a physics step that puts in, leaves out or takes out ten pieces or more. It answers the open question of whether real maps
+      add as many bodies as the test level did. tools/perf_report.py passes over the line.
+    - **DES_BREAK_NATIVE=1 the native code, 2 compare, 0 the lifted code (default)**, for three functions; each also alone: DES_BREAK_BATCHADD (func_01242970: up to 64 new bodies into Havok's broadphase),
+      DES_BREAK_PAIRS (func_015C1CD0: which new pairs may collide; the game's filter func_001CAD78 worked out in place), DES_BREAK_CLONE (func_001E19F8: layer, friction, damping of a clone's pieces).
+      Code: project/ds_break_native.cpp. Anything it does not know goes to the lifted code, with one line in the log. Lists still grow through the program's own functions.
+    - Compare: "[break] compare <what>: N calls, N items, N calls differ, N left to the lifted code" at the first call and every 10 s, and the first ten differences in words. The program's own answer counts.
+    - The game's memory is the same byte for byte with one exception: with more than 256 bodies open along the x axis the lifted broadphase borrows memory for its own lists and the native one does not, so a list that
+      grows in that call can land at another address. The unit test compares contents, not addresses.
+    - **DES_BREAK_SPREAD=<n>, off, not the same result:** when more than 600 new pieces wait at the start of a physics step, about n go in, whole objects in their order, the rest in the next steps. Pieces to be taken
+      out never wait. Held pieces stand still for those steps, and at level 5 and more they can be put to rest without having moved. For the case that the native code is not enough.
+    - Build option: DES_PPU_BREAK_O2=1 with BUILD.bat (CMake DS_PPU_BREAK_O2): lifted units 020 022 097 098 101 102 103 104 105 123 at -O2 instead of -O1.
+    - Not written: func_001E1060 (its loop runs over constraints; loose pieces have none, a guess) and func_001E3000 (nearly all calls of other functions, whose order is fixed). What else of the clone is worth it has to
+      come from stack samples.
+    - Unit test, tools/tests/test_break_native.py (made-up data, needs a compiler and a build folder: DES_TEST_PORT=<port/recompiled>, else skipped): 100 worlds of up to 700 bodies in batches of 1 to 64 and one of 8,000,
+      with many equal positions and with markers; 11,932 pairs; 6,199 pieces of clones; all the same. Compare mode finds each of the faults made on purpose. Time there, on a PC in use, so only a rough idea:
+      a batch of 64 among 1,000 to 2,000 bodies 228 us lifted, 46 us native; among 4,000 to 8,000 bodies 1,216 and 107 us; a pair 0.081 and 0.049 us; a clone's piece 0.17 and 0.09 us. Against the lifted text
+      after lift_opt.py, which is what the Windows build uses: 180 and 46 us, 970 and 112 us, 0.070 and 0.038 us, 0.107 and 0.073 us.
+    - **Review of the same day, three faults corrected, none of them seen in a run:** (1) ds_break_native.cpp did not compile in a Windows, Mac or Android build: it read ppu_mm's spans, and the ppu_recomp.h that
+      lift_opt.py writes has none. (2) A list grew with the r2 of the wrong module: 01099730 and 01099810 are reached through 0117F548 and 01180A68, which change r2. Those two functions and the memory functions
+      they call do not read through r2, so it would probably have done no harm. (3) A body in the broadphase whose x range is the wrong way round (a NaN in one end) stopped the native walk, and every pair after it was
+      lost: a piece could have fallen through the floor. Now a new box like that goes to the lifted code, and an old one costs no pair. The unit test runs with both headers and checks all three; it also has NaN, infinity,
+      denormals and minus zero in boxes and friction, and a made fault for the pair filter's compare mode.
+    - Checked against the program file in the review: the filter's class table, the constants of the broadphase and the clone, and that all 1,102 recordings of our models have as many pieces as the model.
+    - Other tests: tools/tests/test_make_test_level.py (25, with DES_TEST_GAME also the real files), setup/tests/test_perf_flags.py. The patch applies to clean copies of units 020 027 105 123; the four units after
+      lift_opt.py and both project files pass a syntax check; CMake configures with the option on.
+    - Not checked: any build or run of the game, the poses on screen, the compare modes on real breaks. US disc only: the other discs' patches have no hooks, so the switches do nothing there.
+    - **Compared in the game (break-all, 2026-12-22; test level with and without rest poses, Stonefang's barrel room near 80.0, 39.8, 97.2; DES_BREAK_NATIVE=2): 0 differences.** Largest run: 7,570 bodies into the
+      broadphase, 370,245 pairs, 35,564 pieces of clones. None left to the lifted code, but for ten pair calls at the start (a world with hkpNullCollisionFilter).
+    - **Found there: the pair filter never took a call.** The filter of a map's world is a list (hkpCollisionFilterList, func_0102F480) of Havok's filter for bodies joined by a constraint (func_0131A590) and the game's own. ds_brk_pairs
+      knows that list now. A pair that a constraint joins is asked of the program, since the constraint's kind is a virtual call away; it did not come up in any run (counter g_asked: 0). In the unit test, which now has such a list and joints:
+      0.135 us a pair lifted (after lift_opt.py), 0.080 us native.
+    - **Rest poses in real maps (the question of the queue line): yes, they are used, but only from level 5 on, and a real hit counts its pieces once.** func_002484C8 (the break) and func_00245AA8 (the object's step) both add to the count
+      (+0x268 of the object manager), so pieces broken by a script at the top of a step (DES_BREAK_AT) count twice in that first step, and 500 are enough. Pieces broken by an explosion or a weapon were counted once in every run: 1,000 are needed.
+      Stonefang, 26 barrels blown up in one step by the game's own explosion: 1,060 pieces, count 1,030, level 5: 553 moving, 477 at rest. One barrel there: 5 objects, 200 pieces, all moving. A thrown fire bomb: 125 pieces, all moving.
+      Fireballs and swings on the test level: up to 88 new pieces a step, all moving. DES_BREAK_AT at Stonefang: 21 objects, 705 pieces: 139 moving, 566 at rest; 29 objects, 531 pieces: 301 moving, 230 at rest.
+    - The test level with rest poses behaves alike: 1,118 pieces by DES_BREAK_AT: 59 moving; 3,858: 257 moving (3,723 on the level without poses); nine explosions in one step, 1,649 pieces, count 1,409: 211 moving.
+      So the worst a real hit leaves moving at once is a break of just under 1,000 pieces, all of them; a test with DES_BREAK_AT is gentler than that from 500 pieces on.
+374. **Physics on the SPUs after many objects break: float mode and loop rewrite, both OFF until measured (branch opt-physics, 2026-12-22; compared in the game, speed not known).**
+    - What it is for: with some 700 moving pieces the Havok SPU images 6, 7 and 8 take most of the step. Two things from the user's Dark Souls port, neither changes a bit of any result.
+    - **Round toward zero (`runtime/spu/spu_x86_rz.h`)**: a lifted run has MXCSR at round toward zero + flush to zero + denormals are zero, so an SPU single precision op is one host op and one compare
+      in place of two double precision halves with an error term. The odd lanes (extended range, saturation) go through a vector fix-up or the old exact form out of line. CMake `DS_SPU_RZ_ONLY` (to ship), `DS_SPU_RZ_SELECT`
+      (both forms, `SPU_FLOAT_RZ=1` at run time; a branch at every op, not for timing), `DS_SPU_RZ_CHECK` (every 7th op also done the exact way, `[spu-rz-check]` lines); BUILD.bat: `DES_SPU_RZ=1|select|check`.
+      Needs AVX2 + FMA3: boot_main.cpp asks at the start (`DS_REQUIRE_FMA`). It is for all SPU images, not only 6 to 8, because the mode belongs to the run.
+    - Who else does float math in a run, and why it is right in the mode: the interpreter and spu_channels.c are built with the same forms (without them the exact fma's error term would be wrong); double precision
+      puts the default mode back around itself; conversions, estimates and compares are integer or exact; image 10's ramp and resampler use the per-lane forms, which give the same bits in both modes (tested); timing
+      doubles only go to logs. The mode is entered and left in spu_run_with_halt, which every way out passes, a halt too. An SPU task makes no guest PPU call. On native Linux a thread started from inside a run inherits the mode;
+      those are SPU threads, which set it again anyway.
+    - **Loops as C loops (`tools/spu_regions.py`)**: at configure time it writes `<build>/spu_opt/<image>/spu_recomp.c` with every loop of plain blocks as one function, SPU registers in locals, and only the first
+      entry behind SPU_DIRECT's checks. `port/spu` stays as it is. CMake `DS_SPU_REGIONS=ON` (images 6, 7, 8) or a list; `DS_SPU_REGIONS_BLOCKS=N` also takes straight blocks of N or more statements; BUILD.bat: `DES_SPU_REGIONS=1`,
+      `DES_SPU_REGIONS_BLOCKS=40`. 47 / 122 / 52 loops in images 6 / 7 / 8, and 69 / 87 / 81 blocks with N = 40. It takes only statements it knows: no channel, DMA, call, stop or fence is ever inside. Every backward
+      edge has a compiler barrier, so a loop that waits for memory reads it again each round. The files it writes also use one pshufb per local-store access, a shufb without byte swaps, and no SPU_LS_WATCH probes.
+    - Compare build: `DS_SPU_REGIONS_CHECK=ON` (`DES_SPU_REGIONS_CHECK=1`): every 251st entry of a thread (`SPU_RG_CHECK=N`, better a prime) runs the lifted blocks and the region on two copies of one snapshot, then compares registers, local store and exit; the real run comes after that, so a write by another thread is no false difference and is not undone. `[spu-rg-check]` lines every 10 s ("not compared" = ran too long).
+      `SPU_RG_DUMP=<folder>` writes real entry states for `spu_regions_main.c replay` (game data, never commit them).
+    - Tests: test_spu_float_rz_x86.c (three builds), test_spu_float_exact.c, test_spu_float_est.c, test_spu_shufb_direct.c, tools/tests/test_spu_regions.py (a made-up image; two spoilt rewrites are found), and
+      spu_regions_main.c on all 12 images with random registers and local store: every region against its lifted blocks 0 different, and the lifted code of the exact and the round-toward-zero build gave the same hash
+      for every region and every plain block. With all switches off the compile flags of all 332 files are the ones of before, and image 3, spu_channels.c and spu_interp.c compile to the same instructions.
+    - Found in the review: with one operand known at compile time (ilhu / iohl constants near 2^-126) clang dropped the step that turns a flushed -0 into +0, because it does not know the mode (1036 wrong results in a table of edge values, 0 now;
+      the result of every lean op now passes an empty asm too, test part 4). An SPU image nobody lifted runs in the interpreter without spu_run_with_halt (spu_run_interp_job; the game has none): it now enters the mode as well.
+    - Not done: a compare of whole jobs from saved local store (a job of these images takes locks; the two compare builds replace it), the same for arm64, any timing. The rough times the random test prints say little;
+      they show no large gain for the loops alone (guess: the gain, if any, comes from the checks between blocks and the float forms together).
+    - Read only, the lock: images 6, 7 and 8 hold the same lock library: ticket lock take (image 6 0x178C8-0x17A0C, image 7 0x11CC8-0x11E0C, image 8 0x13FE8-0x1412C) and give back, a semaphore that waits for a lost reservation
+      (0x177B8 / 0x11AF8 / 0x13E18), a routine with two atomic updates in a row (0x17C00 / 0x12000, a job queue by its shape: a guess); 7 and 8 also another set (0x0F040, 0x0F700 / 0x12018). In our runtime a GETLLAR of a line not yet held, a PUTLLC that changes the line, and adding or removing a sleeper
+      take the program-wide lock; re-reading a held line and a PUTLLC of the same bytes do not. SPU_LOCK_SITES names the host caller only (all of these come out as the GETLLAR or PUTLLC entry), so it gives the share, not the SPU routine.
+    - Read only, the PPU part: func_012905B8 (broad phase of a list of bodies, one island: a guess) has one loop per body (StGatherAabbs: 8 bytes unpacked and 6 words written, func_011AFAB8 only for a body whose stored box is empty), then one sweep call, then per pair work in
+      func_015C1E98 / 015C1C10 / 015C1CD0. Before it adds or removes agents it spins on a byte (0x01290880) until the export of an SPU job is done, so part of its time is waiting and no PPU change helps that. func_011DE908 (after the jobs) works
+      per pair between islands and not per body: duplicates, a quicksort with a called comparator (0x011DC480), one agent added per pair (func_011F3FF0, func_011E8B28, func_0122EFE8, func_0128FD68), one removed per pair (func_0122EE70, func_011E91C0); then the post-collide callback. The names of the parts are the game's own timer names.
+    - **Compared in the game (break-all, 2026-12-22, test level and Stonefang):** the DS_SPU_RZ_CHECK build: 0 differences, and no float op outside the mode; at Stonefang alone 152 x 2^22 ops compared.
+      The DS_SPU_REGIONS_CHECK build: 0 different, none left out, also with every single entry compared (10.3 M entries). 205 of the 459 rewritten pieces ran in those two places; the other 254 are proven by the random test only.
+375. **The lock of Havok's job queue in turn, and waking its SPU threads at once: three switches, all OFF until measured (branch opt-lock, 2026-12-22; compared in the game, speed not known).**
+    - Where it comes from: in the profile of a big break the Havok PPU thread works 14.9 ms a frame, polls the lock of the job queue for 13.7 ms and waits 15.1 ms for other things; the collide threads together calculate 65 ms and find the queue empty for 79 ms.
+    - **The lock.** An hkCriticalSection: +0 CellSyncMutex (u16 freed, u16 order), +4 how often held, +8 owner thread, +0x10 an lwmutex. Enter takes the lwmutex, then loops cellSyncMutexTryLock / sys_timer_usleep(1). TryLock works only when nobody holds
+      the lock and nobody waits; the SPU side (images 6, 7, 8) takes tickets, so with five SPU threads at the queue the PPU thread hardly gets in. The lwmutex means that at most one PPU thread waits at a ticket lock.
+    - **`DES_LOCK_TICKET=1`** (project/ds_lock_native.cpp): the call takes a ticket and comes back when its number is served, like cellSyncMutexLock. It pauses for 50 us, then gives the core away between looks, after 2 ms it naps 0.2 ms (the runtime's precise timer). `=2` also checks at every turn that the owner field is
+      empty ("WRONG TURN" lines). `DES_LOCK_LOG=1` prints counts and waits per caller every 10 s (mode 2 always does). It hangs on the import (ps3_hle_register_fast), so it needs no patch of lifted code and should work for every disc and on ARM (nothing has run in a game yet).
+    - Which calls: only those whose guest code around the call is that endless loop, compared instruction by instruction at run time, the branch back included. In the US program 104 of 113 calls (the programs of the Asia and Japan discs have the same 104), the four of the job queue among them (return addresses 010D3B44, 010D0F8C, 010CF834, 010D000C). The other nine
+      are loops too but branch first; they keep the old way. A try that may give up is never turned into a wait.
+    - Why no deadlock is added: the only new waiting is that of threads with later tickets for the PPU thread W. W waits only for those before it, and the later ones waited for those anyway; W holds nothing that it did not hold in the try loop. So a circle through W was a circle before.
+      Lost wake-up: semaphores and their waiting counts change only under the lock, by the same code as before.
+    - An abandoned ticket would stop every later taker for ever. It cannot happen: the wait is native, runs no guest code and ends only with the turn or the program. If the mutex is made new (Initialize) during the wait, the number is outside [freed, order) and W takes a new one.
+      More than 2 s of waiting prints one line with the numbers.
+    - After a wait the call takes the lock-line lock once before it comes back (review, 2026-12-22). An SPU's release is a copy of 128 bytes under that lock, with the lock word at its front: the new number can be seen before the copy is over, and on ARM before what the SPU wrote
+      earlier. TryLock changed the word under that lock and so could not come back too early. The first version of this fix could; a guess is that x64 would never have shown it.
+    - What the SPUs see: the word changes once, order + 1 with freed untouched, under the lock-line lock and with the notice to reservations, as cellSync.c does it. That is their own take, bit for bit, so GETLLAR never reads anything else and PUTLLC fails if it was in between.
+    - The price: if Windows takes the core from W just when its number comes up, the SPU threads behind it wait. Before, a try never held anyone up. This may show with few cores: measure with a small affinity mask too.
+    - **`DES_JOBS_WAKE=1`**: a collide entry holds many parts and each taker cuts off its share (func_0121D0A0), but a new entry wakes one SPU thread, which wakes the next after it had the lock, and so on. Now the entry wakes as many sleeping threads as there are tasks in queue 4, less the wakes already
+      on their way. Under the lock, through the game's own func_010D4808, and each wake is taken off the waiting count, so count and semaphore stay in step. A thread that comes too late goes back to sleep, as it can today. The price: the extra wakes are sent while the lock is held, up to four more, so it is held longer (not timed). `=2` only counts. Hooks in func_010CF7A8 and func_010CFEE0.
+      Entries, their order and what a task calculates stay the same; which SPU thread does which part does not, and it depended on timing before.
+    - **`DES_JOBS_ORDER=1`**: the PPU thread looks into the queues in the order own jobs, integrate, broadphase, collide (policy 0 of func_010CE738). Only it can do broadphase, and collide jobs come after that, but it may be busy with an integrate job that an SPU could do. The switch sets
+      the program's own policy 1: broadphase before integrate. **This is another order of work, so no compare mode is possible.** With policy 0 a broadphase job already runs beside unfinished integrate jobs of other islands whenever that queue is empty for a moment, so no new pair of
+      jobs overlaps (read from the code, not tested). The PPU thread also spins in func_011E49F8 and func_012905B8 until the solver's export is done; those spins may get longer and eat the gain. Try it last.
+    - Not done, and why: larger maxSectorsPerCollideTask (nobody has shown that it fits the local store, and it gives fewer tasks to share out); more Havok PPU threads, or broadphase on other threads (memory per thread, and the order of the results changes).
+      45% of that thread's work is the broadphase update func_0123DB40: that is fix 373's part.
+    - Unit test, tools/tests/test_lock_native.py (made-up data, a few seconds, two cores, lowest priority): the real cellSync.c against five threads that do the SPU's GETLLAR and PUTLLC on whole lines. Never two inside, no number lost, the 16-bit numbers run over, a holder of 6 ms, a mutex made new
+      during a wait, calls it must leave alone, a made fault for mode 2. With a build folder (DES_TEST_PORT) also the game's own addJob and finishAddJobAndGetNextJob, as lifted and after lift_opt.py with the passes of Windows and of Android: 2,160 single calls leave the same queue bytes and no wake lost or made up; thousands of
+      rounds with sleeping SPU threads do every part once and none stays behind. Ten faults made on purpose are all found, and five more in the review (back before the copy is over, a try that gives up taken for the loop in either form, no waiting, a lock made new while number 0 waits).
+    - The unit test's picture of the old way: five threads queue without a break, and the PPU side did not get the lock until they were stopped after a second; with tickets it got it 4,000 times in 0.6 s. That is harsher than the game (no pauses, and the
+      sleep of 1 us takes some 15 ms in the test program). It shows that the old way can starve, not what a frame gains.
+    - Also checked: the syntax of the new file and of unit 093 with the hooks for Windows, arm64 and x64 Android, with the lifter's header and lift_opt.py's; the whole patch on a clean copy of all 137 files it touches, there and back. It uses no SIMD, so no AVX2 question. The two DES_JOBS switches need the hooks: US disc only.
+    - Not checked: any build or run of the game, any timing. A guess: most of the 13.7 ms goes, but part of it comes back as waiting in turn, and the frame gains less than that.
+    - To measure, with nb_results/break-objects/tools/break_ab.ps1: first one run with `DES_LOCK_TICKET=2;DES_JOBS_WAKE=2` (0 wrong turns, no "waiting for 2 s", read the counts), then each switch alone against none, three rounds in turn, also with `-Mask FF` (a line per switch in its $ArmTable: `-More` goes to all arms). In a PS3_FTRACE the sleeps from the four
+      addresses above must be gone; what is left of the wait shows as import D06918C4 with the same addresses, and the collide threads' "job queue empty" should fall.
+    - **Compared in the game (break-all, 2026-12-22): 0 wrong turns, no wait of 2 s.** A first run showed one wrong turn, on the first turn of a new lock: a false alarm of the check. The program sets a new lock's owner to -1 but
+      never its count, and the check took the number that happened to lie there for a holder. It now asks whose number the first turn is.
+376. **Havok's PPU thread with many loose pieces: the broadphase update and the sort of the pairs in native code (user's wish; branch opt-bp, 2026-12-22; both off, compared in the game, speed not known).**
+    - Where the time goes: in a stack sample of the test level (1.5 s, 30 frames, 700 and more moving pieces) the Havok PPU thread used about 25 ms of CPU a frame, and 45% of it was func_0123DB40 itself: hkp3AxisSweep's update of the
+      bodies that moved (vtable slot 12), called from func_012905B8. The rest is flat; the next one has 3%.
+    - What it does: each body's six end points walk one place at a time to their new places in three sorted lists, x, y, z, and on each axis min down, max up, max down, min up. A min that passes a max begins an overlap on that
+      axis (or ends one); when the two other axes overlap too, that is a new (or lost) pair. Each place passed moves the other end point, tells its node, and tests the two other axes.
+    - **DES_PHYS_NATIVE=1 the native code, 2 compare, 0 the lifted code (default)**; each also alone: DES_PHYS_SWEEP (func_0123DB40), DES_PHYS_SORT (the two quicksorts of func_011DE908: new and lost pairs by the bodies' numbers,
+      where the program calls func_011DC480 for each comparison). Code: project/ds_phys_native.cpp. Integers only; the overlap test is SSE2, NEON or plain C, so no AVX2 is needed.
+    - The game's memory afterwards is the same byte for byte: end points, nodes, markers, pair lists and their order, and lists grow at the same moments through the program's own function. The sort takes the same steps as the
+      program's, so equal pairs end up in the same order too. Left to the lifted code: more than 16,384 bodies or 32,768 end points, a body without a place, a box beyond the world's marks, memory an SPU has reserved.
+    - "[phys] <what>: N calls left to the lifted code, N not" comes at the first such call and every 10 s after. Look for it before believing a time run: the runtime never clears the mark of a line an SPU has reserved, so when the lists
+      come to lie on memory with such a line, every later call is left (safe, but no faster).
+    - Compare: "[phys] compare <what>: N calls, N items, N calls differ, N left to the lifted code; native X ms, lifted Y ms" at the first call and every 10 s, and the first ten differences in words. The program's own code does the
+      work, the native code works on copies. A marker that loses a body it never had on its list is reported too, though the native code does there what the program does. So one compare run also gives the times of both on real breaks (the copying is not in them).
+    - Unit test, tools/tests/test_phys_native.py (made-up data, like test_break_native.py), against the lifter's text and against lift_opt.py's with the passes for Windows and for Android; the overlap test in all three forms, NEON
+      through neon_shim: 867 calls with 120,267 bodies, 401,430 new and 632,514 lost pairs, 609 grown lists, one world of 16,300 bodies, markers, equal positions, far jumps, a body twice in a call; 3,480 calls with boxes the wrong way round; 400 lists with 190,556 pairs
+      to sort: all the same. Once more through the patch's own hook lines in the lifted functions, with 1 and with 2: the same. The compare mode finds every fault made on purpose and no other; seven cases it has to leave are left untouched.
+    - Time there, one thread on a PC in use, so only a rough idea, against lift_opt.py's text as in the Windows build: 700 bodies 112 to 193 us lifted, 48 to 67 us native a call for small moves, 415 to 583 and 130 to 169 us for larger ones; 3,800 bodies
+      1.1 to 1.7 ms and 0.40 to 0.53 ms, 4.8 to 7.5 ms and 1.3 to 1.8 ms; a pair to sort 0.26 to 0.38 us and 0.05 to 0.06 us. That is 2 to 4 times as fast for the update. How far pieces move in a real break is not known.
+    - Not written, the rest of the results part (func_011DE908, func_012991C0, func_012931F8): making and removing agents with memory and locks, callbacks and the solver's lists, many small calls whose order is fixed. func_012991C0 (one
+      time of impact a call) has loops over its list of events, 0x01299AD4 for one; whether its own 2.6% are there needs a sample with addresses. func_011E1EE0 has the same two sorts in line; not in the sample, so no hook.
+    - The patch applies to clean copies of units 103 and 105; both units, before and after lift_opt.py, pass a syntax check, and the native file compiles for x86-64 and arm64 (Windows targets). Not checked: any build or run of the game,
+      the compare modes on real breaks, an arm64 device. US disc only: the other discs' patches have no hooks, so the switches do nothing there.
+    - **Compared in the game (break-all, 2026-12-22, DES_PHYS_NATIVE=2): 0 differences, none left to the lifted code**: up to 1,422,784 moved bodies and 116,296 sorted pairs in a run. Time spent in the two forms in that run (compare mode, so
+      only their ratio says something): broadphase update 147 ms native, 593 ms lifted; sort 5.0 and 37.3 ms.
+377. **Particles: native loops for the four SPU particle images and for HighGraphics' own particle vertices (branch opt-fx, 2026-12-22; all switches off, compared in the game, speed not known).**
+    - Why: rows of exploding barrels (DES_BOOM_AT on the test level, fix 366) are limited by particles. In that window HighGraphics works 5.7 ms a frame in func_01481D80 (clusters of particles; of it 3.8 ms in func_01458358 with
+      its curve functions, 1.7 ms in func_01447CD8) and waits about 6 ms for SPU image 5, whose task takes 8 to 9 ms a frame on one thread. Images 3, 4 and 2 (new places and speeds, other clusters) cost 3.8, 2.4 and 1.7 ms more.
+    - `DES_FX_SPU=0/1/2` (off, on, compare; off by default), project/ds_fx_spu.cpp: cluster = 0x08E48 of image 5 and 0x07DF8 of image 4 (the four corners of every particle: age, frame of the sheet, colour, size, turn; the
+      second does not send the places through a matrix), move = 0x03328 of images 2 and 3 (one step of speed and place, brake, box). `DES_FX_SPU_PARTS`: the sum of 1 cluster and 2 move; 3 by default.
+      Each function starts with one line in lifted images 0002 to 0005.
+    - `DES_FX_NATIVE=0/1/2` (the same meaning), project/ds_fx_native.cpp: func_01458358, the same work done by HighGraphics itself for the emitters the SPU does not get, with the 12 kinds of curve the program has. A curve class it
+      does not know is called in the guest as before. US disc only: TOC 0x019D3BAC, the second of the program's three.
+    - The same bits: the SPU part works in groups of 32 with the host at round toward zero, flush to zero and denormals are zero (the reading of fix 374), the turns in double precision in the default mode. Where that mode is not the
+      SPU's own arithmetic (exponent 255 anywhere, an overflow, an invalid operation) the group is undone and the lifted code does the job. The PPU part keeps round to nearest and fmadd as a double sum rounded once. Lists that lie over
+      each other, sizes out of range and curves of more than 32 values go to the lifted code too. Needs FMA3 on x86, not AVX2; ARM has NEON forms. Without FMA3 the lifted code stays.
+    - Compare mode: the lifted code runs as well and its result stays; local store (SPU) or memory and registers (PPU) are compared. A line every 10 s and the first 10 differences, all with "[fx]"; a difference says DIFFERENCE.
+    - tools/tests/test_fx_native.py takes the lifted text from port/spu and port/recompiled (else it skips) and compares made-up emitters, 20,000 for each function and build, also with infinities, NaNs, denormals, equal times, both zeros
+      and angles on the ends of the circle: 0 differences, for the plain text and after the lift passes, without AVX2, in the DS_SPU_RZ_ONLY build, and for the NEON forms on an x86 PC through tools/tests/neon_shim. Of 39 faults put in on
+      purpose the direct compare found 35. The other four: two change nothing (`>=` for `>` where both give the same number), one is a check for NaN and infinity in the texture places where the lifted code gives the same
+      bits on x86, and one is fmadd rounded once instead of twice, which made-up numbers practically never show.
+      Compare mode misses a fault that only shows when a job is given back halfway, because the lifted result stays; the direct compare finds those.
+    - Times of the unit test (one core, made-up data, the PC in use): image 5 1,155 -> 40 ns a particle, image 4 1,100 -> 38, images 2 and 3 332 -> 12, func_01458358 435 to 630 -> 45 ns. Guess for the game: the task of image 5 from 8 to
+      about 2 ms a frame, HighGraphics' own particle vertices from 3.8 to under 1 ms.
+    - Three mistakes the test found: with the TOC of fix 372 the PPU part would never have run; a call of an unknown curve changed the arguments the lifted code got afterwards; image 4 does not use the matrix.
+    - Tried and dropped: wider regions in tools/spu_regions.py (fix 374), whole functions with their calls inside. Exact, but no faster (image 5 1,197 -> 1,178 ns with AVX2, 946 -> 1,025 in the round-toward-zero build), because the time goes into the
+      work for each particle and not into the jumps.
+    - Not done: func_01447CD8 (1.7 ms a frame, spread over many callees); 0x0BD98 of image 5, taken for emitters with a number >= 0 at +0xD0; an earlier start (HighGraphics makes the tasks at the start of its frame already, 2 then 5 and
+      3 then 4); several tasks for image 5 (they would share one vertex buffer and its order: a risk for the picture).
+    - How to measure: build, DES_FX_SPU=2 and DES_FX_NATIVE=2 over the barrel rows and an ordinary area with fires: "[fx]" lines must appear for each part, without DIFFERENCE. Then 0 against 1, each switch alone and both, three rounds in
+      turn (`break_ab.ps1 -Spot testlevel`), HighGraphics' ms a frame and its wait in the barrel rows. No gain above the spread: they stay off or go.
+    - Not checked: any build or run of the game, the picture, real ARM hardware (both files compile for arm64). The EU, Asian and Japanese patches have no hooks, so the switches do nothing there.
+    - Second reading (2026-12-22): no wrong result found. The made-up emitters are harder now (any bits, the smallest and largest exponents, curve times equal, one bit apart or out of order, some hundred particles, other
+      seeds through SEED0): still 0 differences. The numbers and the curve functions' TOC, which the PPU test makes up, are the ones in the US EBOOT. No caller of func_01458358 or of the four SPU functions reads a register that the lifted form leaves
+      changed and the native form does not (followed by a script through the lifted text). The patch goes onto unpatched files and gives the tested ones, also after the merge with fixes 375 and 376. Corrected: compare mode without memory
+      for its copies did no work at all for that call (now the lifted code does it), and its difference line showed r4 from after the call.
+    - Known only from the game: how many real emitters stay with the lifted code ("left to the lifted code"). The checks refuse lists that touch each other, more than 32 curve values, places and speeds in one mixed list, and on the PPU a line of
+      memory that an SPU holds a reservation on; if the real ones are often like that, there is no gain.
+    - **Compared in the game (break-all, 2026-12-22, DES_FX_SPU=2, DES_FX_NATIVE=2): 0 differences.** Cluster and billboards: every call taken (up to 477,000 calls; 1.26 M particles). Move: 37 to 53% of the calls stay
+      with the lifted code, all for one reason, a wind object of the emitter (word +0x30 of the emitter, a virtual call in the lifted loop). So this loop has only half its gain so far. The log now counts the reasons.
+378. **Sound: a stall of 10 to 48 ms added silence as long as the stall (branch small-faults, 2026-12-22; tests with a made-up device and game, not built into the game yet).**
+    - Older than 345. Seen in the game by stopping the whole process: 10 ms = 1 silent block of 5.33 ms, 20 ms = 3, 30 ms = 5 or 6, 48 ms = 8; over 50 ms none (the backlog is dropped there).
+    - Cause (both loops in cellAudio.c): up to 50 ms behind, the missed blocks were mixed at once. The game writes one block for each wake, so only the first of them held sound. A model with
+      that rule gives the same counts as the game.
+    - Now (audio_next_mix in audio_hold.h, both loops): two blocks are never less than three quarters of a period (4 ms) apart. The missed blocks follow a third faster than normal, the game fills each one, and
+      the schedule is back on real time after about three times the stall. The schedule (`due`) is kept apart from the time of the next block (`mark`), so nothing is lost to jitter. When the queue is a block over its
+      level, the rest of the debt is dropped: that is the time the device played dry, and it would only make the sound later. Over 50 ms: as before.
+    - Review, same day: counted from the moment the block is mixed, the 4 ms made a thread that is late by more than 1.3 ms on every block slower than real time (in the model: 1.6 ms late = 178 blocks a second instead of
+      187.5 and 3 s of silence a minute, where the old loop had none). So a thread more than a period behind and less than half a period late counts them from the time the block was due, with at least 2.7 ms from now: clean up to
+      2.6 ms late on every block. Late by more than that on every block, the sound still runs slow (a guess: no PC that plays the game does that).
+    - Not `due = now` with the 1/16 steering, the first idea: the stall's time is then lost from the schedule, and lateness of 1 to 4 ms on one block in eight adds up to more than a second a minute.
+    - `AUDIO_BURST=1` = the old way, to compare in the same program.
+    - Tests: test_audio_hold.c (model, 6 to 48 ms at 25 moments each, jitter, late on every block), test_audio_wasapi_loop.c (the real Windows thread), test_audio_posix_loop.c (new: the text of the Linux / macOS / Android loop; run
+      on Windows). Silence for a stall of 10 / 15 / 20 / 30 / 45 ms: Windows loop 6.7 / 14.1 / 20.2 / 37.2 / 57.5 ms before, 0 / 0 / 0 / 1.9 / 18.8 after; the other loop 6.7 / 14.7 / 18.7 / 29.7 / 49.3 before,
+      0 / 0 / 0 / 1.7 / 4.0 after. What is left is the device running dry: the queue holds 15 ms (20 on the others, more after a dry-out), it cannot hide more. The queue's level after the stalls is as before.
+    - Limits: a stall that begins in the millisecond between a wake and the game's write can still leave one empty block. If the game needs more than 4 ms from a wake to its block, blocks in the catch-up are empty (a guess
+      from the counts above: it needs about 1 to 2 ms on this PC). The voices (synth2) must work a third faster for up to 0.15 s; at 62% of real time they can, on a CPU where they need over 75% they
+      come late for a moment (voice= in the perf log).
+    - To check in the game: `stall2` of testenv/nb_results/saves-sound/tools (finish.py stall2, then sil.py stall2), once as it is and once with AUDIO_BURST=1; voice= and missed= at the stalls; sndan.py on a normal run.
+
+379. **Menu: a click right after leaving a tab was taken as a click on the tab (branch small-faults, 2026-12-22; unit tests only, not run in the game).**
+    - Seen at 30 fps in the test of 362: the arrow went from a tab to a row, the click came in the same pad poll, nothing opened. The hit state is what the game found in its last step, for the arrow's last place; the click rule
+      in cellPad.c (both copies) used it as it was. The other way round is worse: a click on a tab right after leaving the selected row opened that row's item.
+    - Now each hit state carries the arrow position it was found for: the first one the game asked for in that step (ps3_host_pointer_pos), taken over when the state is published (ps3_host_point_hit). No change in the lifted code.
+      A click whose own position is more than 2 menu units away from it waits for a state found after the click, as a click on "no item yet" already did: usually one report. After 12 reports without one it is dropped.
+      A click with the arrow at rest is judged at once, as before.
+    - Review, same day: the same holds for the state "no item". A quick click from beside the list to a row or a tab was dropped after 3 reports, before the game had looked there, when the pad is read twice in a step (a third of
+      such clicks in the test, also before this fix). The 3 reports now have to be over with a state found for the click's place. A state found without a look at the arrow (a menu still opening) holds for any place, so a click then is
+      dropped after 3 reports as before.
+    - Fix 362 stands: while a clicked tab is on its way the rows are no items, and an item click then is dropped after 3 reports, also when it comes in the same poll as the move off the tab (before, that click was a second tab
+      click with no tab under it, which stopped the switch half way: from the code).
+    - Tests: libs/input/tests/test_menu_mouse.c plays the game's side one step late (moves and clicks 0 to 3 polls apart, held 1 to 5, one to three reports a step; tab to item, item to tab, tab to tab, item with the tab on its
+      way, beside everything, a moving arrow; and 15,000 random clicks at any moment of a step). The old file fails it. The same scenes on the text of the macOS / Linux copy: passes (60,000 random clicks), the old one fails (run once, not kept).
+    - DES_POINT_LOG=1: such a click is logged "hit=0 (the arrow has just moved: deciding)".
+    - To check in the game: t1 of testenv/nb_results/menu-tabs at 30 fps (the click at 74.11 s must open the row), the e1b pair, check_tabs.py on both.
+    - Launcher, same branch: "Antisserrilhamento" broke in the narrow Quality rows (now "Antisserrilhado" there); "Desligado" beside the Contrast, Vignette and Film grain sliders ran over the card's edge (the value keeps its
+      room, the slider takes the rest); the tails of p and g in the Play page's labels were cut by a pixel. Seen on a plain page with the launcher's own style sheet, before and after; not in the launcher.
+
+380. **Breaking objects, drawing: the box test of the view and the game's sine and cosine in native code (user's wish: explosions and broken things must not touch the frame rate; branch break-all, 2026-12-22; compared in the game: 0 differences).**
+    - Part of DES_DRAW_NATIVE (fix 372): func_00A43718 (a box against the six planes), func_0094FB58 and func_0094FCA8. DES_DRAW_NATIVE_PARTS: 8 and 16.
+381. **DES_DISPQ_FAST=1: the plain commands of the SPU command dispatcher in one run (branch break-all, 2026-12-22; off by default; compared in the game: 0 differences).**
+    - Needs DES_DISPQ_BATCH=1 (fix 150). 2 = compare. Unit test tools/tests/test_dispq_fast.py.
+382. **DES_PPU_DRAW_O2=1 (build option): the PPU units of particles and draw calls at -O2 (branch break-all, 2026-12-22).**
+383. **DES_PHYS_THREADS=<n>: PPU threads for Havok's step; DES_BREAK_SPREAD counts by the length of a step (branch break-all, 2026-12-22; off by default).**
+    - The game steps its physics on one PPU thread and its SPU threads. With 3 the parts Havok can split run on three.
+    - DES_BREAK_SPREAD=400 is about 400 new pieces for every 1/60 s, so 200 in a step of 1/120 s. See fix 389 for what can be seen of it.
+384. **A frame that is late no longer waits for the next vblank: GCM_DRAIN_TICKS=1, DES_LATE_FRAME=1 (branch break-all, 2026-12-23; off by default).**
+    - 9 ms of work took 12.5 ms at 120 fps: the guest's vblank clock stood still while the FIFO was drained, and the game waited for two more vblanks. Now the clock keeps going, and a frame that is over its two vblanks gets the
+      next one at once. Unit test tools/tests/test_late_frame.py.
+385. **Render thread: a key table for the surfaces and SSE2 forms of the common vertex formats (branch break-all, 2026-12-23).**
+386. **Render thread: a vertex block goes into the cache only when it was drawn in this frame or the last one (LD_VC_ONCE=0 = as before; branch break-all, 2026-12-23).**
+    - Particles and ribbons make new vertices every frame. Each one was copied into the cache and pushed something else out. Now the first sight only leaves its key.
+    - Render thread, mean of 3 s at 120 fps: barrel rows 4.98 -> 4.86 ms, nine explosions 5.35 -> 5.13, Stonefang 6.74 -> 6.20 and 6.35 -> 5.82.
+387. **Render thread: what is the same as at the last draw is not worked out again (LD_DRAW_MEMO=0 = as before, LD_MEMO_CHECK=1 = compare; branch break-all, 2026-12-23).**
+    - The table of textures, the hash of the vertex program, the state of a pipeline; 256 instead of 64 fragment programs remembered; the search for a surface four at a time; a viewport read in one piece.
+    - 177 million comparisons in one run of the test level and Stonefang: 0 differences. Render thread in two alternating rounds: rows 4.46 -> 4.16 ms, nine explosions 4.89 -> 4.47, Stonefang 5.87 -> 5.41 and 5.52 -> 5.13.
+388. **An import without a fast form was looked up in a list of some hundred entries on every call (PS3_HLE_FIND=0 = as before; branch break-all, 2026-12-23).**
+    - Havok's memory functions do that with cellSyncMutexTryLock for every block. Now the last place found is remembered: 685 -> 16 ns for a late entry. Unit test runtime/ppu/tests/test_hle_seen.cpp: 230,308 calls, 0 wrong.
+389. **DES_BREAK_TRACE=<file> (with DES_PERF=1) and tools/break_trace.py: the way of every piece of broken objects, to compare two runs piece by piece (branch break-all, 2026-12-23; test tool).**
+    - For five seconds after a break: in the world or not, still in the queue or not, place and speed, in every physics step. The tool finds the same piece in every run by the place it starts from.
+    - Used on DES_BREAK_SPREAD=400, 60 and 120 fps, test level with rest poses and Stonefang. Breaks up to 200 (120 fps) or 400 pieces (60 fps) are not touched. Above, some pieces join the physics a few steps later: Stonefang's 26 barrels (553
+      pieces) at 120 fps the middle one after 24 instead of 14 ms and the last after 35 instead of 14, at 60 fps no change; 20 barrels, crates and bushes at 120 fps the last after 59 instead of 26 ms. A piece stands still at most 33 ms longer. Its place
+      is then 0.02 to 0.035 m off in the first half second (0.10 m for the worst tenth), and the pieces that go to their rest pose lie in exactly the same places. Side by side in 15 frames of video nothing is missing, doubled or stands still visibly.
+390. **Lifted PPU code, new pass `vsse` in tools/lift_opt.py: vector moves and 16-byte loads and stores in one piece (branch break-all, 2026-12-23; only where the pass is named, DES_LIFT_OPT_PASSES).**
+    - The lifter writes lvx and stvx as two 8-byte halves and moves like vspltw, vsldoi, vperm, vsel, vxor or vmrghw word by word or byte by byte (some 60,000 places). The next operation reads 16 bytes, so the CPU has to wait until
+      all pieces are written (no store forwarding). Loop of 4 loads and 3 operations: 24.3 -> 10.5 ns for a point, only from the loads and stores in one piece.
+    - The pass writes the moves as SSE2 / SSSE3 and the loads and stores as one access (PPU_VSSE in ppu_recomp.h). ARM keeps its own forms (pass `vbyte`).
+    - In ppu_vmx.h: vmaxfp, vminfp, vrefp, vrsqrtefp, vcmpequw and vslw have a fast form too.
+    - Tests: tools/tests/test_lift_vsse.py, 182 forms and the six operations, random and special values, -O1 and -O2, with AVX2 and without SSSE3: 0 differences; none of the common forms is left in our lifted code.
+    - Passes used: drain,mem,so,cs,cr,vscr,vsse,nan (Windows had the first five; vscr and nan are the ones of fix 260 and later, used on Android and Mac). In the game: longest frame when 150 objects break 26.2 -> 22.1 ms, Stonefang 26 barrels 115.7 -> 117.2 fps.
+391. **Render thread: a run of render commands that only sets registers is stored at once (RSX_RUN_BULK=0 = one by one; branch break-all, 2026-12-23).**
+    - Runs of four words and more that no handler looks at go into the register file as one block. Test tools/tests/test_rsx_runs.py plays random streams through both ways and compares every register and every call.
+392. **Render thread: the 8 KB of vertex constants are written part by part (libs/video/rsx_const_ring.h; LD_CB_PARTS=0 = all 8 KB for every draw; branch break-all, 2026-12-23).**
+    - The upload memory is written once and never read, and what each of its places holds is remembered; only constants that changed since that place was last written go out. test_const_ring.c: 300,000 draws, 0 differences.
+    - With 391: render thread, three runs each: barrel rows 4.23 -> 3.98 ms, nine explosions 4.59 -> 4.23, Stonefang 5.48 -> 5.12 and 5.27 -> 5.11.
+393. **Render thread: the vertices of a draw in runs (RSX_VERTEX_RUNS=0 = one by one; branch break-all, 2026-12-23).**
+    - Indices that count up are found once, and the table from index to vertex is kept for the last four lists. test_vertex_runs.c: 60 particles 1.0 -> 0.23 us for the table, 1.6 -> 0.8 us for the vertices, 40,000 random draws the same.
+394. **Lifted PPU code: why `noalias` made the Windows build stand still at the start (fix 324), and the pass without that (tools/lift_opt.py; branch break-all, 2026-12-23).**
+    - lwarx writes `ctx->reserve_addr = ea`, and ppu_stwcx32 looks for it through the thread's g_active_ctx, not through an argument. With `__restrict ctx` the compiler may take that store for dead, and it did: in func_00A43468 of the build that stands
+      still the write to +0x438 before the call is missing. Every stwcx. then says "lost" and the first lock turns for ever.
+    - Now a function gets `__restrict` only when everything it calls is a helper that never looks at the context, or gets the context as an argument. 83 of 94,017 functions stay out: 29 with a reservation, 13 with setjmp, the rest are hooks of project/.
+    - Linux and Android have had the pass in their set all along; the rule holds for them too. Not tested there.
+    - The Windows default (setup/build.py) stays without it until it has been played more; DES_LIFT_OPT_PASSES turns it on. All of the tree built with it starts and runs the test scenes, and every comparison of the native parts gives 0 differences.
+    - In the game it gains nothing that is above the noise (three rounds: Stonefang's 26 barrels 119.8 against 120.0 fps, longest frame for 150 objects 19.8 against 20.5 ms, render thread the same), so the measured builds do without it.
+395. **DES_FX_NATIVE: the particles of an emitter with a matrix of its own (func_014553A8), native too (DES_FX_OWN=0 = lifted; branch break-all, 2026-12-23).**
+    - It is func_01458358 (fix 377) with the place of every particle put through the emitter's matrix first, and at Stonefang's explosion it was 15% of what HighGraphics does. A particle takes 0.05 us instead of 0.5 to 0.7.
+    - tools/tests/test_fx_native.py runs both on 20,000 made-up emitters in four builds: 0 differences. In the game with DES_FX_NATIVE=2: 497,000 emitters with 4.0 million particles, 2.3 million of them with a matrix, 0 differences.
+396. **DES_DRAW_NATIVE: the game's memcpy (func_01666594) from 48 bytes on (part 32 of DES_DRAW_NATIVE_PARTS; branch break-all, 2026-12-23).**
+    - 4 KB: 490 -> 54 ns, 64 bytes: no gain. Areas that overlap and lines an SPU has reserved stay with the lifted code. In the game with DES_DRAW_NATIVE=2: 2.4 million copies, 1.1 GB, 0 differences.
+397. **DES_DISPQ_FAST: two loops of the SPU command dispatcher that mostly find nothing new (DES_DISPQ_LOOPS=0 = lifted; branch break-all, 2026-12-23).**
+    - 8E18 compares the 512 vertex constants of every draw with the last ones: 4,500 -> 710 clocks. 7348 looks at the 16 texture units: those with nothing new are passed over.
+    - Both only do rounds that are not the last, so the lifted loop ends as always and leaves every register as before. tools/tests/test_dispq_fast.py: 18,000 cases, every register and the whole local store the same.
+      In the game with DES_DISPQ_FAST=2: 1.6 million runs of the first loop, 0.5 million of the second, 0 differences.
+    - 393, 395, 396 and 397 together, on and off by their switches in the same build (three runs off, four on): Stonefang's 26 barrels 115.9 -> 119.5 fps (worst half second 104 -> 114), 20 barrels, crates and bushes 119.2 -> 120.0, nine explosions
+      118.8 -> 119.8, five 118.7 -> 119.9. Render thread at Stonefang 5.14 -> 4.82 and 4.84 -> 4.52 ms.
 
 420. **Android: an SPU's first transfer to a 64 KB page no longer reads /proc/self/maps (branch android-next, 2026-12-23).**
     - Cause: every SPU transfer asks mfc_ea_range_committed (runtime/spu/spu_dma.h) whether its guest memory is there. g_vm_page_bitmap remembers the answer per 64 KB page; the first time it asks VirtualQuery.
@@ -6925,3 +7217,39 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       Not measured: Linux, the Mac, other devices.
     - Checked again on the Thor by a second program, not kept: 4,000 random changes of protection (sizes from 1 byte to 384 KB, at the start and the end of guest memory and in the stacks), and after each 60 random ranges of
       up to 16 KB compared with what the kernel lets be read. 240,000 ranges, 104,000 of them closed, no difference.
+
+430. **Android: first runs of this version on the AYN Thor, and what they showed (branch android-next, 2026-12-23, test app beside the usual one, USA disc, built without a profile).**
+    - This was fix 380 on the branch android-next (its commits still say so); renumbered when break-all, which has a fix 380 of its own, was merged.
+    - It runs: title, a test save, Boletaria 1-1 (980 draws) and the Nexus at 30.0 fps, 40 from the first screen at 40.0. At 60 the archstone of 1-1 gave 56 to 58.6 fps for the 30 s that were
+      measured. The process uses 2.67 cores at 30 fps there, main (ba4d4fc) 2.65 to 2.68: no difference.
+    - Fixed: **after a trip to the home screen the picture was smaller and stretched by 11%**, until the next start; main has this too. Android lays the window out twice on the way back, 1920x970 beside its
+      bars and 80 ms later 1920x1080, and the swapchain was made in between. A present only answers VK_SUBOPTIMAL_KHR, which is normal here. Now every present compares the window's size (SDL's)
+      with the one its swapchain was made for (vk_android_resized). The surface itself still answers 1920x970 then, so the swapchain takes SDL's size. Away for 1, 3, 10 and 60 s and with the screen off: right each time.
+    - Fixed: the mod menu's Items page was empty, because only the desktop setup makes items.tsv. push_game.sh makes it now (2,066 items). The build in Termux does not yet.
+    - Fixed: push_game.sh a second time ended with an error after the copy: chmod on files the game had written itself (*.sdat.dec).
+    - Fixed: two log lines that reported a fault where there was none: "the foreground event never came" on every normal return (the event comes just after the focus), and "FAILED" of the
+      timer slack check for the app's Java threads. The check now knows the game's threads by name (ts_game_thread) and fails only for those; test_timer_slack.c has both cases (passed on the Thor).
+    - First seen on a device, and right: the recorder (files, MARK, stop, SHARE RECORDING, pull_perf.sh, report), the mod menu's size and all five pages, a teleport from it, the Graphics driver row with System
+      (no driver was loaded: that part of fix 365 is still untested), the test level and its save folder rule.
+    - Breaks at 30 fps: 200 objects at once in Stonefang (3,047 pieces) 29.6 fps over 5 s, worst frame 109 ms; the test level, 150 objects (3,858 pieces) 25.9, its small row of barrels exploding 17.8 (worst frame 121 ms).
+    - The randomiser has no row on the first screen. Its changed files (25, 7.5 MB) work through PS3_GAME_OVERLAY / PS3_GAME_OVERLAY_FROM and a PS3_GAMEDATA_ROOT of their own in des.ini: 1-1 had Assassins and Gargoyles.
+      The test level does not work that way: the mod menu looks for it in the game folder itself.
+    - Open: some seconds after a return the sound runs up to 0.35 s late and catches up within about 10 s; the version before does the same. First visits to a place stall for 130 to 490 ms while pipelines are built.
+    - Speed against main (ba4d4fc), alternating runs of the same save, frame times of every frame: no scene is slower. Standing in 1-1 at 60: 57.6 fps both (5 runs each, 10 s). Walking there at 60: 55.8 and 55.9
+      (3 each, but the heat limit cut half of the runs to 3 to 7 s). 28 and then 200 objects (3,299 pieces) broken in Stonefang at 60: 48.7 and 49.4 (7 each, 10 to 13 s), longest frame about 118 ms in both. At 30: 30.00
+      standing, 29.8 to 29.9 walking, 29.3 to 29.5 with the breaks (2 each). A long session at 60 was not measured.
+    - For later: in the frame of a break 16 to 25 ms of SPU thread time (all threads together) go to VirtualQuery, which reads /proc/self/maps here: the first DMA to each new 64 KB page asks it (mfc_ea_commit_page_slow).
+    - Heat: at 60 fps the CPU as a whole (cpuss sensors) reached 80 C after about a minute in 1-1, single cores 95. At 30 it stayed at about 65 to 70 there. So no long run at 60 was made.
+    - Not tested: touch controls (the Thor's own pad hides them), a custom driver, boss rush, the European, Asian and Japanese discs, other devices.
+431. **Android: the PC speed work (fixes 371 to 397) merged in, and the order of an SPU's own transfers on arm64 (branch android-next, 2026-12-23).**
+    - Every switch of 371 to 397 has the same default here as on the PC: off. What is always on is the same code: 378, 379, 388, 391, 393 and the vector compares of 372 (NEON forms). x86 only, and not built here: 374, 390.
+      394 (which functions may take `__restrict ctx`) changes the lifted code of this build, because it has the noalias pass on.
+    - An SPU's transfer is waited for before the next one starts, so on the console the transfers of one SPU happen in their order. Here a transfer is ordinary loads and stores. x86 keeps loads in order among themselves
+      and stores too; arm64 keeps neither, and taking or giving back a lock orders only one side. Three gaps, all older than this merge, the first two in the path that 381 and 397 build on:
+      GETLLAR sees the producer's new position, and the GET of the entries reads them from before it (the lines are different, and nothing but a branch lies between the two);
+      the PUT of the dispatcher's cursor, which gives the entries back, is seen before they have been read;
+      a job's results, stored with PUT, are seen after the PUT or PUTLLC that says they are there.
+      Now one `dmb ishld` after what a GET or GETLLAR read, and one `dmb ishst` before a PUT, a PUTLLC that writes, PUTLLUC and SDCRZ (MFC_LD_DONE and MFC_ST_ORDER in runtime/spu/spu_dma.h). Nothing on x86.
+    - PS3_FTRACE_DETAIL's note of who woke an SPU: its time is now stored last and read first (release, acquire); it only feeds the timeline.
+    - Read and left as they are: ds_lock_native.cpp (the ticket is taken with a compare and swap under the lock-line lock, the turn read with acquire), ds_phys_native.cpp and DES_PHYS_THREADS (integers; the threads meet
+      through the guest's own lwarx, stwcx. and sync, which are real fences here), ds_const_upload (a full fence before the ring's one position store), des_shadow_run and des_units_skip (an SPU's own local store only).

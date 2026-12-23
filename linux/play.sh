@@ -191,6 +191,8 @@ export PAD_KEYMAP=souls OSK_TEXT="${DES_NAME:-}" PAD_SCRIPT="${PAD_SCRIPT:-}" PS
 # DES_POWER_SAVE=1 (GitHub issue #59): the SPU command dispatcher sleeps whenever its queue is empty instead of
 # keeping a core busy (it is adaptive by default). As in PLAY.bat; SPU_DISPQ_WAIT set by hand wins.
 [ "${DES_POWER_SAVE:-}" = 1 ] && export SPU_DISPQ_WAIT="${SPU_DISPQ_WAIT:-1}"
+# The dispatcher takes the rest of a fetched queue line without reserving it again (NOTES fix 150, 372). 0 = the old loop.
+export DES_DISPQ_BATCH="${DES_DISPQ_BATCH:-1}"
 if [ -f "$D/port/build_opt/no_avx2.txt" ]; then unset PS3_REQUIRE_AVX2; else export PS3_REQUIRE_AVX2=1; fi
 export LD_F12_CAPTURE="$(winpath "$D/captures")"
 

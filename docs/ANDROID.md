@@ -299,7 +299,7 @@ Pixel on these builds.
 
 On devices with Adreno graphics (Snapdragon, the AYN Thor for example) the game can use a Vulkan driver you choose
 instead of the device's own, such as Mesa's Turnip. It is off by default and no driver comes with the app. The app
-with this option was run on the Thor with the device's own driver; no other driver has been tried (NOTES fixes 365, 380). Do not expect more frames from it on the Thor: the processor is the limit there. It
+with this option was run on the Thor with the device's own driver; no other driver has been tried (NOTES fixes 365, 430). Do not expect more frames from it on the Thor: the processor is the limit there. It
 is meant for devices whose own driver is old or faulty.
 
 1. Get a driver package for your Adreno generation: a `.zip` with a `meta.json` and the driver's `.so` at its top, the

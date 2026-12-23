@@ -58,10 +58,10 @@ fi
 # them (Permission denied on EBOOT.elf; Pixel 10, Android 17). Open them to everyone: only the app and adb
 # can reach this folder anyway.
 # On a second run some files are the app's own (the *.sdat.dec the game writes beside its .sdat files): chmod cannot change
-# those and need not, but it must not end this script (NOTES fix 380).
+# those and need not, but it must not end this script (NOTES fix 430).
 "$ADB" shell "chmod -R a+rwX '$DST/game' '$DST/input.toml' 2>/dev/null; [ -r '$DST/game/PS3_GAME/USRDIR/EBOOT.elf' ]" ||
   fail "$DST/game/PS3_GAME/USRDIR/EBOOT.elf cannot be read on the device"
-# The mod menu's item list, made from your game files as the desktop setup makes it (NOTES fix 380). The menu's Items page
+# The mod menu's item list, made from your game files as the desktop setup makes it (NOTES fix 430). The menu's Items page
 # needs it; without a Python the rest works the same.
 PY=${DES_PY:-}
 if [ -z "$PY" ]; then      # tried, not only looked for: Windows has a python3 that only opens its store
