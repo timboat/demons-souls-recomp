@@ -6860,7 +6860,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       queue's mutex for 14 ms, and the collide threads have an empty queue for more than half of their time. That led to fixes 375 and 376. In the chain of barrels it is the particles (fix 377).
     - A switch of this branch that made the mutex wait in turn (PS3_TRYLOCK_TICKET) is gone again: fix 375 does it with checks.
     - Not known: how much a recording itself slows a run. 60 fps was not recorded. Not tried on Linux, macOS or Android, where the CPU column stays 0 and the sampler keeps its old form or does not exist.
-372. **The drawing side of many broken pieces: native bone palette, pose bones and constant upload, and SIMD vector compares (branch opt-hg, 2026-12-22; unit tests only, not built and not run in the game).**
+372. **The drawing side of many broken pieces: native bone palette, pose bones and constant upload, and SIMD vector compares (branch opt-hg, 2026-12-22; compared in the game, speed not known).**
     - Why: in the barrel rows of fix 363 HighGraphics is at 99% of a core, 14.8 to 15.5 ms a frame at about 855 draws, roughly 28 us for each draw more. The goal is under 7.5 ms. What those 28 us
       are is not known yet: no stack samples of that moment exist.
     - Vector compares (always on, runtime/ppu/ppu_vmx.h): vcmpeqfp, vcmpgefp, vcmpgtfp and vcmpbfp now have an SSE4.1 and a NEON form next to the scalar one, like the other operations of fix 54.
@@ -6895,7 +6895,9 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - DES_DISPQ_BATCH=1 (fix 150) is now set by PLAY.bat, mac/play.sh and linux/play.sh (Proton) when the variable is not set; native Linux and Android had it already. In a commit of its own, so it can be left
       out. What speaks for it: fix 150's runs (199 M entries compared at 1-1 and 187 M on the tour, 0 mismatches; 24.7 -> 29.2 pictures a second at 1-1 on a laptop). Not done: a verify run
       (DES_DISPQ_BATCH=3) while many objects break, any run on a Mac. The program's own default is still off: a test that starts the program without a launcher sets the variable itself.
-373. **The step in which many objects break: native code for its costly parts, rest poses for the test level (user's wish; branch opt-spawn, 2026-12-22; all switches off, no game build and no game run yet).**
+    - **Compared in the game (break-all, 2026-12-22, test level and Stonefang's barrel room, 8 runs):** DES_DRAW_NATIVE=2 gave 0 differences and nothing left out: 6.9 M bone palettes, 42,000 sets of pose bones and
+      9.4 M constant uploads in the largest run.
+373. **The step in which many objects break: native code for its costly parts, rest poses for the test level (user's wish; branch opt-spawn, 2026-12-22; all switches off, compared in the game, speed not known).**
     - **The test level was harsher than any real map.** From level 5 on (1,000 counted pieces; those of a new break count twice at first, so 500) the game puts most pieces straight to a recorded place of rest: MAP/BREAKOBJ/<map>.breakobj, a record per
       object of the map. Area 99 has no such file, so on our level every piece fell. make_test_level.py now writes one (`--rest-poses on|off`, on by default): recordings of the same models from the 20 real files, the
       flattest first, up to eight in turn. By the tool's own count 8,032 of the 8,534 pieces rest at once in a big break. The game never asks for the file in area 99 (compare with 0x62 in func_0034E338);
@@ -6928,7 +6930,18 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Other tests: tools/tests/test_make_test_level.py (25, with DES_TEST_GAME also the real files), setup/tests/test_perf_flags.py. The patch applies to clean copies of units 020 027 105 123; the four units after
       lift_opt.py and both project files pass a syntax check; CMake configures with the option on.
     - Not checked: any build or run of the game, the poses on screen, the compare modes on real breaks. US disc only: the other discs' patches have no hooks, so the switches do nothing there.
-374. **Physics on the SPUs after many objects break: float mode and loop rewrite, both OFF until measured (branch opt-physics, 2026-12-22; unit tests only, no game run, no speed known).**
+    - **Compared in the game (break-all, 2026-12-22; test level with and without rest poses, Stonefang's barrel room near 80.0, 39.8, 97.2; DES_BREAK_NATIVE=2): 0 differences.** Largest run: 7,570 bodies into the
+      broadphase, 370,245 pairs, 35,564 pieces of clones. None left to the lifted code, but for ten pair calls at the start (a world with hkpNullCollisionFilter).
+    - **Found there: the pair filter never took a call.** The filter of a map's world is a list (hkpCollisionFilterList, func_0102F480) of Havok's filter for bodies joined by a constraint (func_0131A590) and the game's own. ds_brk_pairs
+      knows that list now. A pair that a constraint joins is asked of the program, since the constraint's kind is a virtual call away; it did not come up in any run (counter g_asked: 0). In the unit test, which now has such a list and joints:
+      0.135 us a pair lifted (after lift_opt.py), 0.080 us native.
+    - **Rest poses in real maps (the question of the queue line): yes, they are used, but only from level 5 on, and a real hit counts its pieces once.** func_002484C8 (the break) and func_00245AA8 (the object's step) both add to the count
+      (+0x268 of the object manager), so pieces broken by a script at the top of a step (DES_BREAK_AT) count twice in that first step, and 500 are enough. Pieces broken by an explosion or a weapon were counted once in every run: 1,000 are needed.
+      Stonefang, 26 barrels blown up in one step by the game's own explosion: 1,060 pieces, count 1,030, level 5: 553 moving, 477 at rest. One barrel there: 5 objects, 200 pieces, all moving. A thrown fire bomb: 125 pieces, all moving.
+      Fireballs and swings on the test level: up to 88 new pieces a step, all moving. DES_BREAK_AT at Stonefang: 21 objects, 705 pieces: 139 moving, 566 at rest; 29 objects, 531 pieces: 301 moving, 230 at rest.
+    - The test level with rest poses behaves alike: 1,118 pieces by DES_BREAK_AT: 59 moving; 3,858: 257 moving (3,723 on the level without poses); nine explosions in one step, 1,649 pieces, count 1,409: 211 moving.
+      So the worst a real hit leaves moving at once is a break of just under 1,000 pieces, all of them; a test with DES_BREAK_AT is gentler than that from 500 pieces on.
+374. **Physics on the SPUs after many objects break: float mode and loop rewrite, both OFF until measured (branch opt-physics, 2026-12-22; compared in the game, speed not known).**
     - What it is for: with some 700 moving pieces the Havok SPU images 6, 7 and 8 take most of the step. Two things from the user's Dark Souls port, neither changes a bit of any result.
     - **Round toward zero (`runtime/spu/spu_x86_rz.h`)**: a lifted run has MXCSR at round toward zero + flush to zero + denormals are zero, so an SPU single precision op is one host op and one compare
       in place of two double precision halves with an error term. The odd lanes (extended range, saturation) go through a vector fix-up or the old exact form out of line. CMake `DS_SPU_RZ_ONLY` (to ship), `DS_SPU_RZ_SELECT`
@@ -6957,7 +6970,9 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Read only, the PPU part: func_012905B8 (broad phase of a list of bodies, one island: a guess) has one loop per body (StGatherAabbs: 8 bytes unpacked and 6 words written, func_011AFAB8 only for a body whose stored box is empty), then one sweep call, then per pair work in
       func_015C1E98 / 015C1C10 / 015C1CD0. Before it adds or removes agents it spins on a byte (0x01290880) until the export of an SPU job is done, so part of its time is waiting and no PPU change helps that. func_011DE908 (after the jobs) works
       per pair between islands and not per body: duplicates, a quicksort with a called comparator (0x011DC480), one agent added per pair (func_011F3FF0, func_011E8B28, func_0122EFE8, func_0128FD68), one removed per pair (func_0122EE70, func_011E91C0); then the post-collide callback. The names of the parts are the game's own timer names.
-375. **The lock of Havok's job queue in turn, and waking its SPU threads at once: three switches, all OFF until measured (branch opt-lock, 2026-12-22; unit tests only, no game run, no speed known).**
+    - **Compared in the game (break-all, 2026-12-22, test level and Stonefang):** the DS_SPU_RZ_CHECK build: 0 differences, and no float op outside the mode; at Stonefang alone 152 x 2^22 ops compared.
+      The DS_SPU_REGIONS_CHECK build: 0 different, none left out, also with every single entry compared (10.3 M entries). 205 of the 459 rewritten pieces ran in those two places; the other 254 are proven by the random test only.
+375. **The lock of Havok's job queue in turn, and waking its SPU threads at once: three switches, all OFF until measured (branch opt-lock, 2026-12-22; compared in the game, speed not known).**
     - Where it comes from: in the profile of a big break the Havok PPU thread works 14.9 ms a frame, polls the lock of the job queue for 13.7 ms and waits 15.1 ms for other things; the collide threads together calculate 65 ms and find the queue empty for 79 ms.
     - **The lock.** An hkCriticalSection: +0 CellSyncMutex (u16 freed, u16 order), +4 how often held, +8 owner thread, +0x10 an lwmutex. Enter takes the lwmutex, then loops cellSyncMutexTryLock / sys_timer_usleep(1). TryLock works only when nobody holds
       the lock and nobody waits; the SPU side (images 6, 7, 8) takes tickets, so with five SPU threads at the queue the PPU thread hardly gets in. The lwmutex means that at most one PPU thread waits at a ticket lock.
@@ -6990,7 +7005,9 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Not checked: any build or run of the game, any timing. A guess: most of the 13.7 ms goes, but part of it comes back as waiting in turn, and the frame gains less than that.
     - To measure, with nb_results/break-objects/tools/break_ab.ps1: first one run with `DES_LOCK_TICKET=2;DES_JOBS_WAKE=2` (0 wrong turns, no "waiting for 2 s", read the counts), then each switch alone against none, three rounds in turn, also with `-Mask FF` (a line per switch in its $ArmTable: `-More` goes to all arms). In a PS3_FTRACE the sleeps from the four
       addresses above must be gone; what is left of the wait shows as import D06918C4 with the same addresses, and the collide threads' "job queue empty" should fall.
-376. **Havok's PPU thread with many loose pieces: the broadphase update and the sort of the pairs in native code (user's wish; branch opt-bp, 2026-12-22; both off, unit tests only, no game build and no game run yet).**
+    - **Compared in the game (break-all, 2026-12-22): 0 wrong turns, no wait of 2 s.** A first run showed one wrong turn, on the first turn of a new lock: a false alarm of the check. The program sets a new lock's owner to -1 but
+      never its count, and the check took the number that happened to lie there for a holder. It now asks whose number the first turn is.
+376. **Havok's PPU thread with many loose pieces: the broadphase update and the sort of the pairs in native code (user's wish; branch opt-bp, 2026-12-22; both off, compared in the game, speed not known).**
     - Where the time goes: in a stack sample of the test level (1.5 s, 30 frames, 700 and more moving pieces) the Havok PPU thread used about 25 ms of CPU a frame, and 45% of it was func_0123DB40 itself: hkp3AxisSweep's update of the
       bodies that moved (vtable slot 12), called from func_012905B8. The rest is flat; the next one has 3%.
     - What it does: each body's six end points walk one place at a time to their new places in three sorted lists, x, y, z, and on each axis min down, max up, max down, min up. A min that passes a max begins an overlap on that
@@ -7012,7 +7029,9 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       time of impact a call) has loops over its list of events, 0x01299AD4 for one; whether its own 2.6% are there needs a sample with addresses. func_011E1EE0 has the same two sorts in line; not in the sample, so no hook.
     - The patch applies to clean copies of units 103 and 105; both units, before and after lift_opt.py, pass a syntax check, and the native file compiles for x86-64 and arm64 (Windows targets). Not checked: any build or run of the game,
       the compare modes on real breaks, an arm64 device. US disc only: the other discs' patches have no hooks, so the switches do nothing there.
-377. **Particles: native loops for the four SPU particle images and for HighGraphics' own particle vertices (branch opt-fx, 2026-12-22; all switches off, unit tests only, not built and not run in the game).**
+    - **Compared in the game (break-all, 2026-12-22, DES_PHYS_NATIVE=2): 0 differences, none left to the lifted code**: up to 1,422,784 moved bodies and 116,296 sorted pairs in a run. Time spent in the two forms in that run (compare mode, so
+      only their ratio says something): broadphase update 147 ms native, 593 ms lifted; sort 5.0 and 37.3 ms.
+377. **Particles: native loops for the four SPU particle images and for HighGraphics' own particle vertices (branch opt-fx, 2026-12-22; all switches off, compared in the game, speed not known).**
     - Why: rows of exploding barrels (DES_BOOM_AT on the test level, fix 366) are limited by particles. In that window HighGraphics works 5.7 ms a frame in func_01481D80 (clusters of particles; of it 3.8 ms in func_01458358 with
       its curve functions, 1.7 ms in func_01447CD8) and waits about 6 ms for SPU image 5, whose task takes 8 to 9 ms a frame on one thread. Images 3, 4 and 2 (new places and speeds, other clusters) cost 3.8, 2.4 and 1.7 ms more.
     - `DES_FX_SPU=0/1/2` (off, on, compare; off by default), project/ds_fx_spu.cpp: cluster = 0x08E48 of image 5 and 0x07DF8 of image 4 (the four corners of every particle: age, frame of the sheet, colour, size, turn; the
@@ -7045,6 +7064,8 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       for its copies did no work at all for that call (now the lifted code does it), and its difference line showed r4 from after the call.
     - Known only from the game: how many real emitters stay with the lifted code ("left to the lifted code"). The checks refuse lists that touch each other, more than 32 curve values, places and speeds in one mixed list, and on the PPU a line of
       memory that an SPU holds a reservation on; if the real ones are often like that, there is no gain.
+    - **Compared in the game (break-all, 2026-12-22, DES_FX_SPU=2, DES_FX_NATIVE=2): 0 differences.** Cluster and billboards: every call taken (up to 477,000 calls; 1.26 M particles). Move: 37 to 53% of the calls stay
+      with the lifted code, all for one reason, a wind object of the emitter (word +0x30 of the emitter, a virtual call in the lifted loop). So this loop has only half its gain so far. The log now counts the reasons.
 378. **Sound: a stall of 10 to 48 ms added silence as long as the stall (branch small-faults, 2026-12-22; tests with a made-up device and game, not built into the game yet).**
     - Older than 345. Seen in the game by stopping the whole process: 10 ms = 1 silent block of 5.33 ms, 20 ms = 3, 30 ms = 5 or 6, 48 ms = 8; over 50 ms none (the backlog is dropped there).
     - Cause (both loops in cellAudio.c): up to 50 ms behind, the missed blocks were mixed at once. The game writes one block for each wake, so only the first of them held sound. A model with
