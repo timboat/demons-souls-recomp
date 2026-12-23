@@ -249,7 +249,7 @@ cmake -S "$root/project" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Fast \
       -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
       -DCMAKE_PREFIX_PATH="$prefix" -DCMAKE_FIND_ROOT_PATH="$prefix" -DSDL2_DIR="$prefix/lib/cmake/SDL2" \
       -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-      -DDS_LIFT_OPT=ON -DDS_LIFT_OPT_PASSES=drain,mem,so,cs,cr,noalias,vscr,vbyte,nan,tail \
+      -DDS_LIFT_OPT=ON -DDS_LIFT_OPT_PASSES=drain,mem,so,cs,cr,noalias,vscr,vbyte,vsse,nan,tail \
       -DDS_AVX2=OFF -DDS_BOOT_HARNESS=ON -DPS3RECOMP_BUILD_TESTS=OFF \
       -DPS3RECOMP_FFMPEG_RUNTIME=OFF -DPS3RECOMP_RSX_VULKAN=ON \
       -DPS3RECOMP_DIR="$root/deps/ps3recomp" -DRECOMP_DIR="$root/port/recompiled" -DSPU_DIR="$root/port/spu" \

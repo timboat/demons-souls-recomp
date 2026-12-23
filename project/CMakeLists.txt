@@ -68,8 +68,8 @@ endif()
 option(DS_LIFT_OPT "Optimise the lifted PPU code with tools/lift_opt.py" ${DS_LIFT_OPT_DEFAULT})
 # The passes added for Android (NOTES fix 240: vscr, vbyte, nan, tail) are its default only; native Linux keeps the
 # set it was tested with until they have been checked there.
-if(ANDROID)
-    set(DS_LIFT_OPT_PASSES_DEFAULT "drain,mem,so,cs,cr,noalias,vscr,vbyte,nan,tail")
+if(ANDROID)   # vsse with NEON since fix 446
+    set(DS_LIFT_OPT_PASSES_DEFAULT "drain,mem,so,cs,cr,noalias,vscr,vbyte,vsse,nan,tail")
 elseif(CMAKE_HOST_WIN32 AND WIN32)   # without noalias until it has been played more (fixes 324 and 394)
     set(DS_LIFT_OPT_PASSES_DEFAULT "drain,mem,so,cs,cr")
 elseif(DS_MAC_ARM64)   # Android's arm64 passes without noalias (fix 346)
@@ -329,7 +329,16 @@ elseif(DS_SPU_RZ_SELECT)
 elseif(DS_SPU_RZ_ONLY)
     set(DS_SPU_RZ_DEF SPU_FLOAT_RZ_ONLY)
 endif()
-if(DS_SPU_RZ_DEF)
+if(DS_SPU_RZ_DEF AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$" AND CMAKE_C_COMPILER_ID MATCHES "Clang")
+    # NOTES fix 443: arm64 (runtime/spu/spu_helpers.h). FPCR does what MXCSR does there and fused multiply-add is in the
+    # base instruction set, so no option and no start-up check. Both forms are in every normal build (SPU_FLOAT_RZ=1), so
+    # _SELECT is that. Only the lifted images get the define: the interpreter keeps both forms and follows the mode.
+    if(DS_SPU_RZ_SELECT)
+        set(DS_SPU_RZ_DEF "")
+    endif()
+    set(DS_SPU_RZ_OPTS "")
+    message(STATUS "SPU floats:      round toward zero mode, arm64 (${DS_SPU_RZ_DEF})")
+elseif(DS_SPU_RZ_DEF)
     if(NOT DS_AVX2 OR NOT CMAKE_C_COMPILER_ID MATCHES "Clang" OR NOT (MSVC OR CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$"))
         message(WARNING "DS_SPU_RZ_*: needs clang, x86-64 and DS_AVX2=ON; the exact forms are built")
         set(DS_SPU_RZ_DEF "")
@@ -346,6 +355,18 @@ if(DS_SPU_RZ_DEF)
         set_property(SOURCE "${PS3RECOMP_DIR}/runtime/spu/spu_channels.c" "${PS3RECOMP_DIR}/runtime/spu/spu_interp.c"
                      DIRECTORY "${PS3RECOMP_DIR}" APPEND PROPERTY COMPILE_DEFINITIONS ${DS_SPU_RZ_DEF})
     endif()
+endif()
+# NOTES fix 442: the lifted SPU code without the local store's debug probes (SPU_LS_WATCH, SPU_LS_LOWREAD, SPU_SMC_WATCH,
+# SPU_WWS_PROBE): a load and a branch less at every local store access. The runtime library's own accesses keep them.
+if(ANDROID)
+    set(DS_SPU_LS_NODIAG_DEFAULT ON)
+else()
+    set(DS_SPU_LS_NODIAG_DEFAULT OFF)
+endif()
+option(DS_SPU_LS_NODIAG "No local store debug probes in the lifted SPU code" ${DS_SPU_LS_NODIAG_DEFAULT})
+set(DS_SPU_LS_DEF "")
+if(DS_SPU_LS_NODIAG)
+    set(DS_SPU_LS_DEF SPU_LS_NODIAG)
 endif()
 if(DS_BOOT_HARNESS)
     set(DS_RUNNER "${PS3RECOMP_DIR}/runtime/ppu/tests/boot_main.cpp")
@@ -387,7 +408,7 @@ set(DS_SOURCES
 if(DS_V3_FLAGS)   # boot_main.cpp's start-up check for the CPU the lifted code needs
     set_property(SOURCE ${DS_RUNNER} APPEND PROPERTY COMPILE_DEFINITIONS DS_REQUIRE_V3)
 endif()
-if(DS_SPU_RZ_DEF)   # and for the FMA the round-toward-zero SPU code needs
+if(DS_SPU_RZ_DEF AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")   # and for the FMA the round-toward-zero SPU code needs
     set_property(SOURCE ${DS_RUNNER} APPEND PROPERTY COMPILE_DEFINITIONS DS_REQUIRE_FMA)
 endif()
 # the mod menu's text uses stb_truetype.h (public domain), which lives with the font library
@@ -420,7 +441,7 @@ endif()
 if(SPU_SOURCES)
     set_source_files_properties(${SPU_SOURCES} PROPERTIES
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu"
-        COMPILE_DEFINITIONS "SPU_USE_DISPATCH_MT;${DS_SPU_RZ_DEF}")
+        COMPILE_DEFINITIONS "SPU_USE_DISPATCH_MT;${DS_SPU_RZ_DEF};${DS_SPU_LS_DEF}")
     if(NOT MSVC OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         # /GS-: no stack cookies in the lifted SPU code (355 checks in the
         # command dispatcher alone). -msse4.1: the runtime library is built

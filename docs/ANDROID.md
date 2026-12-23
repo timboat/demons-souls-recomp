@@ -283,7 +283,8 @@ tried and did nothing here: the descriptor-set reuse (`VK_EB_SET_REUSE`, default
 
 - **NEON for the lifted AltiVec float ops** (`runtime/ppu/ppu_vmx.h`, every arm64 build): `vmaddfp`,
   `vnmsubfp`, `vaddfp`, `vsubfp` ran as four scalar fmaf calls; the fast path now is one `vfmaq_f32` with the
-  same NaN / denormal checks as the x86 FMA path (`PPU_VMX_FAST=0` turns it off). 20 M random vectors per op
+  same NaN / denormal checks as the x86 FMA path (`PPU_VMX_FAST=0` turns it off; since NOTES fix 447 only in a
+  build with `-DVMX_FAST_SWITCH`). 20 M random vectors per op
   against the scalar code, with and without non-Java mode: no differences. `vmx_vmaddfp` alone was 5-7% of the
   three busiest game threads.
 - **A profile for the compiler** (`port/pgo/android.profdata`, not in git: it is made from the game's code).

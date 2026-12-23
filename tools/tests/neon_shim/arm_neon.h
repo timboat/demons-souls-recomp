@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
-typedef struct { uint32_t v[4]; } uint32x4_t; typedef struct { float v[4]; } float32x4_t; typedef struct { uint8_t v[16]; } uint8x16_t;
+typedef struct { uint32_t v[4]; } uint32x4_t; typedef struct { float v[4]; } float32x4_t; typedef struct { uint8_t v[16]; } uint8x16_t; typedef struct { int32_t v[4]; } int32x4_t;
 #define N static inline
 #define E4(T, x) T r; for (int i = 0; i < 4; i++) r.v[i] = (x); return r
 N uint8x16_t vld1q_u8(const uint8_t* p) { uint8x16_t r; memcpy(&r, p, 16); return r; }
@@ -29,8 +29,14 @@ N uint32x4_t vcgeq_f32(float32x4_t a, float32x4_t b) { E4(uint32x4_t, a.v[i] >= 
 N uint32x4_t vcgtq_f32(float32x4_t a, float32x4_t b) { E4(uint32x4_t, a.v[i] > b.v[i] ? ~0u : 0); }
 N uint32x4_t vcleq_f32(float32x4_t a, float32x4_t b) { E4(uint32x4_t, a.v[i] <= b.v[i] ? ~0u : 0); }
 N float32x4_t vnegq_f32(float32x4_t a) { uint32x4_t u = vreinterpretq_u32_f32(a); for (int i = 0; i < 4; i++) u.v[i] ^= 0x80000000u; return vreinterpretq_f32_u32(u); }
-N float32x4_t vaddq_f32(float32x4_t a, float32x4_t b) { E4(float32x4_t, a.v[i] + b.v[i]); }
-N float32x4_t vsubq_f32(float32x4_t a, float32x4_t b) { E4(float32x4_t, a.v[i] - b.v[i]); }
+/* a NaN made of numbers is 0x7FC00000 on Arm, 0xFFC00000 on x86 (fix 447) */
+N float arm_nan(float r, float a, float b) { const uint32_t q = 0x7FC00000u; if (r != r && a == a && b == b) memcpy(&r, &q, 4); return r; }
+N float32x4_t vaddq_f32(float32x4_t a, float32x4_t b) { E4(float32x4_t, arm_nan(a.v[i] + b.v[i], a.v[i], b.v[i])); }
+N float32x4_t vsubq_f32(float32x4_t a, float32x4_t b) { E4(float32x4_t, arm_nan(a.v[i] - b.v[i], a.v[i], b.v[i])); }
+N float32x4_t vdivq_f32(float32x4_t a, float32x4_t b) { E4(float32x4_t, arm_nan(a.v[i] / b.v[i], a.v[i], b.v[i])); }
+N float32x4_t vsqrtq_f32(float32x4_t a) { E4(float32x4_t, arm_nan(sqrtf(a.v[i]), a.v[i], a.v[i])); }
+N float32x4_t vmaxq_f32(float32x4_t a, float32x4_t b) { E4(float32x4_t, a.v[i] != a.v[i] || b.v[i] != b.v[i] ? a.v[i] + b.v[i] : a.v[i] == b.v[i] ? (signbit(a.v[i]) ? b.v[i] : a.v[i]) : a.v[i] > b.v[i] ? a.v[i] : b.v[i]); }
+N float32x4_t vminq_f32(float32x4_t a, float32x4_t b) { E4(float32x4_t, a.v[i] != a.v[i] || b.v[i] != b.v[i] ? a.v[i] + b.v[i] : a.v[i] == b.v[i] ? (signbit(a.v[i]) ? a.v[i] : b.v[i]) : a.v[i] < b.v[i] ? a.v[i] : b.v[i]); }
 N float32x4_t vfmaq_f32(float32x4_t a, float32x4_t b, float32x4_t c) { E4(float32x4_t, fmaf(b.v[i], c.v[i], a.v[i])); }   /* a + b * c */
 typedef struct { uint16_t v[8]; } uint16x8_t; typedef struct { uint64_t v[2]; } uint64x2_t;
 #define E8(x) uint16x8_t r; for (int i = 0; i < 8; i++) r.v[i] = (uint16_t)(x); return r
@@ -46,9 +52,9 @@ N uint32_t vminvq_u32(uint32x4_t a) { uint32_t m = a.v[0]; for (int i = 1; i < 4
 N uint32_t vmaxvq_u32(uint32x4_t a) { uint32_t m = a.v[0]; for (int i = 1; i < 4; i++) if (a.v[i] > m) m = a.v[i]; return m; }
 /* the ones project/ds_fx_spu.cpp uses besides (fix 377) */
 #include <immintrin.h>
-typedef struct { int32_t v[4]; } int32x4_t;
 N uint8x16_t vreinterpretq_u8_f32(float32x4_t a) { uint8x16_t r; memcpy(&r, &a, 16); return r; }
 N float32x4_t vreinterpretq_f32_u8(uint8x16_t a) { float32x4_t r; memcpy(&r, &a, 16); return r; }
+N uint32x4_t vshlq_u32(uint32x4_t a, int32x4_t n) { E4(uint32x4_t, a.v[i] << n.v[i]); }   /* 0 to 31 only */
 N int32x4_t vreinterpretq_s32_u32(uint32x4_t a) { int32x4_t r; memcpy(&r, &a, 16); return r; }
 N float32x4_t vld1q_f32(const float* p) { float32x4_t r; memcpy(&r, p, 16); return r; }
 N uint32x4_t vld1q_u32(const uint32_t* p) { uint32x4_t r; memcpy(&r, p, 16); return r; }

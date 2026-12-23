@@ -40,7 +40,7 @@ Passes (all on by default; --passes a,b,c picks):
   vsse   (NOTES fix 390) x86: the vector moves, logic, splats, shifts and permutes that the lifter writes as 4 or 8 byte
          pieces or byte loops become one SSE instruction each, and lvx / stvx one 16-byte access. A vector written
          in pieces made the next 16-byte load of it wait until every piece had reached the cache. Takes in vbyte's
-         helpers too. Bit-identical; without SSSE3 (or elsewhere than on x86) the lifter's own forms.
+         helpers too. Bit-identical; without SSSE3 the lifter's own forms. arm64: the same with NEON (NOTES fix 446).
   nan    (NOTES fix 240) fadd/fsub/fmul/fdiv and the fused multiply-adds test the result for NaN first and look
          at the operands only when it is one: a NaN operand always gives a NaN result, so what is returned (NaN
          priority, quieting, the default QNaN) is unchanged.
@@ -168,6 +168,18 @@ static inline void vm_raw_ld16_mm(const ppu_mm* m, void* dst, uint64_t ea)
 static inline void vm_raw_st16_mm(const ppu_mm* m, uint64_t ea, const void* src)
 {
     _mm_store_si128((__m128i*)(m->vb + (uint32_t)ea), _mm_loadu_si128((const __m128i*)src));
+}
+#elif defined(PPU_VSSE) && defined(__aarch64__)
+/* vsse on arm64 (NOTES fix 446): one ldr / str of a q register. Each 8-byte half of an aligned one is single-copy atomic on
+ * every arm64 CPU, which is what the two relaxed halves below are; volatile, so the access is neither split nor dropped. */
+static inline void vm_raw_ld16_mm(const ppu_mm* m, void* dst, uint64_t ea)
+{
+    const uint8x16_t v = (uint8x16_t)*(const volatile uint8x16_t*)(m->vb + (uint32_t)ea);
+    vst1q_u8((uint8_t*)dst, v);
+}
+static inline void vm_raw_st16_mm(const ppu_mm* m, uint64_t ea, const void* src)
+{
+    *(volatile uint8x16_t*)(m->vb + (uint32_t)ea) = vld1q_u8((const uint8_t*)src);
 }
 #else
 static inline void vm_raw_ld16_mm(const ppu_mm* m, void* dst, uint64_t ea)
@@ -1040,6 +1052,22 @@ VSSE_HELPERS = r"""
 #define VX_MRGHW(d, a, b) VX_S(d, _mm_unpacklo_epi32(VX_L(a), VX_L(b)))
 #define VX_MRGLW(d, a, b) VX_S(d, _mm_unpackhi_epi32(VX_L(a), VX_L(b)))
 #define VX_SPLTISW(d, n) VX_S(d, _mm_set1_epi32((int)__builtin_bswap32((uint32_t)(int32_t)(n))))
+#elif defined(PPU_VSSE) && defined(__aarch64__)   /* NOTES fix 446 */
+#define VX_L(p) vld1q_u8((const uint8_t*)(p))
+#define VX_L4(p) vreinterpretq_u32_u8(VX_L(p))
+#define VX_S(p, v) vst1q_u8((uint8_t*)(p), v)
+#define VX_S4(p, v) VX_S(p, vreinterpretq_u8_u32(v))
+#define VX_SPLTW(d, a, n) VX_S4(d, vdupq_laneq_u32(VX_L4(a), n))
+#define VX_SLDOI(d, a, b, n) VX_S(d, vextq_u8(VX_L(a), VX_L(b), n))
+#define VX_SEL(d, a, b, c) VX_S(d, vbslq_u8(VX_L(c), VX_L(b), VX_L(a)))
+#define VX_XOR(d, a, b) VX_S(d, veorq_u8(VX_L(a), VX_L(b)))
+#define VX_OR(d, a, b) VX_S(d, vorrq_u8(VX_L(a), VX_L(b)))
+#define VX_AND(d, a, b) VX_S(d, vandq_u8(VX_L(a), VX_L(b)))
+#define VX_ANDC(d, a, b) VX_S(d, vbicq_u8(VX_L(a), VX_L(b)))
+#define VX_NOR(d, a, b) VX_S(d, vmvnq_u8(vorrq_u8(VX_L(a), VX_L(b))))
+#define VX_MRGHW(d, a, b) VX_S4(d, vzip1q_u32(VX_L4(a), VX_L4(b)))
+#define VX_MRGLW(d, a, b) VX_S4(d, vzip2q_u32(VX_L4(a), VX_L4(b)))
+#define VX_SPLTISW(d, n) VX_S4(d, vdupq_n_u32(__builtin_bswap32((uint32_t)(int32_t)(n))))
 #else
 #define VX_2(d_, e0, e1) do { const uint64_t _0 = e0, _1 = e1; ((uint64_t*)(d_))[0] = _0; ((uint64_t*)(d_))[1] = _1; } while (0)
 #define VX_Q(p, i) (((const uint64_t*)(p))[i])
@@ -1085,6 +1113,8 @@ VSSE_DEF = """/* tools/lift_opt.py vsse (NOTES fix 390) */
 #endif
 #if defined(__x86_64__) || defined(_M_X64)
 #include <immintrin.h>
+#elif defined(__aarch64__)
+#include <arm_neon.h>
 #endif
 """
 

@@ -16,6 +16,10 @@
 #                     Default: port/pgo/android.profdata when it exists (DES_PGO=0: none)
 #   DES_PGO_GEN=1     an instrumented build that records a profile on the device (docs/ANDROID.md); use it
 #                     with its own DES_BUILD. Not for playing: it is slower
+#   DES_SPU_RZ=only|check|0   SPU floats with the CPU at round toward zero (NOTES fix 443). only (default): no other form
+#                     is in the build; check: also compares every 7th op with the exact form while playing (slow, for a
+#                     test); 0: both forms, SPU_FLOAT_RZ=1 in des.ini picks this one (as before)
+#   DES_SPU_DIAG=1    keep the SPU local store's debug probes in the lifted code (NOTES fix 442)
 #   DES_LIFT_OPT=0    build from the lifter's output as it is, not tools/lift_opt.py's rewrite of it (default: the
 #                     rewrite, as linux/native/build.sh; NOTES fix 240). A PGO profile made without it does not match
 #   DES_LIFT_OPT_PASSES=a,b,...  the rewrite's passes (default: all of them). Passed every time, so a build folder
@@ -45,6 +49,10 @@ elif [ -n "${DES_PGO:-}" ]; then
   flags="$flags -fprofile-use=$DES_PGO -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin"
 fi
 o2=; [ -n "${DES_PPU_O2_UNITS:-}" ] && o2="-DDS_PPU_O2_UNITS=$DES_PPU_O2_UNITS"
+case "${DES_SPU_RZ:-only}" in
+  0) rzo=OFF rzc=OFF;; only) rzo=ON rzc=OFF;; check) rzo=OFF rzc=ON;;
+  *) fail "DES_SPU_RZ=$DES_SPU_RZ: only, check or 0";;
+esac
 cmake -S "$DES_ROOT/project" -B "$DES_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Fast \
       -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
       -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=29 \
@@ -52,7 +60,9 @@ cmake -S "$DES_ROOT/project" -B "$DES_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Fast \
       -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags" \
       -DCMAKE_SHARED_LINKER_FLAGS="$lflags" ${o2:+"$o2"} \
       -DDS_LIFT_OPT=$([ "${DES_LIFT_OPT:-1}" = 0 ] && echo OFF || echo ON) \
-      -DDS_LIFT_OPT_PASSES="${DES_LIFT_OPT_PASSES:-drain,mem,so,cs,cr,noalias,vscr,vbyte,nan,tail}" \
+      -DDS_LIFT_OPT_PASSES="${DES_LIFT_OPT_PASSES:-drain,mem,so,cs,cr,noalias,vscr,vbyte,vsse,nan,tail}" \
+      -DDS_SPU_RZ_ONLY=$rzo -DDS_SPU_RZ_CHECK=$rzc \
+      -DDS_SPU_LS_NODIAG=$([ "${DES_SPU_DIAG:-0}" = 1 ] && echo OFF || echo ON) \
       -DDS_AVX2=OFF -DDS_BOOT_HARNESS=ON -DPS3RECOMP_BUILD_TESTS=OFF \
       -DPS3RECOMP_FFMPEG_RUNTIME=OFF -DPS3RECOMP_RSX_VULKAN=ON \
       -DPS3RECOMP_DIR="$DES_ROOT/deps/ps3recomp" -DRECOMP_DIR="$DES_ROOT/port/recompiled" \

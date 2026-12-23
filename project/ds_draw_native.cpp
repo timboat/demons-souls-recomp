@@ -61,7 +61,7 @@ typedef uint32x4_t dnv;
 template<int K> DN_INL dnv dn_sp(dnv v) { return vdupq_laneq_u32(v, K); }
 DN_INL dnv dn_fma(dnv x, dnv z, dnv y) { return vreinterpretq_u32_f32(vfmaq_f32(VMXQ_F(y), VMXQ_F(x), VMXQ_F(z))); }  /* x * z + y */
 DN_INL dnv dn_fix(dnv r) { return vmxq_fix(VMXQ_F(r)); }
-DN_INL dnv dn_add(dnv a, dnv b) { return vmxq_nan2(vaddq_f32(VMXQ_F(a), VMXQ_F(b)), a, b); }
+DN_INL dnv dn_add(dnv a, dnv b) { return VMXQ_U(vaddq_f32(VMXQ_F(a), vmxq_nanb(a, b))); }   /* the NaN rule: ppu_vmx.h */
 DN_INL dnv dn_eq(dnv a, dnv b) { return vceqq_f32(VMXQ_F(a), VMXQ_F(b)); }
 DN_INL dnv dn_and(dnv a, dnv b) { return vandq_u32(a, b); }
 DN_INL bool dn_all(dnv m) { return vminvq_u32(m) != 0; }
