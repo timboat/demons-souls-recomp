@@ -7328,3 +7328,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       With one spare image Vulkan does not promise a third, and the wait held the lock the present needed: a hang. The frame taken out counts now. A search over every order of the two threads' steps finds the hang with
       the old rule (3, 4 and 5 images) and none with the new one; test_vulkan_pace.c checks the number of images that are out. The Thor has display timing and does not come here.
     - The disc's list was marked as done although the driver's cache could not be written (full storage): it was never built again, and the hitches of 436 stayed. Now only a written file ends it.
+450. **Android: the frame pacing of 434 let go of the screen several times a minute (2026-12-23).** Seen in its first run on the AYN Thor.
+    - vkGetRefreshCycleDurationGOOGLE gives 8.3333 and 8.4837 ms in turn there, while the panel stays at 8.338. More than 1 % apart was taken for another display mode: the grid started over, the game's clock was let go
+      ("[vblank-lock] not locking ... 117.8 Hz"), and the frames until then went out unpaced. At the title screen 98 to 99 % of the frames stood for exactly 33.3 ms while it held, 60 to 83 % otherwise.
+    - Now the period named is taken as the nearest rate a panel can have, within 2.5 % (rvp_panel_period). test_vsync_pace.c has the case: 82.5 % before, 100 % now.

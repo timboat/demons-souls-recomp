@@ -38962,10 +38962,10 @@ index ba6c18e..aeb07ba 100644
  
 diff --git a/libs/video/rsx_vsync_pace.h b/libs/video/rsx_vsync_pace.h
 new file mode 100644
-index 0000000..2f4358b
+index 0000000..364ffce
 --- /dev/null
 +++ b/libs/video/rsx_vsync_pace.h
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,236 @@
 +/*
 + * ps3recomp - even frame pacing on a panel with a fixed refresh rate (Demon's Souls NOTES fix 434)
 + *
@@ -39028,9 +39028,24 @@ index 0000000..2f4358b
 +static inline int64_t rvp_after(const rvp_grid* g, int64_t t)
 +{ return g->base + rvp_round(ceil((double)(t - g->base) / g->period - 1e-3) * g->period); }
 +
++/* The period the system names wanders: on the AYN Thor 8.3333 and 8.4837 ms a second apart, while the panel stays at 8.338.
++ * Taken as it is, that looked like another display mode, and the grid started over several times a minute. So: the rate a
++ * panel can have that is nearest, within 2.5 %. Another value stays as it is. */
++static inline double rvp_panel_period(double ns)
++{
++    static const double hz[] = { 48, 50, 60, 72, 75, 80, 90, 96, 100, 120, 144, 165, 180, 240 };
++    double best = ns, off = 0.025;
++    for (unsigned i = 0; i < sizeof hz / sizeof hz[0]; i++) {
++        const double p = 1e9 / hz[i], d = ns > 0 ? fabs(ns / p - 1) : 1;
++        if (d < off) { off = d; best = p; }
++    }
++    return best;
++}
++
 +/* t: a refresh happened then. nominal: the period as the system gives it (0: unknown, keep). */
 +static inline void rvp_grid_sample(rvp_grid* g, int64_t t, double nominal)
 +{
++    nominal = rvp_panel_period(nominal);
 +    if (nominal > 0 && fabs(nominal - g->nominal) > nominal * 0.01) {   /* first sample, or another display mode */
 +        g->nominal = g->period = nominal; g->base = g->seen = t; g->bad = 0; return;
 +    }
@@ -48777,10 +48792,10 @@ index 0000000..cec4658
 +}
 diff --git a/libs/video/tests/test_vsync_pace.c b/libs/video/tests/test_vsync_pace.c
 new file mode 100644
-index 0000000..13cad9f
+index 0000000..41899f3
 --- /dev/null
 +++ b/libs/video/tests/test_vsync_pace.c
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,170 @@
 +/* rsx_vsync_pace.h against a model of the panel: frames of a perfect clock, stalls, other rates, a mode change, and recorded
 + * hand-over times (argv: files with one time in microseconds a line; prints a table, checks nothing there).
 + *   clang -O2 -I libs/video libs/video/tests/test_vsync_pace.c -o t && ./t [files] */
@@ -48808,6 +48823,7 @@ index 0000000..13cad9f
 +    return s;
 +}
 +
++static int wander;   /* the period the system names changes every second, as on the AYN Thor (8.3333 / 8.4837 ms) */
 +typedef struct { int n; double exact, over50, over67, wait, waitmax; double moved; unsigned cut; double min_spare; } result;
 +/* w[i]: hand-over times on an ideal game clock (ns, from 0). mode 0: as before (free clock, no wish), 1: paced with display
 + * timing, 2: paced without feedback. skip: frames at the start left out of the count */
@@ -48831,7 +48847,7 @@ index 0000000..13cad9f
 +        stretch = (double)now;
 +        rvp_plan pl = { 0, 0, 0 };
 +        if (mode == 1) {
-+            while (qn > 5) { rvp_grid_sample(&p.g, q_t[qh % 64] + (int64_t)((rnd() - .5) * 60e3), d.P * 1.0002); rvp_shown(&p, q_id[qh % 64], q_t[qh % 64], q_lead[qh % 64]); qh++; qn--; }
++            while (qn > 5) { rvp_grid_sample(&p.g, q_t[qh % 64] + (int64_t)((rnd() - .5) * 60e3), wander && i / 30 % 2 ? d.P * 1.0175 : d.P * 1.0002); rvp_shown(&p, q_id[qh % 64], q_t[qh % 64], q_lead[qh % 64]); qh++; qn--; }
 +            pl = rvp_frame(&p, (uint32_t)i + 1, now, 1);
 +        } else if (mode == 2) {
 +            const double k = floor(((double)now - d.phase) / d.P);
@@ -48916,6 +48932,12 @@ index 0000000..13cad9f
 +    b = run(W, n, d120, 30, 4, 2, 0, 200, 0, end); show("30 at 120 paced, no times", b); CHECK(b.exact > 99.9, "30 at 120, no times");
 +    a = run(W, n, d60, 30, 4, 0, 150, 200, 0, end); b = run(W, n, d60, 30, 4, 1, 0, 200, 0, end);
 +    show("30 at 60 before", a); show("30 at 60 paced", b); CHECK(b.exact > 99.95, "30 at 60");
++
++    /* the system's word for the period wanders, the panel does not */
++    n = make(30, 12000, 9, 0, 0); wander = 1;
++    b = run(W, n, d120, 30, 4, 1, 0, 200, 0, end); show("30 at 120, named period wanders", b); CHECK(b.exact > 99.9, "wandering period");
++    wander = 0;
++    CHECK(fabs(rvp_panel_period(8483700) - 1e9 / 120) < 1 && fabs(rvp_panel_period(16666666) - 1e9 / 60) < 1 && rvp_panel_period(9500000) == 9500000 && rvp_panel_period(0) == 0, "panel period");
 +
 +    /* a stall of 100 ms every 600 frames: one long frame each, no short ones, the delay goes away */
 +    n = make(30, 12000, 9, 600, 100);
