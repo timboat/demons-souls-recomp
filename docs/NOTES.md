@@ -7352,3 +7352,14 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       On a PS3 the SPU had always gone on by then. Here it sometimes had not, the writer passed the reader, the ring looked empty, and a whole lap of it, some 700 draws, was dropped.
     - Now it looks again, as the others do. Shown with GCM_LOST_FRAME=<n>, which records every wait on that ring with its caller, the writer's and the reader's position: in all losses this writer slept once with the reader exactly 0x20 bytes ahead.
     - The same code runs on every platform. The patches of the other regions do not have it yet.
+454. **Android: three faults in the pacing of 450 and 451 (2026-12-23).** Found by reading the code and the logs of nine runs with 451; not yet run on the device.
+    - The edge was thrown away when the system named another refresh rate for a moment (the AYN Thor names 60 Hz for a while after the app takes the screen) and was searched again only in frames
+      without a scene. Now it is kept for up to three rates and used again; while a search runs, the old value stays in use.
+    - An edge that is too high was never corrected: the plan moved a refresh later every 18 frames, without end. When it moves for the third time within 100 frames each, the edge goes down by half a
+      refresh and is searched again. Not seen on a device: the edge was constant in every run.
+    - A frame counted as late when its hand-over plus the usual way to the screen (about the 90 % value) passed its refresh. Some still came on time, and only the frames after them had moved: the fault
+      made the long frame. Now it counts as late when short by more than 2 ms. In the full route (route1, 7,444 frames, replayed) 6 such false alarms become 3, for one more real miss; in the six walks before it
+      all 8 false alarms were short by 0.3 to 1.9 ms.
+    - The draw count given to the pacing was the one of the frame before; the [pace-f] lines were off by one frame.
+    - test_vsync_pace.c: away for 20 s with 60 Hz named on return, the edge falling in play, frames a little short once in 800. With 451's rules a model of the first gave 49 to 63 %, of the second 94 %.
+    - Left: most uneven frames in the walks (42 of 50) were finished 10 to 18 ms before their refresh, asked for in time, and still shown one refresh late. That is on the system's side; the cause is not known.
