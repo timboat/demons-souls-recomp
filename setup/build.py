@@ -387,8 +387,8 @@ def want_v3(avx2):
     return os.environ.get('DES_MARCH', '').strip() == '1'
 
 
-# Linux's set without noalias: with `ppu_context* __restrict ctx` the Windows (clang-cl) build hangs at the first
-# guest calls of the boot (NOTES fix 324; cause not found), the other five passes boot and play.
+# Linux's set without noalias. The Windows build stood still at the first lock of the boot with it (NOTES fix 324);
+# the cause is found and gone (fix 394), the default waits for more play with it: DES_LIFT_OPT_PASSES turns it on.
 WIN_LIFT_OPT_PASSES = 'drain,mem,so,cs,cr'
 
 

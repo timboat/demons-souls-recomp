@@ -1,4 +1,4 @@
-/* Demon's Souls: breakable objects (docs/NOTES.md fix 363). Five things, all off unless asked for:
+/* Demon's Souls: breakable objects (docs/NOTES.md fix 363). Six things, all off unless asked for:
  *
  *  - DES_PERF=1 (a recording): "# <us> debris <pieces> <level>" in the perf log whenever the number of loose debris
  *    pieces the physics is moving, or the game's own reduction level, changes. A recording made by a player then
@@ -20,6 +20,9 @@
  *    CastPointSpell(owner, object, behaviour, 0, 0, 0). <behaviour> is a BehaviorParam row (default 10190, a small
  *    powder barrel), <owner> the character that owns it (default 400, the test level's). Its fire sets off a powder
  *    barrel's own event, so one id is enough to start a chain.
+ *  - DES_BREAK_TRACE=<file> (test, with DES_PERF=1; fix 389): where every new piece is, at the start of each physics step for 5
+ *    seconds after it was queued: 9 words a piece and step, its number, microseconds, flags (1 in the world, 2 its object
+ *    is queued, 4 first record), position, speed. tools/break_trace.py compares two of them.
  *
  * And always there: ds_test_level_sfx_area, ds_test_level_bundle and ds_test_level_poses, for the lifted code (fixes 366, 373,
  * docs/TEST_LEVEL.md).
@@ -62,6 +65,7 @@ size_t g_next = 0;
 std::vector<Boom> g_booms;
 size_t g_next_boom = 0;
 int g_last_n = -1, g_last_level = -1;
+FILE* g_trace = nullptr;           /* DES_BREAK_TRACE */
 
 bool plausible(uint32_t p) { return p >= 0x00010000u && p < 0xC0000000u && !(p & 3); }
 float rdf(uint32_t ea) { const uint32_t w = vm_read32(ea); float f; memcpy(&f, &w, 4); return f; }
@@ -229,6 +233,7 @@ void init(ppu_context* ctx)
             fprintf(stderr, "[break] DES_DEBRIS_LOD / DES_BREAK_AT / DES_BOOM_AT ignored: not the US disc's step function (TOC 0x%08X)\n", r2);
         return;
     }
+    if (g_perf && (e = getenv("DES_BREAK_TRACE")) && *e && (g_trace = fopen(e, "wb"))) setvbuf(g_trace, nullptr, _IOFBF, 1 << 20);
     if (g_lod) fprintf(stderr, "[break] debris reduction: one level per %d pieces, at most 4 (DES_DEBRIS_LOD; the game: 200)\n", g_lod);
     if (!g_events.empty()) fprintf(stderr, "[break] %d event(s) (DES_BREAK_AT)\n", (int)g_events.size());
     if (!g_booms.empty()) fprintf(stderr, "[break] %d explosion event(s) (DES_BOOM_AT)\n", (int)g_booms.size());
@@ -258,6 +263,48 @@ void count_queue(ppu_context* ctx)
     if (in + rest + out < 10) return;
     const uint32_t mgr = object_manager(ctx);
     ps3_perf_note("queue %d %d %d %d %d %d", objects, all, in, rest, out, mgr ? (int32_t)vm_read32(mgr + 0x270) : -1);
+}
+
+/* DES_BREAK_TRACE. A body is Havok's hkpRigidBody: +8 its world, +0x110 its position, +0x1A0 its speed. */
+struct Piece { uint32_t object, body; unsigned long long from; bool told, over; };
+std::vector<Piece> g_pieces;
+std::vector<uint32_t> g_traced;                                   /* objects, sorted */
+unsigned long long g_trace_until = 0, g_trace_last = 0;
+
+void trace(ppu_context* ctx)
+{
+    const unsigned long long now = ps3_qpc_us();
+    if (now - g_trace_last < 1000) return;                       /* DES_BREAK_SPREAD comes here twice in one step */
+    g_trace_last = now;
+    const uint32_t q = (uint32_t)ctx->gpr[3], begin = vm_read32(q + 0xC), end = vm_read32(q + 0x10);
+    if (plausible(begin) && end > begin && end - begin <= 0x40000u)
+        for (uint32_t p = begin; p != end; p += 4) {
+            const uint32_t o = ptr(p), sys = o ? ptr(o + 0x14) : 0;
+            if (!sys || (vm_read32(o + 4) & 0xC000u) != 0xC000u) continue;
+            const auto at = std::lower_bound(g_traced.begin(), g_traced.end(), o);
+            if (at != g_traced.end() && *at == o) continue;
+            const uint32_t bodies = vm_read32(sys + 8), state = vm_read32(o + 0x18);
+            const int n = (int32_t)vm_read32(sys + 0xC);
+            int add = 0;
+            for (int i = 0; i < n && i < 4096; i++)
+                if ((vm_read32(state + 8 * (uint32_t)i + 4) & 0xC000u) == 0x8000u && !vm_read32(vm_read32(bodies + 4 * (uint32_t)i) + 8)) {
+                    g_pieces.push_back({ o, vm_read32(bodies + 4 * (uint32_t)i), now, false, false }); add++;
+                }
+            if (!add) continue;
+            g_traced.insert(at, o);
+            g_trace_until = now + 5000000;
+        }
+    if (now > g_trace_until) return;
+    for (uint32_t i = 0; i < g_pieces.size(); i++) {
+        Piece& p = g_pieces[i];
+        if (p.over) continue;
+        /* five seconds each; one that is not in the world after a second belongs to a map that has just been loaded */
+        if (now - p.from > 5000000 || (now - p.from > 1000000 && !vm_read32(p.body + 8))) { p.over = true; continue; }
+        uint32_t r[9] = { i, (uint32_t)now, (vm_read32(p.body + 8) ? 1u : 0u) | (vm_read32(p.object + 4) & 0x8000u ? 2u : 0u) | (p.told ? 0u : 4u) };
+        for (uint32_t k = 0; k < 3; k++) { r[3 + k] = vm_read32(p.body + 0x110 + 4 * k); r[6 + k] = vm_read32(p.body + 0x1A0 + 4 * k); }
+        p.told = true;
+        fwrite(r, sizeof r, 1, g_trace);
+    }
 }
 
 void step(ppu_context* ctx)
@@ -317,7 +364,12 @@ extern "C" int ds_test_level_poses(void)
 }
 
 /* from ds_brk_queue (ds_break_native.cpp), at the top of func_001E80F8. Its module's TOC is the one checked in init. */
-extern "C" void ds_break_count_queue(ppu_context* ctx) { if (g_perf && g_state == 1) count_queue(ctx); }
+extern "C" void ds_break_count_queue(ppu_context* ctx) 
+{
+    if (!g_perf || g_state != 1) return;
+    count_queue(ctx);
+    if (g_trace) trace(ctx);
+}
 
 /* from br_step (ds_boss_rush.cpp): the top of every game step, on the game thread */
 extern "C" void ds_break_step_here(void)

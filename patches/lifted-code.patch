@@ -5064,7 +5064,18 @@ diff -ruN a/recompiled/ppu_recomp_115.cpp b/recompiled/ppu_recomp_115.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
-@@ -54971,8 +54973,10 @@
+@@ -51811,8 +51813,10 @@
+         { g_trampoline_fn = (void(*)(void*))func_014553A8; return; }
+ }
+ 
++extern "C" int ds_fx_billboards_own(ppu_context* ctx);   /* project/ds_fx_native.cpp */
+ void func_014553A8(ppu_context* ctx) {
+     PPU_MM_SNAP
++        if (ds_fx_billboards_own(ctx)) return;   /* PORT PATCH: the vertices of particles with a matrix, DES_FX_NATIVE (fix 395) */
+         uint64_t _cs_14 = ctx->gpr[14];
+         uint64_t _cs_15 = ctx->gpr[15];
+         uint64_t _cs_16 = ctx->gpr[16];
+@@ -54971,8 +54975,10 @@
          { g_trampoline_fn = (void(*)(void*))func_01458358; return; }
  }
  
@@ -5289,7 +5300,18 @@ diff -ruN a/recompiled/ppu_recomp_126.cpp b/recompiled/ppu_recomp_126.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
-@@ -40106,9 +40108,12 @@
+@@ -22903,8 +22905,10 @@
+         return;
+ }
+ 
++extern "C" int ds_draw_copy(ppu_context* ctx);   /* project/ds_draw_native.cpp */
+ void func_01666594(ppu_context* ctx) {
+     PPU_MM_SNAP
++        if (ds_draw_copy(ctx)) return;   /* PORT PATCH: the game's memcpy, DES_DRAW_NATIVE (fix 396) */
+         { uint64_t a = (uint64_t)ctx->gpr[5]; uint64_t b = (uint64_t)0x7; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
+         ctx->gpr[3] = ppc_rldicl(ctx->gpr[3], 0, 32);
+         ctx->gpr[4] = ppc_rldicl(ctx->gpr[4], 0, 32);
+@@ -40106,9 +40110,12 @@
          ctx->gpr[3] = (int64_t)(int32_t)(0);
          return;
  }
@@ -5303,7 +5325,7 @@ diff -ruN a/recompiled/ppu_recomp_126.cpp b/recompiled/ppu_recomp_126.cpp
          ctx->gpr[3] = ctx->gpr[3] + (int64_t)(0xF);
          ctx->gpr[3] = ppc_rldicr(ctx->gpr[3], 0, 59);
          ctx->gpr[1] = vm_read64(ctx->gpr[3] + 0x0);
-@@ -40190,6 +40195,7 @@
+@@ -40190,6 +40197,7 @@
          ctx->gpr[3] = (int64_t)(int32_t)(0);
          { uint64_t result = ~ctx->gpr[4] + ctx->gpr[3] + 1; ctx->xer = (ctx->xer & ~(1u << 29)) | ((ctx->gpr[3] >= ctx->gpr[4]) ? (1u << 29) : 0); ctx->gpr[0] = result; }
          { uint64_t ca = (ctx->xer >> 29) & 1; uint64_t result = ctx->gpr[4] + ca; ctx->xer = (ctx->xer & ~(1u << 29)) | ((result < ctx->gpr[4]) ? (1u << 29) : 0); ctx->gpr[3] = result; }
@@ -5522,7 +5544,144 @@ diff -ruN a/spu/spu_0001_at_0176C200/spu_recomp.c b/spu/spu_0001_at_0176C200/spu
          spu_wrch(ctx, SPU_WrEventAck, ctx->gpr[5]);
          ctx->gpr[60] = spu_rotqbyi(ctx->gpr[4], 8);
          ctx->gpr[59] = spu_shlqbyi(ctx->gpr[60], 4);
-@@ -18487,3 +18602,608 @@
+@@ -4953,7 +5068,128 @@
+         { SPU_DIRECT(ctx, 0x7348, spu_0001_at_0176C200_spu_func_00007348); }
+ }
+ 
++/* PORT PATCH (Demon's Souls NOTES fix 397): two loops of the dispatcher that mostly find nothing to do, with DES_DISPQ_FAST
++ * (DES_DISPQ_LOOPS=0 = lifted). Both only do rounds that are not the last; the lifted loop does that one and leaves every
++ * register as it always did.
++ *  - 8E18: the 512 vertex constants of a draw against what the renderer was given last: 32 rounds of 8 quadwords, a bit for
++ *    each one that differs (r56, r57), and the shadow (r22) becomes the new block (r67). It comes from the end down.
++ *  - 7348: the 16 texture units: those with nothing new are passed over. Its own operations, on locals.
++ * DES_DISPQ_FAST=2 compares: the result is kept, the state put back, and the lifted loop looks when it gets there. */
++static int des_dqf_mode(void);
++static int des_dql_mode(void)
++{
++    static int m = -1;
++    if (m < 0) { const char* e = getenv("DES_DISPQ_LOOPS"); m = e && *e == '0' ? 0 : des_dqf_mode(); }
++    return m;
++}
++typedef struct { int left; uint32_t round; u128 r[8]; uint32_t at; uint8_t ls[4096]; } des_dql_check;
++static SPU_THREAD_LOCAL des_dql_check s_dql[2];
++static unsigned long long s_dql_n[2], s_dql_rounds[2], s_dql_bad[2];
++static void des_dql_say(int k)
++{
++    static unsigned long long next = 4096;
++    if (s_dql_n[0] + s_dql_n[1] >= next) {
++        next *= 2;
++        fprintf(stderr, "[dispq-loops] compared: constants %llu (%llu rounds), %llu with differences; texture units %llu (%llu passed over), %llu with differences\n",
++                s_dql_n[0], s_dql_rounds[0], s_dql_bad[0], s_dql_n[1], s_dql_rounds[1], s_dql_bad[1]);
++    }
++    (void)k;
++}
++typedef unsigned long long des_v2 __attribute__((vector_size(16)));
++typedef unsigned __int128 des_q;
++static inline des_q des_q_of(u128 v) { return (des_q)((uint64_t)v._u32[0] << 32 | v._u32[1]) << 64 | ((uint64_t)v._u32[2] << 32 | v._u32[3]); }
++static inline u128 des_q_to(des_q q) { u128 v; v._u32[0] = (uint32_t)(q >> 96); v._u32[1] = (uint32_t)(q >> 64); v._u32[2] = (uint32_t)(q >> 32); v._u32[3] = (uint32_t)q; return v; }
++/* four quadwords: the bits of those that differ, and b = a */
++static inline uint32_t des_shadow_4(const uint8_t* a, uint8_t* b, const uint32_t* k)
++{   /* without a branch: which ones differ is anybody's guess */
++    des_v2 x[4], y[4];
++    uint32_t s = 0;
++    memcpy(x, a, 64); memcpy(y, b, 64);
++    for (int i = 0; i < 4; i++) { const des_v2 d = x[i] ^ y[i]; s |= k[i] & (0u - (uint32_t)((d[0] | d[1]) != 0)); }
++    memcpy(b, x, 64);
++    return s;
++}
++static int des_shadow_run(spu_context* ctx)
++{
++    const uint32_t a0 = ctx->gpr[67]._u32[0], b0 = ctx->gpr[22]._u32[0];
++    const u128 z = ctx->gpr[23];
++    if ((z._u32[0] | z._u32[1] | z._u32[2] | z._u32[3]) || ((a0 | b0) & 15u) || a0 < 2048u || b0 < 2048u || a0 > SPU_LS_SIZE - 2048u ||
++        b0 > SPU_LS_SIZE - 2048u || (a0 < b0 ? b0 - a0 : a0 - b0) < 4096u) return 0;
++    /* the comparison's answer is in the first word: the other three words of a constant always go in */
++    const uint32_t k[4] = { ctx->gpr[27]._u32[0], ctx->gpr[26]._u32[0], ctx->gpr[25]._u32[0], ctx->gpr[24]._u32[0] };
++    u128 r = spu_or(spu_or(ctx->gpr[27], ctx->gpr[26]), spu_or(ctx->gpr[25], ctx->gpr[24])); r._u32[0] = 0;
++    const des_q rest = des_q_of(r);
++    des_q lo = des_q_of(ctx->gpr[56]), hi = des_q_of(ctx->gpr[57]);
++    const uint8_t* a = ctx->ls + a0; uint8_t* b = ctx->ls + b0;
++    for (int n = 31; n; n--) {
++        a -= 64; b -= 64;
++        lo = lo >> 4 | rest | (des_q)des_shadow_4(a, b, k) << 96;
++        hi = hi >> 4 | rest | (des_q)des_shadow_4(a + 0x800, b + 0x800, k) << 96;
++    }
++    ctx->gpr[56] = des_q_to(lo); ctx->gpr[57] = des_q_to(hi);
++    ctx->gpr[22] = spu_ai(ctx->gpr[22], -64 * 31 / 4); ctx->gpr[22] = spu_ai(ctx->gpr[22], -64 * 31 / 4); ctx->gpr[22] = spu_ai(ctx->gpr[22], -64 * 31 / 4); ctx->gpr[22] = spu_ai(ctx->gpr[22], -64 * 31 / 4);
++    ctx->gpr[67] = spu_ai(ctx->gpr[67], -64 * 31 / 4); ctx->gpr[67] = spu_ai(ctx->gpr[67], -64 * 31 / 4); ctx->gpr[67] = spu_ai(ctx->gpr[67], -64 * 31 / 4); ctx->gpr[67] = spu_ai(ctx->gpr[67], -64 * 31 / 4);
++    ctx->gpr[23] = spu_il(31);
++    return 31;
++}
++static int des_units_skip(spu_context* ctx)
++{
++    const u128 r40 = ctx->gpr[40], r41 = ctx->gpr[41], r42 = ctx->gpr[42], r43 = ctx->gpr[43], r44 = ctx->gpr[44];
++    u128 r30 = ctx->gpr[30], r31 = ctx->gpr[31], r32 = ctx->gpr[32], r34 = ctx->gpr[34], r37 = ctx->gpr[37], r39 = ctx->gpr[39], r36 = ctx->gpr[36];
++    int n = 0;
++    for (; n < 16; n++) {
++        const u128 next = spu_ai(r37, 1);
++        if (spu_ceqi(next, 16)._u32[0] != 0) break;                /* the last unit */
++        const u128 r17 = spu_ls_read128(ctx, r30._u32[0]), r19 = spu_ls_read128(ctx, r30._u32[0] + 0x10);
++        const u128 r66 = spu_ls_read128(ctx, r31._u32[0]), r67 = spu_ls_read128(ctx, r31._u32[0] + 0x50);
++        const u128 a16 = spu_ls_read128(ctx, r31._u32[0] + 0x10), a20 = spu_ls_read128(ctx, r31._u32[0] + 0x20);
++        const u128 r59 = spu_a(r41, spu_shlqbyi(spu_andc(r44, spu_ceqbi(r17, 1)), 4)), r10 = spu_xori(spu_ceqi(r19, 0), -1);
++        const u128 r15 = spu_selb(spu_shufb(r66, r67, r40), r17, r42);
++        const u128 r16 = spu_shufb(a16, spu_ai(a16, 4), r59), r20 = spu_shufb(a20, r10, r43), r33 = spu_shlqbyi(r66, 12);
++        const u128 r35 = spu_ceq(spu_ls_read128(ctx, r32._u32[0] + 0x30), r17);
++        const u128 r54 = spu_nand(spu_ceq(spu_ls_read128(ctx, r32._u32[0] + 0x40), r19), r35);
++        const u128 new0 = spu_xori(spu_ceq(spu_ls_read128(ctx, r32._u32[0]), r15), -1), new1 = spu_xori(spu_ceq(spu_ls_read128(ctx, r32._u32[0] + 0x10), r16), -1);
++        const u128 new2 = spu_xori(spu_ceq(spu_ls_read128(ctx, r32._u32[0] + 0x20), r20), -1), new5 = spu_xori(spu_ceq(spu_ls_read128(ctx, r32._u32[0] + 0x50), r33), -1);
++        if (spu_gb(spu_or(spu_or(new0, new1), spu_or(new2, new5)))._u32[0] | (r10._u32[0] & spu_gb(r54)._u32[0])) break;
++        r34 = spu_or(r34, spu_rotmi(r35, -16));
++        r37 = next; r32 = spu_ai(r32, 96); r31 = spu_ai(r31, 96); r30 = spu_ai(r30, 32); r39 = spu_ai(r39, 4); r36 = spu_ai(r36, 32);
++    }
++    if (n) { ctx->gpr[30] = r30; ctx->gpr[31] = r31; ctx->gpr[32] = r32; ctx->gpr[34] = r34; ctx->gpr[36] = r36; ctx->gpr[37] = r37; ctx->gpr[39] = r39; }
++    return n;
++}
++static const uint8_t DES_DQL_REGS[2][8] = { { 22, 23, 56, 57, 67, 24, 25, 26 }, { 30, 31, 32, 34, 36, 37, 39, 27 } };
++static uint32_t des_dql_at(const spu_context* ctx, int k)          /* what of the local store is looked at, too: the shadow; the list's end */
++{ return k ? (ctx->gpr[27]._u32[0] + 8u) & 0x3FFF0u : ctx->gpr[22]._u32[0] - 2048u; }
++/* the loop k is entered (or, in a comparison, comes round) */
++static void des_dql_enter(spu_context* ctx, int k)
++{
++    const int m = des_dql_mode();
++    if (m == 1) { if (k) des_units_skip(ctx); else des_shadow_run(ctx); return; }
++    if (!m) return;
++    des_dql_check* c = &s_dql[k];
++    const uint32_t round = ctx->gpr[k ? 37 : 23]._u32[0], size = k ? 16 : 4096;
++    if (c->left) {
++        if (round != c->round) return;
++        int bad = memcmp(c->ls, ctx->ls + c->at, size) != 0;
++        for (int i = 0; i < 8; i++) if (memcmp(&c->r[i], &ctx->gpr[DES_DQL_REGS[k][i]], 16)) bad |= 2 << i;
++        c->left = 0; s_dql_n[k]++; s_dql_rounds[k] += c->round;
++        if (bad && s_dql_bad[k]++ < 8) fprintf(stderr, "[dispq-loops] DIFFERENCE %s, round %u: 0x%X\n", k ? "texture units" : "constants", c->round, bad);
++        des_dql_say(k);
++        return;
++    }
++    if (round) return;
++    u128 was[8]; static SPU_THREAD_LOCAL uint8_t ls[4096];
++    const uint32_t at = k || (ctx->gpr[22]._u32[0] >= 2048u && ctx->gpr[22]._u32[0] <= SPU_LS_SIZE - 2048u) ? des_dql_at(ctx, k) : 0;
++    for (int i = 0; i < 8; i++) was[i] = ctx->gpr[DES_DQL_REGS[k][i]];
++    memcpy(ls, ctx->ls + at, size);
++    if (!(k ? des_units_skip(ctx) : des_shadow_run(ctx))) return;
++    c->left = 1; c->at = at; c->round = ctx->gpr[k ? 37 : 23]._u32[0];
++    memcpy(c->ls, ctx->ls + at, size); memcpy(ctx->ls + at, ls, size);
++    for (int i = 0; i < 8; i++) { c->r[i] = ctx->gpr[DES_DQL_REGS[k][i]]; ctx->gpr[DES_DQL_REGS[k][i]] = was[i]; }
++}
++
+ void spu_0001_at_0176C200_spu_func_00007348(spu_context* ctx) {
++        des_dql_enter(ctx, 1);   /* PORT PATCH fix 397 */
+         ctx->gpr[23] = spu_ori(ctx->gpr[30], 0);
+         ctx->gpr[17] = spu_ls_read128(ctx, ctx->gpr[30]._u32[0] + 0x0);
+         ctx->gpr[25] = spu_ori(ctx->gpr[32], 0);
+@@ -6803,6 +7039,7 @@
+ 
+ void spu_0001_at_0176C200_spu_func_00008E18(spu_context* ctx) {
+ loc_00008E18:
++        if (ctx->gpr[23]._u32[0] == 0 || ctx->gpr[23]._u32[0] == 31) des_dql_enter(ctx, 0);   /* PORT PATCH fix 397 */
+         ctx->gpr[17] = spu_ai(ctx->gpr[22], -64);
+         ctx->gpr[42] = spu_rotqmbii(ctx->gpr[56], -4);
+         ctx->gpr[16] = spu_ai(ctx->gpr[67], -64);
+@@ -18487,3 +18724,608 @@
      for (const spu_func_entry* e = spu_function_table; e->func; ++e)
          spu_register_function(e->addr, e->func);
  }

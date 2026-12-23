@@ -4,7 +4,9 @@
  * dispatcher has published; what the cursor has passed is overwritten with rubbish at once. Every other command and the
  * end mix the local store into a hash; the number of commands is fixed, so the hashes of DES_DISPQ_BATCH / _FAST = 0/0,
  * 1/0, 1/1 and 1/2 have to be the same. An empty queue with an unpublished cursor ends the test at once.
- * test_dispq_fast.py builds and runs it. usage: dispq_fast_check [commands] [seed] */
+ * "loops" as the third argument: the two loops of fix 397 (the constants against their shadow, the 16 texture units) on made-up
+ * blocks instead, with every register and the whole local store in the hash.
+ * test_dispq_fast.py builds and runs it. usage: dispq_fast_check [commands] [seed] [loops] */
 #include <stdint.h>
 #include "spu_recomp.c"
 #include "tests/spu_ls_watch_fixture.h"
@@ -102,6 +104,62 @@ static void state(spu_context* c)
     mix(&c->gpr[5], 16); mix(&c->gpr[1], 16); mix(&c->gpr[80], 16 * 48);
 }
 static double now_us(void) { struct timespec t; timespec_get(&t, TIME_UTC); return t.tv_sec * 1e6 + t.tv_nsec / 1e3; }
+static void words(spu_context* c, uint32_t a, uint32_t n) { for (uint32_t i = 0; i < n; i += 4) wr(c->ls + a + i, rnd(1u << 31) << 1 ^ rnd(1u << 16)); }
+#define AT(a) spu_0001_at_0176C200_spu_func_0000##a
+static int loops(spu_context* c, long cases)
+{
+    double t[2] = { 0, 0 }; long quads = 0, units = 0, odd = 0;
+    g_spu_direct = 0;                                                  /* every branch comes back here */
+    for (long k = 0; k < cases; k++) {
+        for (int i = 0; i < 128; i++) for (int w = 0; w < 4; w++) c->gpr[i]._u32[w] = rnd(1u << 31);
+        /* the constants: r60 + 3280 = behind the new block, r7 + 4944 = behind the shadow */
+        const int strange = !rnd(16);
+        uint32_t a = 0x20800 + 16 * rnd(256), b = 0x28800 + 16 * rnd(256);
+        words(c, 0x13000, 64);
+        if (rnd(8)) for (int i = 0; i < 4; i++) { memset(c->ls + 0x13000 + 16 * i, 0, 16); c->ls[0x13000 + 16 * i] = (uint8_t)(0x80 >> i); }
+        if (!(k & 15)) words(c, 0x20000, 0x10000);
+        if (strange) { odd++; const uint32_t w = rnd(5); if (w == 0) b = a + 16 * rnd(256); else if (w == 1) a += 4 * rnd(4); else if (w == 2) b = 16 * rnd(200); else if (w == 3) a = 0x40000 - 16 * rnd(200); else b += 1 + rnd(15); }
+        else {
+            memcpy(c->ls + b - 0x800, c->ls + a - 0x800, 0x1000);
+            for (uint32_t i = rnd(4) ? rnd(40) : rnd(400); i; i--) { c->ls[b - 0x800 + rnd(0x1000)] ^= (uint8_t)rnd(256); quads++; }
+        }
+        c->gpr[60] = spu_ila(0); c->gpr[7] = spu_ila(0);
+        for (int w = 0; w < 4; w++) { c->gpr[60]._u32[w] = a - 3280 + (w ? rnd(9) : 0); c->gpr[7]._u32[w] = b - 4944 + (w ? rnd(9) : 0); }
+        c->gpr[3] = spu_ila(0x1F000);
+        AT(8DE0)(c);
+        const double t0 = now_us();
+        AT(8E18)(c);
+        t[0] += now_us() - t0;
+        if (g_spu_trampoline_fn != AT(8F60)) fail("the constants' loop went somewhere else");
+        mix(c->gpr, sizeof c->gpr); for (uint32_t i = 0; i < 0x1000; i += 16) mix(c->ls + ((b - 0x800 + i) & 0x3FFF0), 16);
+        /* the texture units, three times: at first all are new, then some, then hardly any */
+        const uint32_t list = 0x1E000;
+        words(c, 0x12E00, 0x180); words(c, 0x13040, 16); words(c, 0x14000, 0x4000);
+        for (int pass = 0; pass < 3; pass++) {
+            for (uint32_t n = pass == 1 ? rnd(12) : pass == 2 ? rnd(3) : 0; n; n--) { c->ls[(rnd(2) ? 0x14000 + 240 + rnd(16 * 32) : 0x14000 + 10672 + rnd(16 * 96))] ^= (uint8_t)rnd(256); units++; }
+            for (int i = 0; i < 128; i++) for (int w = 0; w < 4; w++) c->gpr[i]._u32[w] = rnd(1u << 31);
+            c->gpr[29] = spu_ila(0x14000); c->gpr[26] = spu_ila(0x1A000); c->gpr[27] = spu_ila(0x1D000 + 16 * rnd(4)); c->gpr[24] = spu_ila(0x1D800); c->gpr[34] = spu_il(0);
+            c->gpr[28] = spu_il(rnd(2)); c->gpr[1] = spu_ila(0x3F000);
+            wr(c->ls + c->gpr[27]._u32[0] + 8, list + 8 * rnd(8));
+            void (*f)(spu_context*) = AT(72F0);
+            const double t1 = now_us();
+            for (int s = 0; s < 400; s++) {
+                f(c); f = g_spu_trampoline_fn;
+                if (f == AT(7160) || f == AT(7168) || f == spu_indirect_branch) break;
+            }
+            if (pass == 2) t[1] += now_us() - t1;
+            if (f != AT(7160) && f != AT(7168) && f != spu_indirect_branch) fail("the texture units' loop went somewhere else");
+            mix(c->gpr, sizeof c->gpr);
+        }
+        mix(c->ls + 0x1A000, 0x5000);
+        if (!(k & 63)) mix(c->ls, SPU_LS_SIZE);
+    }
+    mix(c->ls, SPU_LS_SIZE);
+    printf("hash %016llX, %ld cases (%ld strange, %ld changed quadwords, %ld changed units)\n", (unsigned long long)s_hash, cases, odd, quads, units);
+    printf("  %.0f ns the constants, %.0f ns the units; compared %llu and %llu, passed over %llu and %llu, different %llu and %llu\n", t[0] * 1e3 / cases, t[1] * 1e3 / cases,
+           s_dql_n[0], s_dql_n[1], s_dql_rounds[0], s_dql_rounds[1], s_dql_bad[0], s_dql_bad[1]);
+    return s_dql_bad[0] || s_dql_bad[1] || (des_dql_mode() == 2 && (!s_dql_n[0] || !s_dql_rounds[1]));
+}
 int main(int argc, char** argv)
 {
     const long total = argc > 1 ? atol(argv[1]) : 300000;
@@ -111,6 +169,7 @@ int main(int argc, char** argv)
     memset(mem, 0xEE, sizeof mem);
     for (int i = 0; i < 128; i++) for (int k = 0; k < 4; k++) c->gpr[i]._u32[k] = 0x10000u * i + k;
     c->steps = 1; c->image_id = 1;
+    if (argc > 3) return loops(c, total);
     c->gpr[1] = spu_ila(0x3F000); c->gpr[5] = spu_il(0); c->gpr[82] = spu_ila(0x13480); c->gpr[83] = spu_il(0x100);
     c->gpr[84] = spu_ila(TABLE); c->gpr[85] = spu_ila(0x13500);
     for (int k = 0; k < 37; k++) wr(c->ls + TABLE + 4 * k, k == 6 ? 0x4958 : k == 7 ? 0x49C0 : 0x5400);

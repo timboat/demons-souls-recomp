@@ -1,4 +1,4 @@
-// Check of project/ds_fx_native.cpp (NOTES fix 377) against the lifted function it stands in for, on made-up data and
+// Check of project/ds_fx_native.cpp (NOTES fixes 377, 395) against the two lifted functions it stands in for, on made-up data and
 // without the game. test_fx_native.py takes the lifted functions out of port/recompiled, builds and runs this.
 //
 // Every case is an emitter with up to 60 particles, now and then 250: curves of all twelve known classes and of one unknown class, plain
@@ -81,7 +81,7 @@ extern "C" void ps3_indirect_call(ppu_context* ctx)
 {
     switch ((uint32_t)ctx->ctr) {
 #define F(a) case 0x##a: func_##a(ctx); break;
-    F(01458358) F(013CDE80) F(013B3FD8) F(013DF580) F(013DF6F0) F(013D93D8) F(013DD6A0) F(013D9478) F(013DE2B0) F(013D95F0) F(013D9670) F(013DE4A8) F(013DE620)
+    F(01458358) F(014553A8) F(013CDE80) F(013B3FD8) F(013DF580) F(013DF6F0) F(013D93D8) F(013DD6A0) F(013D9478) F(013DE2B0) F(013D95F0) F(013D9670) F(013DE4A8) F(013DE620)
     case UNKNOWN_FN: unknown_calls++; func_unknown(ctx, false); break;
     case UNKNOWN_FN + 8: unknown_calls++; func_unknown(ctx, true); break;
     default: printf("a call of 0x%08X\n", (uint32_t)ctx->ctr); exit(1);
@@ -171,6 +171,7 @@ static ppu_context make(bool simple, uint32_t count)
 }
 
 static long bad;
+static void call(bool own, ppu_context* c) { if (own) func_014553A8(c); else func_01458358(c); drain(c); }
 int main(int argc, char** argv)
 {
     const long cases = argc > 1 ? atol(argv[1]) : 20000;
@@ -178,11 +179,13 @@ int main(int argc, char** argv)
     vm_base = (uint8_t*)calloc(1, 0x02000000);
     static uint8_t s0[WIN_N], s1[WIN_N], s2[WIN_N];
     tables();
-    long particles = 0;
+    long particles = 0, owns = 0;
     static const char* const NAME[3] = { "lifted", "native", "compare mode" };
     uint64_t left[2] = { 0, 0 };
     for (long k = 0; k < cases; k++) {
         const ppu_context in = make(false, 0);
+        const bool own = one_in(2);
+        owns += own;
         particles += in.gpr[9] ? (rd(SORT + 0x128) - rd(SORT + 0x124)) / 8 : (long)(in.gpr[8] - in.gpr[7] + 1);
         memcpy(s0, vm_base + WIN, WIN_N);
         for (int mode = 0; mode < 3; mode++) {
@@ -190,12 +193,12 @@ int main(int argc, char** argv)
             g_mode = mode;
             const uint64_t l0 = g_left, d0 = g_differ;
             ppu_context c = in;
-            func_01458358(&c); drain(&c);
+            call(own, &c);
             memcpy(mode ? s2 : s1, vm_base + WIN, WIN_N);
             if (mode && memcmp(s1, s2, WIN_N)) {
                 uint32_t o = 0; while (s1[o] == s2[o]) o++;
                 o &= ~3u;
-                if (bad++ < 10) printf("DIFF case %ld, %s: window + 0x%X (vertices at 0x%X) lifted %08X, now %08X\n", k, NAME[mode], o, VERTEX - WIN, be32(s1 + o), be32(s2 + o));
+                if (bad++ < 10) printf("DIFF case %ld%s, %s: window + 0x%X (vertices at 0x%X) lifted %08X, now %08X\n", k, own ? " with a matrix" : "", NAME[mode], o, VERTEX - WIN, be32(s1 + o), be32(s2 + o));
             }
             bool abi = c.gpr[1] == in.gpr[1] && c.gpr[2] == in.gpr[2] && c.gpr[3] == 1 && c.lr == in.lr && ((c.cr ^ in.cr) & 0x00FFF000u) == 0 && c.vscr == in.vscr;
             for (int r = 14; r < 32; r++) abi = abi && c.gpr[r] == in.gpr[r] && c.fpr[r] == in.fpr[r];
@@ -206,23 +209,22 @@ int main(int argc, char** argv)
         }
         memcpy(vm_base + WIN, s1, WIN_N);
     }
-    double t[2] = { 1e9, 1e9 };                            // time: 200 ordinary particles, the best of 30
+    double t[2][2] = { { 0, 0 }, { 0, 0 } };               // time: 200 ordinary particles, the best of 30
     const uint32_t N = 200;
-    for (int e = 0; e < 8; e++) {
+    for (int e = 0; e < 16; e++) {
         const ppu_context in = make(true, N);
         ppu_context c = in;
         double m[2] = { 1e9, 1e9 };
         for (int i = 0; i < 60; i++) {
             c = in; g_mode = i & 1;
             const auto a = std::chrono::steady_clock::now();
-            func_01458358(&c); drain(&c);
+            call(e & 1, &c);
             const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - a).count() / N;
             if (ns < m[i & 1]) m[i & 1] = ns;
         }
-        if (!e) t[0] = t[1] = 0;
-        t[0] += m[0] / 8; t[1] += m[1] / 8;
+        t[e & 1][0] += m[0] / 8; t[e & 1][1] += m[1] / 8;
     }
-    printf("%s: %ld emitters, %ld particles, %ld calls of unknown curves, left to the lifted code %llu of the ordinary, %llu of the odd ones; %ld differences; a particle lifted %.0f ns, native %.0f ns\n",
-           bad ? "FAILED" : "OK", cases, particles, unknown_calls, (unsigned long long)left[0], (unsigned long long)left[1], bad, t[0], t[1]);
+    printf("%s: %ld emitters (%ld with a matrix), %ld particles, %ld calls of unknown curves, left to the lifted code %llu of the ordinary, %llu of the odd ones; %ld differences; a particle lifted %.0f ns, native %.0f ns; with a matrix %.0f and %.0f ns\n",
+           bad ? "FAILED" : "OK", cases, owns, particles, unknown_calls, (unsigned long long)left[0], (unsigned long long)left[1], bad, t[0][0], t[0][1], t[1][0], t[1][1]);
     return bad != 0;
 }

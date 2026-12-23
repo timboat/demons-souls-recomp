@@ -7103,3 +7103,61 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - To check in the game: t1 of testenv/nb_results/menu-tabs at 30 fps (the click at 74.11 s must open the row), the e1b pair, check_tabs.py on both.
     - Launcher, same branch: "Antisserrilhamento" broke in the narrow Quality rows (now "Antisserrilhado" there); "Desligado" beside the Contrast, Vignette and Film grain sliders ran over the card's edge (the value keeps its
       room, the slider takes the rest); the tails of p and g in the Play page's labels were cut by a pixel. Seen on a plain page with the launcher's own style sheet, before and after; not in the launcher.
+
+380. **Breaking objects, drawing: the box test of the view and the game's sine and cosine in native code (user's wish: explosions and broken things must not touch the frame rate; branch break-all, 2026-12-22; compared in the game: 0 differences).**
+    - Part of DES_DRAW_NATIVE (fix 372): func_00A43718 (a box against the six planes), func_0094FB58 and func_0094FCA8. DES_DRAW_NATIVE_PARTS: 8 and 16.
+381. **DES_DISPQ_FAST=1: the plain commands of the SPU command dispatcher in one run (branch break-all, 2026-12-22; off by default; compared in the game: 0 differences).**
+    - Needs DES_DISPQ_BATCH=1 (fix 150). 2 = compare. Unit test tools/tests/test_dispq_fast.py.
+382. **DES_PPU_DRAW_O2=1 (build option): the PPU units of particles and draw calls at -O2 (branch break-all, 2026-12-22).**
+383. **DES_PHYS_THREADS=<n>: PPU threads for Havok's step; DES_BREAK_SPREAD counts by the length of a step (branch break-all, 2026-12-22; off by default).**
+    - The game steps its physics on one PPU thread and its SPU threads. With 3 the parts Havok can split run on three.
+    - DES_BREAK_SPREAD=400 is about 400 new pieces for every 1/60 s, so 200 in a step of 1/120 s. See fix 389 for what can be seen of it.
+384. **A frame that is late no longer waits for the next vblank: GCM_DRAIN_TICKS=1, DES_LATE_FRAME=1 (branch break-all, 2026-12-23; off by default).**
+    - 9 ms of work took 12.5 ms at 120 fps: the guest's vblank clock stood still while the FIFO was drained, and the game waited for two more vblanks. Now the clock keeps going, and a frame that is over its two vblanks gets the
+      next one at once. Unit test tools/tests/test_late_frame.py.
+385. **Render thread: a key table for the surfaces and SSE2 forms of the common vertex formats (branch break-all, 2026-12-23).**
+386. **Render thread: a vertex block goes into the cache only when it was drawn in this frame or the last one (LD_VC_ONCE=0 = as before; branch break-all, 2026-12-23).**
+    - Particles and ribbons make new vertices every frame. Each one was copied into the cache and pushed something else out. Now the first sight only leaves its key.
+    - Render thread, mean of 3 s at 120 fps: barrel rows 4.98 -> 4.86 ms, nine explosions 5.35 -> 5.13, Stonefang 6.74 -> 6.20 and 6.35 -> 5.82.
+387. **Render thread: what is the same as at the last draw is not worked out again (LD_DRAW_MEMO=0 = as before, LD_MEMO_CHECK=1 = compare; branch break-all, 2026-12-23).**
+    - The table of textures, the hash of the vertex program, the state of a pipeline; 256 instead of 64 fragment programs remembered; the search for a surface four at a time; a viewport read in one piece.
+    - 177 million comparisons in one run of the test level and Stonefang: 0 differences. Render thread in two alternating rounds: rows 4.46 -> 4.16 ms, nine explosions 4.89 -> 4.47, Stonefang 5.87 -> 5.41 and 5.52 -> 5.13.
+388. **An import without a fast form was looked up in a list of some hundred entries on every call (PS3_HLE_FIND=0 = as before; branch break-all, 2026-12-23).**
+    - Havok's memory functions do that with cellSyncMutexTryLock for every block. Now the last place found is remembered: 685 -> 16 ns for a late entry. Unit test runtime/ppu/tests/test_hle_seen.cpp: 230,308 calls, 0 wrong.
+389. **DES_BREAK_TRACE=<file> (with DES_PERF=1) and tools/break_trace.py: the way of every piece of broken objects, to compare two runs piece by piece (branch break-all, 2026-12-23; test tool).**
+    - For five seconds after a break: in the world or not, still in the queue or not, place and speed, in every physics step. The tool finds the same piece in every run by the place it starts from.
+    - Used on DES_BREAK_SPREAD=400, 60 and 120 fps, test level with rest poses and Stonefang. Breaks up to 200 (120 fps) or 400 pieces (60 fps) are not touched. Above, some pieces join the physics a few steps later: Stonefang's 26 barrels (553
+      pieces) at 120 fps the middle one after 24 instead of 14 ms and the last after 35 instead of 14, at 60 fps no change; 20 barrels, crates and bushes at 120 fps the last after 59 instead of 26 ms. A piece stands still at most 33 ms longer. Its place
+      is then 0.02 to 0.035 m off in the first half second (0.10 m for the worst tenth), and the pieces that go to their rest pose lie in exactly the same places. Side by side in 15 frames of video nothing is missing, doubled or stands still visibly.
+390. **Lifted PPU code, new pass `vsse` in tools/lift_opt.py: vector moves and 16-byte loads and stores in one piece (branch break-all, 2026-12-23; only where the pass is named, DES_LIFT_OPT_PASSES).**
+    - The lifter writes lvx and stvx as two 8-byte halves and moves like vspltw, vsldoi, vperm, vsel, vxor or vmrghw word by word or byte by byte (some 60,000 places). The next operation reads 16 bytes, so the CPU has to wait until
+      all pieces are written (no store forwarding). Loop of 4 loads and 3 operations: 24.3 -> 10.5 ns for a point, only from the loads and stores in one piece.
+    - The pass writes the moves as SSE2 / SSSE3 and the loads and stores as one access (PPU_VSSE in ppu_recomp.h). ARM keeps its own forms (pass `vbyte`).
+    - In ppu_vmx.h: vmaxfp, vminfp, vrefp, vrsqrtefp, vcmpequw and vslw have a fast form too.
+    - Tests: tools/tests/test_lift_vsse.py, 182 forms and the six operations, random and special values, -O1 and -O2, with AVX2 and without SSSE3: 0 differences; none of the common forms is left in our lifted code.
+    - Passes used: drain,mem,so,cs,cr,vscr,vsse,nan (Windows had the first five; vscr and nan are the ones of fix 260 and later, used on Android and Mac). In the game: longest frame when 150 objects break 26.2 -> 22.1 ms, Stonefang 26 barrels 115.7 -> 117.2 fps.
+391. **Render thread: a run of render commands that only sets registers is stored at once (RSX_RUN_BULK=0 = one by one; branch break-all, 2026-12-23).**
+    - Runs of four words and more that no handler looks at go into the register file as one block. Test tools/tests/test_rsx_runs.py plays random streams through both ways and compares every register and every call.
+392. **Render thread: the 8 KB of vertex constants are written part by part (libs/video/rsx_const_ring.h; LD_CB_PARTS=0 = all 8 KB for every draw; branch break-all, 2026-12-23).**
+    - The upload memory is written once and never read, and what each of its places holds is remembered; only constants that changed since that place was last written go out. test_const_ring.c: 300,000 draws, 0 differences.
+    - With 391: render thread, three runs each: barrel rows 4.23 -> 3.98 ms, nine explosions 4.59 -> 4.23, Stonefang 5.48 -> 5.12 and 5.27 -> 5.11.
+393. **Render thread: the vertices of a draw in runs (RSX_VERTEX_RUNS=0 = one by one; branch break-all, 2026-12-23).**
+    - Indices that count up are found once, and the table from index to vertex is kept for the last four lists. test_vertex_runs.c: 60 particles 1.0 -> 0.23 us for the table, 1.6 -> 0.8 us for the vertices, 40,000 random draws the same.
+394. **Lifted PPU code: why `noalias` made the Windows build stand still at the start (fix 324), and the pass without that (tools/lift_opt.py; branch break-all, 2026-12-23).**
+    - lwarx writes `ctx->reserve_addr = ea`, and ppu_stwcx32 looks for it through the thread's g_active_ctx, not through an argument. With `__restrict ctx` the compiler may take that store for dead, and it did: in func_00A43468 of the build that stands
+      still the write to +0x438 before the call is missing. Every stwcx. then says "lost" and the first lock turns for ever.
+    - Now a function gets `__restrict` only when everything it calls is a helper that never looks at the context, or gets the context as an argument. 83 of 94,017 functions stay out: 29 with a reservation, 13 with setjmp, the rest are hooks of project/.
+    - Linux and Android have had the pass in their set all along; the rule holds for them too. Not tested there.
+    - The Windows default (setup/build.py) stays without it until it has been played more; DES_LIFT_OPT_PASSES turns it on. All of the tree built with it starts and runs the test scenes, and every comparison of the native parts gives 0 differences.
+    - In the game it gains nothing that is above the noise (three rounds: Stonefang's 26 barrels 119.8 against 120.0 fps, longest frame for 150 objects 19.8 against 20.5 ms, render thread the same), so the measured builds do without it.
+395. **DES_FX_NATIVE: the particles of an emitter with a matrix of its own (func_014553A8), native too (DES_FX_OWN=0 = lifted; branch break-all, 2026-12-23).**
+    - It is func_01458358 (fix 377) with the place of every particle put through the emitter's matrix first, and at Stonefang's explosion it was 15% of what HighGraphics does. A particle takes 0.05 us instead of 0.5 to 0.7.
+    - tools/tests/test_fx_native.py runs both on 20,000 made-up emitters in four builds: 0 differences. In the game with DES_FX_NATIVE=2: 497,000 emitters with 4.0 million particles, 2.3 million of them with a matrix, 0 differences.
+396. **DES_DRAW_NATIVE: the game's memcpy (func_01666594) from 48 bytes on (part 32 of DES_DRAW_NATIVE_PARTS; branch break-all, 2026-12-23).**
+    - 4 KB: 490 -> 54 ns, 64 bytes: no gain. Areas that overlap and lines an SPU has reserved stay with the lifted code. In the game with DES_DRAW_NATIVE=2: 2.4 million copies, 1.1 GB, 0 differences.
+397. **DES_DISPQ_FAST: two loops of the SPU command dispatcher that mostly find nothing new (DES_DISPQ_LOOPS=0 = lifted; branch break-all, 2026-12-23).**
+    - 8E18 compares the 512 vertex constants of every draw with the last ones: 4,500 -> 710 clocks. 7348 looks at the 16 texture units: those with nothing new are passed over.
+    - Both only do rounds that are not the last, so the lifted loop ends as always and leaves every register as before. tools/tests/test_dispq_fast.py: 18,000 cases, every register and the whole local store the same.
+      In the game with DES_DISPQ_FAST=2: 1.6 million runs of the first loop, 0.5 million of the second, 0 differences.
+    - 393, 395, 396 and 397 together, on and off by their switches in the same build (three runs off, four on): Stonefang's 26 barrels 115.9 -> 119.5 fps (worst half second 104 -> 114), 20 barrels, crates and bushes 119.2 -> 120.0, nine explosions
+      118.8 -> 119.8, five 118.7 -> 119.9. Render thread at Stonefang 5.14 -> 4.82 and 4.84 -> 4.52 ms.

@@ -21,6 +21,9 @@ Passes (all on by default; --passes a,b,c picks):
          into another fragment, and its restores all use `_cs_N`.
   noalias  each lifted function takes `ppu_context* __restrict ctx`: guest memory is a different object from
          the context, so a guest store no longer forces the registers it follows to be reloaded.
+         Not for a function that calls something which reaches the thread's context by g_active_ctx instead of
+         getting it as an argument (NOTES fix 394). ppu_stwcx32 looks for the reservation there: the compiler took
+         `ctx->reserve_addr = ea` for dead, every stwcx. failed and the Windows build stood still at its first lock.
   cr     a compare that only feeds a conditional branch in the same function is compared directly
          instead of through a CR field in memory, and its `ctx->cr` store is dropped when the field is
          dead under the PowerPC ABI (CR0, CR1, CR5-7 are dead at calls and returns; CR2-4 are live at
@@ -34,6 +37,10 @@ Passes (all on by default; --passes a,b,c picks):
   vbyte  (NOTES fix 240) the lifter's byte loops for vperm, lvlx, lvrx, lvsl, vadduwm and vadduhm become helpers:
          a NEON table lookup / vector add on arm64, the same loops elsewhere. Bit-identical (tbl gives 0 for an
          index >= 16, as the loops' zero fill; lvrx at a 16-byte-aligned address still loads nothing).
+  vsse   (NOTES fix 390) x86: the vector moves, logic, splats, shifts and permutes that the lifter writes as 4 or 8 byte
+         pieces or byte loops become one SSE instruction each, and lvx / stvx one 16-byte access. A vector written
+         in pieces made the next 16-byte load of it wait until every piece had reached the cache. Takes in vbyte's
+         helpers too. Bit-identical; without SSSE3 (or elsewhere than on x86) the lifter's own forms.
   nan    (NOTES fix 240) fadd/fsub/fmul/fdiv and the fused multiply-adds test the result for NaN first and look
          at the operands only when it is one: a NaN operand always gives a NaN result, so what is returned (NaN
          priority, quieting, the default QNaN) is unchanged.
@@ -46,7 +53,7 @@ Passes (all on by default; --passes a,b,c picks):
          ever clear it -- so DRAIN_TRAMPOLINE becomes nothing in those builds. The runtime's own drain loops (thread
          entry, ps3_indirect_call, ppu_drain_slow) stay. Needs the drain pass.
 
-usage: lift_opt.py <src_dir> <dst_dir> [--passes drain,mem,so,cs,cr,noalias,vscr,vbyte,nan,tail] [-j N]
+usage: lift_opt.py <src_dir> <dst_dir> [--passes drain,mem,so,cs,cr,noalias,vscr,vbyte,vsse,nan,tail] [-j N]
 """
 import argparse
 import glob
@@ -55,7 +62,7 @@ import re
 import sys
 from multiprocessing import Pool
 
-ALL_PASSES = ('drain', 'mem', 'so', 'cs', 'cr', 'noalias', 'vscr', 'vbyte', 'nan', 'tail')
+ALL_PASSES = ('drain', 'mem', 'so', 'cs', 'cr', 'noalias', 'vscr', 'vbyte', 'vsse', 'nan', 'tail')
 
 # ---------------------------------------------------------------------------------------------
 # ppu_recomp.h: the memory model
@@ -151,6 +158,18 @@ static inline void vm_write64_mm(const ppu_mm* m, uint64_t a, uint64_t v)
 }
 /* lvx / stvx: the quadword at ea (already & ~15) as two single-copy-atomic doublewords in guest byte
  * order, from the function's own copy of vm_base (the global is reloaded after every store). */
+#if defined(PPU_VSSE) && (defined(__x86_64__) || defined(_M_X64))
+/* vsse: an aligned 16-byte access is one single-copy-atomic access on every CPU with AVX, and on the others
+ * no worse than the two halves below. */
+static inline void vm_raw_ld16_mm(const ppu_mm* m, void* dst, uint64_t ea)
+{
+    _mm_storeu_si128((__m128i*)dst, _mm_load_si128((const __m128i*)(m->vb + (uint32_t)ea)));
+}
+static inline void vm_raw_st16_mm(const ppu_mm* m, uint64_t ea, const void* src)
+{
+    _mm_store_si128((__m128i*)(m->vb + (uint32_t)ea), _mm_loadu_si128((const __m128i*)src));
+}
+#else
 static inline void vm_raw_ld16_mm(const ppu_mm* m, void* dst, uint64_t ea)
 {
     const uint64_t* p = (const uint64_t*)(m->vb + (uint32_t)ea);
@@ -164,6 +183,7 @@ static inline void vm_raw_st16_mm(const ppu_mm* m, uint64_t ea, const void* src)
     uint64_t* p = (uint64_t*)(m->vb + (uint32_t)ea);
     __atomic_store_n(p, lo, __ATOMIC_RELAXED); __atomic_store_n(p + 1, hi, __ATOMIC_RELAXED);
 }
+#endif
 '''
 
 
@@ -789,6 +809,28 @@ def opt_function_lines(lines, passes, exposed):
     return lines
 
 
+# What a function with a __restrict context may call without handing the context on: helpers that never look at it.
+# Everything else (ppu_stwcx32, ppu_stdcx64, setjmp, the hooks of project/) keeps the function out of the pass.
+NOALIAS_CALL_RE = re.compile(r'\b([A-Za-z_]\w*)\s*\(')
+NOALIAS_PURE_RE = re.compile(r'(?:if|for|while|switch|return|sizeof|defined|memcpy|memset|sqrt|fabs|fma|trunc|nearbyint|floor|ceil|'
+                             r'vm_(?:read|write)\w+|vm_raw_\w+|VM_RAW_\w+|vmx_\w+|ppc_\w+|ppu_f\w+|ppu_v\w+|ppu_timebase_now|'
+                             r'ppu_mtfs\w+|ppu_mcrfs|PPU_FENCE|DRAIN_TRAMPOLINE|PPU_TAIL|PPU_MM_SNAP|cntlzw|_*BitScan\w+|_*u?mul128|'
+                             r'__builtin_(?:clz|clzll|expect|bswap\w+|fma\w*|sqrt\w*|trunc|rint|nearbyint)|_mm_\w+|'
+                             r'(?:u?int(?:8|16|32|64)_t|double|float|int|void))$')
+
+
+def noalias_ok(lines):
+    """True when nothing the function calls can reach its context except through ctx."""
+    for l in lines:
+        if 'reserve_addr' in l:
+            return False
+        for m in NOALIAS_CALL_RE.finditer(l):
+            if NOALIAS_PURE_RE.match(m.group(1)) or re.match(r'(?:ctx\b|\w+,\s*ctx\))', l[m.end():]):
+                continue
+            return False
+    return True
+
+
 def opt_body(text, passes, exposed):
     """Apply the per-function passes to every function of a chunk's text."""
     out = []
@@ -796,13 +838,13 @@ def opt_body(text, passes, exposed):
     buf = []
     for l in text.split('\n'):
         if cur is None:
-            if 'noalias' in passes and FDEF_RE.match(l):
-                l = l.replace('(ppu_context* ctx) {', '(ppu_context* __restrict ctx) {')
             out.append(l)
             if FDEF_RE.match(l.replace('__restrict ', '')):
                 cur = l
                 buf = []
         elif l == '}':
+            if 'noalias' in passes and noalias_ok(buf):
+                out[-1] = out[-1].replace('(ppu_context* ctx) {', '(ppu_context* __restrict ctx) {')
             out.extend(opt_function_lines(buf, passes, exposed))
             out.append(l)
             cur = None
@@ -902,6 +944,28 @@ LO_VB void ppu_vadduhm_x(void* d, const void* a, const void* b) {
     const uint16x8_t x = vreinterpretq_u16_u8(vrev16q_u8(vld1q_u8((const uint8_t*)a)));
     const uint16x8_t y = vreinterpretq_u16_u8(vrev16q_u8(vld1q_u8((const uint8_t*)b)));
     vst1q_u8((uint8_t*)d, vrev16q_u8(vreinterpretq_u8_u16(vaddq_u16(x, y)))); }
+#elif defined(PPU_VSSE) && defined(__SSSE3__)
+/* 0x70 added to an index of 0 to 31: from 16 on it has the top bit, for which pshufb gives 0 */
+#define LO_VB static inline __attribute__((always_inline))
+LO_VB __m128i lo_ld(const void* p) { return _mm_loadu_si128((const __m128i*)p); }
+LO_VB void lo_st(void* p, __m128i v) { _mm_storeu_si128((__m128i*)p, v); }
+LO_VB __m128i lo_iota16(void) { return _mm_setr_epi8(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15); }
+LO_VB void ppu_vperm_x(void* d, const void* a, const void* b, const void* c) {
+    const __m128i x = _mm_and_si128(lo_ld(c), _mm_set1_epi8(0x1F)), k = _mm_set1_epi8(0x70);
+    lo_st(d, _mm_or_si128(_mm_shuffle_epi8(lo_ld(a), _mm_add_epi8(x, k)),
+                          _mm_shuffle_epi8(lo_ld(b), _mm_add_epi8(_mm_xor_si128(x, _mm_set1_epi8(0x10)), k)))); }
+LO_VB void ppu_lvlx_x(void* d, uint64_t ea) {
+    const __m128i v = _mm_load_si128((const __m128i*)(vm_base + (uint32_t)(ea & ~0xFULL)));
+    lo_st(d, _mm_shuffle_epi8(v, _mm_add_epi8(lo_iota16(), _mm_set1_epi8((char)(0x70 + (ea & 0xF)))))); }
+LO_VB void ppu_lvrx_x(void* d, uint64_t ea) {
+    if (!(ea & 0xF)) { lo_st(d, _mm_setzero_si128()); return; }   /* loads nothing, as the loop */
+    const __m128i v = _mm_load_si128((const __m128i*)(vm_base + (uint32_t)(ea & ~0xFULL)));
+    lo_st(d, _mm_shuffle_epi8(v, _mm_add_epi8(lo_iota16(), _mm_set1_epi8((char)((int)(ea & 0xF) - 16))))); }
+LO_VB void ppu_lvsl_x(void* d, uint8_t b) { lo_st(d, _mm_add_epi8(lo_iota16(), _mm_set1_epi8((char)b))); }
+LO_VB __m128i lo_rev4(__m128i v) { return _mm_shuffle_epi8(v, _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12)); }
+LO_VB __m128i lo_rev2(__m128i v) { return _mm_shuffle_epi8(v, _mm_setr_epi8(1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14)); }
+LO_VB void ppu_vadduwm_x(void* d, const void* a, const void* b) { lo_st(d, lo_rev4(_mm_add_epi32(lo_rev4(lo_ld(a)), lo_rev4(lo_ld(b))))); }
+LO_VB void ppu_vadduhm_x(void* d, const void* a, const void* b) { lo_st(d, lo_rev2(_mm_add_epi16(lo_rev2(lo_ld(a)), lo_rev2(lo_ld(b))))); }
 #else
 #define LO_VB static inline
 LO_VB void ppu_vperm_x(void* d_, const void* a_, const void* b_, const void* c_) {
@@ -957,6 +1021,73 @@ VBYTE_RES = [
      r'ppu_vadduhm_x(&ctx->vr[\3], &ctx->vr[\1], &ctx->vr[\2]);'),
 ]
 
+# vsse (NOTES fix 390). The macros keep the lifter's own statement for builds without SSSE3. d may be a or b: every form reads first.
+VSSE_HELPERS = r"""
+/* tools/lift_opt.py vsse: vector moves, logic, splats, shifts and merges as one instruction each (NOTES fix 390). */
+#ifndef LIFT_OPT_VSSE
+#define LIFT_OPT_VSSE 1
+#if defined(PPU_VSSE) && defined(__SSSE3__)
+#define VX_L(p) _mm_loadu_si128((const __m128i*)(p))
+#define VX_S(p, v) _mm_storeu_si128((__m128i*)(p), v)
+#define VX_SPLTW(d, a, n) VX_S(d, _mm_shuffle_epi32(VX_L(a), (n) * 0x55))
+#define VX_SLDOI(d, a, b, n) VX_S(d, _mm_alignr_epi8(VX_L(b), VX_L(a), n))
+#define VX_SEL(d, a, b, c) do { const __m128i _c = VX_L(c); VX_S(d, _mm_or_si128(_mm_andnot_si128(_c, VX_L(a)), _mm_and_si128(VX_L(b), _c))); } while (0)
+#define VX_XOR(d, a, b) VX_S(d, _mm_xor_si128(VX_L(a), VX_L(b)))
+#define VX_OR(d, a, b) VX_S(d, _mm_or_si128(VX_L(a), VX_L(b)))
+#define VX_AND(d, a, b) VX_S(d, _mm_and_si128(VX_L(a), VX_L(b)))
+#define VX_ANDC(d, a, b) VX_S(d, _mm_andnot_si128(VX_L(b), VX_L(a)))
+#define VX_NOR(d, a, b) VX_S(d, _mm_xor_si128(_mm_or_si128(VX_L(a), VX_L(b)), _mm_set1_epi32(-1)))
+#define VX_MRGHW(d, a, b) VX_S(d, _mm_unpacklo_epi32(VX_L(a), VX_L(b)))
+#define VX_MRGLW(d, a, b) VX_S(d, _mm_unpackhi_epi32(VX_L(a), VX_L(b)))
+#define VX_SPLTISW(d, n) VX_S(d, _mm_set1_epi32((int)__builtin_bswap32((uint32_t)(int32_t)(n))))
+#else
+#define VX_2(d_, e0, e1) do { const uint64_t _0 = e0, _1 = e1; ((uint64_t*)(d_))[0] = _0; ((uint64_t*)(d_))[1] = _1; } while (0)
+#define VX_Q(p, i) (((const uint64_t*)(p))[i])
+#define VX_SPLTW(d_, a, n) do { uint32_t* d = (uint32_t*)(d_); const uint32_t val = ((const uint32_t*)(a))[n]; d[0] = d[1] = d[2] = d[3] = val; } while (0)
+#define VX_SLDOI(d, a, b, n) do { uint8_t tmp[32]; memcpy(tmp, a, 16); memcpy(tmp + 16, b, 16); memcpy(d, tmp + (n), 16); } while (0)
+#define VX_SEL(d, a, b, c) VX_2(d, (VX_Q(a, 0) & ~VX_Q(c, 0)) | (VX_Q(b, 0) & VX_Q(c, 0)), (VX_Q(a, 1) & ~VX_Q(c, 1)) | (VX_Q(b, 1) & VX_Q(c, 1)))
+#define VX_XOR(d, a, b) VX_2(d, VX_Q(a, 0) ^ VX_Q(b, 0), VX_Q(a, 1) ^ VX_Q(b, 1))
+#define VX_OR(d, a, b) VX_2(d, VX_Q(a, 0) | VX_Q(b, 0), VX_Q(a, 1) | VX_Q(b, 1))
+#define VX_AND(d, a, b) VX_2(d, VX_Q(a, 0) & VX_Q(b, 0), VX_Q(a, 1) & VX_Q(b, 1))
+#define VX_ANDC(d, a, b) VX_2(d, VX_Q(a, 0) & ~VX_Q(b, 0), VX_Q(a, 1) & ~VX_Q(b, 1))
+#define VX_NOR(d, a, b) VX_2(d, ~(VX_Q(a, 0) | VX_Q(b, 0)), ~(VX_Q(a, 1) | VX_Q(b, 1)))
+#define VX_W(p, i) (((const uint32_t*)(p))[i])
+#define VX_MRGHW(d, a, b) do { const uint32_t t[4] = { VX_W(a, 0), VX_W(b, 0), VX_W(a, 1), VX_W(b, 1) }; memcpy(d, t, 16); } while (0)
+#define VX_MRGLW(d, a, b) do { const uint32_t t[4] = { VX_W(a, 2), VX_W(b, 2), VX_W(a, 3), VX_W(b, 3) }; memcpy(d, t, 16); } while (0)
+#define VX_SPLTISW(d, n) do { uint32_t v[4]; for (int i = 0; i < 4; i++) v[i] = (uint32_t)(int32_t)(n); ppu_vstu4(d, v); } while (0)
+#endif
+#endif
+"""
+_VQ = re.escape('{ uint64_t* d = (uint64_t*)') + _VR + re.escape('; uint64_t* a = (uint64_t*)') + _VR + re.escape('; uint64_t* b = (uint64_t*)') + _VR
+_VN = re.escape('{ uint64_t* d=(uint64_t*)') + _VR + re.escape('; uint64_t* a=(uint64_t*)') + _VR + re.escape('; uint64_t* b=(uint64_t*)') + _VR
+_VM = re.escape('{ uint32_t* d=(uint32_t*)') + _VR + re.escape('; uint32_t* a=(uint32_t*)') + _VR + re.escape('; uint32_t* b=(uint32_t*)') + _VR
+_DAB = r'(&ctx->vr[\1], &ctx->vr[\2], &ctx->vr[\3]);'
+VSSE_RES = [
+    (re.compile(re.escape('{ uint32_t* d = (uint32_t*)') + _VR + re.escape('; uint32_t val = ((uint32_t*)') + _VR + r'\)\[([0-3])\]; d\[0\] = d\[1\] = d\[2\] = d\[3\] = val; \}'),
+     r'VX_SPLTW(&ctx->vr[\1], &ctx->vr[\2], \3);'),
+    (re.compile(re.escape('{ uint8_t tmp[32]; memcpy(tmp, ') + _VR + re.escape(', 16); memcpy(tmp+16, ') + _VR + re.escape(', 16); memcpy(') + _VR + r', tmp \+ (\d+), 16\); \}'),
+     r'VX_SLDOI(&ctx->vr[\3], &ctx->vr[\1], &ctx->vr[\2], \4);'),
+    (re.compile(_VN + re.escape('; uint64_t* c=(uint64_t*)') + _VR + re.escape('; d[0]=(a[0]&~c[0])|(b[0]&c[0]); d[1]=(a[1]&~c[1])|(b[1]&c[1]); }')),
+     r'VX_SEL(&ctx->vr[\1], &ctx->vr[\2], &ctx->vr[\3], &ctx->vr[\4]);'),
+    (re.compile(_VQ + re.escape('; d[0] = a[0] ^ b[0]; d[1] = a[1] ^ b[1]; }')), 'VX_XOR' + _DAB),
+    (re.compile(_VQ + re.escape('; d[0] = a[0] | b[0]; d[1] = a[1] | b[1]; }')), 'VX_OR' + _DAB),
+    (re.compile(_VN + re.escape('; for(int i=0;i<2;i++) d[i]=a[i]&b[i]; }')), 'VX_AND' + _DAB),
+    (re.compile(_VN + re.escape('; d[0]=a[0]&~b[0]; d[1]=a[1]&~b[1]; }')), 'VX_ANDC' + _DAB),
+    (re.compile(_VN + re.escape('; d[0]=~(a[0]|b[0]); d[1]=~(a[1]|b[1]); }')), 'VX_NOR' + _DAB),
+    (re.compile(_VM + re.escape('; uint32_t t[4]; t[0]=a[0]; t[1]=b[0]; t[2]=a[1]; t[3]=b[1]; memcpy(d, t, 16); }')), 'VX_MRGHW' + _DAB),
+    (re.compile(_VM + re.escape('; uint32_t t[4]; t[0]=a[2]; t[1]=b[2]; t[2]=a[3]; t[3]=b[3]; memcpy(d, t, 16); }')), 'VX_MRGLW' + _DAB),
+    (re.compile(re.escape('{ uint32_t v[4]; for(int i=0;i<4;i++) v[i]=(uint32_t)(int32_t)') + r'(-?\d+); ppu_vstu4\(' + _VR + r',v\); \}'),
+     r'VX_SPLTISW(&ctx->vr[\2], \1);'),
+]
+VSSE_DEF = """/* tools/lift_opt.py vsse (NOTES fix 390) */
+#ifndef PPU_VSSE
+#define PPU_VSSE 1
+#endif
+#if defined(__x86_64__) || defined(_M_X64)
+#include <immintrin.h>
+#endif
+"""
+
 NAN_BIN_OLD = '''static inline double ppu_fp_bin(double a, double b, double r)
 {
     if (a != a) return ppu_fp_quiet(a);
@@ -1008,6 +1139,19 @@ def opt_vbyte(text):
     return text
 
 
+def opt_vsse(text):
+    n = 0
+    for rx, rep in VSSE_RES:
+        text, k = rx.subn(rep, text)
+        n += k
+    if n:
+        if VMX_ANCHOR not in text:
+            raise SystemExit('lift_opt: vsse: no %s line to put the helpers after' % VMX_ANCHOR)
+        i = text.index('\n', text.index(VMX_ANCHOR)) + 1
+        text = text[:i] + VSSE_HELPERS + text[i:]
+    return text
+
+
 def opt_nan(text):
     if NAN_BIN_OLD in text:
         text = text.replace(NAN_BIN_OLD, NAN_BIN_NEW, 1)
@@ -1033,8 +1177,10 @@ def opt_chunk(text, passes, exposed=frozenset()):
         text = opt_body(text, passes, exposed)
     if 'vscr' in passes:
         text = opt_vscr(text)
-    if 'vbyte' in passes:
+    if 'vbyte' in passes or 'vsse' in passes:
         text = opt_vbyte(text)
+    if 'vsse' in passes:
+        text = opt_vsse(text)
     if 'nan' in passes:
         text = opt_nan(text)
     if 'tail' in passes and 'PPU_TAIL' in text:
@@ -1100,6 +1246,8 @@ def do_file(args):
     if name == 'ppu_recomp.h':
         if 'mem' in passes:
             text = opt_header(text)
+        if 'vsse' in passes:
+            text = VSSE_DEF + text
     elif is_chunk(name):
         text = opt_chunk(text, passes, exposed)
         if 'tail' in passes:

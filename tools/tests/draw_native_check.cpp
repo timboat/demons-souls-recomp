@@ -113,6 +113,7 @@ extern "C" void ps3_indirect_call(ppu_context* ctx)
     case 0x00A43718: func_00A43718(ctx); break;
     case 0x0094FB58: func_0094FB58(ctx); break;
     case 0x0094FCA8: func_0094FCA8(ctx); break;
+    case 0x01666594: func_01666594(ctx); break;
     default: printf("a call of 0x%08X\n", (uint32_t)ctx->ctr); exit(1);
     }
 }
@@ -134,7 +135,7 @@ static long boxes[3];
 static void fn(int part, ppu_context* c)
 {
     if (part == PALETTE) func_0006DF60(c); else if (part == BONES) func_000EF3A8(c); else if (part == CONSTS) func_00CFEC70(c);
-    else if (part == BOX) func_00A43718(c); else if (cosine) func_0094FCA8(c); else func_0094FB58(c);
+    else if (part == BOX) func_00A43718(c); else if (part == COPY) func_01666594(c); else if (cosine) func_0094FCA8(c); else func_0094FB58(c);
     drain(c);
 }
 
@@ -171,8 +172,8 @@ static void one(int part, long k, const ppu_context& in)
         for (int r = 14; r < 32; r++) abi = abi && c.gpr[r] == in.gpr[r];
         for (int r = 20; r < 32; r++) abi = abi && !memcmp(&c.vr[r], &in.vr[r], 16);
         if (!abi && bad++ < 10) printf("DIFF %s case %ld, %s: a register the caller keeps\n", what, k, name);
-        if (part == BOX || part == SINE) {
-            const bool same = part == BOX ? c.gpr[3] == c1.gpr[3] : !memcmp(&c.fpr[1], &c1.fpr[1], 8);
+        if (part == BOX || part == SINE || part == COPY) {
+            const bool same = part != SINE ? c.gpr[3] == c1.gpr[3] : !memcmp(&c.fpr[1], &c1.fpr[1], 8);
             if (!same && bad++ < 10) printf("DIFF %s case %ld, %s: lifted r3 %d f1 %.9g, now r3 %d f1 %.9g (x %.9g)\n", what, k, name,
                                             (int)c1.gpr[3], c1.fpr[1], (int)c.gpr[3], c.fpr[1], in.fpr[1]);
             if (!mode && part == BOX) boxes[c.gpr[3] % 3]++;
@@ -339,6 +340,16 @@ static void case_sine(long k)
     one(SINE, k, c);
 }
 
+static void case_copy(long k)                              // any lengths and places, now and then areas that overlap
+{
+    ppu_context c = base_ctx();
+    const uint32_t n = one_in(4) ? rn(64) : one_in(8) ? rn(0x7000) : rn(1200), near_ = one_in(6), to = WIN + (near_ ? 0x7000 : 0) + rn(0x1000), from = near_ ? to + rn(2 * n + 1) - n : WIN + 0x10000 + rn(0x8000);
+    for (int i = 0; i < 64; i++) wr(WIN + 4 * rn(WIN_N / 4), (uint32_t)rnd());
+    for (uint32_t i = 0; i < n && i < 256; i++) vm_base[from + i] = (uint8_t)rnd();
+    c.gpr[3] = to | (one_in(8) ? 0x500000000ull : 0); c.gpr[4] = from; c.gpr[5] = n;
+    one(COPY, k, c);
+}
+
 // ---- a real second thread as the reader: nothing lost, nothing read early ----
 static bool with_reader(uint32_t rounds)
 {
@@ -442,7 +453,12 @@ static void times()
     for (int p = 0; p < 6; p++) { for (int i = 0; i < 3; i++) wr(WIN + 0x100 + 16 * p + 4 * i, i == p / 2 ? 0x3F800000u | (uint32_t)(p & 1) << 31 : 0); wr(WIN + 0x10C + 16 * p, 0xC47A0000u); }
     c.gpr[3] = WIN + 0x100; c.gpr[4] = WIN + 0x200; c.fpr[1] = 2.5;
     printf("; box %.0f / %.0f", ns_of(BOX, 0, c, 20000, rest), ns_of(BOX, 1, c, 20000, rest));
-    printf("; sine %.0f / %.0f\n", ns_of(SINE, 0, c, 20000, rest), ns_of(SINE, 1, c, 20000, rest));
+    printf("; sine %.0f / %.0f", ns_of(SINE, 0, c, 20000, rest), ns_of(SINE, 1, c, 20000, rest));
+    for (uint32_t n : { 64u, 512u, 4096u }) {
+        c.gpr[3] = WIN; c.gpr[4] = WIN + 0x10000; c.gpr[5] = n;
+        printf("; copy of %u bytes %.0f / %.0f", n, ns_of(COPY, 0, c, 20000, rest), ns_of(COPY, 1, c, 20000, rest));
+    }
+    printf("\n");
 }
 
 int main(int argc, char** argv)
@@ -483,7 +499,7 @@ int main(int argc, char** argv)
     uint64_t ch[PARTS];
     for (int part = 0; part < PARTS; part++) {
         const uint64_t before = changed_bytes;
-        for (long k = 0; k < cases && bad < 10; k++) part == PALETTE ? case_palette(k) : part == BONES ? case_bones(k) : part == CONSTS ? case_upload(k) : part == BOX ? case_box(k) : case_sine(k);
+        for (long k = 0; k < cases && bad < 10; k++) part == PALETTE ? case_palette(k) : part == BONES ? case_bones(k) : part == CONSTS ? case_upload(k) : part == BOX ? case_box(k) : part == SINE ? case_sine(k) : case_copy(k);
         ch[part] = changed_bytes - before;
     }
     // nothing written anywhere else

@@ -10,11 +10,12 @@
  *
  *   ds_box_visible    func_00A43718: a box against the six planes of the view: 0 outside, 1 cut, 2 inside (fix 380).
  *   ds_draw_sin, ds_draw_cos   func_0094FB58, func_0094FCA8: the game's sine and cosine of one float (fix 380).
+ *   ds_draw_copy      func_01666594: the game's memcpy, 48 bytes and more (fix 396; every thread, any of the game's TOCs).
  *
  *  - DES_DRAW_NATIVE=0 off (default), 1 on, 2 compare: the native form runs, its result is kept and the memory put
  *    back, the lifted function runs, the two are compared byte for byte and the lifted result stays. Every 10 s one
  *    line per function with the counts, and the first 10 differences in full.
- *  - DES_DRAW_NATIVE_PARTS=<sum of 1 palette, 2 bones, 4 constants, 8 box, 16 sine>, default 31.
+ *  - DES_DRAW_NATIVE_PARTS=<sum of 1 palette, 2 bones, 4 constants, 8 box, 16 sine, 32 copy>, default 63.
  *
  * The arithmetic is that of vmx_vmaddfp / vmx_vaddfp / vmx_vcmpeqfp in runtime/ppu/ppu_vmx.h, bit for bit: one rounding,
  * the VSCR[NJ] flush of denormals, NaN results 0x7FC00000. The compare with the shadow is by value, as the game's:
@@ -43,6 +44,7 @@ int ds_const_upload(ppu_context* ctx);
 int ds_box_visible(ppu_context* ctx);
 int ds_draw_sin(ppu_context* ctx);
 int ds_draw_cos(ppu_context* ctx);
+int ds_draw_copy(ppu_context* ctx);
 }
 
 #ifdef VMX_HAVE_FAST
@@ -107,13 +109,13 @@ template<bool NJ> DN_INL Mat dn_mul(const Mat& m, dnv k, const Mat& b) {
 template<bool NJ> DN_INL Mat dn_flush3(Mat m) { return Mat{ { dn_flush<NJ>(m.r[0]), dn_flush<NJ>(m.r[1]), dn_flush<NJ>(m.r[2]) } }; }
 
 /* ---- switches ---- */
-enum { PALETTE = 0, BONES = 1, CONSTS = 2, BOX = 3, SINE = 4, PARTS = 5 };
-const char* const PART_NAME[PARTS] = { "palette", "bones", "constants", "box", "sine" };
-const uint32_t PART_FN[PARTS] = { 0x0006DF60u, 0x000EF3A8u, 0x00CFEC70u, 0x00A43718u, 0x0094FB58u };
+enum { PALETTE = 0, BONES = 1, CONSTS = 2, BOX = 3, SINE = 4, COPY = 5, PARTS = 6 };
+const char* const PART_NAME[PARTS] = { "palette", "bones", "constants", "box", "sine", "copy" };
+const uint32_t PART_FN[PARTS] = { 0x0006DF60u, 0x000EF3A8u, 0x00CFEC70u, 0x00A43718u, 0x0094FB58u, 0x01666594u };
 const uint32_t US_TOC = 0x019B5040u;                  /* the TOC all of them run with (their descriptors in the EBOOT) */
 
 std::atomic<int> g_mode{ -1 };                        /* -1 not read yet, 0 off, 1 on, 2 compare */
-int g_parts = 31;
+int g_parts = 63;
 PPU_THREAD_LOCAL int t_lifted;                        /* compare: the lifted form is running on this thread */
 
 int mode_init()
@@ -121,15 +123,15 @@ int mode_init()
     const char* e = getenv("DES_DRAW_NATIVE");
     int m = e ? atoi(e) : 0;
     if (m < 0 || m > 2) m = 0;
-    if ((e = getenv("DES_DRAW_NATIVE_PARTS")) && *e) g_parts = atoi(e) & 31;
+    if ((e = getenv("DES_DRAW_NATIVE_PARTS")) && *e) g_parts = atoi(e) & 63;
     if (m && !ppu_vmx_fma) {
         fprintf(stderr, "[draw] DES_DRAW_NATIVE ignored: PPU_VMX_FAST=0 or a CPU without FMA\n");
         m = 0;
     }
     if (g_mode.exchange(m) < 0 && m)
-        fprintf(stderr, "[draw] DES_DRAW_NATIVE=%d%s:%s%s%s%s%s\n", m, m == 2 ? " (compare, slow)" : "",
+        fprintf(stderr, "[draw] DES_DRAW_NATIVE=%d%s:%s%s%s%s%s%s\n", m, m == 2 ? " (compare, slow)" : "",
                 g_parts & 1 ? " palette" : "", g_parts & 2 ? " bones" : "", g_parts & 4 ? " constants" : "",
-                g_parts & 8 ? " box" : "", g_parts & 16 ? " sine" : "");
+                g_parts & 8 ? " box" : "", g_parts & 16 ? " sine" : "", g_parts & 32 ? " copy" : "");
     return m;
 }
 /* 0 = the lifted code does it */
@@ -573,7 +575,54 @@ inline int sine_entry(ppu_context* ctx, bool cosine)
     return pure_compare(ctx, SINE, cosine ? 0x0094FCA8u : 0x0094FB58u, b, cosine ? "cosine" : "sine");
 }
 
+/* May [ea, ea+n) be written with plain host stores? As plain() in ds_break_native.cpp: the mapping, no memory diagnostic
+ * armed, no line an SPU holds a reservation on. */
+bool plain(uint32_t ea, uint64_t n)
+{
+    const uint32_t top = ppu_vm_size != 0 && ppu_vm_size < 0xE0000000u ? ppu_vm_size : 0xE0000000u;
+    if (ea < 0x10000u || ea + n > top || !vm_inline_ok || !vm_inline_st_ok || (g_barrier_sync_watch | g_null_sweep_hi)) return false;
+    const uint32_t poll = ppu_hle_inject_base + 0x2008u;                 /* the gcm ref-poll word */
+    if (poll >= ea && poll < ea + n) return false;
+    if (const unsigned char* b = g_spu_coh_bits) {
+        uint32_t line = ea >> 7;
+        const uint32_t end = (uint32_t)((ea + n - 1) >> 7) + 1;
+        for (; line < end; line++) {
+            if (!(line & 7) && line + 8 <= end && !b[line >> 3]) { line += 7; continue; }
+            if (b[line >> 3] >> (line & 7) & 1) return false;
+        }
+    }
+    return true;
+}
+
 } /* namespace */
+
+/* func_01666594(to, from, bytes): the game's memcpy, 8 bytes at a time with a checked store each. Areas that overlap are the
+ * lifted code's: which way it goes depends on the two addresses. */
+int ds_draw_copy(ppu_context* ctx)
+{
+    int m = g_mode.load(std::memory_order_relaxed);
+    if (__builtin_expect(m == 0, 1)) return 0;
+    if (m < 0) m = mode_init();
+    if (!m || t_lifted || !(g_parts & 1 << COPY)) return 0;
+    const uint64_t n = ctx->gpr[5];
+    const uint32_t to = (uint32_t)ctx->gpr[3], from = (uint32_t)ctx->gpr[4];
+    if (n < 48 || n > 0x4000000u) return 0;
+    const uint32_t top = ppu_vm_size != 0 && ppu_vm_size < 0xE0000000u ? ppu_vm_size : 0xE0000000u;
+    if (from < 0x10000u || from + n > top || (to < from ? to + n > from : from + n > to) || !plain(to, n)) return 0;
+    if (m == 1) { memcpy(vm_base + to, vm_base + from, (size_t)n); ctx->gpr[3] = to; return 1; }
+    Journal* j = journal();
+    if (!j) return 0;
+    jr_begin(*j);
+    jr_add(*j, to, (uint32_t)n, "bytes");
+    if (j->full) { g_count[COPY].skipped++; return 0; }                  /* more than 64 KB */
+    memcpy(vm_base + to, vm_base + from, (size_t)n);
+    jr_restore(*j);
+    run_lifted(ctx, COPY);
+    if (memcmp(vm_base + to, j->new_, (size_t)n) && memcmp(vm_base + from, j->new_, (size_t)n)) g_count[COPY].skipped++;     /* another thread has written to the source meanwhile */
+    else count(COPY, jr_compare(*j, COPY, ctx) && ctx->gpr[3] == to, (uint32_t)n);
+    lines();
+    return 1;
+}
 
 int ds_palette_set(ppu_context* ctx)
 {
@@ -674,9 +723,29 @@ int ds_box_visible(ppu_context* ctx)
 {
     const int m = mode_of(ctx, BOX);
     if (!m || ctx->vscr & VMX_NJ) return 0;
-    const uint32_t r = box_args(ctx);
-    if (m == 1) { ctx->gpr[3] = r; return 1; }
-    return pure_compare(ctx, BOX, 0, r, "box");
+    if (m == 1) { ctx->gpr[3] = box_args(ctx); return 1; }
+    /* another thread may move the box between the two ways: such a call says nothing. The first ones are shown with their numbers */
+    const uint32_t planes = (uint32_t)ctx->gpr[3] & ~15u, box = (uint32_t)ctx->gpr[4] & ~15u;
+    uint8_t before[0x80], after[0x80];
+    const auto take = [&](uint8_t* to) { memcpy(to, vm_base + planes, 0x60); memcpy(to + 0x60, vm_base + box, 0x20); };
+    take(before);
+    const uint32_t mine = box_args(ctx);
+    ppu_context in = *ctx;
+    run_lifted(ctx, BOX, 0);
+    const uint32_t want = (uint32_t)ctx->gpr[3];
+    take(after);
+    if (mine != want && memcmp(before, after, sizeof before) != 0) {
+        g_count[BOX].skipped++;
+        return 1;
+    }
+    if (mine != want && g_shown.fetch_add(1) < 10) {
+        fprintf(stderr, "[draw] DIFFERENCE box: native %u, lifted %u, again %u (r3 0x%08X r4 0x%08X)", mine, want, box_args(&in), (uint32_t)in.gpr[3], (uint32_t)in.gpr[4]);
+        for (int i = 0; i < 32; i++) fprintf(stderr, " %02X%02X%02X%02X", before[i * 4], before[i * 4 + 1], before[i * 4 + 2], before[i * 4 + 3]);
+        fprintf(stderr, "\n");
+    }
+    count(BOX, mine == want, 8);
+    lines();
+    return 1;
 }
 int ds_draw_sin(ppu_context* ctx) { return sine_entry(ctx, false); }
 int ds_draw_cos(ppu_context* ctx) { return sine_entry(ctx, true); }
@@ -688,4 +757,5 @@ int ds_const_upload(ppu_context*) { return 0; }
 int ds_box_visible(ppu_context*) { return 0; }
 int ds_draw_sin(ppu_context*) { return 0; }
 int ds_draw_cos(ppu_context*) { return 0; }
+int ds_draw_copy(ppu_context*) { return 0; }
 #endif

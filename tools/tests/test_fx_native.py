@@ -3,7 +3,7 @@
 
     python3 tools/tests/test_fx_native.py            (one to two minutes, one core)
 
-project/ds_fx_native.cpp: takes func_01458358 and its twelve curve functions out of the lifted, patched tree
+project/ds_fx_native.cpp: takes func_01458358, func_014553A8 and their twelve curve functions out of the lifted, patched tree
 (port/recompiled, or DS_RECOMP_DIR), builds them with fx_native_check.cpp and runs the cases: with the lifter's text, after
 tools/lift_opt.py as the Windows build has it, with all its passes, and that once more with the NEON forms.
 project/ds_fx_spu.cpp: builds fx_spu_check.c with the lifted images 2, 3, 4 and 5 (port/spu) as the default and as the
@@ -23,9 +23,10 @@ sys.path.insert(0, HERE)
 import neon_forms                                             # noqa: E402
 from test_draw_native import ALL_PASSES, DEPS, RECOMP, ROOT, clang, read   # noqa: E402
 
-FUNCS = (('115', '01458358'), ('112', '013B3FD8'), *(('113', a) for a in (
+FUNCS = (('115', '014553A8'), ('115', '01458358'), ('112', '013B3FD8'), *(('113', a) for a in (
     '013CDE80', '013D93D8', '013D9478', '013D95F0', '013D9670', '013DD6A0', '013DE2B0', '013DE4A8', '013DE620', '013DF580', '013DF6F0')))
 HOOK = 'ds_fx_billboards(ctx)) return;'
+HOOK_OWN = 'ds_fx_billboards_own(ctx)) return;'                # fix 395
 CASES = os.environ.get('DS_FX_CASES', '20000')
 SPU_DIR = os.environ.get('DS_SPU_DIR') or os.path.join(ROOT, 'port', 'spu')
 
@@ -48,7 +49,7 @@ class Billboards(unittest.TestCase):
         if not os.path.exists(os.path.join(DEPS, 'runtime', 'ppu', 'ppu_vmx.h')):
             raise unittest.SkipTest('no runtime in ' + DEPS)
         units = {u: read(os.path.join(RECOMP, 'ppu_recomp_%s.cpp' % u)) for u in dict(FUNCS)}
-        if HOOK not in units['115']:
+        if HOOK not in units['115'] or HOOK_OWN not in units['115']:
             raise unittest.SkipTest('no hook: patches/lifted-code.patch is not in ' + RECOMP)
         out = [units['115'][:units['115'].index('\nvoid func_') + 1]]          # the lifter's preamble
         for u, a in FUNCS:

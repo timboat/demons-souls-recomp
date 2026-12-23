@@ -4,6 +4,8 @@
  *                      emitters the drawing thread HighGraphics does itself. Its curves over the particle's age (frame
  *                      of the texture sheet, width, height, colour, turning speed) are calls of virtual functions there
  *                      and are worked out here; a curve of an unknown class is still called.
+ *   ds_fx_billboards_own   func_014553A8 (fix 395): the same for an emitter with a matrix of its own, which every
+ *                      particle's place goes through first; the two functions differ in nothing else. DES_FX_OWN=0 = lifted.
  *
  *  - DES_FX_NATIVE=0 off (default), 1 on, 2 compare: the native form runs, its result is kept and the memory put back,
  *    the lifted function runs, and the vertices, the angles and the time are compared byte for byte; the lifted result
@@ -29,6 +31,7 @@ extern PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
 unsigned long long ps3_qpc_us(void);
 void ps3_indirect_call(ppu_context* ctx);
 int ds_fx_billboards(ppu_context* ctx);
+int ds_fx_billboards_own(ppu_context* ctx);
 }
 
 #ifdef VMX_HAVE_FAST
@@ -246,13 +249,14 @@ FN_INL fnv curve_colour(ppu_context* ctx, const Curve& c, float age, uint32_t vs
 }
 
 /* ======================================================================
- * func_01458358(emitter, vertices, a matrix, the axes, first, last, 1 = in the order of the sorted list)
+ * func_01458358 and func_014553A8(emitter, vertices, a matrix, the axes, first, last, 1 = in the order of the sorted list)
  * ==================================================================== */
 enum { MOST = 4096, VERTS = 0xB0 };                    /* four vertices of 0x2C bytes a particle */
 struct Job {
     uint32_t self, dst, n, first, list;                /* list: 0, or behind the last pair { particle, depth }, read backwards */
     uint32_t lo, top;                                  /* the lowest particle number, and one more than the highest */
     uint32_t pos, birth, start, wide, high, angle, sign;
+    uint32_t own;                                      /* 0, or where the matrix is that the places go through */
     float row0[4], row1[4];                            /* the two axes a particle lies in */
 };
 struct Work {                                          /* one per thread */
@@ -263,18 +267,18 @@ struct Work {                                          /* one per thread */
 enum { ANGLES = 0x10000 };
 FN_ANY uint32_t particle(const Job& j, uint32_t i) { return j.list ? rd(j.list - 8 * (i + 1)) : j.first + i; }
 
-const uint32_t US_TOC = 0x019D3BACu, FN_ADDR = 0x01458358u;    /* the second of the game's three TOCs, in this function's descriptor */
+const uint32_t US_TOC = 0x019D3BACu, FN_ADDR = 0x01458358u, FN_OWN = 0x014553A8u;    /* the second of the game's three TOCs, in these functions' descriptors */
 FN_ANY uint32_t pack_axis(float x, float y, float z)   /* x and y in 11 bits, z in 10 */
 {
     return (uint32_t)to_i32(x * 1023.0f) + ((uint32_t)to_i32(y * 1023.0f) << 11) + ((uint32_t)to_i32(z * 511.0f) << 22);
 }
 
 /* reads and checks the whole job; false = the lifted code's */
-bool job_read(Job& j, ppu_context* ctx)
+bool job_read(Job& j, ppu_context* ctx, bool own)
 {
     const uint32_t self = j.self = (uint32_t)ctx->gpr[3], ma = (uint32_t)ctx->gpr[5] & ~15u, mb = (uint32_t)ctx->gpr[6] & ~15u;
     const int32_t first = (int32_t)ctx->gpr[7], last = (int32_t)ctx->gpr[8];
-    j.dst = (uint32_t)ctx->gpr[4]; j.first = (uint32_t)first; j.list = 0; j.n = 0; j.lo = 0; j.top = 0;
+    j.dst = (uint32_t)ctx->gpr[4]; j.first = (uint32_t)first; j.own = own ? ma : 0; j.list = 0; j.n = 0; j.lo = 0; j.top = 0;
     if (!in_memory(self, 0x140) || !in_memory(ma, 64) || !in_memory(mb, 64) || (self & 3) || (j.dst & 3)) return false;
     Range list = { 0, 0 };
     if ((uint32_t)ctx->gpr[9]) {
@@ -302,8 +306,8 @@ bool job_read(Job& j, ppu_context* ctx)
         const Range r = { a.at + a.size * j.lo, (uint64_t)a.at + a.size * j.top };
         if (!in_memory(a.at, (uint64_t)a.size * j.top) || !apart(wr[0], r) || !apart(wr[1], r)) return false;
     }
-    const Range self_r = { self, (uint64_t)self + 0x140 };
-    for (const Range& w : wr) if (!apart(w, self_r) || (list.hi && !apart(w, list))) return false;
+    const Range self_r = { self, (uint64_t)self + 0x140 }, own_r = { ma, (uint64_t)ma + 64 };      /* read anew for every particle */
+    for (const Range& w : wr) if (!apart(w, self_r) || (own && !apart(w, own_r)) || (list.hi && !apart(w, list))) return false;
 
     const uint32_t rows = vm_read8(self + 0xDC) ? mb : ma;
     for (uint32_t i = 0; i < 4; i++) { j.row0[i] = rdf(rows + 4 * i); j.row1[i] = rdf(rows + 16 + 4 * i); }
@@ -319,7 +323,7 @@ FN_INL void vertex(uint8_t* to, fnv xyz, const uint32_t mid[4], uint32_t u, uint
     memcpy(to, head, 12); memcpy(to + 0xC, mid, 16); memcpy(to + 0x1C, &u, 4); memcpy(to + 0x20, &v, 4); memcpy(to + 0x24, tail, 8);
 }
 /* 1 = done; 0 = the lifted code has to do it, and nothing has changed but the vertices */
-FN_FN int job_run(ppu_context* ctx, const Job& j, Work& w)
+template <bool OWN> FN_FN int job_run(ppu_context* ctx, const Job& j, Work& w)
 {
     const uint32_t self = j.self, k = rd((uint32_t)ctx->gpr[2] + 0x2434u), vscr = ctx->vscr;
     const uint32_t now_w = rd(self + 0x70);
@@ -348,6 +352,9 @@ FN_FN int job_run(ppu_context* ctx, const Job& j, Work& w)
     curve_read(height, rd(self + 0x118), NUMBER);
     curve_read(colour, rd(self + 0x108), COLOUR);
     curve_read(turn, rd(self + 0x124), NUMBER);
+
+    fnv m[4];
+    if (OWN) for (uint32_t i = 0; i < 4; i++) m[i] = v_flush(rdv(j.own + 16 * i), vscr);
 
     uint8_t* d = vm_base + j.dst;
     for (uint32_t i = 0; i < j.n && !bad; i++, d += VERTS) {
@@ -389,7 +396,15 @@ FN_FN int job_run(ppu_context* ctx, const Job& j, Work& w)
         const float x2 = (float)((double)W * (S + (double)(cs * 0.5f))), y2 = (float)((double)H * (C + (double)(sn * 0.5f)));
         const float d1[4] = { madd(x1, ax, y1 * bx), madd(x1, ay, y1 * by), madd(x1, az, y1 * bz), 1.0f };
         const float d2[4] = { madd(x2, ax, y2 * bx), madd(x2, ay, y2 * by), madd(x2, az, y2 * bz), 1.0f };
-        const fnv at = v_flush(rdv(j.pos + 16 * p), vscr), e1 = v_flush(v_loadh(d1), vscr), e2 = v_flush(v_loadh(d2), vscr);
+        fnv at;
+        if (OWN) {                                     /* (z * row 2 + x * row 0) + (w * row 3 + y * row 1) */
+            const uint32_t q0 = j.pos + 16 * p;
+            const fnv x = v_flush(v_set1(rdf(q0)), vscr), y = v_flush(v_set1(rdf(q0 + 4)), vscr), z = v_flush(v_set1(rdf(q0 + 8)), vscr), u = v_flush(v_set1(rdf(q0 + 12)), vscr);
+            const fnv xz = v_flush(v_fma(z, m[2], v_flush(v_fma(x, m[0], MZERO), vscr)), vscr);
+            const fnv yw = v_flush(v_fma(u, m[3], v_flush(v_fma(y, m[1], MZERO), vscr)), vscr);
+            at = v_flush(v_add(xz, yw), vscr);
+        } else at = v_flush(rdv(j.pos + 16 * p), vscr);
+        const fnv e1 = v_flush(v_loadh(d1), vscr), e2 = v_flush(v_loadh(d2), vscr);
         const fnv c0 = v_flush(v_add(at, e1), vscr), c1 = v_flush(v_add(at, e2), vscr), c2 = v_flush(v_sub(at, e2), vscr), c3 = v_flush(v_sub(at, e1), vscr);
         bad |= v_wild3(c0) | v_wild3(c1) | v_wild3(c2) | v_wild3(c3) | wild(u0) | wild(u1) | wild(v0) | wild(v1) | wild(size);
 
@@ -406,10 +421,12 @@ FN_FN int job_run(ppu_context* ctx, const Job& j, Work& w)
     return 1;
 }
 
+int job_run(ppu_context* ctx, const Job& j, Work& w) { return j.own ? job_run<true>(ctx, j, w) : job_run<false>(ctx, j, w); }
+
 /* ---- the switch, the compare mode ---- */
 std::atomic<int> g_mode{ -1 };                         /* -1 not read yet, 0 off, 1 on, 2 compare */
 PPU_THREAD_LOCAL int t_lifted;                         /* compare: the lifted form is running on this thread */
-std::atomic<uint64_t> g_calls{ 0 }, g_left{ 0 }, g_differ{ 0 }, g_particles{ 0 };
+std::atomic<uint64_t> g_calls{ 0 }, g_left{ 0 }, g_differ{ 0 }, g_particles{ 0 }, g_own{ 0 };
 std::atomic<int> g_shown{ 0 };
 std::atomic<unsigned long long> g_next_line{ 0 };
 
@@ -430,8 +447,8 @@ void lines()
     const unsigned long long now = ps3_qpc_us();
     unsigned long long at = g_next_line.load();
     if (now < at || !g_next_line.compare_exchange_strong(at, now + 10000000ull) || !at) return;
-    fprintf(stderr, "[fx] compare billboards: %llu calls, %llu particles, %llu left to the lifted code, %llu with differences\n",
-            (unsigned long long)g_calls, (unsigned long long)g_particles, (unsigned long long)g_left, (unsigned long long)g_differ);
+    fprintf(stderr, "[fx] compare billboards: %llu calls, %llu particles (%llu with a matrix of their own), %llu left to the lifted code, %llu with differences\n",
+            (unsigned long long)g_calls, (unsigned long long)g_particles, (unsigned long long)g_own, (unsigned long long)g_left, (unsigned long long)g_differ);
 }
 uint32_t be32(const uint8_t* p) { uint32_t v; memcpy(&v, p, 4); return __builtin_bswap32(v); }
 
@@ -450,11 +467,11 @@ void compare(ppu_context* ctx, const Job& j, Work& w)
     vm_write32(time_ea, time_was);
     *ctx = save;
     t_lifted = 1;
-    ctx->ctr = FN_ADDR;
+    ctx->ctr = j.own ? FN_OWN : FN_ADDR;
     ps3_indirect_call(ctx);
     drain(ctx);
     t_lifted = 0;
-    g_calls++; g_particles += j.n;
+    g_calls++; g_particles += j.n; if (j.own) g_own += j.n;
     if (!did) { g_left++; return; }
     const char* what = nullptr; uint32_t at = 0, n = 0, l = 0;
     const auto look = [&](const char* name, const uint8_t* native, uint32_t ea, uint32_t size) {
@@ -465,10 +482,10 @@ void compare(ppu_context* ctx, const Job& j, Work& w)
     if (!what) return;
     g_differ++;
     if (g_shown.fetch_add(1) < 10)
-        fprintf(stderr, "[fx] DIFFERENCE billboards, %s + 0x%X: native %08X, lifted %08X (emitter 0x%08X, %u particles)\n", what, at, n, l, j.self, j.n);
+        fprintf(stderr, "[fx] DIFFERENCE billboards%s, %s + 0x%X: native %08X, lifted %08X (emitter 0x%08X, %u particles)\n", j.own ? " with a matrix" : "", what, at, n, l, j.self, j.n);
 }
 
-int billboards(ppu_context* ctx, int m)
+int billboards(ppu_context* ctx, int m, bool own)
 {
     if (__builtin_expect((uint32_t)ctx->gpr[2] != US_TOC, 0)) {
         static std::atomic<int> said{ 0 };
@@ -478,7 +495,7 @@ int billboards(ppu_context* ctx, int m)
     static PPU_THREAD_LOCAL Work* w;
     if (!w && !(w = (Work*)malloc(sizeof(Work)))) return 0;
     Job j;
-    if (!job_read(j, ctx)) { if (m == 2) { g_calls++; g_left++; lines(); } return 0; }
+    if (!job_read(j, ctx, own)) { if (m == 2) { g_calls++; g_left++; lines(); } return 0; }
     if (m == 2) { compare(ctx, j, *w); lines(); }
     else {
         uint64_t args[8];                              /* r3 to r10: a curve's own function may have used them */
@@ -495,9 +512,18 @@ extern "C" int ds_fx_billboards(ppu_context* ctx)
     int m = g_mode.load(std::memory_order_relaxed);
     if (__builtin_expect(m == 0, 1)) return 0;
     if (m < 0) m = mode_init();
-    return m && !t_lifted ? billboards(ctx, m) : 0;
+    return m && !t_lifted ? billboards(ctx, m, false) : 0;
+}
+extern "C" int ds_fx_billboards_own(ppu_context* ctx)
+{
+    static const bool on = [] { const char* e = getenv("DES_FX_OWN"); return !e || atoi(e); }();
+    int m = g_mode.load(std::memory_order_relaxed);
+    if (__builtin_expect(m == 0, 1)) return 0;
+    if (m < 0) m = mode_init();
+    return m && on && !t_lifted ? billboards(ctx, m, true) : 0;
 }
 
 #else   /* a build without the vector intrinsics */
 extern "C" int ds_fx_billboards(ppu_context*) { return 0; }
+extern "C" int ds_fx_billboards_own(ppu_context*) { return 0; }
 #endif

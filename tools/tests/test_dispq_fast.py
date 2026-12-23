@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The command dispatcher with DES_DISPQ_FAST does what its chain does (NOTES fix 381), on a made-up queue, without the game.
+"""The command dispatcher with DES_DISPQ_FAST does what its chain does (NOTES fixes 381 and 397), on a made-up queue, without the game.
 
     python3 tools/tests/test_dispq_fast.py          (ten seconds, one core)
 
@@ -49,6 +49,16 @@ class Dispatcher(unittest.TestCase):
                     r = subprocess.run([exe, os.environ.get('DS_DISPQ_COMMANDS', '400000'), seed], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300,
                                        env=dict(os.environ, DES_DISPQ_BATCH=batch, DES_DISPQ_FAST=fast))
                     sys.stderr.write('batch %s fast %s: %s' % (batch, fast, r.stdout))
+                    self.assertEqual(r.returncode, 0, r.stdout)
+                    h = re.search(r'hash (.*)', r.stdout)[1]
+                    want = want or h
+                    self.assertEqual(h, want)
+            for seed in ('1', '2', '3'):                              # fix 397: two loops, lifted, compared and native
+                want = None
+                for fast, on in (('1', '0'), ('2', '1'), ('1', '1')):
+                    r = subprocess.run([exe, os.environ.get('DS_DISPQ_LOOP_CASES', '6000'), seed, 'loops'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300,
+                                       env=dict(os.environ, DES_DISPQ_BATCH='1', DES_DISPQ_FAST=fast, DES_DISPQ_LOOPS=on))
+                    sys.stderr.write('loops %s fast %s: %s' % (on, fast, r.stdout))
                     self.assertEqual(r.returncode, 0, r.stdout)
                     h = re.search(r'hash (.*)', r.stdout)[1]
                     want = want or h

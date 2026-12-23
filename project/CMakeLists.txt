@@ -70,7 +70,7 @@ option(DS_LIFT_OPT "Optimise the lifted PPU code with tools/lift_opt.py" ${DS_LI
 # set it was tested with until they have been checked there.
 if(ANDROID)
     set(DS_LIFT_OPT_PASSES_DEFAULT "drain,mem,so,cs,cr,noalias,vscr,vbyte,nan,tail")
-elseif(CMAKE_HOST_WIN32 AND WIN32)   # without noalias: with `__restrict ctx` the clang-cl build hangs at the first guest calls (fix 324)
+elseif(CMAKE_HOST_WIN32 AND WIN32)   # without noalias until it has been played more (fixes 324 and 394)
     set(DS_LIFT_OPT_PASSES_DEFAULT "drain,mem,so,cs,cr")
 elseif(DS_MAC_ARM64)   # Android's arm64 passes without noalias (fix 346)
     set(DS_LIFT_OPT_PASSES_DEFAULT "drain,mem,so,cs,cr,vscr,vbyte,nan,tail")
