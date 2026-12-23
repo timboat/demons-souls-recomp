@@ -218,9 +218,56 @@ void* pin_thread(void*) {
 // than it needs. Every 100 ms: the mean frame time since the last report; every 5 s the thread list is
 // read again (the game makes threads as it goes) and the session made anew when it changed.
 // DES_PERF_HINT=0 (des.ini) turns it off; the target is one frame of DES_FPS.
+// DES_PERF_HINT=2 (NOTES fix 448): the frame time above never falls below the target at a held frame rate, so it can only
+// ask for more speed. This way reports the work: while frames come in time, the CPU time a frame takes on the busiest
+// thread and a quarter on top (never more than 95 % of the target); when they come late, the frame time as before. Only the
+// threads that do the work are in the session (2 % of the time or more), and it is made anew only when a busy one is missing.
+struct hint_work {
+    int32_t tid[512]; int64_t cpu[512]; size_t n = 0;      // every thread and its CPU time at the last list
+    int32_t in[32]; int64_t last[32]; size_t n_in = 0;     // the session's
+    static int64_t cpu_ns(int32_t tid) {                   // the kernel's clock id of another thread's CPU time
+        struct timespec t;
+        return clock_gettime((clockid_t)((~(unsigned)tid << 3) | 6u), &t) ? -1 : t.tv_sec * 1000000000ll + t.tv_nsec;
+    }
+    // the new list; true when `in` changed
+    bool list(const int32_t* tids, size_t count, int64_t wall_ns) {
+        struct { int32_t tid; int64_t d; } top[32]; size_t nt = 0; bool missing = false;
+        static int64_t now[512];
+        for (size_t i = 0; i < count; i++) {
+            now[i] = cpu_ns(tids[i]);
+            int64_t was = -1;
+            for (size_t k = 0; k < n; k++) if (tid[k] == tids[i]) { was = cpu[k]; break; }
+            const int64_t d = was < 0 || now[i] < 0 ? 0 : now[i] - was;
+            if (d * 50 < wall_ns) continue;
+            bool have = false;
+            for (size_t k = 0; k < n_in; k++) have |= in[k] == tids[i];
+            if (!have && d * 10 >= wall_ns) missing = true;
+            size_t at = nt < 32 ? nt++ : 32;
+            for (; at > 0 && top[at - 1].d < d; at--) if (at < 32) top[at] = top[at - 1];
+            if (at < 32) { top[at].tid = tids[i]; top[at].d = d; }
+        }
+        memcpy(tid, tids, count * sizeof *tids); memcpy(cpu, now, count * sizeof *now); n = count;
+        for (size_t k = 0; k < n_in; k++) if (cpu_ns(in[k]) < 0) missing = true;   // one has ended
+        if (!nt || (n_in && !missing)) return false;
+        for (size_t k = 0; k < nt; k++) { in[k] = top[k].tid; last[k] = cpu_ns(in[k]); }
+        n_in = nt;
+        return true;
+    }
+    int64_t busiest() {                                    // since the last call
+        int64_t m = 0;
+        for (size_t k = 0; k < n_in; k++) {
+            const int64_t c = cpu_ns(in[k]);
+            if (c >= 0 && last[k] >= 0 && c - last[k] > m) m = c - last[k];
+            last[k] = c;
+        }
+        return m;
+    }
+};
 void* hint_thread(void*) {
     const char* off = getenv("DES_PERF_HINT");
     if (off && *off == '0') return nullptr;
+    static hint_work work_;
+    hint_work* const work = off && *off == '2' ? &work_ : nullptr;
     void* lib = dlopen("libandroid.so", RTLD_NOW);
     if (!lib) return nullptr;
     typedef void* (*get_manager_t)();
@@ -249,8 +296,23 @@ void* hint_thread(void*) {
             size_t n = 0;
             if (DIR* d = opendir("/proc/self/task")) {
                 while (dirent* e = readdir(d))
-                    if (e->d_name[0] != '.' && n < 512) tids[n++] = atoi(e->d_name);
+                    if (e->d_name[0] != '.' && n < 512) {
+                        // the background pipeline list (rsx_vulkan_pipes.h) is no part of a frame's work
+                        char p[64], c[16] = "";
+                        snprintf(p, sizeof p, "/proc/self/task/%s/comm", e->d_name);
+                        if (FILE* f = fopen(p, "r")) { if (!fgets(c, sizeof c, f)) c[0] = 0; fclose(f); }
+                        if (strncmp(c, "rsx_vk_list", 11)) tids[n++] = atoi(e->d_name);
+                    }
                 closedir(d);
+            }
+            if (work) {
+                static struct timespec w0;
+                struct timespec w;
+                clock_gettime(CLOCK_MONOTONIC, &w);
+                const bool fresh = work->list(tids, n, (w.tv_sec - w0.tv_sec) * 1000000000ll + (w.tv_nsec - w0.tv_nsec));
+                w0 = w;
+                if (fresh) { n = work->n_in; memcpy(tids, work->in, n * sizeof *tids); n_threads = 0; }
+                else n = 0;
             }
             if (n && n != n_threads) {
                 if (session) close_session(session);
@@ -264,7 +326,14 @@ void* hint_thread(void*) {
         const unsigned frames = ppu_boot_frames_presented();
         struct timespec t;
         clock_gettime(CLOCK_MONOTONIC, &t);
-        const int64_t dt = (t.tv_sec - t0.tv_sec) * 1000000000ll + (t.tv_nsec - t0.tv_nsec);
+        int64_t dt = (t.tv_sec - t0.tv_sec) * 1000000000ll + (t.tv_nsec - t0.tv_nsec);
+        if (work && frames != frames0) {
+            const int64_t k = (int64_t)(frames - frames0);
+            int64_t w = work->busiest() * 5 / 4, most = target_ns * k * 95 / 100;
+            if (w > most) w = most;
+            // a frame count over 100 ms jumps by one either way: late is more than a frame too long
+            if (w > 0 && dt < target_ns * (k + 1)) dt = w;
+        }
         if (session && frames != frames0 && dt > 0) report(session, dt / (int64_t)(frames - frames0));
         if (frames != frames0 && dt > 0) perfrec::adpf(target_ns, dt / (int64_t)(frames - frames0));
         frames0 = frames;
@@ -384,9 +453,15 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
     def("PS3RECOMP_VK_FULLSCREEN", "1");
     def("RSX_VK_ASYNC_SHADERS", "1");
     def("PS3RECOMP_SPIRV_CACHE", (F + "/cache/spirv").c_str());
+    // The game's own shader files: their pairs are compiled in the background at the first start (NOTES fix 436).
+    def("PS3RECOMP_DISC_SHADERS", (G + "/PS3_GAME/USRDIR/SHADER").c_str());
     // The SPU command dispatcher (NOTES fixes 145, 150).
     def("DES_DISPQ_BATCH", "1");
     def("SPU_DISPQ_WAIT", "1");
+    // The native and parallel parts of fixes 372 to 397 (NOTES fix 435); NAME=0 in des.ini turns one back.
+    for (const char* k : {"DES_DISPQ_FAST", "DES_LOCK_TICKET", "DES_JOBS_WAKE", "DES_DRAW_NATIVE", "DES_FX_SPU", "DES_FX_NATIVE",
+                          "DES_BREAK_NATIVE", "DES_PHYS_NATIVE"}) def(k, "1");
+    def("DES_PHYS_THREADS", "3");
     // The cheap report lines (play.sh).
     def("AUDIO_RATE", "1");
     def("DES_STEP_STATS", "1");
@@ -404,6 +479,9 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
     // 200 %), DES_MAX_FPS above 60. For 60 and a custom rate the window also tells Android its frame rate
     // (DES_ANDROID_FRAME_RATE, rsx_vulkan_backend.c), so 40 fps gets a 120 Hz panel.
     if (const char* fps = getenv("DES_FPS")) {
+        // Even frame pacing (NOTES fix 434, rsx_vulkan_pace.h): the rate each frame is held for. DES_PACE=0 = as before.
+        { const int n = atoi(fps); char v[16];
+          if (strcmp(fps, "unlimited") != 0 && n <= 120) { snprintf(v, sizeof v, "%d", n >= 31 ? n : 30); def("DES_PACE_FPS", v); } }
         if (!strcmp(fps, "60")) {
             def("DES_60FPS", "1"); def("PS3_VBLANK_HZ", "120"); def("PS3_CLOCK_SCALE", "200");
             def("DES_ANDROID_FRAME_RATE", "60");
@@ -423,6 +501,16 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
                 fprintf(stderr, "[android] DES_FPS=%s: use 30, 60, unlimited or a whole number 31-240; 30 it is\n", fps);
             }
         }
+        // At 30 (NOTES fix 433). The game leaves the 3D scene out of the frame after one that took more than 36.3 ms; here that
+        // frame takes its whole slot all the same, so nothing is won and a picture is lost: DES_FRAME_SKIP=0. The step is a
+        // fixed 1/30 s with and without it. And a frame that is late gets its vblank when it is done, not at the next point
+        // of the 60 Hz grid, up to 16.7 ms later (fix 384): it is 34 ms long then and not 50. DES_FRAME_SKIP=-1,
+        // GCM_DRAIN_TICKS=0 and DES_LATE_FRAME=0 in des.ini turn the three back.
+        if (!getenv("DES_60FPS")) {
+            def("DES_FRAME_SKIP", "0"); def("GCM_DRAIN_TICKS", "1"); def("DES_LATE_FRAME", "1");
+        }
+        // The panel rate asked for beside the activity's display mode (rsx_vulkan_backend.c, vk_android_frame_rate).
+        if (const char* hz = getenv("DES_DISPLAY_HZ"); !hz || atof(hz) > 0) def("DES_PACE_PANEL", hz ? hz : "120");
     }
     if (getenv("PS3RECOMP_SPIRV_CACHE")) mkdirs(getenv("PS3RECOMP_SPIRV_CACHE"));
     // Landscape only. The backend's window is resizable, and SDL then asks Android for any orientation

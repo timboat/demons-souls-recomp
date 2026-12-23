@@ -301,9 +301,10 @@ public class DeSActivity extends SDLActivity {
     /** The display mode of 120 Hz (same resolution) for this window only, when the panel has one: a 30 fps game
      *  whose frame runs late is then on screen at the next 1/120 s instead of the next 1/60 s (a 40 ms frame at 41.7
      *  ms, not 50; NOTES fix 222). DES_DISPLAY_HZ=<n> in files/des.ini or the launcher screen's launcher.ini asks for
-     *  another rate, 0 for the system's own choice. */
+     *  another rate, 0 for the system's own choice. A panel without a 120 Hz mode gets its fastest one that every
+     *  frame fits a whole number of times (30 fps: 90 or 60, not 144; NOTES fix 434). */
     private void applyDisplayRate() {
-        float want = 120f;
+        float want = 0f, fps = 30f;
         try {
             File dir = getExternalFilesDir(null);
             // The launcher screen's file first, then des.ini, which wins (as android_main.cpp reads them).
@@ -314,18 +315,29 @@ public class DeSActivity extends SDLActivity {
                     String line;
                     while ((line = r.readLine()) != null) {
                         line = line.trim();
-                        if (line.startsWith("DES_DISPLAY_HZ=")) want = Float.parseFloat(line.substring(15).trim());
+                        if (line.startsWith("DES_DISPLAY_HZ=")) { want = Float.parseFloat(line.substring(15).trim()); if (want <= 0f) want = -1f; }
+                        if (line.startsWith("DES_FPS=")) {
+                            try { fps = Float.parseFloat(line.substring(8).trim()); } catch (NumberFormatException e) { fps = 0f; /* unlimited */ }
+                        }
                     }
                 }
             }
         } catch (Exception e) { return; }
-        if (want <= 0f) return;
+        if (want < 0f) return;
+        final boolean asked = want > 0f;
+        if (!asked) want = 120f;
         Display d = getWindowManager().getDefaultDisplay();
         Display.Mode cur = d.getMode(), best = null;
         for (Display.Mode m : d.getSupportedModes()) {
             if (m.getPhysicalWidth() != cur.getPhysicalWidth() || m.getPhysicalHeight() != cur.getPhysicalHeight()) continue;
             if (Math.abs(m.getRefreshRate() - want) < 1.0f) best = m;
         }
+        if (best == null && !asked && fps > 0f)
+            for (Display.Mode m : d.getSupportedModes()) {
+                if (m.getPhysicalWidth() != cur.getPhysicalWidth() || m.getPhysicalHeight() != cur.getPhysicalHeight()) continue;
+                float n = m.getRefreshRate() / fps;
+                if (n > 0.99f && Math.abs(n - Math.round(n)) < 0.01f * n && (best == null || m.getRefreshRate() > best.getRefreshRate())) best = m;
+            }
         if (best == null) return;
         WindowManager.LayoutParams lp = getWindow().getAttributes();
         lp.preferredDisplayModeId = best.getModeId();

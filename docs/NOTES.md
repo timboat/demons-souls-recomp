@@ -7266,3 +7266,60 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       With DES_PHYS_THREADS=3, DES_DISPQ_FAST, DES_LOCK_TICKET, DES_JOBS_WAKE, GCM_DRAIN_TICKS, DES_LATE_FRAME, DES_DRAW_NATIVE, DES_FX_SPU, DES_FX_NATIVE, DES_BREAK_NATIVE and DES_PHYS_NATIVE: CPU 85.6 -> 79.1 ms a frame,
       frames over 50 ms 88 -> 63. With DES_FRAME_SKIP=0 (fix 72) too: 44, and none without the 3D scene (before 2 to 4%). They are still off by default.
     - Why the rest is uneven: the hand-over scatters over 9 ms with nothing that ties it to the panel (329 of 434 late frames). A pipeline that is in no cache costs 25 to 50 ms on the render thread.
+433. **Android at 30: no frame without its scene, and a late frame is 34 ms long, not 50 (branch thor30, 2026-12-23).**
+    - The frame skip of fix 72 fires when a frame took over 36.3 ms, 3 ms more than normal. Here the skipped frame takes a whole slot all the same, so a picture was lost and nothing won. DES_FRAME_SKIP=0 at 30.
+      The step at 30 is a fixed 1/30 s with and without the skip, so the game's speed does not depend on it: a lost slot is lost either way, as on the console. (Fix 72's longer step is only for more than 30 fps.)
+    - GCM_DRAIN_TICKS=1 and DES_LATE_FRAME=1 (fix 384) at 30: a frame that needs 34 ms used to wait for the 60 Hz point at 50. Up to 6.7 ms late are caught up within the next frame.
+    - GCM_PUMP_THREAD=1 (deliver the vblank handler at once, on a thread of its own) works on Linux, Mac and Android too now. Off: not measured.
+434. **Android: every frame stays on the screen for the same time (branch thor30, 2026-12-23; DES_PACE=0 = as before).**
+    - At 30 fps the game made its frames evenly, but nothing tied them to the panel: they were shown at the first refresh after they were done, and the hand-over scatters over 9 to 11 ms, more than one refresh of 8.3 ms.
+      In a model on recorded times only 73 % of the frames stood for exactly 33.3 ms, standing still.
+    - Now (rsx_vsync_pace.h, rsx_vulkan_pace.h): a frame is meant for the refresh K after the last one (4 at 120 Hz, 2 at 60, 3 at 90); one that cannot make it is shown as soon as it can, and the next ones are K apart from there.
+      The time goes with the present (VK_GOOGLE_display_timing); half a refresh before the one meant, so the system takes that one.
+    - The game's 60 Hz clock takes the panel's refreshes (the lock of fixes 53 and 102, which had no refreshes on Android). They come from the times the system gives back for frames that were shown, five frames later.
+    - The smallest spare time of the last 180 frames is steered to 4 ms by moving that clock a little against the panel, normally at most 0.5 %. After a stall, with more than half a frame of extra delay, up to 2 % for a second or two.
+      So the delay a stall leaves goes away without a short frame. At most one and a half frames wait; beyond that one is shown short. While more than a fifth of the frames are late the clock is left alone.
+    - Without display timing: the refreshes come from AChoreographer (four looks, five times a second), and a second small thread presents late. The thread that drains the commands and gives the vblanks never waits for a refresh, only if two
+      frames are waiting already.
+    - Log, every 5 s: "[pace] on, 150 frames in 5.0 s, on the screen: 99.33 % exactly 33.3 ms ...". It measures with DES_PACE=0 too, so both can be compared. Scenes with fewer than 300 draws are counted as "without a scene".
+    - The panel is also asked for 120 Hz with ANativeWindow_setFrameRate: the activity's display mode alone may not keep the system from going to 60. Not proven to be needed.
+    - Tests: test_vsync_pace.c (PC; 30, 40, 60, 120 fps, panels of 60, 90, 120, 144 Hz, a mode change, stalls, a game that is too slow, recorded times), test_vulkan_pace.c (arm64, run on the Thor: both ways, flush, lost swapchain, the real choreographer).
+435. **Android: the speed switches of fixes 372 to 397 are on (branch thor30, 2026-12-23).**
+    - DES_PHYS_THREADS=3, DES_DISPQ_FAST, DES_LOCK_TICKET, DES_JOBS_WAKE, DES_DRAW_NATIVE, DES_FX_SPU, DES_FX_NATIVE, DES_BREAK_NATIVE and DES_PHYS_NATIVE = 1 at every frame rate (android_main.cpp); each =0 in des.ini turns its own back.
+      Their compare modes showed no difference on the Thor (fix 432).
+436. **Android: no frame waits for a pipeline (branch thor30, 2026-12-23; RSX_VK_ASYNC_PIPELINES=0 = as before).**
+    - The Adreno driver compiles per pair of vertex and fragment program: 28 to 41 ms for a new pair on a big core (up to 79), 0.3 ms for one its cache holds; render state, stride and target format are free. The render thread asked at the draw:
+      up to 487 ms in one frame of a first visit, 14 to 16 ms in the frame of the first break of every session.
+    - Now the workers of RSX_VK_ASYNC_SHADERS build the whole pipeline. Until it is there an ordinary draw is left out (after 3 ms of waiting a frame at most), as on the PC (fix 62). Draws into the picture itself, full-screen passes (menus, filters) and
+      one-shot targets still wait, whatever it takes. Shadow and depth passes and draws inside an occlusion count wait 6 ms a frame at most, then one object's shadow is a frame or two late.
+    - Every pipeline this install has used (pipelines.bin) is built at each start and kept, so the engine finds it finished. pipekeys.bin says which shaders a key of the engine led to: nothing is translated either. It holds for one build (its build id)
+      and one set of RSX_*, DES_RES_* and LD_RES_* switches; anything else starts it anew. RSX_VK_PIPE_KEYS=2 compares.
+    - The pairs this install has not used yet come from the player's own files (PS3_GAME/USRDIR/SHADER/*.shaderbnd, or .dcx in the PS3's EDGE form): 161 vertex and 1,260 fragment programs, 4,970 pairs by the rules of their names and by what one
+      writes and the other reads. 216 of the 216 pairs of disc programs that a Thor had recorded in play are among them, with the same text. They are compiled once per driver version and build, for the driver's cache; an interrupted run goes on at the next start.
+    - The list's threads: three at nice 10 while no scene is drawn; with 150 draws a frame or more two, at nice 19, on the slowest class of cores only. The workers for what the game is waiting for go first.
+    - A cube map bound to a unit the program does not sample is no longer part of the key: 304 recorded pairs were 223. RSX_ENGINE_CUBE_BOUND=1 = as before.
+    - Translating new programs costs the render thread 0.2 to 0.4 ms each and an arrival brings 25 at once: 4 ms a frame at most, the rest of the ordinary draws a frame later.
+    - The recorded lists are written by the cache's thread, not by the render thread.
+440. **Android: the audio mix thread sleeps until its block is due (branch thor30, 2026-12-23; AUDIO_SLEEP=0 = as before).**
+    - Before every 5.33 ms block it slept in 1 ms steps and then read the clock over and over for the last 1.5 ms. Now one clock_nanosleep to an absolute time. The AUDIO_RATE line also says how late it woke ("late N mean N max ms"). The thread is called "audio mix".
+    - Expected from the profile of study_spu.md: about 5 ms of CPU a frame at 30 fps. Not measured in the game yet.
+441. **SPU jobs start without copying the local store twice (SPU_JOB_DIRECT, 1 = default, 0 = as before, 2 = both and compared).**
+    - A task's program went into a scratch store and from there into the SPU's. Now it is loaded straight into the SPU's. Expected 1.0 to 1.2 ms a frame on the job threads.
+442. **Lifted SPU code on arm64: shuffle without byte swaps, and no debug probes in local store accesses (DS_SPU_LS_NODIAG, on for Android; DES_SPU_DIAG=1 keeps them).**
+    - Image 6: 338,850 lines of assembly before, 334,199 with the shuffle, 271,321 without the probes, 207,014 with 443 as well.
+    - A build without the probes says so at the start if one is asked for in the environment.
+443. **SPU single floats on arm64: the CPU rounds toward zero, only that form in the build (DS_SPU_RZ_ONLY; DES_SPU_RZ=0 = both forms, SPU_FLOAT_RZ=1 picks it, as before).**
+    - The branch at every operation is gone. One operand goes through an empty asm, so the compiler does not work out constants with the wrong rounding.
+    - On the Thor: 190.8 million lanes (class pairs, exponent triples) against the exact reference, 0 differ; constants and double precision 0 differ. DES_SPU_RZ=check compares while playing.
+    - With the branch it had saved about 2.4 to 3.3 of 25 ms of SPU job time in breaks. Without the branch: not measured.
+444. **Android: an SPU thread that waits stops in WFE instead of reading the clock (SPU_WFE=0 = as before).**
+    - The wait for a lost reservation, the dispatcher's wait for a queue and the wait at the ticket lock. A write to the watched line wakes it; the kernel's timer events wake it after 100 us at the latest, so the spin times are 50 us shorter.
+      Off by itself on a kernel without those events.
+    - On the Thor: a store is seen after 297 ns on average, 7.9 us at most (before 383 ns and 301 us). A 50 us wait without a store takes 105 us on average, 156 at most.
+445. **Imports, system calls and indirect calls without a search.** The search over all lifted functions for the name of the caller ran at every import; now the raw return address is kept and the reader (hang report, sampler) searches.
+    The table of recent indirect calls uses its odd places too. Two environment reads per call are gone. Expected 0.2 to 0.4 ms a frame, most of it Havok.
+446. **The vsse pass has NEON forms (Android; before, x86 only).** On the Thor every one of the 182 forms is equal to the lifted code; common ones take about 1.8 ns instead of 9.
+447. **PPU vector floats on arm64: NaN rule in 2 instructions instead of 10, NEON forms of vmaxfp, vminfp, vrefp, vrsqrtefp, vcmpequw, vslw, no run-time switch per operation.**
+    - 56 million vectors on the Thor against the scalar reference, 0 differ (both settings of VSCR[NJ], every pair of special values). tools/tests/neon_shim knows the new operations and gives Arm's NaN.
+    - Instructions in Havok's contact functions, with 446: 0124A108 18,800 to 12,089; 0124C948 22,261 to 14,171; 012550A8 25,090 to 19,975; 01260F38 15,344 to 11,737; 01258160 9,660 to 5,299. Time in the game: not measured.
+448. **Android: DES_PERF_HINT=2 reports the work of the busiest thread, not the frame time.** At a held 30 the frame time says "just on time" for ever, so the system never learns there is room (or none). Default stays 1 until an A/B shows a gain.
