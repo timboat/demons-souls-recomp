@@ -6920,5 +6920,8 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       together a frame) and sscanf in des_pt_rect (0.02 ms): small, left alone.
     - Results on the Thor, against the build before, alternating: the longest frame when 200 objects break (3,299 pieces, Stonefang) went from 111.7 ms (109 to 115) to 102.3 (98 to 107) at 60 fps, 4 pairs, and from
       123.5 (113 to 131) to 106.3 (97 to 113) at 30, 5 pairs. The frame rate over the seconds after a break, 28 objects at once, and standing in 1-1 (57.2 and 57.1 fps, one pair) did not change beyond the spread.
-      In a profile VirtualQuery has no sample any more (25.5 and 31.5 ms of user time in the 5 s around the breaks before). Leaving the app and coming back, and a second start: fine.
+      With 28 objects at 30 the mean of the longest frame was higher after (92 against 106 ms); four runs of the night
+      before without the fix had 109 to 125 there, so this looks like spread, but these runs do not prove it. In a profile VirtualQuery has no sample any more (25.5 and 31.5 ms of user time in the 5 s around the breaks before). Leaving the app and coming back, and a second start: fine.
       Not measured: Linux, the Mac, other devices.
+    - Checked again on the Thor by a second program, not kept: 4,000 random changes of protection (sizes from 1 byte to 384 KB, at the start and the end of guest memory and in the stacks), and after each 60 random ranges of
+      up to 16 KB compared with what the kernel lets be read. 240,000 ranges, 104,000 of them closed, no difference.
