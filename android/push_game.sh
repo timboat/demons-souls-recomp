@@ -64,12 +64,11 @@ fi
 # The mod menu's item list, made from your game files as the desktop setup makes it (NOTES fix 380). The menu's Items page
 # needs it; without a Python the rest works the same.
 PY=${DES_PY:-}
-if [ -z "$PY" ]; then
-  for c in "${DES_VENV:-$DES_ROOT/.venv}/bin/python" "${DES_VENV:-$DES_ROOT/.venv}/Scripts/python.exe"; do
-    [ -x "$c" ] && PY=$c && break
+if [ -z "$PY" ]; then      # tried, not only looked for: Windows has a python3 that only opens its store
+  for c in "${DES_VENV:-$DES_ROOT/.venv}/bin/python" "${DES_VENV:-$DES_ROOT/.venv}/Scripts/python.exe" python3 python; do
+    "$c" -c "import zlib" >/dev/null 2>&1 && PY=$c && break
   done
 fi
-[ -n "$PY" ] || PY=$(command -v python3 || command -v python || true)
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 ITEMS=/sdcard/.desrecomp_items.tsv
