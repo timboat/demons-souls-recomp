@@ -38962,10 +38962,10 @@ index ba6c18e..aeb07ba 100644
  
 diff --git a/libs/video/rsx_vsync_pace.h b/libs/video/rsx_vsync_pace.h
 new file mode 100644
-index 0000000..364ffce
+index 0000000..3c3d77d
 --- /dev/null
 +++ b/libs/video/rsx_vsync_pace.h
-@@ -0,0 +1,236 @@
+@@ -0,0 +1,232 @@
 +/*
 + * ps3recomp - even frame pacing on a panel with a fixed refresh rate (Demon's Souls NOTES fix 434)
 + *
@@ -38989,6 +38989,8 @@ index 0000000..364ffce
 +#define RVP_WIN   180      /* frames the smallest spare time is taken from (6 s at 30) */
 +#define RVP_FLY   16       /* frames whose screen time is not known yet */
 +#define RVP_RATE  64       /* frames the share of late ones is taken from */
++#define RVP_SURE  8        /* gaps between refreshes until the period counts as measured */
++#define RVP_OFF   0.03     /* how far a panel may be from the rate asked for (118 for 120 Hz) */
 +#define RVP_MS    1000000ll
 +
 +typedef struct {
@@ -38996,6 +38998,9 @@ index 0000000..364ffce
 +    double  period;        /* 0: no grid */
 +    double  nominal;       /* what the system says the period is */
 +    int     bad;
++    int64_t prev;          /* the last sample */
++    double  sum_t, sum_k;  /* time and refreshes between samples, the old ones fading */
++    int     n;             /* how many went in */
 +} rvp_grid;
 +
 +typedef struct { uint32_t id; int64_t ready, slot, show, shift, moved; int state; } rvp_fly;   /* state 1: in cadence, 0: free */
@@ -39028,48 +39033,39 @@ index 0000000..364ffce
 +static inline int64_t rvp_after(const rvp_grid* g, int64_t t)
 +{ return g->base + rvp_round(ceil((double)(t - g->base) / g->period - 1e-3) * g->period); }
 +
-+/* The period the system names wanders: on the AYN Thor 8.3333 and 8.4837 ms a second apart, while the panel stays at 8.338.
-+ * Taken as it is, that looked like another display mode, and the grid started over several times a minute. So: the rate a
-+ * panel can have that is nearest, within 2.5 %. Another value stays as it is. */
-+static inline double rvp_panel_period(double ns)
-+{
-+    static const double hz[] = { 48, 50, 60, 72, 75, 80, 90, 96, 100, 120, 144, 165, 180, 240 };
-+    double best = ns, off = 0.025;
-+    for (unsigned i = 0; i < sizeof hz / sizeof hz[0]; i++) {
-+        const double p = 1e9 / hz[i], d = ns > 0 ? fabs(ns / p - 1) : 1;
-+        if (d < off) { off = d; best = p; }
-+    }
-+    return best;
-+}
-+
-+/* t: a refresh happened then. nominal: the period as the system gives it (0: unknown, keep). */
++/* t: a refresh happened then. nominal: the period as the system gives it (0: unknown, keep).
++ * The period is measured from the samples. The system's word only tells another display mode (more than 5 % away): the AYN
++ * Thor's "120 Hz" panel runs at 117.9 to 118.0 Hz, a little faster as it warms up, and the system says 8.3333 and 8.4837 ms in turn. */
 +static inline void rvp_grid_sample(rvp_grid* g, int64_t t, double nominal)
 +{
-+    nominal = rvp_panel_period(nominal);
-+    if (nominal > 0 && fabs(nominal - g->nominal) > nominal * 0.01) {   /* first sample, or another display mode */
-+        g->nominal = g->period = nominal; g->base = g->seen = t; g->bad = 0; return;
++    if (nominal > 0 && fabs(nominal - g->nominal) > nominal * 0.05) {   /* first sample, or another display mode */
++        g->nominal = g->period = nominal; g->base = g->seen = g->prev = t; g->bad = g->n = 0; g->sum_t = g->sum_k = 0; return;
 +    }
 +    if (!(g->period > 0)) return;
++    const double dt = (double)(t - g->prev), n = floor(dt / g->period + 0.5);
++    if (n >= 1) {
++        /* refreshes since the last sample: sure up to 12 of them, with the period still 2 % off */
++        if (n <= 12 && fabs(dt - n * g->period) < g->period * 0.3) {
++            g->sum_t = g->sum_t * 0.97 + dt; g->sum_k = g->sum_k * 0.97 + n; g->n++;
++            const double m = g->sum_t / g->sum_k;
++            g->period = m < g->nominal * 0.96 ? g->nominal * 0.96 : m > g->nominal * 1.04 ? g->nominal * 1.04 : m;
++        }
++        g->prev = t;
++    }
 +    const double k = floor((double)(t - g->base) / g->period + 0.5);
 +    const double err = (double)(t - g->base) - k * g->period;
-+    if (fabs(err) > g->period / 8) {        /* not on the grid: believed when it stays so */
-+        if (++g->bad >= 4) { g->base = g->seen = t; g->period = g->nominal; g->bad = 0; }
++    if (g->n < RVP_SURE) g->base = t;       /* the period is not sure yet: from one sample to the next */
++    else if (fabs(err) > g->period / 8) {   /* not on the grid: believed when it stays so */
++        if (++g->bad >= 4) { g->base = g->seen = t; g->bad = 0; }
 +        return;
-+    }
++    } else g->base += rvp_round(k * g->period + err * 0.2);
 +    g->bad = 0;
-+    if (k >= 1) {
-+        const double lo = g->nominal * 0.995, hi = g->nominal * 1.005;
-+        g->period += err / k * 0.03;
-+        if (g->period < lo) g->period = lo;
-+        if (g->period > hi) g->period = hi;
-+    }
-+    g->base += rvp_round(k * g->period + err * 0.2);
 +    if (t > g->seen) g->seen = t;
 +}
 +
-+/* A grid is good for two seconds after the last sample. */
++/* A grid is good once its period is measured, and for two seconds after the last sample. */
 +static inline int rvp_grid_ok(const rvp_grid* g, int64_t now)
-+{ return g->period > 0 && now - g->seen < 2000 * RVP_MS; }
++{ return g->period > 0 && g->n >= RVP_SURE && now - g->seen < 2000 * RVP_MS; }
 +
 +static inline void rvp_init(rvp* p, double fps, double reserve_ms, int steer)
 +{
@@ -39086,7 +39082,7 @@ index 0000000..364ffce
 +static inline void rvp_pick_k(rvp* p)
 +{
 +    const double r = (double)p->frame / p->g.period, k = floor(r + 0.5);
-+    const int nk = p->frame > 0 && k >= 1 && k <= 16 && fabs(r - k) < 0.015 * k ? (int)k : 0;
++    const int nk = p->frame > 0 && k >= 1 && k <= 16 && fabs(r - k) < (k < 5 ? RVP_OFF * k : 0.15) ? (int)k : 0;
 +    if (nk != p->k) { p->k = nk; rvp_restart(p); }
 +}
 +
@@ -48792,10 +48788,10 @@ index 0000000..cec4658
 +}
 diff --git a/libs/video/tests/test_vsync_pace.c b/libs/video/tests/test_vsync_pace.c
 new file mode 100644
-index 0000000..41899f3
+index 0000000..ca90de5
 --- /dev/null
 +++ b/libs/video/tests/test_vsync_pace.c
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,172 @@
 +/* rsx_vsync_pace.h against a model of the panel: frames of a perfect clock, stalls, other rates, a mode change, and recorded
 + * hand-over times (argv: files with one time in microseconds a line; prints a table, checks nothing there).
 + *   clang -O2 -I libs/video libs/video/tests/test_vsync_pace.c -o t && ./t [files] */
@@ -48823,7 +48819,7 @@ index 0000000..41899f3
 +    return s;
 +}
 +
-+static int wander;   /* the period the system names changes every second, as on the AYN Thor (8.3333 / 8.4837 ms) */
++static double named[2];   /* the period the system names, another one every second; 0: the panel's own */
 +typedef struct { int n; double exact, over50, over67, wait, waitmax; double moved; unsigned cut; double min_spare; } result;
 +/* w[i]: hand-over times on an ideal game clock (ns, from 0). mode 0: as before (free clock, no wish), 1: paced with display
 + * timing, 2: paced without feedback. skip: frames at the start left out of the count */
@@ -48847,7 +48843,7 @@ index 0000000..41899f3
 +        stretch = (double)now;
 +        rvp_plan pl = { 0, 0, 0 };
 +        if (mode == 1) {
-+            while (qn > 5) { rvp_grid_sample(&p.g, q_t[qh % 64] + (int64_t)((rnd() - .5) * 60e3), wander && i / 30 % 2 ? d.P * 1.0175 : d.P * 1.0002); rvp_shown(&p, q_id[qh % 64], q_t[qh % 64], q_lead[qh % 64]); qh++; qn--; }
++            while (qn > 5) { rvp_grid_sample(&p.g, q_t[qh % 64] + (int64_t)((rnd() - .5) * 60e3), named[0] > 0 ? named[i / 30 % 2] : d.P * 1.0002); rvp_shown(&p, q_id[qh % 64], q_t[qh % 64], q_lead[qh % 64]); qh++; qn--; }
 +            pl = rvp_frame(&p, (uint32_t)i + 1, now, 1);
 +        } else if (mode == 2) {
 +            const double k = floor(((double)now - d.phase) / d.P);
@@ -48933,11 +48929,13 @@ index 0000000..41899f3
 +    a = run(W, n, d60, 30, 4, 0, 150, 200, 0, end); b = run(W, n, d60, 30, 4, 1, 0, 200, 0, end);
 +    show("30 at 60 before", a); show("30 at 60 paced", b); CHECK(b.exact > 99.95, "30 at 60");
 +
-+    /* the system's word for the period wanders, the panel does not */
-+    n = make(30, 12000, 9, 0, 0); wander = 1;
-+    b = run(W, n, d120, 30, 4, 1, 0, 200, 0, end); show("30 at 120, named period wanders", b); CHECK(b.exact > 99.9, "wandering period");
-+    wander = 0;
-+    CHECK(fabs(rvp_panel_period(8483700) - 1e9 / 120) < 1 && fabs(rvp_panel_period(16666666) - 1e9 / 60) < 1 && rvp_panel_period(9500000) == 9500000 && rvp_panel_period(0) == 0, "panel period");
++    /* the AYN Thor: a "120 Hz" panel that runs at 117.9, and a system that says 120.0 and 117.87 in turn, or 120 only */
++    { panel thor = d120; thor.P = 8480500; n = make(30, 12000, 9, 0, 0);
++      a = run(W, n, thor, 30, 4, 0, 0, 200, 0, end); show("30 at 117.9 before", a);
++      named[0] = 8333333; named[1] = 8483700; b = run(W, n, thor, 30, 4, 1, 0, 200, 0, end); show("30 at 117.9, named in turn", b); CHECK(b.exact > 99.9, "panel at 117.9, two names");
++      named[1] = 8333333; b = run(W, n, thor, 30, 4, 1, 0, 200, 0, end); show("30 at 117.9, named 120", b); CHECK(b.exact > 99.9, "panel at 117.9, named 120");
++      n = make(60, 12000, 5, 0, 0); b = run(W, n, thor, 60, 4, 1, 0, 200, 0, end); show("60 at 117.9, named 120", b); CHECK(b.exact > 99.8, "60 at 117.9");
++      named[0] = named[1] = 0; }
 +
 +    /* a stall of 100 ms every 600 frames: one long frame each, no short ones, the delay goes away */
 +    n = make(30, 12000, 9, 600, 100);
@@ -51497,7 +51495,7 @@ index 35052c6..00545a7 100644
  #ifdef __cplusplus
  }
 diff --git a/runtime/ppu/tests/boot_main.cpp b/runtime/ppu/tests/boot_main.cpp
-index a55afb0..b2e3530 100644
+index a55afb0..434500c 100644
 --- a/runtime/ppu/tests/boot_main.cpp
 +++ b/runtime/ppu/tests/boot_main.cpp
 @@ -42,6 +42,11 @@
@@ -51835,7 +51833,7 @@ index a55afb0..b2e3530 100644
      /* Window caption: $PS3_TITLE wins, else the TITLE field PARAM.SFO already
       * gave cellGame, else a neutral name. It used to fall back to a specific
       * other title, so every port announced itself as that game. */
-@@ -479,42 +674,140 @@ static DWORD WINAPI vblank_ticker(LPVOID)
+@@ -479,42 +674,145 @@ static DWORD WINAPI vblank_ticker(LPVOID)
          rsx_ok = (rsx_backend_init(rsx_w, rsx_h, _title) == 0);
      }
      fprintf(stderr, "[rsx] backend init %s\n", rsx_ok ? "OK -- window open" : "FAILED");
@@ -51910,10 +51908,15 @@ index a55afb0..b2e3530 100644
 +                   * dp * q / p from a moving base put ticks on a different lattice each refresh:
 +                   * 68.7 instead of 66.7 Hz ticks in a test. */
 +                  const double n = dp / vb_period_us;   /* ticks per refresh */
++#ifdef __ANDROID__
++                  const double lock_off = 0.03;    /* the AYN Thor's 120 Hz panel runs at 118 (Demon's Souls fix 450), and frames are held for it */
++#else
++                  const double lock_off = 0.015;
++#endif
 +                  double p = 0, q = 0;
 +                  for (int qi = 1; qi <= 4 && !q; qi++) {
 +                      const double pi = floor(n * qi + 0.5);
-+                      if (pi >= 1 && pi <= 8 * qi && fabs(n * qi - pi) < 0.015 * pi) { p = pi; q = qi; }
++                      if (pi >= 1 && pi <= 8 * qi && fabs(n * qi - pi) < lock_off * pi) { p = pi; q = qi; }
 +                  }
 +                  if (q) {
 +                      const double pg = dp * q / p, step = dp / p, g0 = (double)vb + phase * pg;
@@ -51987,7 +51990,7 @@ index a55afb0..b2e3530 100644
              fired++;
          }
          if (fired >= 240) next_tick = now;   /* fell too far behind -> resync */
-@@ -523,10 +816,7 @@ static DWORD WINAPI vblank_ticker(LPVOID)
+@@ -523,10 +821,7 @@ static DWORD WINAPI vblank_ticker(LPVOID)
           * at 16ms per fence wave's six passes paced the guest to ~7 fps.
           * The real RSX writes those fences in microseconds. */
          if (rsx_ok) {
@@ -51999,7 +52002,7 @@ index a55afb0..b2e3530 100644
              cellGcm_rsx_process_fifo();
          }
          /* YDKJ_INJECT_Q3: the main thread polls q3 (load/state-complete) each frame but
-@@ -538,7 +828,17 @@ static DWORD WINAPI vblank_ticker(LPVOID)
+@@ -538,7 +833,17 @@ static DWORD WINAPI vblank_ticker(LPVOID)
              if(++s_q3 % 8 == 0){ int r=sys_event_queue_inject(qid, 0x1234, 0, 0, 0);
                static int _n=0; if(_n++<12) fprintf(stderr,"[INJQ3] injected q%u event rc=%d\n",qid,r); } }
          if (rsx_ok) {
@@ -52017,7 +52020,7 @@ index a55afb0..b2e3530 100644
              if (getenv("YDKJ_PACETRACE")) {
                  static ULONGLONG s_win=0; static int s_pf=0, s_pres=0; static ULONGLONG s_presms=0;
                  s_pf += fired; s_pres++;
-@@ -934,45 +1234,45 @@ static DWORD WINAPI debug_console(LPVOID param)
+@@ -934,45 +1239,45 @@ static DWORD WINAPI debug_console(LPVOID param)
              dump_threads("console", self);
          } else if (!strcmp(verb, "find32") && sscanf(cmd, "%*s %x", &a) == 1) {
              /* find32 <hex>: every aligned big-endian u32 equal to <hex> in committed
@@ -52092,7 +52095,7 @@ index a55afb0..b2e3530 100644
          } else if (!strcmp(verb, "prof") && sscanf(cmd, "%*s %u %u", &a, &b) >= 1) {
              dbg_prof((DWORD)a, b ? b : 5);
          } else if (!strcmp(verb, "hle")) {
-@@ -1083,8 +1383,145 @@ static LONG WINAPI vm_commit_veh(EXCEPTION_POINTERS* ep)
+@@ -1083,8 +1388,145 @@ static LONG WINAPI vm_commit_veh(EXCEPTION_POINTERS* ep)
  }
  #endif
  
@@ -52238,7 +52241,7 @@ index a55afb0..b2e3530 100644
      /* <PPU ELF> [--username NAME] [--psnr host[:port]], flags in any order. */
      const char* elf = NULL;
      const char* username = NULL;
-@@ -1106,6 +1543,7 @@ int main(int argc, char** argv)
+@@ -1106,6 +1548,7 @@ int main(int argc, char** argv)
  
  #ifdef _WIN32
  #pragma comment(lib, "winmm.lib")
@@ -52246,7 +52249,7 @@ index a55afb0..b2e3530 100644
      timeBeginPeriod(1);   /* 1ms timer resolution: the default ~15.6ms granularity
                             * inflates every sub-15ms wait (the game's event polls,
                             * usleeps) and throttled the whole title. */
-@@ -1136,13 +1574,36 @@ int main(int argc, char** argv)
+@@ -1136,13 +1579,36 @@ int main(int argc, char** argv)
      /* Reserve the full 4 GB guest space; pages commit on first touch via the VEH. */
      AddVectoredExceptionHandler(1, guard_report_veh);  /* diagnose 0x80000001 silent deaths */
      AddVectoredExceptionHandler(1, vm_commit_veh);
@@ -52284,7 +52287,7 @@ index a55afb0..b2e3530 100644
  
      uint32_t entry = ppu_load_elf(elf);
      if (!entry) { printf("load failed\n"); return 1; }
-@@ -1242,7 +1703,8 @@ int main(int argc, char** argv)
+@@ -1242,7 +1708,8 @@ int main(int argc, char** argv)
  #ifdef _WIN32
      fprintf(stderr, "[boot] MAIN guest thread tid=%lu\n", (unsigned long)GetCurrentThreadId());
  #endif

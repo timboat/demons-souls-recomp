@@ -7328,7 +7328,10 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       With one spare image Vulkan does not promise a third, and the wait held the lock the present needed: a hang. The frame taken out counts now. A search over every order of the two threads' steps finds the hang with
       the old rule (3, 4 and 5 images) and none with the new one; test_vulkan_pace.c checks the number of images that are out. The Thor has display timing and does not come here.
     - The disc's list was marked as done although the driver's cache could not be written (full storage): it was never built again, and the hitches of 436 stayed. Now only a written file ends it.
-450. **Android: the frame pacing of 434 let go of the screen several times a minute (2026-12-23).** Seen in its first run on the AYN Thor.
-    - vkGetRefreshCycleDurationGOOGLE gives 8.3333 and 8.4837 ms in turn there, while the panel stays at 8.338. More than 1 % apart was taken for another display mode: the grid started over, the game's clock was let go
-      ("[vblank-lock] not locking ... 117.8 Hz"), and the frames until then went out unpaced. At the title screen 98 to 99 % of the frames stood for exactly 33.3 ms while it held, 60 to 83 % otherwise.
-    - Now the period named is taken as the nearest rate a panel can have, within 2.5 % (rvp_panel_period). test_vsync_pace.c has the case: 82.5 % before, 100 % now.
+450. **Android: the frame pacing of 434 did not hold on a panel that is not quite 120 Hz (2026-12-23).** Seen in its first run on the AYN Thor.
+    - The Thor's "120 Hz" panel runs at 117.9 to 118.0 Hz (screen times of ten recordings, SurfaceFlinger's and Vulkan's; a little faster as it warms up). vkGetRefreshCycleDurationGOOGLE says 8.3333 and 8.4837 ms in turn.
+      The first was taken as the truth and the second as another display mode. So the grid was off by 1.8 %, one frame in seven shown a refresh early and the next one long, or it was let go ("[vblank-lock] not locking ... 117.8 Hz").
+      At the title screen 60 to 83 % of the frames stood for exactly four refreshes; 98 to 99 % in the few stretches with the right period.
+    - Now the period is measured from the refreshes themselves; the system's word only tells another display mode (more than 5 % away). A panel may be 3 % off the rate wanted, on Android also for the game's 60 Hz clock.
+      At 30 the game then makes 29.5 frames a second there and runs 1.8 % slow: the step stays 1/30 s. At 60 the step follows the real time.
+    - test_vsync_pace.c has this panel: 60 % and 33 % with the two old ways, 100 % now. (Commit 240a450 rounded the period to 120 Hz instead, which is wrong.)
