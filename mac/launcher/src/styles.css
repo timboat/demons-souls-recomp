@@ -205,9 +205,10 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--a
 textarea { resize: vertical; font-family: var(--mono); font-size: 12px; }
 select {
   width: auto; min-width: 240px; appearance: none; -webkit-appearance: none; padding-right: 32px; cursor: pointer;
-  background-image: linear-gradient(45deg, transparent 50%, var(--accent) 50%), linear-gradient(135deg, var(--accent) 50%, transparent 50%);
-  background-position: calc(100% - 17px) 50%, calc(100% - 12px) 50%;
-  background-size: 5px 5px; background-repeat: no-repeat;
+  /* the arrow in one piece: two halves showed a line between them at 150 % */
+  background-image: conic-gradient(from -45deg at 50% 100%, var(--accent) 90deg, transparent 0);
+  background-position: calc(100% - 12px) 50%;
+  background-size: 10px 5px; background-repeat: no-repeat;
 }
 .opt select { flex: none; }
 label { display: block; }
@@ -277,6 +278,7 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px rg
 .notice p { margin: 0 0 8px; }
 .card > .row { margin-top: 12px; }
 .card > .row:first-child { margin-top: 0; }
+#mod-archives > .row { margin: 10px 0 6px; }
 .toolbar { margin: 12px 0 4px; }
 
 /* ---- home ----------------------------------------------------------------- */

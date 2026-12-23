@@ -6854,7 +6854,8 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       written out. Four words with spaces of which two or more are wrong: misspelt. Still taken as a PC's name: one code word alone ("tiger"), and "big-red-gaming-pc". The Linux launcher
       (linux/native/launcher.py coop_problem) still starts with an unfinished code joined by hyphens.
     - Play page: the ends of g and p were cut off in the names; "Antisserrilhamento" broke before its last letter; the numbers beside the sliders of More picture options stood outside their row, and
-      "Desligado" outside the card; "recomp . Windows" broke after the dot; two cards in Troubleshooting touched; the mods buttons were indented.
+      "Desligado" outside the card; "recomp . Windows" broke after the dot; two cards in Troubleshooting touched; the mods buttons were indented; the
+      arrow of the lists, made of two halves, had a line down its middle at 150 %.
     - The start: dark window, then the finished page, 0.8 to 1.7 s after the window (the longer times with a new WebView2 folder). No white picture, no Mac page.
     - WebView2 gone, half there (its loader without the browser program) or not installed, for our own process only: one box each time, and the program ends.
     - For tests: Tauri's window library (tao force_window_active) sends one made-up Alt key when Windows does not let the new window come to the front. It counts as input: a script that waits for
