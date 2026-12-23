@@ -6918,3 +6918,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Looked for the same elsewhere: nothing else reads /proc/self/maps while playing (gpu_driver.cpp does once at the start; the other VirtualQuery calls are switches for diagnosis or Windows code).
       /proc/self/task is read once for the timer slack check and to find the sound thread, and at intervals of a second or more by DES_PIN, the performance hints and the recorder: never per frame. In the stored profiles the next ones are getenv in the SPU worker and system call paths (about 0.15 ms of all threads
       together a frame) and sscanf in des_pt_rect (0.02 ms): small, left alone.
+    - Results on the Thor, against the build before, alternating: the longest frame when 200 objects break (3,299 pieces, Stonefang) went from 111.7 ms (109 to 115) to 102.3 (98 to 107) at 60 fps, 4 pairs, and from
+      123.5 (113 to 131) to 106.3 (97 to 113) at 30, 5 pairs. The frame rate over the seconds after a break, 28 objects at once, and standing in 1-1 (57.2 and 57.1 fps, one pair) did not change beyond the spread.
+      In a profile VirtualQuery has no sample any more (25.5 and 31.5 ms of user time in the 5 s around the breaks before). Leaving the app and coming back, and a second start: fine.
+      Not measured: Linux, the Mac, other devices.
