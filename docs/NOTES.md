@@ -7261,3 +7261,8 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       had a number of "bodies" of 4,096 or more and addresses outside the memory. Now only the class
       whose function the queue would call is Class01859D90's (0x001DFD58) is counted. The same check in DES_BREAK_TRACE, and in DES_BREAK_SPREAD (ds_break_native.cpp), which read the same fields: there such an entry is
       never kept back (a case in test_break_native.cpp). That no other entry has this fault is not proven: the class of the one that crashed is not known.
+    - All switches of 372 to 397 in their compare modes at Stonefang (28 and 200 objects): 0 differences on arm64.
+    - Evenness at 30 fps, from the panel's own present times (SurfaceFlinger --latency), a route of 4.5 minutes, two runs each: 80% of the frames are held exactly 33.3 ms, before the merge, after it and with its switches on.
+      With DES_PHYS_THREADS=3, DES_DISPQ_FAST, DES_LOCK_TICKET, DES_JOBS_WAKE, GCM_DRAIN_TICKS, DES_LATE_FRAME, DES_DRAW_NATIVE, DES_FX_SPU, DES_FX_NATIVE, DES_BREAK_NATIVE and DES_PHYS_NATIVE: CPU 85.6 -> 79.1 ms a frame,
+      frames over 50 ms 88 -> 63. With DES_FRAME_SKIP=0 (fix 72) too: 44, and none without the 3D scene (before 2 to 4%). They are still off by default.
+    - Why the rest is uneven: the hand-over scatters over 9 ms with nothing that ties it to the panel (329 of 434 late frames). A pipeline that is in no cache costs 25 to 50 ms on the render thread.
