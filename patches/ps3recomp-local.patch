@@ -62130,7 +62130,7 @@ index 8b976c05..e759fa7b 100644
      { static int _n=0, st = -1; if (st < 0) st = getenv("SEMTID") ? 1 : 0;
        if (st && _n < 60000)
 diff --git a/runtime/syscalls/sys_timer.c b/runtime/syscalls/sys_timer.c
-index 3a02281..d7f88ad 100644
+index 3a02281..581706b 100644
 --- a/runtime/syscalls/sys_timer.c
 +++ b/runtime/syscalls/sys_timer.c
 @@ -8,6 +8,11 @@
@@ -62179,7 +62179,7 @@ index 3a02281..d7f88ad 100644
      uint64_t q = (uint64_t)s_qpc_freq.QuadPart;
      return (d / q) * PS3_TIMEBASE_FREQ + (d % q) * PS3_TIMEBASE_FREQ / q;
  #else
-@@ -134,7 +159,98 @@ static void write_be64(uint32_t addr, uint64_t val)
+@@ -134,7 +159,100 @@ static void write_be64(uint32_t addr, uint64_t val)
   *
   * r3 = microseconds
   * -----------------------------------------------------------------------*/
@@ -62265,7 +62265,9 @@ index 3a02281..d7f88ad 100644
 +int64_t sys_timer_usleep(ppu_context* ctx)
 +{
 +    if (ctx->gpr[3] != 30) return sys_timer_usleep_do(ctx);
-+    const uint32_t from = vm_read32((uint32_t)ctx->gpr[1] + 0x94u);
++    uint32_t from;   /* the caller of the program's own sleep function (its frame is 0x80 bytes) */
++    memcpy(&from, vm_base + (uint32_t)ctx->gpr[1] + 0x94u, 4);
++    from = __builtin_bswap32(from);
 +    gcm_lf_queue(0, from);
 +    const int64_t r = sys_timer_usleep_do(ctx);
 +    gcm_lf_queue(0, from + 1u);
@@ -62278,7 +62280,7 @@ index 3a02281..d7f88ad 100644
  {
      uint64_t usec = LV2_ARG_U64(ctx, 0);
      ppu_thread_note_block(ctx->thread_id);   /* PS3_PRIO_START */
-@@ -244,18 +360,32 @@ int64_t sys_timer_usleep(ppu_context* ctx)
+@@ -244,18 +362,32 @@ int64_t sys_timer_usleep(ppu_context* ctx)
          ppu_log_host_chain("usleep1ms"); } }
  
  #ifdef _WIN32
@@ -62316,7 +62318,7 @@ index 3a02281..d7f88ad 100644
      } else if (usec > 0) {
          /* Sub-millisecond sleep. Sleep()/waitable timers round up to the
           * ~0.5-1 ms scheduler quantum, far too coarse for a guest that relies
-@@ -277,10 +407,37 @@ int64_t sys_timer_usleep(ppu_context* ctx)
+@@ -277,10 +409,37 @@ int64_t sys_timer_usleep(ppu_context* ctx)
      }
  #else
      if (usec > 0) {
@@ -62358,7 +62360,7 @@ index 3a02281..d7f88ad 100644
      }
  #endif
  
-@@ -300,7 +457,8 @@ int64_t sys_timer_sleep(ppu_context* ctx)
+@@ -300,7 +459,8 @@ int64_t sys_timer_sleep(ppu_context* ctx)
  #ifdef _WIN32
      Sleep(sec * 1000);
  #else
@@ -62368,7 +62370,7 @@ index 3a02281..d7f88ad 100644
  #endif
  
      return CELL_OK;
-@@ -363,6 +521,8 @@ int64_t sys_time_get_current_time(ppu_context* ctx)
+@@ -363,6 +523,8 @@ int64_t sys_time_get_current_time(ppu_context* ctx)
      LARGE_INTEGER now;
      QueryPerformanceCounter(&now);
  
