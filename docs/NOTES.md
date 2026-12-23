@@ -6885,12 +6885,16 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Fixed: the mod menu's Items page was empty, because only the desktop setup makes items.tsv. push_game.sh makes it now (2,066 items). The build in Termux does not yet.
     - Fixed: push_game.sh a second time ended with an error after the copy: chmod on files the game had written itself (*.sdat.dec).
     - Fixed: two log lines that reported a fault where there was none: "the foreground event never came" on every normal return (the event comes just after the focus), and "FAILED" of the
-      timer slack check for the app's Java threads.
+      timer slack check for the app's Java threads. The check now knows the game's threads by name (ts_game_thread) and fails only for those; test_timer_slack.c has both cases (passed on the Thor).
     - First seen on a device, and right: the recorder (files, MARK, stop, SHARE RECORDING, pull_perf.sh, report), the mod menu's size and all five pages, a teleport from it, the Graphics driver row with System
       (no driver was loaded: that part of fix 365 is still untested), the test level and its save folder rule.
     - Breaks at 30 fps: 200 objects at once in Stonefang (3,047 pieces) 29.6 fps over 5 s, worst frame 109 ms; the test level, 150 objects (3,858 pieces) 25.9, its small row of barrels exploding 17.8 (worst frame 121 ms).
     - The randomiser has no row on the first screen. Its changed files (25, 7.5 MB) work through PS3_GAME_OVERLAY / PS3_GAME_OVERLAY_FROM and a PS3_GAMEDATA_ROOT of their own in des.ini: 1-1 had Assassins and Gargoyles.
       The test level does not work that way: the mod menu looks for it in the game folder itself.
     - Open: some seconds after a return the sound runs up to 0.35 s late and catches up within about 10 s; the version before does the same. First visits to a place stall for 130 to 490 ms while pipelines are built.
+    - Speed against main (ba4d4fc), alternating runs of the same save, frame times of every frame: no scene is slower. Standing in 1-1 at 60: 57.6 fps both (5 runs each, 10 s). Walking there at 60: 55.8 and 55.9
+      (3 each, but the heat limit cut half of the runs to 3 to 7 s). 28 and then 200 objects (3,299 pieces) broken in Stonefang at 60: 48.7 and 49.4 (7 each, 10 to 13 s), longest frame about 118 ms in both. At 30: 30.00
+      standing, 29.8 to 29.9 walking, 29.3 to 29.5 with the breaks (2 each). A long session at 60 was not measured.
+    - For later: in the frame of a break 16 to 25 ms of SPU thread time (all threads together) go to VirtualQuery, which reads /proc/self/maps here: the first DMA to each new 64 KB page asks it (mfc_ea_commit_page_slow).
     - Heat: at 60 fps the CPU as a whole (cpuss sensors) reached 80 C after about a minute in 1-1, single cores 95. At 30 it stayed at about 65 to 70 there. So no long run at 60 was made.
-    - Not tested: touch controls (the Thor's own pad hides them), a custom driver, boss rush, 60 fps breaks, the European, Asian and Japanese discs, other devices.
+    - Not tested: touch controls (the Thor's own pad hides them), a custom driver, boss rush, the European, Asian and Japanese discs, other devices.
