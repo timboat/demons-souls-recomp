@@ -57,5 +57,25 @@ fi
 # them (Permission denied on EBOOT.elf; Pixel 10, Android 17). Open them to everyone: only the app and adb
 # can reach this folder anyway.
 "$ADB" shell chmod -R a+rwX "$DST/game" "$DST/input.toml"
+# The mod menu's item list, made from your game files as the desktop setup makes it (NOTES fix 380). The menu's Items page
+# needs it; without a Python the rest works the same.
+PY=${DES_PY:-}
+if [ -z "$PY" ]; then
+  for c in "${DES_VENV:-$DES_ROOT/.venv}/bin/python" "${DES_VENV:-$DES_ROOT/.venv}/Scripts/python.exe"; do
+    [ -x "$c" ] && PY=$c && break
+  done
+fi
+[ -n "$PY" ] || PY=$(command -v python3 || command -v python || true)
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+ITEMS=/sdcard/.desrecomp_items.tsv
+if [ -n "$PY" ] && "$PY" "$(winp "$DES_ROOT/tools/make_item_catalog.py")" --game "$(winp "$SRC")" --gamedata "$(winp "$TMP")" --quiet &&
+   "$ADB" push -q "$(winp "$TMP/modmenu/items.tsv")" "$ITEMS" >/dev/null &&
+   "$ADB" shell "d='$DST/gamedata'; mkdir -p \"\$d/modmenu\" && cp '$ITEMS' \"\$d/modmenu/items.tsv\" && rm '$ITEMS' &&
+                 chmod a+rw \"\$d/modmenu/items.tsv\" && { chmod a+rwx \"\$d\" \"\$d/modmenu\" 2>/dev/null || true; }"; then
+  echo "the mod menu's item list is there"
+else
+  echo "note: no item list for the mod menu (its Items page stays empty; everything else works)"
+fi
 [ -f "$here/des.ini" ] && "$ADB" shell chmod a+rw "$DST/des.ini"
 echo "done: $DST"
