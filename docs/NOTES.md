@@ -7250,6 +7250,8 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       the PUT of the dispatcher's cursor, which gives the entries back, is seen before they have been read;
       a job's results, stored with PUT, are seen after the PUT or PUTLLC that says they are there.
       Now one `dmb ishld` after what a GET or GETLLAR read, and one `dmb ishst` before a PUT, a PUTLLC that writes, PUTLLUC and SDCRZ (MFC_LD_DONE and MFC_ST_ORDER in runtime/spu/spu_dma.h). Nothing on x86.
+    - Test: runtime/spu/tests/test_mfc_order.c, the real mfc_do_transfer against a thread that plays the PPU, 2 s on each of six pairs of cores of the Thor. Without the barriers 5,358 of 88 million results were not there yet
+      when the SPU's position said so (4,873 of them with the PPU on core 7 and the SPU on core 3); with them none of 77 million. The other two orders are allowed by the architecture but did not show in this test.
     - PS3_FTRACE_DETAIL's note of who woke an SPU: its time is now stored last and read first (release, acquire); it only feeds the timeline.
     - Read and left as they are: ds_lock_native.cpp (the ticket is taken with a compare and swap under the lock-line lock, the turn read with acquire), ds_phys_native.cpp and DES_PHYS_THREADS (integers; the threads meet
       through the guest's own lwarx, stwcx. and sync, which are real fences here), ds_const_upload (a full fence before the ring's one position store), des_shadow_run and des_units_skip (an SPU's own local store only).
