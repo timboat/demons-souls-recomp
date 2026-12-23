@@ -315,7 +315,7 @@ index 0000000..ba2f0b9
 +#endif /* PS3EMU_THREAD_QOS_H */
 diff --git a/include/ps3emu/timer_slack.h b/include/ps3emu/timer_slack.h
 new file mode 100644
-index 0000000..6b18214
+index 0000000..22d9d1f
 --- /dev/null
 +++ b/include/ps3emu/timer_slack.h
 @@ -0,0 +1,64 @@
@@ -371,7 +371,7 @@ index 0000000..6b18214
 +typedef struct {
 +    int threads;      /* threads of the process */
 +    int one;          /* answered 1 ns */
-+    int other;        /* answered something else: the only failures */
++    int other;        /* answered something else: failures, but for the Java threads of an Android app */
 +    int realtime;     /* SCHED_FIFO / RR / DEADLINE: the kernel gives them no slack, not counted */
 +    int unverified;   /* no answer (signal blocked, ...) or the value could not be read */
 +} ps3_timer_slack_counts;
@@ -44674,15 +44674,16 @@ index 00000000..2b16e6c2
 +#endif
 diff --git a/runtime/diag/tests/test_timer_slack.c b/runtime/diag/tests/test_timer_slack.c
 new file mode 100644
-index 0000000..c75d9d5
+index 0000000..f9f3534
 --- /dev/null
 +++ b/runtime/diag/tests/test_timer_slack.c
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,134 @@
 +/*
 + * test_timer_slack: ps3_timer_slack_init sets 1 ns slack on the main thread, a thread started after it
 + * inherits it, the thread start hook sets it, and DES_TIMER_SLACK=0 leaves every slack alone. Each thread reads its own
 + * prctl(PR_GET_TIMERSLACK). ps3_timer_slack_check must count a waiting thread as verified and one that blocks every
-+ * signal as not verified (never as a pass). Linux and Android; elsewhere it prints SKIP and succeeds.
++ * signal as not verified (never as a pass). A game thread that lost its 1 ns must fail the check; one of an Android app's
++ * own Java threads (binder...) must not. Linux and Android; elsewhere it prints SKIP and succeeds.
 + *
 + *   cc -Iinclude runtime/diag/tests/test_timer_slack.c runtime/diag/timer_slack.c -lpthread -o test_timer_slack
 + *   ./test_timer_slack        (1 ns everywhere)     ./test_timer_slack off   (DES_TIMER_SLACK=0: unchanged)
@@ -44716,6 +44717,29 @@ index 0000000..c75d9d5
 +    return NULL;
 +}
 +
++/* A thread with another slack: named as one of the game's, then as one of Android's. */
++static void* loser(void* arg)
++{
++    prctl(PR_SET_NAME, (unsigned long)arg, 0, 0, 0);
++    prctl(PR_SET_TIMERSLACK, 50000UL, 0, 0, 0);
++    return waiter(NULL);
++}
++
++static int check_loser(const char* name, int want)
++{
++    pthread_t t;
++    ps3_timer_slack_counts c;
++    s_ready = s_stop = 0;
++    if (pthread_create(&t, NULL, loser, (void*)name) != 0) return 1;
++    while (__atomic_load_n(&s_ready, __ATOMIC_SEQ_CST) < 1) usleep(1000);
++    const int ok = ps3_timer_slack_check(&c);
++    __atomic_store_n(&s_stop, 1, __ATOMIC_SEQ_CST);
++    pthread_join(t, NULL);
++    if (ok == want && c.other == 1) return 0;
++    printf("FAIL: a thread \"%s\" at 50 us: check %d, want %d (%d not 1 ns)\n", name, ok, want, c.other);
++    return 1;
++}
++
 +/* One waiting thread, then a second one that cannot answer. */
 +static int check_counts(void)
 +{
@@ -44733,6 +44757,12 @@ index 0000000..c75d9d5
 +    __atomic_store_n(&s_stop, 1, __ATOMIC_SEQ_CST);
 +    pthread_join(a, NULL);
 +    pthread_join(b, NULL);
++    fail += check_loser("ppu test", 0);
++#if defined(__ANDROID__)
++    fail += check_loser("binder:1_1", 1);
++#else
++    fail += check_loser("binder:1_1", 0);
++#endif
 +    return fail;
 +}
 +
@@ -44784,10 +44814,10 @@ index 0000000..c75d9d5
 +#endif
 diff --git a/runtime/diag/timer_slack.c b/runtime/diag/timer_slack.c
 new file mode 100644
-index 0000000..7c627ca
+index 0000000..4e81b76
 --- /dev/null
 +++ b/runtime/diag/timer_slack.c
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,195 @@
 +/*
 + * ps3recomp - 1 ns timer slack for every host thread (Linux, Steam Deck, Android)
 + *
@@ -44799,7 +44829,9 @@ index 0000000..7c627ca
 + * game does not have, so each thread gets one signal and calls prctl(PR_GET_TIMERSLACK) itself. A line like
 + *   [timer-slack] check: 41 threads: 37 at 1 ns, 0 not 1 ns, 2 real-time (not counted), 2 not verified
 + * is the data to read. Only "; ok" at the end is a pass: a thread that does not answer or cannot read its
-+ * value makes it "NOT VERIFIED". Real-time threads have no timer slack and are not failures.
++ * value makes it "NOT VERIFIED". Real-time threads have no timer slack and are not failures. On Android the app's
++ * own Java threads keep the system's 50 us and are only counted: a failure there is one of the game's threads
++ * (ts_game_thread), and those are the names listed.
 + * The signal can end one sleep or wait early (EINTR) in each thread, once.
 + */
 +#if defined(__linux__) && !defined(_GNU_SOURCE)
@@ -44858,14 +44890,36 @@ index 0000000..7c627ca
 +    return 0;
 +}
 +
-+static void ts_add_name(char* list, size_t cap, int tid, const int* ns)
++static void ts_thread_name(int tid, char* name, size_t cap)
 +{
-+    char p[64], name[32] = "?";
-+    const size_t len = strlen(list);
-+    if (len + 48 >= cap) return;
++    char p[64];
++    snprintf(name, cap, "?");
 +    snprintf(p, sizeof p, "/proc/self/task/%d/comm", tid);
 +    FILE* f = fopen(p, "r");
-+    if (f) { if (fgets(name, sizeof name, f)) name[strcspn(name, "\n")] = 0; fclose(f); }
++    if (f) { if (fgets(name, (int)cap, f)) name[strcspn(name, "\n")] = 0; fclose(f); }
++}
++
++#if defined(__ANDROID__)
++/* Is this one of the game's threads? By its name: the runtime names its threads (ps3_thread_name), SDL its own, and a
++ * thread that called into Java is "Thread-<n>" (the render thread is one). The rest of the process is Android's: the UI,
++ * the garbage collector, binder... They were there before ours or were not started by them. */
++static int ts_game_thread(int tid)
++{
++    static const char* const ours[] = { "ppu ", "spu", "raw spu", "rsx", "audio mix", "lv2 timer", "SDLThread", "SDLAudio", "Thread-" };
++    char name[32];
++    ts_thread_name(tid, name, sizeof name);
++    for (size_t i = 0; i < sizeof ours / sizeof ours[0]; i++)
++        if (!strncmp(name, ours[i], strlen(ours[i]))) return 1;
++    return 0;
++}
++#endif
++
++static void ts_add_name(char* list, size_t cap, int tid, const int* ns)
++{
++    char name[32];
++    const size_t len = strlen(list);
++    if (len + 48 >= cap) return;
++    ts_thread_name(tid, name, sizeof name);
 +    if (ns) snprintf(list + len, cap - len, "%s%s=%d", len ? " " : "", name, *ns);
 +    else    snprintf(list + len, cap - len, "%s%s", len ? " " : "", name);
 +}
@@ -44899,6 +44953,7 @@ index 0000000..7c627ca
 +
 +    char bad[256], silent[192];
 +    bad[0] = silent[0] = 0;
++    int failed = 0;             /* threads that should be at 1 ns and are not */
 +    for (int i = 0; i < n; i++) {
 +        const ts_answer* a = NULL;
 +        for (int k = 0; k < TS_MAX && !a; k++)
@@ -44909,21 +44964,22 @@ index 0000000..7c627ca
 +        if (policy == 1 || policy == 2 || policy == 6) c.realtime++;            /* FIFO, RR, DEADLINE */
 +        else if (!a || a->ns < 0) { c.unverified++; ts_add_name(silent, sizeof silent, asked[i], NULL); }
 +        else if (a->ns == 1) c.one++;
-+        else { c.other++; ts_add_name(bad, sizeof bad, asked[i], &a->ns); }
++        else {
++            c.other++;
++#if defined(__ANDROID__)
++            if (!ts_game_thread(asked[i])) continue;
++#endif
++            failed++;
++            ts_add_name(bad, sizeof bad, asked[i], &a->ns);
++        }
 +    }
 +
-+#if defined(__ANDROID__)
-+    /* The app's Java threads (UI, garbage collector, binder...) were there before ours or are not started by them: they
-+     * keep Android's 50 us and wait on no timer of the game. A profile that resets the slack would leave none at 1 ns. */
-+    const int ok = c.one > 0 && !c.unverified;
-+#else
-+    const int ok = c.one > 0 && !c.other && !c.unverified;
-+#endif
++    const int ok = c.one > 0 && !failed && !c.unverified;
 +    fprintf(stderr, "[timer-slack] check: %d threads: %d at 1 ns, %d not 1 ns%s%s%s, %d real-time (not counted), "
 +                    "%d not verified%s%s%s; %s\n",
 +            c.threads, c.one, c.other, bad[0] ? " (" : "", bad, bad[0] ? ")" : "", c.realtime,
 +            c.unverified, silent[0] ? " (" : "", silent, silent[0] ? ")" : "",
-+            ok ? "ok" : c.other ? "FAILED: probably moved to a profile that resets the slack" : "NOT VERIFIED");
++            ok ? "ok" : failed || !c.one ? "FAILED: probably moved to a profile that resets the slack" : "NOT VERIFIED");
 +    if (out) *out = c;
 +    return ok;
 +}

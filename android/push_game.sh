@@ -78,6 +78,7 @@ if [ -n "$PY" ] && "$PY" "$(winp "$DES_ROOT/tools/make_item_catalog.py")" --game
                  chmod a+rw \"\$d/modmenu/items.tsv\" && { chmod a+rwx \"\$d\" \"\$d/modmenu\" 2>/dev/null || true; }"; then
   echo "the mod menu's item list is there"
 else
+  "$ADB" shell "rm -f '$ITEMS'" 2>/dev/null || true
   echo "note: no item list for the mod menu (its Items page stays empty; everything else works)"
 fi
 [ -f "$here/des.ini" ] && "$ADB" shell chmod a+rw "$DST/des.ini"
