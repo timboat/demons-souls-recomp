@@ -45014,10 +45014,18 @@ index 0000000..4e81b76
 +void ps3_timer_slack_init(void) {}
 +#endif
 diff --git a/runtime/memory/vm.h b/runtime/memory/vm.h
-index bde031ae..4c2e2784 100644
+index bde031a..e6959b6 100644
 --- a/runtime/memory/vm.h
 +++ b/runtime/memory/vm.h
-@@ -138,7 +138,18 @@ static inline uint32_t vm_host_page_size(void)
+@@ -29,6 +29,7 @@
+   #include <sys/mman.h>
+   #include <signal.h>
+   #include <unistd.h>
++  #include "vm_pagemap.h"
+ #endif
+ 
+ #ifdef __cplusplus
+@@ -138,16 +139,31 @@ static inline uint32_t vm_host_page_size(void)
   * All PS3 guest address translation goes through this:
   *   host_ptr = vm_base + guest_addr
   * -----------------------------------------------------------------------*/
@@ -45036,7 +45044,135 @@ index bde031ae..4c2e2784 100644
 +PS3_HIDDEN extern uint8_t* vm_base;
  
  #ifndef _WIN32
- /* mprotect over the host pages covering [addr, addr+size). */
+-/* mprotect over the host pages covering [addr, addr+size). */
++/* mprotect over the host pages covering [addr, addr+size). Every later change of a guest page's protection comes
++ * through here, so this is where the DMA guard's page map hears of it (vm_pagemap.h, fix 420). */
+ static inline int vm__mprotect_pages(uint32_t addr, uint32_t size, int prot)
+ {
+     uint64_t pg = vm_host_page_size();
+     uint64_t a0 = (uint64_t)addr & ~(pg - 1u);
+     uint64_t a1 = ((uint64_t)addr + size + pg - 1u) & ~(pg - 1u);
+-    return mprotect(vm_base + a0, (size_t)(a1 - a0), prot);
++    if (prot == PROT_NONE) vm_pagemap_set(a0, a1 - a0, 0);
++    const int rc = mprotect(vm_base + a0, (size_t)(a1 - a0), prot);
++    if (rc == 0 && prot != PROT_NONE) vm_pagemap_set(a0, a1 - a0, 1);
++    return rc;
+ }
+ #endif
+ 
+@@ -288,6 +304,7 @@ static inline void vm_shutdown(void)
+ #ifdef _WIN32
+     VirtualFree(vm_base, 0, MEM_RELEASE);
+ #else
++    vm_pagemap_stop();
+     munmap(vm_base, (size_t)VM_TOTAL_SIZE);
+ #endif
+ 
+diff --git a/runtime/memory/vm_pagemap.h b/runtime/memory/vm_pagemap.h
+new file mode 100644
+index 0000000..61fb02b
+--- /dev/null
++++ b/runtime/memory/vm_pagemap.h
+@@ -0,0 +1,99 @@
++/*
++ * ps3recomp - what the host knows about the guest arena's pages (POSIX)
++ *
++ * The SPU DMA guard (mfc_ea_range_committed, runtime/spu/spu_dma.h) keeps one bit per 64 KB guest page in
++ * g_vm_page_bitmap and asks VirtualQuery about a page whose bit is clear. On Windows that is a cheap system call, and
++ * it has to be asked: guest memory is committed piece by piece there. On Linux and Android the shim answers it by
++ * reading /proc/self/maps as text, once for every page an SPU touches first: 16 to 25 ms of thread time in one frame
++ * when many objects break in Demon's Souls on an AYN Thor.
++ *
++ * There is nothing to ask on these hosts. The boot harness maps the whole arena readable and writable at once, so it
++ * says so here (vm_pagemap_start), and vm.h, the only place that changes a protection afterwards, reports each change
++ * (vm_pagemap_set). So the bits are right before the first DMA, and a page with a closed part (a stack's guard page)
++ * is looked up in a table of 4 KB pages. No system call, and SPU threads only read.
++ *
++ * A host that maps memory another way and does not call vm_pagemap_start keeps the VirtualQuery path as it was.
++ * Memory shared by header, one merged definition per program, like g_spu_coh_bits: fixtures link unchanged.
++ */
++#ifndef PS3_VM_PAGEMAP_H
++#define PS3_VM_PAGEMAP_H
++#ifndef _WIN32
++
++#include <sched.h>
++#include <stdint.h>
++#include <string.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define VM_PAGEMAP_SHARED __attribute__((weak))
++VM_PAGEMAP_SHARED uint8_t*  vm_pagemap_bits = 0;            /* the 64 KB bitmap; NULL = nobody reported the arena */
++VM_PAGEMAP_SHARED uint64_t  vm_pagemap_end = 0;             /* the arena is [0, end), end a multiple of 64 KB */
++VM_PAGEMAP_SHARED int       vm_pagemap_lock = 0;            /* between threads that change protections */
++VM_PAGEMAP_SHARED uint16_t  vm_pagemap_closed[65536] = {0}; /* per 64 KB page: its 4 KB pages without access */
++
++/* [0, size) has just been mapped readable and writable. Before any other thread uses guest memory. */
++static inline void vm_pagemap_start(uint8_t* bitmap, uint64_t size)
++{
++    const uint32_t pages = (uint32_t)(size >> 16);
++    memset(vm_pagemap_closed, 0, sizeof vm_pagemap_closed);
++    memset(bitmap, 0, 65536 / 8);
++    for (uint32_t p = 0; p < pages; p++) bitmap[p >> 3] |= (uint8_t)(1u << (p & 7));
++    vm_pagemap_end = (uint64_t)pages << 16;
++    __atomic_store_n(&vm_pagemap_bits, bitmap, __ATOMIC_RELEASE);
++}
++
++/* The arena is about to be unmapped: every bit clear, and back to asking. */
++static inline void vm_pagemap_stop(void)
++{
++    uint8_t* const bitmap = vm_pagemap_bits;
++    if (!bitmap) return;
++    __atomic_store_n(&vm_pagemap_bits, (uint8_t*)0, __ATOMIC_RELEASE);
++    memset(bitmap, 0, 65536 / 8);
++}
++
++/* [addr, addr+size) lost all access (open = 0: call it before the change) or has access again (open = 1: after it).
++ * The lock keeps two mapping threads apart that touch one 64 KB page or one byte of the bitmap. */
++static inline void vm_pagemap_set(uint64_t addr, uint64_t size, int open)
++{
++    uint8_t* const bitmap = vm_pagemap_bits;
++    uint64_t end = addr + size;
++    if (!bitmap || !size) return;
++    if (end > vm_pagemap_end) end = vm_pagemap_end;
++    if (addr >= end) return;
++    const uint32_t p0 = (uint32_t)(addr >> 16), p1 = (uint32_t)((end - 1) >> 16);
++    if (open) {                                             /* the usual case: a commit of memory that is open */
++        uint32_t p = p0;
++        while (p <= p1 && ((__atomic_load_n(&bitmap[p >> 3], __ATOMIC_ACQUIRE) >> (p & 7)) & 1)) p++;
++        if (p > p1) return;
++    }
++    while (__atomic_exchange_n(&vm_pagemap_lock, 1, __ATOMIC_ACQUIRE)) sched_yield();
++    for (uint32_t p = p0; p <= p1; p++) {
++        const uint32_t lo = p == p0 ? (uint32_t)(addr & 0xFFFF) >> 12 : 0;
++        const uint32_t hi = p == p1 ? (uint32_t)((end - 1) & 0xFFFF) >> 12 : 15;
++        const uint32_t part = (0xFFFFu >> (15 - hi)) & (0xFFFFu << lo);
++        const uint32_t closed = open ? vm_pagemap_closed[p] & ~part : vm_pagemap_closed[p] | part;
++        const uint8_t bit = (uint8_t)(1u << (p & 7)), old = bitmap[p >> 3];
++        /* the table first: who finds the bit clear looks there */
++        __atomic_store_n(&vm_pagemap_closed[p], (uint16_t)closed, __ATOMIC_RELEASE);
++        __atomic_store_n(&bitmap[p >> 3], (uint8_t)(closed ? old & ~bit : old | bit), __ATOMIC_RELEASE);
++    }
++    __atomic_store_n(&vm_pagemap_lock, 0, __ATOMIC_RELEASE);
++}
++
++/* For a range with a clear bit: 1 if every byte of it is in the arena and none of it on a closed page. */
++static inline int vm_pagemap_range_open(uint32_t addr, uint32_t size)
++{
++    const uint64_t end = (uint64_t)addr + size;
++    if (!size || end > vm_pagemap_end) return 0;
++    for (uint32_t g = addr >> 12; g <= (uint32_t)((end - 1) >> 12); g++)
++        if ((__atomic_load_n(&vm_pagemap_closed[g >> 4], __ATOMIC_ACQUIRE) >> (g & 15)) & 1) return 0;
++    return 1;
++}
++
++#ifdef __cplusplus
++}
++#endif
++#endif /* !_WIN32 */
++#endif /* PS3_VM_PAGEMAP_H */
 diff --git a/runtime/platform/win32_compat.c b/runtime/platform/win32_compat.c
 index 11a74804..80e759b2 100644
 --- a/runtime/platform/win32_compat.c
@@ -45946,7 +46082,7 @@ index 35052c67..55e9f637 100644
  #define VMX_FUN(name, expr, flush_in, nanmode) \
  VMX_INL void name(VMX_D, VMX_B, uint32_t vscr) { const uint8_t* b = (const uint8_t*)b_; uint8_t r[16]; \
 diff --git a/runtime/ppu/tests/boot_main.cpp b/runtime/ppu/tests/boot_main.cpp
-index a55afb0..ba7cf69 100644
+index a55afb0..41bf3b9 100644
 --- a/runtime/ppu/tests/boot_main.cpp
 +++ b/runtime/ppu/tests/boot_main.cpp
 @@ -42,6 +42,11 @@
@@ -46645,7 +46781,7 @@ index a55afb0..ba7cf69 100644
      timeBeginPeriod(1);   /* 1ms timer resolution: the default ~15.6ms granularity
                             * inflates every sub-15ms wait (the game's event polls,
                             * usleeps) and throttled the whole title. */
-@@ -1136,8 +1525,26 @@ int main(int argc, char** argv)
+@@ -1136,13 +1525,36 @@ int main(int argc, char** argv)
      /* Reserve the full 4 GB guest space; pages commit on first touch via the VEH. */
      AddVectoredExceptionHandler(1, guard_report_veh);  /* diagnose 0x80000001 silent deaths */
      AddVectoredExceptionHandler(1, vm_commit_veh);
@@ -46673,7 +46809,17 @@ index a55afb0..ba7cf69 100644
  #else
      vm_base = (uint8_t*)calloc(1, 0xE0000000u);
      ppu_vm_size = 0xE0000000u;
-@@ -1242,7 +1649,8 @@ int main(int argc, char** argv)
+ #endif
+     if (!vm_base) { printf("vm alloc failed\n"); return 1; }
++#ifndef _WIN32
++    /* All of it is readable and writable from here on: say so to the SPU DMA guard, which otherwise reads
++     * /proc/self/maps for every 64 KB page an SPU touches first (vm_pagemap.h, fix 420). */
++    { extern uint8_t g_vm_page_bitmap[65536 / 8]; vm_pagemap_start(g_vm_page_bitmap, ppu_vm_size); }
++#endif
+ 
+     uint32_t entry = ppu_load_elf(elf);
+     if (!entry) { printf("load failed\n"); return 1; }
+@@ -1242,7 +1654,8 @@ int main(int argc, char** argv)
  #ifdef _WIN32
      fprintf(stderr, "[boot] MAIN guest thread tid=%lu\n", (unsigned long)GetCurrentThreadId());
  #endif
@@ -49507,10 +49653,10 @@ index c5ccbec7..d7739ec4 100644
  /* Indirect-branch dispatcher (spu_channels.c): resolves ctx->pc to a lifted
   * function in the active image and runs it. Referenced by SPU_RET/SPU_DRAIN. */
 diff --git a/runtime/spu/spu_dma.h b/runtime/spu/spu_dma.h
-index 8c4ccaa8..24cd4890 100644
+index 8c4ccaa..4451f88 100644
 --- a/runtime/spu/spu_dma.h
 +++ b/runtime/spu/spu_dma.h
-@@ -18,6 +18,7 @@
+@@ -18,12 +18,14 @@
  #include "spu_context.h"
  #include "../../include/ps3emu/log_first.h"
  #include "spu_coherency.h"
@@ -49518,7 +49664,14 @@ index 8c4ccaa8..24cd4890 100644
  #include <stdint.h>
  #include <string.h>
  #include <stdlib.h>
-@@ -31,6 +32,37 @@ extern "C" {
+ #include <stdio.h>
+ #include <stdio.h>
+ #include "../platform/win32_compat.h"
++#include "../memory/vm_pagemap.h"
+ 
+ #ifdef __cplusplus
+ extern "C" {
+@@ -31,6 +33,46 @@ extern "C" {
  
  extern uint8_t* vm_base;
  
@@ -49553,10 +49706,19 @@ index 8c4ccaa8..24cd4890 100644
 +    return 1;
 +}
 +
++#ifndef _WIN32
++/* fix 420: a range with a clear bit when the host has reported its mappings: a page with a guard page in it, or past
++ * the end of the arena. */
++static SPU_NOINLINE_COLD int mfc_ea_range_open_slow(uint32_t e, uint32_t size)
++{
++    return vm_pagemap_range_open(e, size);
++}
++#endif
++
  /* Guard against a guest DMA whose effective address lands in reserved-but-
   * uncommitted guest memory (the 4 GB VM is MEM_RESERVE; only main mem / RSX /
   * SPU / lv2-heap / stack pages are committed). A garbage EA must be treated
-@@ -57,20 +89,13 @@ static inline int mfc_ea_range_committed(uint64_t ea, uint32_t size)
+@@ -57,20 +99,19 @@ static inline int mfc_ea_range_committed(uint64_t ea, uint32_t size)
       * the answer: first touch per 64K page pays the syscall, steady state is
       * two bit tests. (The all-syscall version was 94 CPU-s per 50 s run.) */
      { extern uint8_t g_vm_page_bitmap[65536 / 8];
@@ -49575,6 +49737,12 @@ index 8c4ccaa8..24cd4890 100644
 -          g_vm_page_bitmap[pg[i] >> 3] |= (uint8_t)(1u << (pg[i] & 7));
 -      }
 +      const uint32_t pg0 = e >> 16, pg1 = (e + size - 1) >> 16;
++#ifndef _WIN32
++      if (((g_vm_page_bitmap[pg0 >> 3] >> (pg0 & 7)) & 1) && ((g_vm_page_bitmap[pg1 >> 3] >> (pg1 & 7)) & 1))
++          return 1;
++      /* fix 420: the host reported its mappings, so a clear bit needs no VirtualQuery (vm_pagemap.h) */
++      if (vm_pagemap_bits) return mfc_ea_range_open_slow(e, size);
++#endif
 +      /* fix 77: the first page, then the second if the range crosses into it */
 +      if (!((g_vm_page_bitmap[pg0 >> 3] >> (pg0 & 7)) & 1) && !mfc_ea_commit_page_slow(pg0))
 +          return 0;
@@ -49584,7 +49752,7 @@ index 8c4ccaa8..24cd4890 100644
      }
      return 1;
  }
-@@ -163,46 +188,44 @@ static inline int mfc_is_fence(uint32_t cmd)
+@@ -163,46 +204,44 @@ static inline int mfc_is_fence(uint32_t cmd)
      return (cmd & 0x02) != 0; /* fence variants have bit 1 set */
  }
  
@@ -49667,7 +49835,7 @@ index 8c4ccaa8..24cd4890 100644
      /* SPU_DMA_WATCH=<hex>: report any transfer whose destination RANGE covers
       * this guest address. A DMA landing in the loaded ELF image is always a
       * bug, and it is invisible to the sampling traces -- YDKJ had an SPU job
-@@ -240,41 +263,10 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -240,41 +279,10 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
                  fprintf(stderr, "[dma-range] %.0f B/s put, %.0f B/s get\n",
                          s_put * 1000.0 / (now - s_t0), s_get * 1000.0 / (now - s_t0));
                  s_put = s_get = 0; s_t0 = now; } } } }
@@ -49713,7 +49881,7 @@ index 8c4ccaa8..24cd4890 100644
      /* SPU_DMACHK=1: report transfers that break the MFC rules the guest's own
       * dma.h asserts on -- size 0 or > 16 KB, size not a multiple of 16 for
       * transfers of 16+ bytes, or LSA/EA not sharing 16-byte alignment. */
-@@ -400,47 +392,11 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -400,47 +408,11 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
                        spu->image_id, (uint32_t)spu->pc & SPU_LS_MASK,
                        (uint32_t)ea, size, lsa);
        } }
@@ -49766,7 +49934,7 @@ index 8c4ccaa8..24cd4890 100644
      /* SPU_STACKEA_WATCH=1: the LBP JobManagerWorker completion protocol hands the
       * SPU job a completion-word EA (param[4]) that lives on the PPU stack
       * (0xD00Cxxxx = VM_STACK_BASE region); the job must DMA a nonzero word there
-@@ -461,12 +417,10 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -461,12 +433,10 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
                          spu->image_id, (uint32_t)spu->pc & SPU_LS_MASK, v0);
                  fflush(stderr); } }
        } }
@@ -49783,7 +49951,7 @@ index 8c4ccaa8..24cd4890 100644
      { static int s_t = -1; static int s_img = -2;
        if (s_t < 0) s_t = getenv("SPU_DMATRACE_ALL") ? 1 : 0;
        if (s_img == -2) { const char* e = getenv("YDKJ_DMA_IMG"); s_img = e ? atoi(e) : -1; }
-@@ -485,25 +439,10 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -485,25 +455,10 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
                      mfc_is_get(cmd) ? "GET" : "PUT", lsa, (uint32_t)ea, size, spu->image_id,
                      (uint32_t)spu->pc); }
        } }
@@ -49813,7 +49981,7 @@ index 8c4ccaa8..24cd4890 100644
      /* SPU_DUMP_GET=<hexEA>: dump the source bytes the first time an SPU fetches
       * from that address. Fixed BSS structures have the same address in a
       * reference run, so this is what a dump from real hardware diffs against. */
-@@ -529,107 +468,118 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -529,107 +484,118 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
              }
          }
      }
@@ -50032,7 +50200,7 @@ index 8c4ccaa8..24cd4890 100644
          { int _n; unsigned* _w = spu_ls_watch_list(&_n);
            for (int _i = 0; _i < _n; _i++) {
                if (_w[_i] >= lsa && _w[_i] < lsa + size) {
-@@ -642,49 +592,24 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -642,49 +608,24 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
                    fflush(stderr);
                }
            } }
@@ -50090,7 +50258,7 @@ index 8c4ccaa8..24cd4890 100644
                  if (a == a1) break;
              }
              /* Lines the unlocked pass left for the locked one: a 16 KiB
-@@ -696,7 +621,7 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -696,7 +637,7 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
                  for (uint32_t a = a0; ; a += 128u, i++) {
                      const uint32_t lo = a > ea32 ? a - ea32 : 0u;
                      const uint32_t hi = a + 128u - ea32 < size ? a + 128u - ea32 : size;
@@ -50099,7 +50267,7 @@ index 8c4ccaa8..24cd4890 100644
                      else memcpy(ea_ptr + lo, ls_ptr + lo, hi - lo);
                      if (a == a1) break;
                  }
-@@ -708,7 +633,7 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -708,7 +649,7 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
                      if ((locked_lines[i >> 6] >> (i & 63u)) & 1u) {
                          memcpy(ea_ptr + lo, ls_ptr + lo, hi - lo);
                          spu_coh_notify_write_except(a, spu);
@@ -50108,7 +50276,7 @@ index 8c4ccaa8..24cd4890 100644
                          spu_coh_notify_write_except(a, spu);   /* reserved after its copy */
                      }
                      if (a == a1) break;
-@@ -716,16 +641,22 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -716,16 +657,22 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
                  spu_lockline_unlock();
              } else if (span_reserved) {
                  spu_lockline_lock();
@@ -50137,7 +50305,7 @@ index 8c4ccaa8..24cd4890 100644
                          spu_lockline_lock();
                          spu_coh_notify_write_except(a, spu);
                          spu_lockline_unlock();
-@@ -734,17 +665,9 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -734,17 +681,9 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
                  }
              }
          }
@@ -50158,7 +50326,7 @@ index 8c4ccaa8..24cd4890 100644
          { extern uint32_t g_barrier_sync_watch;
            uint32_t b = g_barrier_sync_watch;
            if (b && (uint32_t)ea < b + 0xC0 && (uint32_t)ea + size > b + 0x40) {
-@@ -760,6 +683,253 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -760,6 +699,253 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
                            lp[8],lp[9],lp[10],lp[11],lp[12],lp[13],lp[14],lp[15]);
                }
            } }
@@ -50412,7 +50580,7 @@ index 8c4ccaa8..24cd4890 100644
          /* POISON-DMA detector: does an SPU PUT write the singleton object region
           * (0x40003000-0x40005000) or carry the 0xC708C708 poison? This host-side
           * memcpy bypasses vm_write32/AWATCH, so it's the prime suspect for the
-@@ -774,14 +944,17 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -774,14 +960,17 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
             * poison word and also log PUTs that carry it outside the region.
             * Unset, only PUTs into the region are scanned (their lines are
             * unchanged): the scan is a second pass over every byte of every PUT. */
@@ -50432,7 +50600,7 @@ index 8c4ccaa8..24cd4890 100644
                if (PS3_LOG_FIRST(_n, 12))
                    fprintf(stderr, "[POISON-DMA] img%u PUT ea=0x%08X size=0x%X lsa=0x%X hitregion=%d haspoison=%d\n",
                            spu->image_id, e, size, lsa, hitregion, haspoison);
-@@ -819,6 +992,8 @@ static inline int mfc_run_list(spu_context* spu, uint32_t elem_lsa,
+@@ -819,6 +1008,8 @@ static inline int mfc_run_list(spu_context* spu, uint32_t elem_lsa,
          int stall_notify = (size_and_flags >> 31) & 1;
  
          uint64_t ea = (ea_base & 0xFFFFFFFF00000000ull) | eal;
@@ -50441,7 +50609,7 @@ index 8c4ccaa8..24cd4890 100644
  
          if (xfer_size) {
              /* Each list element occupies whole LS quadwords, even for
-@@ -1005,7 +1180,8 @@ static inline void spu_dma_repeat_log_end(const spu_context* spu, uint32_t ea, u
+@@ -1005,7 +1196,8 @@ static inline void spu_dma_repeat_log_end(const spu_context* spu, uint32_t ea, u
      }
  }
  
@@ -50451,7 +50619,7 @@ index 8c4ccaa8..24cd4890 100644
  {
      /* SPU_CMDHIST=1: every MFC command that reaches the engine, by opcode and
       * SPU image. Catches list DMAs (putl/getl) that never reach
-@@ -1019,12 +1195,10 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1019,12 +1211,10 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
                    if (h[c][im]) fprintf(stderr, "   cmd=0x%02X img=%d  %llu%c",
                                          c, im, h[c][im], 10);
            } } }
@@ -50468,10 +50636,40 @@ index 8c4ccaa8..24cd4890 100644
      /* SPU_WATCHEA=<hex guest addr>: report every DMA whose destination range
       * covers one word, with the SPU id, its pc and the value the word holds
       * after the transfer.
-@@ -1276,124 +1450,23 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
-               }
-           }
-       } }
+@@ -1246,154 +1436,53 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+      *
+      * The PS1 GPU cores rasterise into VRAM by DMA, not by store, so this is
+      * the only ground truth for what they produce. The PS1 framebuffer holds a
+-     * 24-pixel-period pattern from a six-entry palette while the texture half
+-     * of VRAM decodes to correct game art -- so the rasteriser runs and the
+-     * asset upload works, and the question is what geometry these transfers
+-     * actually have. */
+-    { static int s_ph = -1; if (s_ph < 0) s_ph = getenv("SPU_PUTHIST") ? 1 : 0;
+-      if (s_ph && (cmd & 0xFF) >= 0x20u && (cmd & 0xFF) <= 0x2Fu) {
+-          static unsigned long long n[8][16], byt[8][16], nsz[8][8], tot;
+-          const unsigned sp = spu->spu_id & 7u;
+-          const unsigned bucket = (unsigned)((ea >> 20) & 15u);
+-          unsigned sb = 0;
+-          { uint32_t z = size; while (z > 16u && sb < 7u) { z >>= 1; sb++; } }
+-          n[sp][bucket]++; byt[sp][bucket] += size; nsz[sp][sb]++;
+-          if ((++tot % 4096ull) == 0) {
+-              fprintf(stderr, "[puthist] %llu puts\n", tot);
+-              for (unsigned q = 0; q < 8; q++)
+-                  for (unsigned b = 0; b < 16; b++)
+-                      if (n[q][b])
+-                          fprintf(stderr, "   spu%u ea~0x%X00000  %llu puts  %llu bytes\n",
+-                                  q, b, n[q][b], byt[q][b]);
+-              for (unsigned q = 0; q < 8; q++) {
+-                  int any = 0;
+-                  for (unsigned b = 0; b < 8; b++) if (nsz[q][b]) any = 1;
+-                  if (!any) continue;
+-                  fprintf(stderr, "   spu%u sizes:", q);
+-                  for (unsigned b = 0; b < 8; b++)
+-                      if (nsz[q][b]) fprintf(stderr, " <=%u:%llu", 16u << b, nsz[q][b]);
+-                  fprintf(stderr, "\n");
+-              }
+-          }
+-      } }
 -
 -    /* cri build (YDKJ_CRI_CHAIN): when the kernel DMA-loads the TASKSET policy
 -     * module (libsre guest 0x30023680) to LS 0xA00, switch this SPU's image to 23
@@ -50559,7 +50757,34 @@ index 8c4ccaa8..24cd4890 100644
 -                          (uint32_t)ea);
 -                  fflush(stderr);
 -                  spu_halt(spu);
--              }
++     * 24-pixel-period pattern from a six-entry palette while the texture half
++     * of VRAM decodes to correct game art -- so the rasteriser runs and the
++     * asset upload works, and the question is what geometry these transfers
++     * actually have. */
++    { static int s_ph = -1; if (s_ph < 0) s_ph = getenv("SPU_PUTHIST") ? 1 : 0;
++      if (s_ph && (cmd & 0xFF) >= 0x20u && (cmd & 0xFF) <= 0x2Fu) {
++          static unsigned long long n[8][16], byt[8][16], nsz[8][8], tot;
++          const unsigned sp = spu->spu_id & 7u;
++          const unsigned bucket = (unsigned)((ea >> 20) & 15u);
++          unsigned sb = 0;
++          { uint32_t z = size; while (z > 16u && sb < 7u) { z >>= 1; sb++; } }
++          n[sp][bucket]++; byt[sp][bucket] += size; nsz[sp][sb]++;
++          if ((++tot % 4096ull) == 0) {
++              fprintf(stderr, "[puthist] %llu puts\n", tot);
++              for (unsigned q = 0; q < 8; q++)
++                  for (unsigned b = 0; b < 16; b++)
++                      if (n[q][b])
++                          fprintf(stderr, "   spu%u ea~0x%X00000  %llu puts  %llu bytes\n",
++                                  q, b, n[q][b], byt[q][b]);
++              for (unsigned q = 0; q < 8; q++) {
++                  int any = 0;
++                  for (unsigned b = 0; b < 8; b++) if (nsz[q][b]) any = 1;
++                  if (!any) continue;
++                  fprintf(stderr, "   spu%u sizes:", q);
++                  for (unsigned b = 0; b < 8; b++)
++                      if (nsz[q][b]) fprintf(stderr, " <=%u:%llu", 16u << b, nsz[q][b]);
++                  fprintf(stderr, "\n");
+               }
 -              /* A job re-reading a word another agent writes (an RSX label, a
 -               * ring-space counter, a peer job's completion flag) is bound by
 -               * that write, and a 1 ms sleep per poll lands it up to a
@@ -50569,7 +50794,7 @@ index 8c4ccaa8..24cd4890 100644
 -               * healthy wait ends, and back off 1 ms per repeat after that. */
 -              else if (now - s_since < s_backoff_ms) SwitchToThread();
 -              else Sleep(1);
--          }
+           }
 -      } else {
 -          if (s_log && s_rep >= s_limit) spu_dma_repeat_log_end(spu, s_last_ea, s_last_lsa, s_rep, s_log);
 -          s_last_ea = (uint32_t)ea; s_last_lsa = lsa; s_rep = 0; s_since = 0;
@@ -50590,6 +50815,7 @@ index 8c4ccaa8..24cd4890 100644
 -        mfc->tag_completed |= (1u << tag);
 -        return 0;
 -    }
++      } }
 +}
 +static SPU_NOINLINE_COLD void mfc_submit_diag_mid(spu_context* spu, uint32_t cmd, uint32_t lsa,
 +                                                  uint64_t ea, uint32_t size, uint32_t tag)
@@ -50610,7 +50836,7 @@ index 8c4ccaa8..24cd4890 100644
  
      /* DMA trace for the cri task (image 22): log each transfer's LS/EA/size so we
       * can see the work-fetch GET (func_000040F0) that precedes the branch-to-0 and
-@@ -1417,20 +1490,60 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1417,20 +1506,60 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
                             only==-3 ? "ALL images" : "one image id "
                                                       "(a bare number is an IMAGE ID, not on/off)");
          }
@@ -50676,7 +50902,7 @@ index 8c4ccaa8..24cd4890 100644
                  fputc(10, stderr);
              }
              /* YDKJ_CRI_R4 diag: when the policy issues the mis-computed context
-@@ -1546,6 +1659,206 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1546,6 +1675,206 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
                          fd_lo,fd_hi, (fd_hi>=fd_lo)?(fd_hi-fd_lo):0);
          }
      }
@@ -50883,7 +51109,7 @@ index 8c4ccaa8..24cd4890 100644
  
      /* Policy-module observation trace: every SPURS PM run's first transfers,
       * always on (policy runs are rare and their DMA pattern is the primary
-@@ -1611,42 +1924,12 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1611,42 +1940,12 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
                  fprintf(stderr, " %02X%02X%02X%02X", p[i], p[i+1], p[i+2], p[i+3]);
              fprintf(stderr, "\n"); fflush(stderr);
          }
@@ -50930,7 +51156,7 @@ index 8c4ccaa8..24cd4890 100644
  
      /* Mark tag as completed -- EXCEPT a list parked at a stall-and-notify
       * element: its tag group stays incomplete until MFC_WrListStallAck resumes
-@@ -1658,6 +1941,65 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1658,6 +1957,70 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
      return rc;
  }
  
@@ -50961,8 +51187,13 @@ index 8c4ccaa8..24cd4890 100644
 +    if (!vm_base || (uint64_t)ea32 + (uint64_t)size > 0x100000000ull) return 0;
 +    { extern uint8_t g_vm_page_bitmap[65536 / 8];
 +      const uint32_t pg0 = ea32 >> 16, pg1 = (ea32 + size - 1) >> 16;
-+      if (!((g_vm_page_bitmap[pg0 >> 3] >> (pg0 & 7)) & 1) || !((g_vm_page_bitmap[pg1 >> 3] >> (pg1 & 7)) & 1))
-+          return 0; }
++      if (!((g_vm_page_bitmap[pg0 >> 3] >> (pg0 & 7)) & 1) || !((g_vm_page_bitmap[pg1 >> 3] >> (pg1 & 7)) & 1)) {
++#ifndef _WIN32
++          /* fix 420: a stack's guard page keeps the bit of its 64 KB page clear for good; the rest of it is usable */
++          if (!vm_pagemap_bits || !mfc_ea_range_open_slow(ea32, size))
++#endif
++          return 0;
++      } }
 +
 +    /* mfc_submit (rep = the caller's SPU_DMA_REP(), already resolved) */
 +    mfc_repeat_watch_t(rep, spu, ea, lsa);
@@ -51469,6 +51700,19 @@ index f04fda6..f5a46eb 100644
 +#endif
 +
  #endif /* SPU_HELPERS_H */
+diff --git a/runtime/spu/spu_vm_pagemap.c b/runtime/spu/spu_vm_pagemap.c
+index b6a5697..1baf54f 100644
+--- a/runtime/spu/spu_vm_pagemap.c
++++ b/runtime/spu/spu_vm_pagemap.c
+@@ -9,6 +9,7 @@
+  * to link. Titles whose demand-commit fault handler seeds the bitmap just declare
+  * `extern uint8_t g_vm_page_bitmap[65536/8]` and set bits; the guard treats it as
+  * a self-healing cache (miss -> one VirtualQuery -> remember), so a port that
+- * never seeds it is correct, just slower on first touch per page. */
++ * never seeds it is correct, just slower on first touch per page. On POSIX the
++ * boot harness reports its arena instead (runtime/memory/vm_pagemap.h). */
+ 
+ unsigned char g_vm_page_bitmap[65536 / 8];
 diff --git a/runtime/spu/spu_workload.c b/runtime/spu/spu_workload.c
 index 3ce8d0d6..e11757e4 100644
 --- a/runtime/spu/spu_workload.c
@@ -53128,6 +53372,201 @@ index 81e3cc76..126d70a6 100644
  int spu_run_spurs_job(spu_lifted_entry_fn e, int id, uint32_t ea, uint32_t sz)
  { (void)e; (void)id; (void)ea; (void)sz; return -1; }
  int spu_run_with_halt(void (*f)(spu_context*), spu_context* c) { (void)f; (void)c; return -1; }
+diff --git a/runtime/spu/tests/test_vm_pagemap.c b/runtime/spu/tests/test_vm_pagemap.c
+new file mode 100644
+index 0000000..1750e2b
+--- /dev/null
++++ b/runtime/spu/tests/test_vm_pagemap.c
+@@ -0,0 +1,189 @@
++/*
++ * test_vm_pagemap: the SPU DMA guard (mfc_ea_range_committed, spu_dma.h) with the page map the host fills itself
++ * (runtime/memory/vm_pagemap.h, fix 420), on the real vm.h and the real mfc_do_transfer. VirtualQuery is a counter
++ * here: with the arena reported, no path may ask it. Then several threads transfer while others take the access of
++ * single host pages away and give it back, in the same 64 KB pages. The 32 "[spu-dma] SKIP" lines are expected: transfers
++ * to a guard page, refused. POSIX only; elsewhere it prints SKIP and succeeds.
++ *
++ *   cc -Iinclude runtime/spu/tests/test_vm_pagemap.c -lpthread -o test_vm_pagemap && ./test_vm_pagemap [seconds]
++ */
++#if defined(__linux__) && !defined(_GNU_SOURCE)
++#define _GNU_SOURCE
++#endif
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#ifdef _WIN32
++int main(void) { puts("SKIP: Windows commits guest memory on demand and asks VirtualQuery"); return 0; }
++#else
++#include <pthread.h>
++#include <time.h>
++#include "../../memory/vm.h"
++#include "../spu_dma.h"
++
++uint8_t* vm_base;
++uint32_t ppu_vm_size;
++uint8_t g_vm_page_bitmap[65536 / 8];
++int g_cri_video_dma;
++uint32_t g_spu_image_src_ea, g_spu_image_ls_start, g_spu_image_span, g_barrier_sync_watch;
++void (*g_spu_put_hook)(uint32_t, uint32_t);
++void* volatile g_sn_defer_ctx;
++volatile unsigned g_sn_defer;
++unsigned long long ps3_ms_now(void) { return 0; }
++unsigned spu_sn_defer_ticks(void) { return 0; }
++unsigned* spu_ls_watch_list(int* n) { *n = 0; return NULL; }
++void spu_overlay_note_get(spu_context* c, uint32_t ea, const uint8_t* p, uint32_t n) { (void)c; (void)ea; (void)p; (void)n; }
++int spu_coh_is_reserved(uint32_t ea) { (void)ea; return 0; }
++void spu_coh_notify_write(uint32_t ea) { (void)ea; }
++void spu_coh_notify_write_except(uint32_t ea, const void* c) { (void)ea; (void)c; }
++void spu_lockline_lock(void) {}
++void spu_lockline_unlock(void) {}
++void spu_lockguard_check(spu_context* c, uint32_t ea, const uint8_t* p, uint32_t n, const char* what)
++{ (void)c; (void)ea; (void)p; (void)n; (void)what; }
++void spu_ch_wake(spu_context* c) { (void)c; }
++
++/* the shim's two calls: what a kernel would say, and how often it was asked */
++static int s_queries, s_query_open = 1;
++SIZE_T VirtualQuery(LPCVOID a, PMEMORY_BASIC_INFORMATION m, SIZE_T n)
++{
++    __atomic_fetch_add(&s_queries, 1, __ATOMIC_RELAXED);
++    memset(m, 0, n);
++    m->BaseAddress = (PVOID)(uintptr_t)a;
++    m->State = s_query_open ? MEM_COMMIT : MEM_RESERVE;
++    m->Protect = PAGE_READWRITE;
++    return n;
++}
++LPVOID VirtualAlloc(LPVOID a, SIZE_T n, DWORD t, DWORD p) { (void)a; (void)n; (void)t; (void)p; return NULL; }
++
++#define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); exit(2); } } while (0)
++#define ARENA 0xE0000000u
++static int bit(uint32_t ea) { return (g_vm_page_bitmap[ea >> 19] >> ((ea >> 16) & 7)) & 1; }
++static int ok(uint32_t ea, uint32_t n) { return mfc_ea_range_committed(ea, n); }
++
++static spu_context* new_spu(void)
++{
++    spu_context* c = (spu_context*)calloc(1, sizeof *c);
++    CHECK(c != NULL);
++    spu_context_init(c, 0);
++    return c;
++}
++
++/* ---- threads ---- */
++#define FIELD   0x20000000u     /* 16 pages of 64 KB = two bytes of the bitmap */
++#define NPAGES  16u
++#define MAPPERS 3u
++#define SPUS    4u
++static volatile int s_stop;
++static uint32_t s_pg, s_slots;
++
++/* Mapper m owns host page m of each 64 KB page. The last host page is never closed: the SPU threads work there. */
++static void* mapper(void* a)
++{
++    const uint32_t m = (uint32_t)(uintptr_t)a;
++    unsigned long rounds = 0;
++    while (!s_stop) {
++        for (uint32_t p = 0; p < NPAGES; p++) {
++            const uint32_t ea = FIELD + (p << 16) + m * s_pg;
++            CHECK(vm_protect(ea, s_pg, 0, 0, 0) == CELL_OK);
++            CHECK(!bit(ea) && !ok(ea, 16) && !ok(ea + s_pg - 16, 16));      /* nobody else may open my page */
++            CHECK(vm_commit(ea, s_pg) == CELL_OK);
++            CHECK(ok(ea, 16));
++        }
++        rounds++;
++    }
++    /* mapper 0 leaves the pages of even number closed */
++    for (uint32_t p = 0; m == 0 && p < NPAGES; p += 2) CHECK(vm_protect(FIELD + (p << 16), s_pg, 0, 0, 0) == CELL_OK);
++    return (void*)rounds;
++}
++static void* spu(void* a)
++{
++    const uint32_t s = (uint32_t)(uintptr_t)a;
++    spu_context* c = new_spu();
++    unsigned long n = 0;
++    while (!s_stop)
++        for (uint32_t p = 0; p < NPAGES; p++, n++) {
++            const uint32_t ea = FIELD + (p << 16) + 0xF000u + s * 0x200u;    /* last 4 KB page, a part for each thread */
++            memset(c->ls + 0x1000, (int)(n & 0xFF), 0x80);
++            CHECK(mfc_do_transfer(c, 0x1000, ea, 0x80, 0x20) == 0);          /* PUT */
++            CHECK(mfc_do_transfer(c, 0x2000, ea, 0x80, 0x40) == 0);          /* GET */
++            CHECK(memcmp(c->ls + 0x1000, c->ls + 0x2000, 0x80) == 0);
++        }
++    free(c);
++    return (void*)n;
++}
++
++int main(int argc, char** argv)
++{
++    const double secs = argc > 1 ? atof(argv[1]) : 2.0;
++    s_pg = vm_host_page_size(); s_slots = 0x10000u / s_pg;
++    CHECK(s_slots > MAPPERS);
++    vm_base = (uint8_t*)mmap(NULL, ARENA, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
++    CHECK(vm_base != (uint8_t*)MAP_FAILED);
++    ppu_vm_size = ARENA;
++
++    /* nobody reported the arena: as before, one question per page, a change of protection is not followed */
++    CHECK(ok(0x01000000, 16) && s_queries == 1 && ok(0x0100FFF0, 16) && s_queries == 1);
++    CHECK(ok(0x0101FFF0, 32) && s_queries == 3 && bit(0x01010000) && bit(0x01020000));
++    CHECK(vm_protect(0x01000000, 0x10000, 0, 0, 0) == CELL_OK && bit(0x01000000));
++    CHECK(vm_commit(0x01000000, 0x10000) == CELL_OK);
++    s_query_open = 0; CHECK(!ok(0x01030000, 16) && !bit(0x01030000)); s_query_open = 1;
++
++    s_queries = 0;
++    vm_pagemap_start(g_vm_page_bitmap, ppu_vm_size);
++    for (uint64_t ea = 0; ea < 0x100000000ull; ea += 0x10000) CHECK(bit((uint32_t)ea) == (ea < ARENA));
++    CHECK(ok(0, 16) && ok(0x1234FFF0, 0x4000) && ok(ARENA - 128, 128));
++    CHECK(!ok(ARENA, 16) && !ok(ARENA - 16, 32) && !ok(0xFFFFFFF0u, 16) && !ok(0xFFFFFFF0u, 32) && !ok(0x1000, 0));
++
++    /* the stacks: a guard page below each, everything beside it stays usable */
++    vm_stack_alloc sa; vm_stack_alloc_init(&sa);
++    spu_context* c = new_spu();
++    for (int i = 0; i < 40; i++) {
++        const uint32_t size = i % 3 ? 0x10000 : 0x4000, base = vm_stack_allocate(&sa, size), guard = base - s_pg;
++        CHECK(base != 0 && !bit(guard));
++        CHECK(!ok(guard, 16) && !ok(base - 16, 16) && !ok(base - 16, 32));
++        CHECK(ok(base, 0x4000) && ok(base + size - 128, 128));
++        c->ls[0x3000] = (uint8_t)(i + 1);
++        CHECK(mfc_do_transfer(c, 0x3000, base, 128, 0x20) == 0 && vm_base[base] == i + 1);
++        CHECK(mfc_do_transfer(c, 0x3000, guard, 128, 0x20) == -1);           /* refused, no crash */
++    }
++    CHECK(vm_commit(VM_STACK_BASE, s_pg) == CELL_OK && ok(VM_STACK_BASE, 16));
++
++    /* closing and opening parts of pages */
++    CHECK(vm_protect(0x3000F000u & ~(s_pg - 1), s_pg * 2, 0, 0, 0) == CELL_OK);          /* over a 64 KB border */
++    CHECK(!bit(0x30000000) && !bit(0x30010000) && bit(0x30020000) && bit(0x2FFF0000));
++    CHECK(ok(0x30000000, 0x2000) && !ok(0x3000FFF0, 32) && ok(0x30010000 + s_pg, 16));
++    CHECK(vm_commit(0x30010000, 0x1000) == CELL_OK && bit(0x30010000) && !bit(0x30000000));
++    CHECK(vm_commit(0x30000000, 0x10000) == CELL_OK && bit(0x30000000));
++    CHECK(vm_protect(0x31000000, 0x100000, 0, 0, 0) == CELL_OK && !ok(0x31080000, 16) && !ok(0x310FFFF0, 32) && ok(0x31100000, 16));
++    CHECK(vm_protect(0x31000000, 0x100000, 1, 0, 0) == CELL_OK && ok(0x31080000, 16));   /* read only counts as open, as before */
++    CHECK(vm_commit(0x31000000, 0x100000) == CELL_OK);
++    vm_pagemap_set(ARENA, 0x10000, 0); vm_pagemap_set(ARENA - 0x1000, 0x10000, 1);            /* past the end: no write outside the table */
++    CHECK(s_queries == 0);
++
++    pthread_t t[MAPPERS + SPUS];
++    unsigned long n[MAPPERS + SPUS];
++    for (uint32_t i = 0; i < MAPPERS + SPUS; i++)
++        CHECK(!pthread_create(&t[i], NULL, i < MAPPERS ? mapper : spu, (void*)(uintptr_t)(i < MAPPERS ? i : i - MAPPERS)));
++    struct timespec ts = { (time_t)secs, (long)((secs - (double)(time_t)secs) * 1e9) };
++    nanosleep(&ts, NULL);
++    s_stop = 1;
++    unsigned long rounds = 0, dmas = 0;
++    for (uint32_t i = 0; i < MAPPERS + SPUS; i++) {
++        void* r; pthread_join(t[i], &r); n[i] = (unsigned long)r;
++        if (i < MAPPERS) rounds += n[i]; else dmas += n[i];
++    }
++    for (uint32_t p = 0; p < NPAGES; p++) {                                              /* no lost and no stale bit */
++        CHECK(bit(FIELD + (p << 16)) == (int)(p & 1));
++        CHECK(ok(FIELD + (p << 16), 16) == (int)(p & 1) && ok(FIELD + (p << 16) + s_pg, 16));
++    }
++    CHECK(bit(FIELD - 0x10000) && bit(FIELD + (NPAGES << 16)));
++    CHECK(s_queries == 0 && rounds > 0 && dmas > 0);
++
++    vm_pagemap_stop();
++    CHECK(!bit(0x02000000) && ok(0x02000000, 16) && s_queries == 1);                     /* back to asking */
++    printf("PASS: host pages of %u bytes, %lu rounds of closing and opening against %lu transfers, no question asked\n", s_pg, rounds * NPAGES, dmas);
++    free(c);
++    return 0;
++}
++#endif
 diff --git a/runtime/syscalls/lv2_register.c b/runtime/syscalls/lv2_register.c
 index 96266731..bb4c6d3d 100644
 --- a/runtime/syscalls/lv2_register.c

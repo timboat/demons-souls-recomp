@@ -6898,3 +6898,23 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - For later: in the frame of a break 16 to 25 ms of SPU thread time (all threads together) go to VirtualQuery, which reads /proc/self/maps here: the first DMA to each new 64 KB page asks it (mfc_ea_commit_page_slow).
     - Heat: at 60 fps the CPU as a whole (cpuss sensors) reached 80 C after about a minute in 1-1, single cores 95. At 30 it stayed at about 65 to 70 there. So no long run at 60 was made.
     - Not tested: touch controls (the Thor's own pad hides them), a custom driver, boss rush, the European, Asian and Japanese discs, other devices.
+
+420. **Android: an SPU's first transfer to a 64 KB page no longer reads /proc/self/maps (branch android-next, 2026-12-23).**
+    - Cause: every SPU transfer asks mfc_ea_range_committed (runtime/spu/spu_dma.h) whether its guest memory is there. g_vm_page_bitmap remembers the answer per 64 KB page; the first time it asks VirtualQuery.
+      On Windows that is a short system call and needed, because pages are committed on first touch there. The Linux and Android stand-in (runtime/platform/win32_compat.c, os_region) opens /proc/self/maps and
+      takes it apart with sscanf, line by line. When objects break, many new pages come at once: 16.5 ms (28 objects) and 24.5 ms (200 objects) of SPU thread time in the frame of the break on the AYN Thor,
+      and that sampling counted only user time, not the kernel's part. The Mac asks mach_vm_region instead, a system call without text.
+    - Not needed at all on these systems: boot_main.cpp maps the whole guest memory (0 to 0xE0000000) readable and writable at the start, and nothing unmaps it. Later changes come only through vm.h: a page without
+      access below each PPU thread's stack (vm_stack_allocate), and vm_commit on memory that is open already.
+    - Now (runtime/memory/vm_pagemap.h, new): boot_main.cpp reports the mapping, which sets all its bits before the first transfer. vm__mprotect_pages in vm.h reports each change. A 64 KB page with a closed part keeps
+      its bit clear and is looked up in a table of 4 KB pages. SPU threads only read; threads that change protections take a small lock, because two of them can touch the same byte of the bitmap.
+      No system call is left on that way. For Linux, Android and the Mac alike; a program that does not report its mapping keeps the old way.
+    - Two answers are different now, both nearer to the truth. The old check looked only at the first 4 KB of a page: a stack page that began with the guard page was refused as a whole, and a guard page further
+      on was taken for usable (the transfer would have crashed). And an address past 0xE0000000 is always refused; before, it was let through if something of the host happened to lie there.
+    - Windows: every change is inside `#ifndef _WIN32`. The machine code of spu_channels.c and sys_ppu_thread.c, compiled with clang-cl before and after, is the same.
+    - Test: runtime/spu/tests/test_vm_pagemap.c, on the real vm.h and mfc_do_transfer with a VirtualQuery that only counts: the old way, the arena's ends, 40 stacks with their guards, parts of pages closed and opened,
+      then 3 threads that close and open single host pages while 4 transfer in the same 64 KB pages; at the end every bit is right and nothing was asked. Passed on the Thor (5 s: 866,000 closings against 614 million
+      transfers), and with clang's undefined-behaviour checks. With its address checks only the part before the threads ran: there a program of ten lines with one thread dies on this device too.
+    - Looked for the same elsewhere: nothing else reads /proc/self/maps while playing (gpu_driver.cpp does once at the start; the other VirtualQuery calls are switches for diagnosis or Windows code).
+      /proc/self/task is read once for the timer slack check and to find the sound thread, and at intervals of a second or more by DES_PIN, the performance hints and the recorder: never per frame. In the stored profiles the next ones are getenv in the SPU worker and system call paths (about 0.15 ms of all threads
+      together a frame) and sscanf in des_pt_rect (0.02 ms): small, left alone.
