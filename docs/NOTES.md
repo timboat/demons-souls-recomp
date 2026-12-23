@@ -6848,11 +6848,13 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       in again: 305 whole; a deadly fall: YOU DIED, back at the level's start with 305 whole. The Fireball spell sets off a row too. The saved pipeline list was on: 1132 of 1132.
 
 421. **The launcher in the real program: an unfinished join code is refused, cut and broken words on the Play page (2026-12-23):**
-    - next-batch built with cargo and npm offline, looked at with a test profile and a small test install, English and Portuguese, at 100, 125 and 150 % (the page's own scale, not Windows').
+    - next-batch built with cargo and npm offline, looked at with a test profile and a small test install, English and Portuguese, at 100, 125 and 150 % (the page's own scale, not Windows'; at 125 % in English
+      only the Play page was looked at).
     - Join took a code with words missing or too many ("acorn-actor-adult", "acorn actor adult") for a PC's name and started the game, which then could not find it. coop.rs join_problem has a
-      new word for it, `words` ("A join code has four words: ..."): letters with spaces are never an address, and two or more words joined by hyphens are refused when all of them are code words
-      written out. Four words with spaces of which two or more are wrong: misspelt. Still taken as a PC's name: one code word alone ("tiger"), and "big-red-gaming-pc". The Linux launcher
-      (linux/native/launcher.py coop_problem) still starts with an unfinished code joined by hyphens.
+      new word for it, `words` ("A join code has four words: ..."): letters with spaces are never an address, and two or more words joined by hyphens are refused when all of them are code words;
+      from three words on also with shortened words ("amb-tig-lak", the short form of docs/COOP.md). Four words with spaces of which two or more are wrong: misspelt. Still taken as a PC's name:
+      one code word alone ("tiger"), two shortened ones ("fox-den") and "big-red-gaming-pc". The Linux launcher (linux/native/launcher.py coop_problem) has the same rule, with
+      linux/native/tests/test_coop_join.py; the old Mac launcher (mac/launcher_native) only refuses a misspelt word.
     - Play page: the ends of g and p were cut off in the names; "Antisserrilhamento" broke before its last letter; the numbers beside the sliders of More picture options stood outside their row, and
       "Desligado" outside the card; "recomp . Windows" broke after the dot; two cards in Troubleshooting touched; the mods buttons were indented; the
       arrow of the lists, made of two halves, had a line down its middle at 150 %.

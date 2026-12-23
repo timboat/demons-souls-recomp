@@ -37,10 +37,14 @@ fn decode(typed: &str) -> (i32, String) {
     (rc, text(&out))
 }
 
-/// One of the 256 code words, written out.
-fn is_code_word(w: &str) -> bool {
+/// One of the 256 code words, written out or (`short`) as its first three letters or more, as the game takes it.
+fn is_code_word(w: &str, short: bool) -> bool {
     // SAFETY: ds_joincode_word gives a constant string for every number
-    (0..256).any(|n| unsafe { CStr::from_ptr(ds_joincode_word(n)) }.to_str().is_ok_and(|c| c.eq_ignore_ascii_case(w)))
+    (0..256).any(|n| {
+        let Ok(c) = unsafe { CStr::from_ptr(ds_joincode_word(n)) }.to_str() else { return false };
+        let start = if short && w.len() >= 3 { c.get(..w.len()).unwrap_or(c) } else { c };
+        start.eq_ignore_ascii_case(w)
+    })
 }
 
 /// Host over the internet: the join code, or why this connection can't host ("router": none
@@ -102,12 +106,14 @@ pub fn join_problem(typed: &str) -> Option<&'static str> {
     }
     if is_code && decode(t).0 == 0 {
         // not a whole code. Letters with spaces are never an address; joined by hyphens they can be a PC's
-        // name, unless they are code words only ("tiger" alone still is a name)
+        // name, unless they are code words only ("tiger" alone still is a name). Shortened words ("aco-act-adu",
+        // docs/COOP.md) count from three words on: two short ones are too often a name ("fox-den").
+        // The same rule as linux/native/launcher.py coop_problem
         let words: Vec<&str> = t.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty()).collect();
         if spaced && words.len() == 4 {
             return Some("misspelt"); // two words or more of the four
         }
-        if spaced || (words.len() > 1 && words.iter().all(|w| is_code_word(w))) {
+        if spaced || (words.len() > 1 && words.iter().all(|w| is_code_word(w, words.len() > 2))) {
             return Some("words");
         }
     }
@@ -128,12 +134,16 @@ mod tests {
         assert_eq!(join_problem("1.2.3.4 5.6.7.8"), Some("spaces"));
         assert_eq!(join_problem("acorn-actor-adult-albun"), Some("misspelt"));
         // a code with words missing or too many
-        for t in ["acorn-actor-adult", "Acorn_Actor", "acorn actor", "acorn-actor-adult-album-acorn"] {
+        for t in ["acorn-actor-adult", "Acorn_Actor", "acorn actor", "acorn-actor-adult-album-acorn", "aco-ACT-adul", "aco-act-adu-alb-ali"] {
             assert_eq!(join_problem(t), Some("words"), "{t}");
         }
         assert_eq!(join_problem("acorn zzz adult qqq"), Some("misspelt"));
         assert!(join_problem("acorn").is_none());
         assert!(join_problem("acorn-pc").is_none());
+        assert!(join_problem("aco-act-adu-alb").is_none());
+        for t in ["fox-den", "acorn-actor-pc", "ac-act-adu", "acorns-actor-adult"] {
+            assert!(join_problem(t).is_none(), "{t}");
+        }
         assert!(join_problem("big-red-gaming-pc").is_none());
         assert!(join_problem("my-pc.example.com").is_none());
         for n in 0..=255u8 {
