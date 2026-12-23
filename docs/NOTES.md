@@ -6861,4 +6861,5 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - The start: dark window, then the finished page, 0.8 to 1.7 s after the window (the longer times with a new WebView2 folder). No white picture, no Mac page.
     - WebView2 gone, half there (its loader without the browser program) or not installed, for our own process only: one box each time, and the program ends.
     - For tests: Tauri's window library (tao force_window_active) sends one made-up Alt key when Windows does not let the new window come to the front. It counts as input: a script that waits for
-      "no input" sees it as the user.
+      "no input" sees it as the user. Neither happens on a desktop of its own that is never shown (CreateDesktop, then the test script and the launcher started with STARTUPINFO.lpDesktop):
+      pictures (PrintWindow) and UI Automation work there as usual. The Join answers of the final code, short codes and a PC's name included, were tried that way.
