@@ -7346,3 +7346,9 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - The walker that reads the command stream ran on past a flip marker when 64 KB or more were waiting behind it. The rule is from titles that would hang otherwise. Right after the ring wraps, the amount waiting looks large although little is,
       so a frame was joined with the next one: 3 times in 15 minutes on the AYN Thor (e.g. 1,663 draws in one frame and 27 in the next). The player sees one frame twice as long.
     - With GCM_NO_TITLE_RECYCLE (Demon's Souls sets it everywhere) that hang cannot happen, so the walker now always stops there.
+453. **A whole scene was missing for one frame: the game's own fault, only seen when the graphics side is slow (2026-12-23).**
+    - On the AYN Thor two to three frames in five minutes had only a third of their draws. The render thread hands its commands to an SPU task through a ring of 1 MB (0x1054B280). When the SPU has to wait for the graphics side, the ring
+      runs full, and every writer waits for room: usleep(30), look again. One does not: func_00D22670 (viewport, the only entry of 0x20 bytes) sleeps once and writes without a second look (0x00D229A4: bl usleep; nop; b 0x00D22704).
+      On a PS3 the SPU had always gone on by then. Here it sometimes had not, the writer passed the reader, the ring looked empty, and a whole lap of it, some 700 draws, was dropped.
+    - Now it looks again, as the others do. Shown with GCM_LOST_FRAME=<n>, which records every wait on that ring with its caller, the writer's and the reader's position: in all losses this writer slept once with the reader exactly 0x20 bytes ahead.
+    - The same code runs on every platform. The patches of the other regions do not have it yet.

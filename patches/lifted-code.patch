@@ -3568,6 +3568,17 @@ diff -ruN a/recompiled/ppu_recomp_075.cpp b/recompiled/ppu_recomp_075.cpp
          uint64_t _cs_16 = ctx->gpr[16];
          uint64_t _cs_17 = ctx->gpr[17];
          uint64_t _cs_18 = ctx->gpr[18];
+@@ -50140,6 +50144,10 @@
+         ctx->gpr[3] = (int64_t)(int32_t)(0x1E);
+         ctx->lr = 0x00D229A4; func_00B5D8D8(ctx); DRAIN_TRAMPOLINE(ctx);
+         /* nop */;
++        /* PORT PATCH (Demon's Souls NOTES fix 453): the program sleeps once and does not look again; still no room for the
++         * 0x20 bytes: wait on, or the producer passes the consumer and the whole ring, a scene, is lost. */
++        { const uint32_t w453 = (uint32_t)ctx->gpr[31], c453 = vm_read32(ctx->gpr[28] + 0x0);
++          if (c453 == w453 + 0x10u || c453 == w453 + 0x20u) goto loc_00D2299C; }
+         goto loc_00D22704;
+ loc_00D229AC:
+         ctx->lr = 0x00D229B0; func_00B5D8D8(ctx); DRAIN_TRAMPOLINE(ctx);
 diff -ruN a/recompiled/ppu_recomp_076.cpp b/recompiled/ppu_recomp_076.cpp
 --- a/recompiled/ppu_recomp_076.cpp	2026-10-31 08:09:13.016602300 -0700
 +++ b/recompiled/ppu_recomp_076.cpp	2026-10-31 08:09:19.171661000 -0700
