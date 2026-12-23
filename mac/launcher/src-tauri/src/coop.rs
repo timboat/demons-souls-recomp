@@ -9,6 +9,7 @@ use std::net::{Ipv4Addr, UdpSocket};
 extern "C" {
     fn ds_joincode_encode(ipv4: *const c_char, out: *mut c_char, cap: c_uint) -> c_int;
     fn ds_joincode_decode(typed: *const c_char, ipv4_out: *mut c_char, cap: c_uint) -> c_int;
+    fn ds_joincode_word(n: c_uint) -> *const c_char;
     fn ds_upnp_external_ip(out: *mut c_char, cap: c_uint, timeout_ms: c_uint) -> c_int;
     fn ds_upnp_classify(ip: *const c_char) -> c_int;
 }
@@ -34,6 +35,12 @@ fn decode(typed: &str) -> (i32, String) {
     let mut out = [0 as c_char; 64];
     let rc = unsafe { ds_joincode_decode(typed.as_ptr(), out.as_mut_ptr(), out.len() as c_uint) };
     (rc, text(&out))
+}
+
+/// One of the 256 code words, written out.
+fn is_code_word(w: &str) -> bool {
+    // SAFETY: ds_joincode_word gives a constant string for every number
+    (0..256).any(|n| unsafe { CStr::from_ptr(ds_joincode_word(n)) }.to_str().is_ok_and(|c| c.eq_ignore_ascii_case(w)))
 }
 
 /// Host over the internet: the join code, or why this connection can't host ("router": none
@@ -89,8 +96,20 @@ pub fn join_problem(typed: &str) -> Option<&'static str> {
         return Some("misspelt");
     }
     let is_code = t.chars().all(|c| c.is_ascii_alphabetic() || "- _".contains(c));
-    if !is_code && t.chars().any(char::is_whitespace) {
+    let spaced = t.chars().any(char::is_whitespace);
+    if !is_code && spaced {
         return Some("spaces");
+    }
+    if is_code && decode(t).0 == 0 {
+        // not a whole code. Letters with spaces are never an address; joined by hyphens they can be a PC's
+        // name, unless they are code words only ("tiger" alone still is a name)
+        let words: Vec<&str> = t.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty()).collect();
+        if spaced && words.len() == 4 {
+            return Some("misspelt"); // two words or more of the four
+        }
+        if spaced || (words.len() > 1 && words.iter().all(|w| is_code_word(w))) {
+            return Some("words");
+        }
     }
     None
 }
@@ -108,6 +127,13 @@ mod tests {
         assert!(join_problem("acorn actor adult album").is_none());
         assert_eq!(join_problem("1.2.3.4 5.6.7.8"), Some("spaces"));
         assert_eq!(join_problem("acorn-actor-adult-albun"), Some("misspelt"));
+        // a code with words missing or too many
+        for t in ["acorn-actor-adult", "Acorn_Actor", "acorn actor", "acorn-actor-adult-album-acorn"] {
+            assert_eq!(join_problem(t), Some("words"), "{t}");
+        }
+        assert_eq!(join_problem("acorn zzz adult qqq"), Some("misspelt"));
+        assert!(join_problem("acorn").is_none());
+        assert!(join_problem("acorn-pc").is_none());
         assert!(join_problem("big-red-gaming-pc").is_none());
         assert!(join_problem("my-pc.example.com").is_none());
         for n in 0..=255u8 {

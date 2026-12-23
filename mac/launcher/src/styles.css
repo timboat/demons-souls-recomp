@@ -89,6 +89,8 @@ code { font-family: var(--mono); }
 .brand-mark { width: 30px; height: 30px; fill: none; stroke: var(--accent); stroke-width: 2; filter: drop-shadow(0 0 6px rgba(201, 164, 98, 0.7)); }
 .brand-title { font-family: var(--display); font-weight: 600; font-size: 23px; line-height: 1; letter-spacing: 0.02em; }
 .brand-sub { font-family: var(--display); font-weight: 500; font-size: 11px; letter-spacing: 0.42em; text-transform: uppercase; color: var(--accent); margin-top: 4px; }
+/* "recomp · Windows" on one line */
+html[data-os="windows"] .brand-sub { letter-spacing: 0.2em; white-space: nowrap; }
 .nav {
   display: flex; align-items: center; gap: 12px; text-align: left; width: 100%;
   background: none; border: 0; border-radius: 8px; padding: 10px 12px;
@@ -236,8 +238,8 @@ input.num { width: 90px; flex: none; text-align: center; }
 
 /* sliders */
 .slider { display: flex; align-items: center; gap: 12px; flex: none; width: 300px; }
-.slider input { flex: 1; accent-color: var(--accent); }
-.slider output { min-width: 52px; text-align: right; font-variant-numeric: tabular-nums; color: var(--accent); font-family: var(--display); font-size: 15px; letter-spacing: 0.03em; }
+.slider input { flex: 1; min-width: 0; accent-color: var(--accent); }
+.slider output { min-width: 52px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--accent); font-family: var(--display); font-size: 15px; letter-spacing: 0.03em; }
 input[type=range] { -webkit-appearance: none; appearance: none; height: 22px; background: transparent; cursor: pointer; }
 input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: linear-gradient(90deg, var(--accent-deep), var(--line-2)); }
 input[type=range]::-webkit-slider-thumb {
@@ -689,7 +691,6 @@ select.pad-pick { min-width: 0; width: auto; margin-left: 6px; padding: 3px 28px
 /* (the row's own padding would put the name under .opt.sub's elbow line) */
 .set-card .opt.sub { padding-left: 26px; }
 .set-card .slider { width: 158px; min-width: 112px; flex: 0 3 158px; gap: 6px; }
-.set-card .slider input { min-width: 0; }
 .set-card .slider output { min-width: 34px; font-size: 13px; }
 .set-card .opt:last-child, .set-card .qol-group:last-child .opt:last-child { border-bottom: 0; }
 .set-card .opt:hover { background: linear-gradient(90deg, rgba(201, 164, 98, 0.05), transparent 80%); }
@@ -703,8 +704,12 @@ select.pad-pick { min-width: 0; width: auto; margin-left: 6px; padding: 3px 28px
 .set-card .opt-label {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
   font-size: 13.5px; font-weight: 500; line-height: 1.2; min-width: 0; overflow-wrap: anywhere;
+  padding-bottom: 2px; /* the ends of g and p, which the clamp would cut */
 }
 .set-card select { min-width: 112px; width: 158px; flex: 0 3 158px; padding: 4px 26px 4px 9px; font-size: 13px; text-overflow: ellipsis; }
+/* (an indented row has less room: "Antisserrilhamento" on one line) */
+.set-card div.opt.sub:not(.long) > .opt-text { max-width: calc(100% - 110px); }
+.set-card .opt.sub select { min-width: 100px; }
 .set-card input[type=text], .set-card input[type=number] { min-width: 96px; width: 158px; flex: 0 3 158px; padding: 4px 9px; font-size: 13px; }
 .set-card input[type=number] { width: 90px; flex: 0 1 90px; min-width: 70px; }
 .card-warn { margin: 2px 0 6px; }
@@ -745,16 +750,17 @@ details.more[open] > summary .chev { transform: rotate(90deg); }
 .more-body { padding: 4px 18px 16px; border-top: 1px solid var(--line); }
 .more-body > .section:first-child { margin-top: 12px; }
 .more-body .section { margin-top: 22px; }
+.more-body > .card { margin-top: 14px; }
 /* two columns of option rows (the classic launcher's Advanced), one on a narrower window */
 .more-body.cols { column-count: 2; column-gap: 36px; }
 .more-body.cols > .opt { break-inside: avoid; }
 .more-body .slider { width: 220px; }
 .more-body .opt select { min-width: 180px; }
-.more-body.cols .slider { width: 170px; }
+.more-body.cols .slider { width: 200px; }
 .more-body.cols .opt select { min-width: 150px; }
 .more-body.cols .opt { gap: 16px; }
 .more-body.cols .opt-text { flex: 1 1 auto; }
-.more-body.cols .slider output { min-width: 40px; }
+.more-body.cols .slider output { min-width: 54px; }
 @media (max-width: 1059px) { .more-body.cols { column-count: 1; } }
 .status-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 32px; }
 @media (max-width: 1059px) { .status-cols { grid-template-columns: minmax(0, 1fr); } }

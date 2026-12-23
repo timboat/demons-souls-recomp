@@ -6663,7 +6663,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       closes it after a normal end); menu entries for the F12 captures, frame-timing recordings and models folders; the message for a badly typed
       Extra variable; a window on PCs without WebView2.
     - Not checked: a real Windows with WebView2 missing or damaged, a real update from v2026.12.17, a git clone's SETUP.bat, the release workflow.
-    - Faults seen in the launcher's pictures of 2026-12-22, changed the same day (page tests and tsc pass; the Rust part is not compiled yet and nothing was looked at on the screen):
+    - Faults seen in the launcher's pictures of 2026-12-22, changed the same day (built and looked at in the real program on 2026-12-23, see 421):
       the Mac page showed for 0.3 s at every start on Windows. boot.ts now sets the system's rows, its name and the language box before the page, which shows once the
       settings and the first status are in it (after 1.5 s at the latest). The window was white before the page: tauri.conf.json backgroundColor = the page's --bg.
       A refused Join was English and grey: coop.rs join_problem gives a word (empty, list, misspelt, spaces), i18n.ts has the sentences, in the warning colour, and the box is
@@ -6846,3 +6846,16 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       of the picture. A longer way forward leaves it behind the player (to -5, 6 it looked at the rows). Look at a picture before measuring.
     - The user's way in, a copy of his PLAY_TEST_LEVEL.bat run by cmd (muted, saves copied, god mode off): DES_TEST_LEVEL=go brought him to the start point by itself; both rows by fire bomb; out to 1-1 and
       in again: 305 whole; a deadly fall: YOU DIED, back at the level's start with 305 whole. The Fireball spell sets off a row too. The saved pipeline list was on: 1132 of 1132.
+
+421. **The launcher in the real program: an unfinished join code is refused, cut and broken words on the Play page (2026-12-23):**
+    - next-batch built with cargo and npm offline, looked at with a test profile and a small test install, English and Portuguese, at 100, 125 and 150 % (the page's own scale, not Windows').
+    - Join took a code with words missing or too many ("acorn-actor-adult", "acorn actor adult") for a PC's name and started the game, which then could not find it. coop.rs join_problem has a
+      new word for it, `words` ("A join code has four words: ..."): letters with spaces are never an address, and two or more words joined by hyphens are refused when all of them are code words
+      written out. Four words with spaces of which two or more are wrong: misspelt. Still taken as a PC's name: one code word alone ("tiger"), and "big-red-gaming-pc". The Linux launcher
+      (linux/native/launcher.py coop_problem) still starts with an unfinished code joined by hyphens.
+    - Play page: the ends of g and p were cut off in the names; "Antisserrilhamento" broke before its last letter; the numbers beside the sliders of More picture options stood outside their row, and
+      "Desligado" outside the card; "recomp . Windows" broke after the dot; two cards in Troubleshooting touched; the mods buttons were indented.
+    - The start: dark window, then the finished page, 0.8 to 1.7 s after the window (the longer times with a new WebView2 folder). No white picture, no Mac page.
+    - WebView2 gone, half there (its loader without the browser program) or not installed, for our own process only: one box each time, and the program ends.
+    - For tests: Tauri's window library (tao force_window_active) sends one made-up Alt key when Windows does not let the new window come to the front. It counts as input: a script that waits for
+      "no input" sees it as the user.

@@ -169,7 +169,7 @@ describe("the launcher", () => {
     expect((await press("join:misspelt"))[0]).toContain("escrita errada: acorn-actor-adult-albun");
     type("");
     expect(byId("coop-join").hasAttribute("aria-invalid")).toBe(false);
-    for (const why of ["empty", "list", "spaces"]) {
+    for (const why of ["empty", "list", "spaces", "words"]) {
       const [text] = await press(`join:${why}`);
       expect([text === "", String(text).includes("coopBad")], why).toEqual([false, false]);
     }
