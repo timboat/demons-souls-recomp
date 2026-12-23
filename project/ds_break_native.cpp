@@ -601,6 +601,7 @@ Waiting waiting(uint32_t inst)
     if (!(flags & 0x8000u)) return r;
     r.other = (flags & 0x3800u) != 0;
     if (!(flags & 0x4000u) || !sys) return r;
+    if (vm_read32(vm_read32(vm_read32(inst) + 8)) != 0x001DFD58u) { r.other = 1; return r; }   /* another class: other fields (fix 432) */
     const int n = (int32_t)vm_read32(sys + 0xC);
     const uint32_t bodies = vm_read32(sys + 8), state = vm_read32(inst + 0x18);
     for (int i = 0; i < n && i < 4096; i++) {

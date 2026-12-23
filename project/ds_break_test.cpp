@@ -240,6 +240,14 @@ void init(ppu_context* ctx)
     g_state = 1;
 }
 
+/* The queue holds more than broken objects: every entry is called through its class (func_001E80F8: word 2 of its table). Only the class
+ * at 0x01859D90 has the fields below; read in another one, they are any number (fix 432: a crash in Latria while recording). */
+bool is_pieces(uint32_t o)
+{
+    const uint32_t table = ptr(o), entry = table ? ptr(table + 8) : 0;
+    return entry && vm_read32(entry) == 0x001DFD58u;
+}
+
 /* The queue at the start of a physics step (func_001E80F8, r3): +0xC / +0x10 its entries, each an object's pieces:
  * +4 flags (0x8000 queued, 0x4000 the bodies changed), +0x14 their system (+8 list of bodies), +0x18 8 bytes for each body (word 1,
  * 0xC000: 0x8000 = wanted in the world); a body in the world has something at +8. Class01859D90_vf02_001DFD58 decides the same way. */
@@ -249,13 +257,15 @@ void count_queue(ppu_context* ctx)
     if (!plausible(begin) || end <= begin || end - begin > 0x40000u) return;
     int objects = 0, all = 0, in = 0, rest = 0, out = 0;
     for (uint32_t p = begin; p != end; p += 4) {
-        const uint32_t o = ptr(p), sys = o ? ptr(o + 0x14) : 0;
+        const uint32_t o = ptr(p), sys = o && is_pieces(o) ? ptr(o + 0x14) : 0;
         if (!sys || (vm_read32(o + 4) & 0xC000u) != 0xC000u) continue;
         const uint32_t bodies = vm_read32(sys + 8), state = vm_read32(o + 0x18);
         const int n = (int32_t)vm_read32(sys + 0xC);
+        if (n < 0 || n > 4096 || !plausible(bodies) || !plausible(state)) continue;
         objects++;
-        for (int i = 0; i < n && i < 4096; i++, all++) {
-            const bool there = vm_read32(vm_read32(bodies + 4 * (uint32_t)i) + 8) != 0;
+        for (int i = 0; i < n; i++, all++) {
+            const uint32_t body = ptr(bodies + 4 * (uint32_t)i);
+            const bool there = body && vm_read32(body + 8) != 0;
             const bool want = (vm_read32(state + 8 * (uint32_t)i + 4) & 0xC000u) == 0x8000u;
             in += want && !there; rest += !want && !there; out += there && !want;
         }
@@ -279,14 +289,15 @@ void trace(ppu_context* ctx)
     const uint32_t q = (uint32_t)ctx->gpr[3], begin = vm_read32(q + 0xC), end = vm_read32(q + 0x10);
     if (plausible(begin) && end > begin && end - begin <= 0x40000u)
         for (uint32_t p = begin; p != end; p += 4) {
-            const uint32_t o = ptr(p), sys = o ? ptr(o + 0x14) : 0;
+            const uint32_t o = ptr(p), sys = o && is_pieces(o) ? ptr(o + 0x14) : 0;
             if (!sys || (vm_read32(o + 4) & 0xC000u) != 0xC000u) continue;
             const auto at = std::lower_bound(g_traced.begin(), g_traced.end(), o);
             if (at != g_traced.end() && *at == o) continue;
             const uint32_t bodies = vm_read32(sys + 8), state = vm_read32(o + 0x18);
             const int n = (int32_t)vm_read32(sys + 0xC);
+            if (n < 0 || n > 4096 || !plausible(bodies) || !plausible(state)) continue;
             int add = 0;
-            for (int i = 0; i < n && i < 4096; i++)
+            for (int i = 0; i < n; i++)
                 if ((vm_read32(state + 8 * (uint32_t)i + 4) & 0xC000u) == 0x8000u && !vm_read32(vm_read32(bodies + 4 * (uint32_t)i) + 8)) {
                     g_pieces.push_back({ o, vm_read32(bodies + 4 * (uint32_t)i), now, false, false }); add++;
                 }

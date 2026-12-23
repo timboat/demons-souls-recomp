@@ -517,9 +517,10 @@ static void flush(ppu_context* c)                                  /* what func_
     }
     vm_write32(q + 0x10, vm_read32(q + 0xC));
 }
-static uint32_t object(int n, bool want, bool there, uint32_t more = 0)
+static uint32_t object(int n, bool want, bool there, uint32_t more = 0, uint32_t runs = 0x001DFD58)
 {
-    const uint32_t o = alloc(0x40), sys = alloc(0x40), list = alloc(4 * (uint32_t)n), st = alloc(8 * (uint32_t)n);
+    const uint32_t o = alloc(0x40), table = alloc(0x10), entry = alloc(8), sys = alloc(0x40), list = alloc(4 * (uint32_t)n), st = alloc(8 * (uint32_t)n);
+    vm_write32(o, table); vm_write32(table + 8, entry); vm_write32(entry, runs);         /* its class: the function the queue calls */
     vm_write32(o + 4, 0xC000u | more | 5); vm_write32(o + 0x14, sys); vm_write32(o + 0x18, st); vm_write32(sys + 8, list); vm_write32(sys + 0xC, (uint32_t)n);
     for (uint32_t i = 0; i < (uint32_t)n; i++) { const uint32_t b = alloc(0x20); vm_write32(list + 4 * i, b); vm_write32(b + 8, there); vm_write32(st + 8 * i + 4, want ? 0x8000u : 0); }
     return o;
@@ -565,6 +566,10 @@ static void test_queue()                                           /* DES_BREAK_
     a = object(700, true, false); b = object(30, true, false);
     queue({ a, b });
     CHECK(one_step() == 1 && g_flushed == V({ a }) && one_step() == 0 && g_flushed == V({ b }), "queue: a large object");
+    reset();                                                       /* entries of another class have other fields: not read, never held back */
+    const uint32_t other = object(100, true, false, 0, 0x001DE550); a = object(200, true, false); b = object(200, true, false);
+    vm_write32(vm_read32(other + 0x14) + 8, 0xD0000000u); vm_write32(vm_read32(other + 0x14) + 0xC, 0x01800000u);
+    CHECK(waiting(other).add == 0 && waiting(other).other, "queue: another class was read as pieces");
     reset(); vm_write32(QUEUE + 4, 0); queue({ a });
     ppu_context c = fresh_ctx(); c.gpr[3] = QUEUE;
     CHECK(ds_brk_queue(&c, flush) == 0, "queue: no world");

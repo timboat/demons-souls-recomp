@@ -7255,3 +7255,9 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - PS3_FTRACE_DETAIL's note of who woke an SPU: its time is now stored last and read first (release, acquire); it only feeds the timeline.
     - Read and left as they are: ds_lock_native.cpp (the ticket is taken with a compare and swap under the lock-line lock, the turn read with acquire), ds_phys_native.cpp and DES_PHYS_THREADS (integers; the threads meet
       through the guest's own lwarx, stwcx. and sync, which are real fences here), ds_const_upload (a full fence before the ring's one position store), des_shadow_run and des_units_skip (an SPU's own local store only).
+432. **Android: the merged build on the Thor, a crash while recording, and a test of evenness (branch android-next, 2026-12-23).**
+    - Fixed: with DES_PERF=1 (the "Performance recording" row here, PLAY_DEMONS_SOULS_RECORD.bat on the PC) the game could end with a memory fault in ds_break_count_queue (fix 373). Seen once in eight recorded runs, 119 s
+      after the start, in Latria. The physics queue that function counts can hold entries of other classes (it calls each one through its class); the count read every entry as the pieces of a broken object, and that one
+      had a number of "bodies" of 4,096 or more and addresses outside the memory. Now only the class
+      whose function the queue would call is Class01859D90's (0x001DFD58) is counted. The same check in DES_BREAK_TRACE, and in DES_BREAK_SPREAD (ds_break_native.cpp), which read the same fields: there such an entry is
+      never kept back (a case in test_break_native.cpp). That no other entry has this fault is not proven: the class of the one that crashed is not known.
