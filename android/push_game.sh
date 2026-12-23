@@ -36,6 +36,7 @@ STAGE=/sdcard/.desrecomp_stage/game
 if "$ADB" shell "[ -f '$DST/game/.desrecomp_pushed' ] && [ ! -e '$STAGE/PS3_GAME' ]"; then
   # Moved in whole by an earlier run: copy in place (works as long as no new folders are needed).
   STAGE=$DST/game
+  "$ADB" shell "rmdir /sdcard/.desrecomp_stage/game /sdcard/.desrecomp_stage 2>/dev/null; true"
 fi
 
 echo "copying $SRC -> $STAGE (about 8 GB: 5-15 minutes over USB 3)"
@@ -56,7 +57,10 @@ fi
 # neither, and reads its folder straight from the disk (not through the FUSE layer), so it could not open
 # them (Permission denied on EBOOT.elf; Pixel 10, Android 17). Open them to everyone: only the app and adb
 # can reach this folder anyway.
-"$ADB" shell chmod -R a+rwX "$DST/game" "$DST/input.toml"
+# On a second run some files are the app's own (the *.sdat.dec the game writes beside its .sdat files): chmod cannot change
+# those and need not, but it must not end this script (NOTES fix 380).
+"$ADB" shell "chmod -R a+rwX '$DST/game' '$DST/input.toml' 2>/dev/null; [ -r '$DST/game/PS3_GAME/USRDIR/EBOOT.elf' ]" ||
+  fail "$DST/game/PS3_GAME/USRDIR/EBOOT.elf cannot be read on the device"
 # The mod menu's item list, made from your game files as the desktop setup makes it (NOTES fix 380). The menu's Items page
 # needs it; without a Python the rest works the same.
 PY=${DES_PY:-}
