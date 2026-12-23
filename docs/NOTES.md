@@ -7335,3 +7335,10 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Now the period is measured from the refreshes themselves; the system's word only tells another display mode (more than 5 % away). A panel may be 3 % off the rate wanted, on Android also for the game's 60 Hz clock.
       At 30 the game then makes 29.5 frames a second there and runs 1.8 % slow: the step stays 1/30 s. At 60 the step follows the real time.
     - test_vsync_pace.c has this panel: 60 % and 33 % with the two old ways, 100 % now. (Commit 240a450 rounded the period to 120 Hz instead, which is wrong.)
+451. **Android: the pacing finds out which refresh the system takes a frame for (2026-12-23).** From the first two runs with 450 on the AYN Thor (thor/smooth/runs/now1, now2).
+    - With 450, 98.1 % of 10,027 frames stood for exactly four refreshes (79 to 81 % before), none over 50 ms outside of breaks and explosions, first visits included. The rest were mostly pairs: one frame a refresh late, the next one short.
+    - 6,586 of 6,679 frames were shown one refresh before their plan: 4.2 ms before the time asked for. The system compares that time with its own idea of the refresh, which lies later than the screen time it reports. So the reserve of 4 ms was gone and
+      a frame that took a little longer missed its refresh.
+    - Now that offset (the "edge") is measured: while no scene is drawn, single frames are asked for at the middle of the range it can be in, five of them until it is known to 0.6 ms. Frames are then asked for half a refresh from either side of it.
+      Twelve frames in a row shown before their plan start the search again. The [pace] line says "edge n ms".
+    - test_vsync_pace.c has six edges from -3.5 to 11.5 ms: 100 % each; 53 % without the search from 4.3 ms up. On the device it costs up to a refresh (8.5 ms) more delay than with 450, as frames now really come when planned.
