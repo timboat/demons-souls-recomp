@@ -7342,3 +7342,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Now that offset (the "edge") is measured: while no scene is drawn, single frames are asked for at the middle of the range it can be in, five of them until it is known to 0.6 ms. Frames are then asked for half a refresh from either side of it.
       Twelve frames in a row shown before their plan start the search again. The [pace] line says "edge n ms".
     - test_vsync_pace.c has six edges from -3.5 to 11.5 ms: 100 % each; 53 % without the search from 4.3 ms up. On the device it costs up to a refresh (8.5 ms) more delay than with 450, as frames now really come when planned.
+452. **The walker stops at every flip marker (GCM_FLIP_CATCHUP=1 = as before; 2026-12-23).**
+    - The walker that reads the command stream ran on past a flip marker when 64 KB or more were waiting behind it. The rule is from titles that would hang otherwise. Right after the ring wraps, the amount waiting looks large although little is,
+      so a frame was joined with the next one: 3 times in 15 minutes on the AYN Thor (e.g. 1,663 draws in one frame and 27 in the next). The player sees one frame twice as long.
+    - With GCM_NO_TITLE_RECYCLE (Demon's Souls sets it everywhere) that hang cannot happen, so the walker now always stops there.

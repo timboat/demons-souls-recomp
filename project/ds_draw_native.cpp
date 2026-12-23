@@ -41,6 +41,9 @@ void ps3_indirect_call(ppu_context* ctx);
 int ds_palette_set(ppu_context* ctx);
 int ds_model_bones(ppu_context* ctx);
 int ds_const_upload(ppu_context* ctx);
+#ifdef __ANDROID__
+void gcm_lf_queue(uint32_t w, uint32_t r, uint32_t b, uint32_t e);   /* GCM_LOST_FRAME (diagnostic), libs/video/cellGcmSys.c */
+#endif
 int ds_box_visible(ppu_context* ctx);
 int ds_draw_sin(ppu_context* ctx);
 int ds_draw_cos(ppu_context* ctx);
@@ -689,6 +692,9 @@ int ds_const_upload(ppu_context* ctx)
     Ring r;
     if (m == 1) {
         const Upload u = upload_args(ctx, r, 0);
+#ifdef __ANDROID__
+        gcm_lf_queue(r.p, r.c, r.start, r.end);
+#endif
         upload_run(u, r);
         return 1;
     }
