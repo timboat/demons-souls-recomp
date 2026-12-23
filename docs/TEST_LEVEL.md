@@ -16,8 +16,8 @@ fallback `--block 60`.
 folder of its own, as below, and never copy a save made there into your normal game. Without `PS3_GAMEDATA_ROOT` the
 program uses your normal saves; `DES_TEST_LEVEL` then does nothing but say so. **`DES_WARP_AT` has no such guard.**
 On Android the app always sets a save folder, so there `des.ini` must name `PS3_GAMEDATA_ROOT` itself, or the switch does
-nothing. The level has not been tried on Android. The way it should go, for a test app beside the usual one:
-`DES_APP_SUFFIX=.next android/push_game.sh game_testlevel` (another 8 GB on the device), and in that app's `des.ini`
+nothing. The level works there (AYN Thor, 2026-12-23, NOTES fix 380). For a test app beside the usual one: the level's 13 files
+(`--files-only`) in that app's `files/game`, or `DES_APP_SUFFIX=.next android/push_game.sh game_testlevel`, and in its `des.ini`
 `PS3_GAMEDATA_ROOT=testlevel/gamedata` (a folder beside `des.ini`), `DES_MODMENU=1` and `DES_TEST_LEVEL=go`.
 
 ## Make it

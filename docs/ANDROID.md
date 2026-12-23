@@ -242,8 +242,8 @@ region's disc or in boss rush.
 The panel is drawn a third larger than on a desktop (`DES_MODMENU_SCALE=135`, a percentage; put another number in
 des.ini). It is cut to the size of the picture, so no value runs off the screen. While the touch controls show, it sits
 in the middle; on a 16:9 screen its edges reach under the two stick circles and R3. With a controller it is at the left as
-on the desktop. Not seen on a device yet. Its font comes with the app
-(`files/fonts/modmenu`).
+on the desktop. Seen on the Thor with its own controls (2026-12-23), not yet with the touch controls. Its font comes with the app
+(`files/fonts/modmenu`), and `push_game.sh` puts the Items page's list on the device (`files/gamedata/modmenu/items.tsv`).
 
 ### Boss rush
 
@@ -298,8 +298,8 @@ Pixel on these builds.
 ## A custom graphics driver (Adreno only, experimental)
 
 On devices with Adreno graphics (Snapdragon, the AYN Thor for example) the game can use a Vulkan driver you choose
-instead of the device's own, such as Mesa's Turnip. It is off by default and no driver comes with the app. Not tested
-on a device yet (NOTES fix 365). Do not expect more frames from it on the Thor: the processor is the limit there. It
+instead of the device's own, such as Mesa's Turnip. It is off by default and no driver comes with the app. The app
+with this option was run on the Thor with the device's own driver; no other driver has been tried (NOTES fixes 365, 380). Do not expect more frames from it on the Thor: the processor is the limit there. It
 is meant for devices whose own driver is old or faulty.
 
 1. Get a driver package for your Adreno generation: a `.zip` with a `meta.json` and the driver's `.so` at its top, the
@@ -549,7 +549,7 @@ with the game stopped (`adb shell am force-stop io.github.timboat.desrecomp`).
 On Android 13 (the Thor) adb cannot write into the app's own folders ("remote fchown failed"): run the game once
 (it makes and opens up the folders), stop it, push the save to `/sdcard/.desrecomp_stage/` and copy it in with the
 phone's shell (`adb shell cp -r /sdcard/.desrecomp_stage/BLUS30443DEMONSS005 <files>/gamedata/dev_hdd0/home/00000001/savedata/`).
-Move the game's own fresh save folder aside first if it made one. `push_game.sh` stages the game the same way:
+Start the game twice first: a start opens up what the one before it made. Move the game's own fresh save folder aside if it made one. `push_game.sh` stages the game the same way:
 adb push cannot make folders under Android/data there ("remote secure_mkdirs failed").
 
 `android/android_main.cpp` does what `linux/native/play.sh` does: the environment (the drives under the

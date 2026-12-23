@@ -6875,3 +6875,22 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       of the picture. A longer way forward leaves it behind the player (to -5, 6 it looked at the rows). Look at a picture before measuring.
     - The user's way in, a copy of his PLAY_TEST_LEVEL.bat run by cmd (muted, saves copied, god mode off): DES_TEST_LEVEL=go brought him to the start point by itself; both rows by fire bomb; out to 1-1 and
       in again: 305 whole; a deadly fall: YOU DIED, back at the level's start with 305 whole. The Fireball spell sets off a row too. The saved pipeline list was on: 1132 of 1132.
+
+380. **Android: first runs of this version on the AYN Thor, and what they showed (branch android-next, 2026-12-23, test app beside the usual one, USA disc, built without a profile).**
+    - It runs: title, a test save, Boletaria 1-1 (980 draws) and the Nexus at 30.0 fps, 40 from the first screen at 40.0. At 60 the archstone of 1-1 gave 56 to 58.6 fps for the 30 s that were
+      measured. The process uses 2.67 cores at 30 fps there, main (ba4d4fc) 2.65 to 2.68: no difference.
+    - Fixed: **after a trip to the home screen the picture was smaller and stretched by 11%**, until the next start; main has this too. Android lays the window out twice on the way back, 1920x970 beside its
+      bars and 80 ms later 1920x1080, and the swapchain was made in between. A present only answers VK_SUBOPTIMAL_KHR, which is normal here. Now every present compares the window's size (SDL's)
+      with the one its swapchain was made for (vk_android_resized). The surface itself still answers 1920x970 then, so the swapchain takes SDL's size. Away for 1, 3, 10 and 60 s and with the screen off: right each time.
+    - Fixed: the mod menu's Items page was empty, because only the desktop setup makes items.tsv. push_game.sh makes it now (2,066 items). The build in Termux does not yet.
+    - Fixed: push_game.sh a second time ended with an error after the copy: chmod on files the game had written itself (*.sdat.dec).
+    - Fixed: two log lines that reported a fault where there was none: "the foreground event never came" on every normal return (the event comes just after the focus), and "FAILED" of the
+      timer slack check for the app's Java threads.
+    - First seen on a device, and right: the recorder (files, MARK, stop, SHARE RECORDING, pull_perf.sh, report), the mod menu's size and all five pages, a teleport from it, the Graphics driver row with System
+      (no driver was loaded: that part of fix 365 is still untested), the test level and its save folder rule.
+    - Breaks at 30 fps: 200 objects at once in Stonefang (3,047 pieces) 29.6 fps over 5 s, worst frame 109 ms; the test level, 150 objects (3,858 pieces) 25.9, its small row of barrels exploding 17.8 (worst frame 121 ms).
+    - The randomiser has no row on the first screen. Its changed files (25, 7.5 MB) work through PS3_GAME_OVERLAY / PS3_GAME_OVERLAY_FROM and a PS3_GAMEDATA_ROOT of their own in des.ini: 1-1 had Assassins and Gargoyles.
+      The test level does not work that way: the mod menu looks for it in the game folder itself.
+    - Open: some seconds after a return the sound runs up to 0.35 s late and catches up within about 10 s; the version before does the same. First visits to a place stall for 130 to 490 ms while pipelines are built.
+    - Heat: at 60 fps the CPU as a whole (cpuss sensors) reached 80 C after about a minute in 1-1, single cores 95. At 30 it stayed at about 65 to 70 there. So no long run at 60 was made.
+    - Not tested: touch controls (the Thor's own pad hides them), a custom driver, boss rush, 60 fps breaks, the European, Asian and Japanese discs, other devices.
