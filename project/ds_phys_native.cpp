@@ -9,6 +9,8 @@
  *                       sorted lists; every end point passed on the way may begin or end an overlap
  *  DES_PHYS_SORT=<n>    the two quicksorts of func_011DE908: the pairs of bodies that begin and end to touch, by the bodies' numbers
  *
+ *  DES_PHYS_THREADS=<n> 1 to 6: how many PPU threads Havok's step runs on (fix 383; without it the game's own number, 1). See ds_phys_threads.
+ *
  * With 1 the game's memory afterwards is the same byte for byte, the order of the pairs too (what a function leaves on its own stack
  * is not looked at: nobody may read that). Lists still grow through the program's own functions, at the same moments. */
 #include <stdio.h>
@@ -504,6 +506,24 @@ void sort_pairs(Pair* v, int lo, int hi)
 }   // namespace
 
 /* ================================================================================================ the hooks */
+
+/* At the top of func_001D2E68, which makes the physics world of a map. The game's world class has the number of PPU threads of Havok's
+ * stepper as a setting (byte +0x6F; +0x6E is the number of SPU tasks); its constructor sets 1, func_001D1110 hands it to the stepper,
+ * and stepper, job queue and memory are made for up to 6. On the console a second one had no core to run on.
+ * What the SPUs cannot do -- pairs with a map's mesh, so every loose piece on the ground of a real map -- comes as jobs for these
+ * threads, and with one thread they are done one after the other while the SPU threads wait. The jobs are shared out just as the SPU
+ * jobs are: which thread does a job depends on timing, its result does not. */
+extern "C" void ds_phys_threads(ppu_context* ctx)
+{
+    static const int n = [] { const char* e = getenv("DES_PHYS_THREADS"); const int v = e ? atoi(e) : 0; return v >= 1 && v <= 6 ? v : 0; }();
+    if (!n) return;
+    const uint32_t world = (uint32_t)ctx->gpr[3];
+    const int was = vm_read8(world + 0x6F);
+    if (was != 1 || !vm_read8(world + 0x6D)) return;                 /* not what the constructor of this version leaves there */
+    vm_write8(world + 0x6F, (uint8_t)n);
+    static std::atomic<int> told{0};
+    if (!told++) fprintf(stderr, "[phys] Havok's step on %d PPU threads (the game: %d)\n", n, was);
+}
 
 extern "C" int ds_phys_sweep(ppu_context* ctx, Lifted self)
 {

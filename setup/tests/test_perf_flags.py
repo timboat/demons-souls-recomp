@@ -13,7 +13,7 @@ import build  # noqa: E402
 
 def flags(env, avx2=True, nt=True, v3_cpu=True):
     """(flags, printed text) with a given environment, host kind and CPU answer."""
-    clean = {k: v for k, v in os.environ.items() if not k.startswith(('DES_MARCH', 'DES_LIFT_OPT', 'DES_PPU_HAVOK_O2', 'DES_PPU_BREAK_O2', 'DES_SPU_'))}
+    clean = {k: v for k, v in os.environ.items() if not k.startswith(('DES_MARCH', 'DES_LIFT_OPT', 'DES_PPU_HAVOK_O2', 'DES_PPU_BREAK_O2', 'DES_PPU_DRAW_O2', 'DES_SPU_'))}
     clean.update(env)
     out = io.StringIO()
     with mock.patch.dict(os.environ, clean, clear=True), mock.patch.object(build.os, 'name', 'nt' if nt else 'posix'), \
@@ -75,6 +75,15 @@ class PerfFlags(unittest.TestCase):
         self.assertIn('-DDS_PPU_BREAK_O2=ON', f)
         self.assertIn('-DDS_PPU_HAVOK_O2=OFF', f)
         self.assertIn('big break', text)
+
+    def test_draw_o2_is_opt_in(self):
+        f, text = flags({})
+        self.assertIn('-DDS_PPU_DRAW_O2=OFF', f)
+        self.assertNotIn('particles', text)
+        f, text = flags({'DES_PPU_DRAW_O2': '1'})
+        self.assertIn('-DDS_PPU_DRAW_O2=ON', f)
+        self.assertIn('-DDS_PPU_BREAK_O2=OFF', f)
+        self.assertIn('particles', text)
 
     def test_linux_prints_nothing_and_adds_no_lift_opt(self):
         f, text = flags({}, nt=False)

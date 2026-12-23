@@ -17425,7 +17425,7 @@ index 3c3b3ef..3ddbeb3 100644
      read_psf(raw, size, e);
      check_text(&e[10], "TITLE", 128, "Old T");
 diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
-index 298ee7de..99f5da2d 100644
+index 298ee7d..06833c9 100644
 --- a/libs/video/cellGcmSys.c
 +++ b/libs/video/cellGcmSys.c
 @@ -126,6 +126,29 @@ static u32 s_fifo_flips_completed = 0;   /* reached count at the last completion
@@ -17458,6 +17458,15 @@ index 298ee7de..99f5da2d 100644
  /* May this beat complete a flip? Yes if the drain has executed a flip marker
   * since the last completion, or if a flip that never went through the stream
   * is waiting. A flip that is queued, or written but not yet flushed, does not
+@@ -303,7 +326,7 @@ static CellGcmSecondVHandler s_second_v_handler = NULL;
+ static u64 s_last_flip_time = 0;
+ 
+ /* VBlank counter (incremented on each flip as approximation) */
+-static u32 s_vblank_count = 0;
++static volatile u32 s_vblank_count = 0;
+ 
+ /* IO map reservation tracking */
+ static u32 s_io_map_reserved = 0;  /* bytes reserved for IO mapping */
 @@ -354,6 +377,10 @@ static CellGcmReportData s_report_data[CELL_GCM_MAX_REPORT_COUNT];
   * guest memory at gcm_io2ea(offset), where the title reads it itself.
   * Killzone 3 sets 0xFEED0001 and keeps its reports in its own frame data. */
@@ -17543,7 +17552,7 @@ index 298ee7de..99f5da2d 100644
          if (s_flip_handler_opd && g_ps3_guest_caller) {
              ydkj_restore_handler_opd(s_flip_handler_opd, s_flip_handler_code);
              g_ps3_guest_caller(s_flip_handler_opd, 1, 0, 0, 0, 0, 0, 0, 0);
-@@ -880,6 +929,40 @@ void ppu_gcm_pump(void)
+@@ -880,9 +929,75 @@ void ppu_gcm_pump(void)
      GCM_PUMP_LEAVE();
  }
  
@@ -17583,8 +17592,44 @@ index 298ee7de..99f5da2d 100644
 +
  /* Back-compat: the old direct entry points now just mark a tick pending (so any
   * caller other than the ticker still works) -- delivery stays on the main thread. */
- void cellGcmTickVBlank(void) { s_vblank_count++; GCM_PENDING_SET(1); }
-@@ -1334,7 +1417,7 @@ static void gcm_2d_method(u32 subch, u32 method, u32 data)
+-void cellGcmTickVBlank(void) { s_vblank_count++; GCM_PENDING_SET(1); }
++void cellGcmTickVBlank(void)
++{
++#ifdef _WIN32
++    InterlockedIncrement((volatile LONG*)&s_vblank_count);   /* two threads since cellGcm_late_frame */
++#else
++    __atomic_fetch_add(&s_vblank_count, 1u, __ATOMIC_SEQ_CST);
++#endif
++    GCM_PENDING_SET(1);
++}
++
++/* Demon's Souls NOTES fix 384. The thread that drains the FIFO also runs the guest's vblank clock, and a long pass held the
++ * ticks back: 7 to 11 ms between two of them instead of 4.2, while the game's frame loop waited for the next one.
++ * g_gcm_drain_tick (boot_main) is called every 256 words of a pass and gives a tick when it is due. */
++void (*g_gcm_drain_tick)(void) = NULL;
++double g_gcm_vblank_period_us = 1e6 / 60;                    /* the guest's vblank period now (boot_main) */
++volatile unsigned long long g_gcm_tick_given_us = 0;         /* when cellGcm_late_frame gave a tick: the next is a period later */
++static volatile unsigned long long s_frame_out_us;
++
++/* A frame loop that waits for two vblanks gets its next frame on a grid of vblanks: 8.4 ms of work at 240 Hz ticks become
++ * 12.5. cellGcm_frame_out: the game hands a frame over. cellGcm_late_frame: it is about to wait for a vblank; when its two
++ * periods are over already, the vblank comes now and not at the next point of the grid. A frame that is on time sees no
++ * difference. A clock that is not locked to the display goes on from there, one that is keeps its grid and leaves out a
++ * tick that would come right behind (tick_moved in boot_main). Both are called by the game's own frame loop thread. */
++unsigned long long ps3_qpc_us(void);
++void cellGcm_frame_out(void) { s_frame_out_us = ps3_qpc_us(); }
++void cellGcm_late_frame(void)
++{
++    const unsigned long long now = ps3_qpc_us(), out = s_frame_out_us;
++    if (!out || (double)(now - out) < 2.0 * g_gcm_vblank_period_us || now - out > 200000ull) return;
++    g_gcm_tick_given_us = now;
++    cellGcmTickVBlank();
++    ppu_gcm_pump();
++}
+ /* Only deliver a flip completion when a flip is actually outstanding.
+  *
+  * Ticking unconditionally at 60 Hz fires the guest's flip handler even when
+@@ -1334,7 +1449,7 @@ static void gcm_2d_method(u32 subch, u32 method, u32 data)
            u32 mi = (method >> 2) & 1023;
            if (subch < 8 && !seen[subch][mi]) {
                seen[subch][mi] = 1;
@@ -17593,7 +17638,7 @@ index 298ee7de..99f5da2d 100644
                       subch, method, data, 10);
            }
            if (++n == 400000ull) {
-@@ -1391,6 +1474,18 @@ static void gcm_2d_method(u32 subch, u32 method, u32 data)
+@@ -1391,6 +1506,18 @@ static void gcm_2d_method(u32 subch, u32 method, u32 data)
                    printf("[GCM2D] inline write dst=0x%08X (off=0x%X dma=0x%X pt=%u,%u pitch=%u) = 0x%08X\n",
                           base + py * dst_pitch + px * 4, s_gcm2d.dst_offset,
                           s_gcm2d.dst_dma, px, py, dst_pitch, data); }
@@ -17612,7 +17657,7 @@ index 298ee7de..99f5da2d 100644
              vm_write32(base + py * dst_pitch + px * 4, data);
              return;
          }
-@@ -1431,7 +1526,7 @@ static void gcm_2d_method(u32 subch, u32 method, u32 data)
+@@ -1431,7 +1558,7 @@ static void gcm_2d_method(u32 subch, u32 method, u32 data)
      static int warned = 0, wcap = -1;
      if (wcap < 0) { const char* e = getenv("GCM2D_DBG"); wcap = e ? atoi(e) : 8; }
      if (warned < wcap) { warned++;
@@ -17621,7 +17666,7 @@ index 298ee7de..99f5da2d 100644
      if (0)
          printf("[cellGcmSys] FIFO subch %u method 0x%04X (unhandled 2D engine)\n",
                 subch, method);
-@@ -1545,8 +1640,22 @@ void gcm_forget_spu_blocks(void)
+@@ -1545,8 +1672,22 @@ void gcm_forget_spu_blocks(void)
      s_spu_blk_w = 0;
  }
  
@@ -17644,7 +17689,7 @@ index 298ee7de..99f5da2d 100644
      if (!size || size > 0x40000u) return;
      u32 room = 0;
      u32 io = gcm_ea2io_range(ea, &room);
-@@ -1604,6 +1713,7 @@ static void gcm_fifo_resync_why(const char* why, u32* getoff, u32 put)
+@@ -1604,6 +1745,7 @@ static void gcm_fifo_resync_why(const char* why, u32* getoff, u32 put)
       * FIFO alive but drops every command in between, and SET_BEGIN_END is one
       * of them: the draws still arrive, with no primitive type, and are dropped
       * by the backend as prim=0. */
@@ -17652,7 +17697,7 @@ index 298ee7de..99f5da2d 100644
      u32 land = gcm_spu_block_for_put(put);
      if (land == 0xFFFFFFFFu) land = put;
      else { static int b = 0; if (PS3_LOG_FIRST(b, 8))
-@@ -1792,6 +1902,36 @@ void cellGcm_fifo_kick_wait(unsigned ms)
+@@ -1792,6 +1934,36 @@ void cellGcm_fifo_kick_wait(unsigned ms)
      else    Sleep(ms);
  }
  
@@ -17689,7 +17734,7 @@ index 298ee7de..99f5da2d 100644
  
  /* Serializes fence publication between the present ticker and every guest
   * thread poll-reading the ref register (REFPOLL default-on made this path
-@@ -1946,14 +2086,37 @@ static void wprof_note_walker(void) {}
+@@ -1946,14 +2118,37 @@ static void wprof_note_walker(void) {}
  /* Host thread that last walked the FIFO, for PS3_SAMPLE_DRAIN. */
  volatile unsigned long g_gcm_drain_tid;
  
@@ -17727,7 +17772,7 @@ index 298ee7de..99f5da2d 100644
      if (ft_t0) {
          const uint64_t t1 = ps3_ft_now();
          if (t1 - ft_t0 >= ps3_ft_min_ns())
-@@ -1976,6 +2139,14 @@ static int gcm_legacy_method_has_effect(u32 m)
+@@ -1976,6 +2171,14 @@ static int gcm_legacy_method_has_effect(u32 m)
      }
  }
  
@@ -17742,7 +17787,7 @@ index 298ee7de..99f5da2d 100644
  /* GCM_GET_EQ_PUT=1: see where get is published at the end of a pass. */
  static int gcm_get_eq_put(void)
  {
-@@ -1997,6 +2168,25 @@ static int gcm_word_diag(void)
+@@ -1997,6 +2200,25 @@ static int gcm_word_diag(void)
                rsx_live_draw_enabled() || rsx_draw_engine_enabled()) ? 1 : 0;
      return on;
  }
@@ -17768,7 +17813,7 @@ index 298ee7de..99f5da2d 100644
  
  /* One data word for the 3D engine (subchannel 0, or 1 unless GCM_SUBCH1_2D),
   * plus the methods whose answer the walker writes itself. */
-@@ -2023,25 +2213,74 @@ static void gcm_3d_method(rsx_state* st, u32 m, u32 v, int legacy_state_live)
+@@ -2023,25 +2245,74 @@ static void gcm_3d_method(rsx_state* st, u32 m, u32 v, int legacy_state_live)
      if (m == 0x1800) {
          const u32 off = v & 0xFFFFFFu, idx = off / 16u;
          const u32 val = (v >> 24) == 1u ? 0xFFFFu : 0u;
@@ -17845,7 +17890,7 @@ index 298ee7de..99f5da2d 100644
  
  /* The diagnostic switches below are tested on every drain pass, and GCM_RECDBG
   * on every semaphore method. getenv walks the whole environment and showed in
-@@ -2080,8 +2319,17 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2080,8 +2351,17 @@ static void gcm_rsx_process_fifo_unlocked(void)
       * (gcm_legacy_method_has_effect). RSX_TRACE still sees every method. */
      static int s_rsx_trace = -1;
      if (s_rsx_trace < 0) s_rsx_trace = getenv("RSX_TRACE") ? 1 : 0;
@@ -17865,7 +17910,7 @@ index 298ee7de..99f5da2d 100644
  
  
      /* Walk the FIFO exactly like the RSX: chase the guest-written `put` (an IO
-@@ -2183,7 +2431,58 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2183,7 +2463,59 @@ static void gcm_rsx_process_fifo_unlocked(void)
       * short of `put` every tick is the signature of a FIFO that can never
       * catch up, and the reason is the whole diagnosis. */
      const char* why = "caught-up";
@@ -17921,11 +17966,12 @@ index 298ee7de..99f5da2d 100644
 +        if (stream && ++since_pub >= 256u) {
 +            since_pub = 0;
 +            if (!gcm_get_eq_put()) vm_write32(GCM_CONTROL_GUEST_ADDR + 4, s_fifo_getoff);
++            if (g_gcm_drain_tick) g_gcm_drain_tick();   /* fix 384 */
 +        }
          u32 ea = gcm_io2ea(s_fifo_getoff);
          if (!ea) {
              /* get is sitting on an IO offset with no mapping -- the title
-@@ -2203,6 +2502,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2203,6 +2535,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
                              s_fifo_getoff, put);
              }
              s_fifo_getoff = put;
@@ -17933,7 +17979,7 @@ index 298ee7de..99f5da2d 100644
              /* Whatever the walker had not reached is gone, and so are the flips
               * queued in it: none of them will ever be executed, so do not let a
               * flip wait on them. */
-@@ -2259,7 +2559,9 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2259,7 +2592,9 @@ static void gcm_rsx_process_fifo_unlocked(void)
           * cost one word). */
          if (!w && !wdiag) {
              const u32 page_end = (s_fifo_getoff | 0xFFFFFu) + 1u;
@@ -17944,7 +17990,7 @@ index 298ee7de..99f5da2d 100644
              u32 off = s_fifo_getoff + 4u, nea = ea + 4u;
              while (off < lim && budget > 0 && !vm_read32(nea)) { off += 4u; nea += 4u; budget--; }
              if (s_fifo_getoff < put) s_last_ring_off = off;
-@@ -2303,6 +2605,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2303,6 +2638,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
              if (PS3_FT_ON()) { const uint64_t t = ps3_ft_now();
                                 ps3_ft_span(PS3_FT_FLIP_FIFO, 0, w & 7u, 0, t, t); }
              if ((w & 0xFFFFFF00u) == GCM_FLIP_MARKER) {
@@ -17952,7 +17998,7 @@ index 298ee7de..99f5da2d 100644
                  /* Queued by _cellGcmSetFlipCommand, which already did the
                   * guest-visible half of the request. */
                  gcm_set_current_display_buffer(w & 7u);
-@@ -2311,6 +2614,21 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2311,6 +2647,21 @@ static void gcm_rsx_process_fifo_unlocked(void)
                  /* Not past `queued`: a resync may already have written off
                   * this flip. */
                  if (s_fifo_flips_reached != s_fifo_flips_queued) s_fifo_flips_reached++;
@@ -17974,7 +18020,7 @@ index 298ee7de..99f5da2d 100644
              } else {
                  cellGcmSetFlipCommand(w & 0xFFu);
              }
-@@ -2412,6 +2730,13 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2412,6 +2763,13 @@ static void gcm_rsx_process_fifo_unlocked(void)
              u32 count  = (w >> 18) & 0x7FF;
              u32 method = w & 0x1FFCu;
              u32 subch  = (w >> 13) & 7;
@@ -17988,7 +18034,7 @@ index 298ee7de..99f5da2d 100644
              /* TCONST_FIFO=1: how the title actually streams vertex constants.
               * NV4097_SET_TRANSFORM_CONSTANT is a 32-register window; if a block
               * arrives NON-INCREMENTING then every dword carries the same method
-@@ -2519,6 +2844,73 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2519,6 +2877,73 @@ static void gcm_rsx_process_fifo_unlocked(void)
               * which can match, are skipped. Most of a frame's words come this
               * way (God of War HD: about five million vertex-program microcode and
               * constant words a second). */
@@ -18062,7 +18108,7 @@ index 298ee7de..99f5da2d 100644
              if (!wdiag && count && (subch == 0 || (subch == 1 && !s1_2d)) &&
                  ((s_fifo_getoff + 4) >> 20) == ((s_fifo_getoff + count * 4) >> 20)) {
                  const u32 dea = gcm_io2ea(s_fifo_getoff + 4);
-@@ -2831,6 +3223,9 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2831,6 +3256,9 @@ static void gcm_rsx_process_fifo_unlocked(void)
           * comes (The Simpsons Arcade Game froze at its 4th recycle). The next
           * pass drains to `put` and recycles then. */
          if (!strcmp(why, "flip") && s_fifo_getoff != put) head_consumed = 0;
@@ -18072,7 +18118,7 @@ index 298ee7de..99f5da2d 100644
          /* Only once the title has been SEEN to overrun. Near `end` is also
           * where a title whose callback does recycle sits just before calling
           * it: Tornado Outbreak's steps its context through 64 KB segments of a
-@@ -2840,8 +3235,16 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2840,8 +3268,16 @@ static void gcm_rsx_process_fifo_unlocked(void)
           * overruns first, so the first overrun is recycled by the path above
           * and near-end recycling is enabled from then on. */
          static int s_title_overran = 0;
@@ -18089,7 +18135,7 @@ index 298ee7de..99f5da2d 100644
          if (begin && end > begin && cur >= begin && cur + GCM_RECYCLE_SLACK >= end
                  && head_consumed && s_title_overran) {
              u32 io_begin = gcm_ea2io(begin);
-@@ -2851,6 +3254,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2851,6 +3287,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
                  vm_write32(ctx + 0x8, begin);                 /* current = begin */
                  vm_write32(GCM_CONTROL_GUEST_ADDR + 0, io_begin);  /* put */
                  s_fifo_getoff = io_begin;                          /* get */
@@ -18097,7 +18143,7 @@ index 298ee7de..99f5da2d 100644
                  put = io_begin;
                  /* Count it as the walker taking the JUMP to begin. The title's
                   * own callback can be recycling at the same moment: it writes
-@@ -3099,13 +3503,23 @@ static s32 gcm_flip_request(u32 bufferId, int in_fifo)
+@@ -3099,13 +3536,23 @@ static s32 gcm_flip_request(u32 bufferId, int in_fifo)
          return CELL_GCM_ERROR_INVALID_VALUE;
  
  
@@ -18124,7 +18170,7 @@ index 298ee7de..99f5da2d 100644
      }
      /* Flip requested but not yet shown: a subsequent cellGcmSetWaitFlip blocks
       * until the present thread's cellGcmTickFlip marks it done (vsync). */
-@@ -3256,6 +3670,7 @@ void cellGcmSetFlipHandler(CellGcmFlipHandler handler)
+@@ -3256,6 +3703,7 @@ void cellGcmSetFlipHandler(CellGcmFlipHandler handler)
      s_flip_handler = handler;
      { u32 c = s_flip_handler_opd ? vm_read32(s_flip_handler_opd) : 0; if (c) s_flip_handler_code = c; }
      gcm_update_handler_mask();
@@ -18132,7 +18178,7 @@ index 298ee7de..99f5da2d 100644
  }
  
  /* NID: 0xA547ADDE */
-@@ -3266,6 +3681,7 @@ void cellGcmSetVBlankHandler(CellGcmVBlankHandler handler)
+@@ -3266,6 +3714,7 @@ void cellGcmSetVBlankHandler(CellGcmVBlankHandler handler)
      s_vblank_handler = handler;
      { u32 c = s_vblank_handler_opd ? vm_read32(s_vblank_handler_opd) : 0; if (c) s_vblank_handler_code = c; }
      gcm_update_handler_mask();
@@ -18140,7 +18186,7 @@ index 298ee7de..99f5da2d 100644
  }
  
  /* NID: 0xF9BFCDA3 */
-@@ -3753,7 +4169,7 @@ CellGcmReportData* cellGcmGetReportDataAddress(u32 index)
+@@ -3753,7 +4202,7 @@ CellGcmReportData* cellGcmGetReportDataAddress(u32 index)
  u32 cellGcmGetReport(u32 type, u32 index)
  {
      { static unsigned n = 0;   /* unsigned: the periodic line keeps counting, and wrapping is defined */
@@ -18149,7 +18195,7 @@ index 298ee7de..99f5da2d 100644
                            index < CELL_GCM_MAX_REPORT_COUNT ? s_report_data[index].value : 0u, 10); }
      if (index >= CELL_GCM_MAX_REPORT_COUNT) return 0;
      return s_report_data[index].value;
-@@ -3982,6 +4398,27 @@ s32 _cellGcmSetFlipCommand(void* ctx, u32 bufferId)
+@@ -3982,6 +4431,27 @@ s32 _cellGcmSetFlipCommand(void* ctx, u32 bufferId)
  {
      if (gcm_flip_into_fifo((u32)(uintptr_t)ctx, bufferId))
          return gcm_flip_request(bufferId, 1);
@@ -46735,7 +46781,7 @@ index 35052c6..e4308dd 100644
  #ifdef __cplusplus
  }
 diff --git a/runtime/ppu/tests/boot_main.cpp b/runtime/ppu/tests/boot_main.cpp
-index a55afb0..04d7be6 100644
+index a55afb0..88c5bab 100644
 --- a/runtime/ppu/tests/boot_main.cpp
 +++ b/runtime/ppu/tests/boot_main.cpp
 @@ -42,6 +42,11 @@
@@ -46976,15 +47022,20 @@ index a55afb0..04d7be6 100644
  #else
  extern "C" int  rsx_null_backend_init(uint32_t w, uint32_t h, const char* title);
  extern "C" void rsx_null_backend_present(void);
-@@ -306,6 +448,7 @@ extern "C" int  rsx_null_backend_pump_messages(void);
+@@ -305,7 +447,12 @@ extern "C" int  rsx_null_backend_pump_messages(void);
+ #  define rsx_backend_pump    rsx_null_backend_pump_messages
  #endif
  extern "C" void cellGcm_rsx_process_fifo(void);   /* cellGcmSys.c: drain get->put */
++extern "C" void (*g_gcm_drain_tick)(void);             /* cellGcmSys.c, Demon's Souls NOTES fix 384 */
++extern "C" double g_gcm_vblank_period_us;
++extern "C" volatile unsigned long long g_gcm_tick_given_us;
++extern "C" unsigned long long ps3_qpc_us(void);
  extern "C" void cellGcm_fifo_kick_wait(unsigned ms); /* idle wait, woken by a kick */
 +extern "C" void cellGcm_fifo_kick_wait_us(unsigned us); /* the same, sub-millisecond (fix 55) */
  extern "C" unsigned cellGcm_flip_request_count(void);
  extern "C" unsigned cellGcmGetCurrentDisplayBufferId(void);
  extern "C" int sys_event_queue_inject(unsigned int, unsigned long long, unsigned long long, unsigned long long, unsigned long long);
-@@ -323,6 +466,7 @@ extern "C" int   rsx_live_draw_init(void* hwnd, uint32_t w, uint32_t h,
+@@ -323,6 +470,7 @@ extern "C" int   rsx_live_draw_init(void* hwnd, uint32_t w, uint32_t h,
  extern "C" void  rsx_live_draw_present(uint32_t buffer_id);
  extern "C" uint32_t rsx_live_draw_get_frames(void);
  extern "C" uint32_t rsx_live_draw_get_last_draws(void);
@@ -46992,7 +47043,7 @@ index a55afb0..04d7be6 100644
  extern "C" int   rsx_null_backend_init(uint32_t w, uint32_t h, const char* title);
  extern "C" int   rsx_null_backend_pump_messages(void);
  extern "C" void* rsx_null_backend_get_hwnd(void);
-@@ -376,6 +520,7 @@ static void rsx_present_frame(void)
+@@ -376,6 +524,7 @@ static void rsx_present_frame(void)
      if (s_rsx_live) rsx_live_draw_present(cellGcmGetCurrentDisplayBufferId());
      else            rsx_backend_present();   /* platform backend: D3D12 / Metal / null */
  }
@@ -47000,7 +47051,7 @@ index a55afb0..04d7be6 100644
  static int rsx_pump_messages(void)
  { return s_rsx_live ? rsx_null_backend_pump_messages() : rsx_backend_pump(); }
  
-@@ -386,12 +531,52 @@ static int rsx_pump_messages(void)
+@@ -386,12 +535,52 @@ static int rsx_pump_messages(void)
   * deliberately not counted: they carry no guest frame. */
  static volatile LONG g_frames_presented = 0;
  extern "C" unsigned ppu_boot_frames_presented(void) { return (unsigned)g_frames_presented; }
@@ -47053,7 +47104,7 @@ index a55afb0..04d7be6 100644
  }
  
  /* ---- Guest-PC sampling profiler (PS3_GUEST_PROF=1) -----------------------
-@@ -446,8 +631,14 @@ static DWORD WINAPI guest_prof_thread(LPVOID)
+@@ -446,8 +635,14 @@ static DWORD WINAPI guest_prof_thread(LPVOID)
  
  extern "C" const char* cellGame_get_title(void);   /* PARAM.SFO TITLE, for the caption */
  
@@ -47068,7 +47119,7 @@ index a55afb0..04d7be6 100644
      /* Window caption: $PS3_TITLE wins, else the TITLE field PARAM.SFO already
       * gave cellGame, else a neutral name. It used to fall back to a specific
       * other title, so every port announced itself as that game. */
-@@ -479,23 +670,62 @@ static DWORD WINAPI vblank_ticker(LPVOID)
+@@ -479,42 +674,140 @@ static DWORD WINAPI vblank_ticker(LPVOID)
          rsx_ok = (rsx_backend_init(rsx_w, rsx_h, _title) == 0);
      }
      fprintf(stderr, "[rsx] backend init %s\n", rsx_ok ? "OK -- window open" : "FAILED");
@@ -47118,40 +47169,9 @@ index a55afb0..04d7be6 100644
 +        present_guest_frame();
 +        last_flip = present_once ? fc : cellGcm_flip_request_count();
 +    };
-     for (;;) {
-         /* Was Sleep(4). The FIFO kick event existed, was signalled on a dry
-          * fence queue, and had no waiter -- so a guest starved for `get` or a
-          * fence still paid the whole tick. Waiting on it keeps the same 4 ms
-          * ceiling when nothing kicks, and drains on demand when something
-          * does. */
--        cellGcm_fifo_kick_wait(4);
--        ULONGLONG now = GetTickCount64();
-+        { const double left = next_tick - (double)vb_now_us();   /* wake for the tick itself too */
-+          cellGcm_fifo_kick_wait_us(left <= 0 ? 0u : left >= 4000.0 ? 4000u : (unsigned)left); }
-+        double now = (double)vb_now_us();
-         int fired = 0;
--        while ((long long)(now - next_tick) >= 0 && fired < 240) {
-+        while (now >= next_tick && fired < 240) {
-             cellGcmTickVBlank();
-             cellGcmTickFlip();
-             /* Present a pending flip BEFORE draining further: the flip fires
-@@ -503,18 +733,47 @@ static DWORD WINAPI vblank_ticker(LPVOID)
-              * right now is exactly the completed frame. Presenting on a raw
-              * flip-count change after the drain raced the guest's next-frame
-              * writes and showed empty or mixed batches. */
--            {
--                if (rsx_ok && cellGcm_take_flip_pending()) {
--                    present_guest_frame();
--                    last_flip = cellGcm_flip_request_count();
--                }
--            }
-+            if (rsx_ok) present_pending();
-             /* Drain the game's GCM FIFO every tick -- this writes the RSX sync-fence
-              * labels (e.g. @0x03000410) that the game's per-frame logic blocks on.
-              * Doing it here (not after present) keeps those fences advancing at 60Hz
-              * even when present() throttles on a hidden/occluded window. */
-             if (rsx_ok) cellGcm_rsx_process_fifo();
--            next_tick += 16;                 /* ~60 Hz */
++    static int said = 0;   /* the lock's state: 1 = locked to the display */
++    /* The next tick after one: a period later, on the display's grid when the two clocks fit. */
++    auto tick_done = [&]() {
 +            next_tick += vb_period_us;
 +            /* Lock to the display (NOTES fix 53): when this clock runs a whole number of ticks per
 +             * display refresh (100 Hz ticks on a 99.99 Hz monitor), put the next tick on the
@@ -47159,7 +47179,7 @@ index a55afb0..04d7be6 100644
 +             * Free-running, the two clocks drifted past each other and every crossing came out as
 +             * a second of 3 / 1-refresh frames. LD_VBLANK_LOCK=0 = free-running;
 +             * LD_VBLANK_LOCK_PHASE=<0..1> = tick that fraction of a tick period after the vblank. */
-+            { static int lock = -1; static double phase = 0; static int said = 0;
++            { static int lock = -1; static double phase = 0;
 +              if (lock < 0) { const char* e = getenv("LD_VBLANK_LOCK"); lock = !(e && e[0] == '0');
 +                              const char* f = getenv("LD_VBLANK_LOCK_PHASE"); phase = f ? atof(f) : 0.0; }
 +              unsigned long long vb; double dp;
@@ -47187,10 +47207,71 @@ index a55afb0..04d7be6 100644
 +                  } else if (said != 2) { said = 2; fprintf(stderr, "[vblank-lock] not locking: %.3f Hz ticks vs "
 +                      "%.4f Hz display is no ratio of 4 refreshes or fewer\n", 1e6 / vb_period_us, 1e6 / dp); }
 +              } }
++            g_gcm_vblank_period_us = vb_period_us;
++    };
++    /* Demon's Souls NOTES fix 384. GCM_DRAIN_TICKS=1: a tick that falls due while the FIFO is drained comes then, not after the
++     * pass. A tick given by cellGcm_late_frame moves a clock that is not locked to the display: the next one a period later.
++     * On the display's grid a tick less than 0.6 periods behind it is left out, or the frame after it could be half as long. */
++    static int drain_ticks = -1;
++    if (drain_ticks < 0) { const char* e = getenv("GCM_DRAIN_TICKS"); drain_ticks = e && e[0] == '1'; }
++    unsigned long long given = 0; int drained = 0;
++    auto tick_moved = [&]() {
++        const unsigned long long g = g_gcm_tick_given_us;
++        if (g == given) return;
++        given = g;
++        const double at = (double)vb_now_us() - (double)(ps3_qpc_us() - g);
++        if (said != 1) next_tick = at + vb_period_us;
++        else while (next_tick < at + 0.6 * vb_period_us) next_tick += vb_period_us;
++    };
++    auto drain_tick = [&]() {
++        tick_moved();
++        if ((double)vb_now_us() < next_tick) return;
++        cellGcmTickVBlank(); drained++;
++        tick_done();
++    };
++    static decltype(drain_tick)* s_drain_tick; s_drain_tick = &drain_tick;
++    if (drain_ticks) { g_gcm_drain_tick = [] { (*s_drain_tick)(); }; fprintf(stderr, "[vblank] ticks also while the FIFO is drained (GCM_DRAIN_TICKS)\n"); }
+     for (;;) {
+         /* Was Sleep(4). The FIFO kick event existed, was signalled on a dry
+          * fence queue, and had no waiter -- so a guest starved for `get` or a
+          * fence still paid the whole tick. Waiting on it keeps the same 4 ms
+          * ceiling when nothing kicks, and drains on demand when something
+          * does. */
+-        cellGcm_fifo_kick_wait(4);
+-        ULONGLONG now = GetTickCount64();
++        { const double left = next_tick - (double)vb_now_us();   /* wake for the tick itself too */
++          cellGcm_fifo_kick_wait_us(left <= 0 ? 0u : left >= 4000.0 ? 4000u : (unsigned)left); }
++        tick_moved();
++        if (drained) { drained = 0; cellGcmTickFlip(); }
++        double now = (double)vb_now_us();
+         int fired = 0;
+-        while ((long long)(now - next_tick) >= 0 && fired < 240) {
++        while (now >= next_tick && fired < 240) {
+             cellGcmTickVBlank();
+             cellGcmTickFlip();
++            tick_done();   /* before the pass: it gives the ticks that fall due in it */
+             /* Present a pending flip BEFORE draining further: the flip fires
+              * at a get==put frame boundary (guest thread), so the batch held
+              * right now is exactly the completed frame. Presenting on a raw
+              * flip-count change after the drain raced the guest's next-frame
+              * writes and showed empty or mixed batches. */
+-            {
+-                if (rsx_ok && cellGcm_take_flip_pending()) {
+-                    present_guest_frame();
+-                    last_flip = cellGcm_flip_request_count();
+-                }
+-            }
++            if (rsx_ok) present_pending();
+             /* Drain the game's GCM FIFO every tick -- this writes the RSX sync-fence
+              * labels (e.g. @0x03000410) that the game's per-frame logic blocks on.
+              * Doing it here (not after present) keeps those fences advancing at 60Hz
+              * even when present() throttles on a hidden/occluded window. */
+             if (rsx_ok) cellGcm_rsx_process_fifo();
+-            next_tick += 16;                 /* ~60 Hz */
              fired++;
          }
          if (fired >= 240) next_tick = now;   /* fell too far behind -> resync */
-@@ -523,10 +782,7 @@ static DWORD WINAPI vblank_ticker(LPVOID)
+@@ -523,10 +816,7 @@ static DWORD WINAPI vblank_ticker(LPVOID)
           * at 16ms per fence wave's six passes paced the guest to ~7 fps.
           * The real RSX writes those fences in microseconds. */
          if (rsx_ok) {
@@ -47202,7 +47283,7 @@ index a55afb0..04d7be6 100644
              cellGcm_rsx_process_fifo();
          }
          /* YDKJ_INJECT_Q3: the main thread polls q3 (load/state-complete) each frame but
-@@ -538,7 +794,17 @@ static DWORD WINAPI vblank_ticker(LPVOID)
+@@ -538,7 +828,17 @@ static DWORD WINAPI vblank_ticker(LPVOID)
              if(++s_q3 % 8 == 0){ int r=sys_event_queue_inject(qid, 0x1234, 0, 0, 0);
                static int _n=0; if(_n++<12) fprintf(stderr,"[INJQ3] injected q%u event rc=%d\n",qid,r); } }
          if (rsx_ok) {
@@ -47220,7 +47301,7 @@ index a55afb0..04d7be6 100644
              if (getenv("YDKJ_PACETRACE")) {
                  static ULONGLONG s_win=0; static int s_pf=0, s_pres=0; static ULONGLONG s_presms=0;
                  s_pf += fired; s_pres++;
-@@ -934,45 +1200,45 @@ static DWORD WINAPI debug_console(LPVOID param)
+@@ -934,45 +1234,45 @@ static DWORD WINAPI debug_console(LPVOID param)
              dump_threads("console", self);
          } else if (!strcmp(verb, "find32") && sscanf(cmd, "%*s %x", &a) == 1) {
              /* find32 <hex>: every aligned big-endian u32 equal to <hex> in committed
@@ -47295,7 +47376,7 @@ index a55afb0..04d7be6 100644
          } else if (!strcmp(verb, "prof") && sscanf(cmd, "%*s %u %u", &a, &b) >= 1) {
              dbg_prof((DWORD)a, b ? b : 5);
          } else if (!strcmp(verb, "hle")) {
-@@ -1083,8 +1349,145 @@ static LONG WINAPI vm_commit_veh(EXCEPTION_POINTERS* ep)
+@@ -1083,8 +1383,145 @@ static LONG WINAPI vm_commit_veh(EXCEPTION_POINTERS* ep)
  }
  #endif
  
@@ -47441,7 +47522,7 @@ index a55afb0..04d7be6 100644
      /* <PPU ELF> [--username NAME] [--psnr host[:port]], flags in any order. */
      const char* elf = NULL;
      const char* username = NULL;
-@@ -1106,6 +1509,7 @@ int main(int argc, char** argv)
+@@ -1106,6 +1543,7 @@ int main(int argc, char** argv)
  
  #ifdef _WIN32
  #pragma comment(lib, "winmm.lib")
@@ -47449,7 +47530,7 @@ index a55afb0..04d7be6 100644
      timeBeginPeriod(1);   /* 1ms timer resolution: the default ~15.6ms granularity
                             * inflates every sub-15ms wait (the game's event polls,
                             * usleeps) and throttled the whole title. */
-@@ -1136,8 +1540,26 @@ int main(int argc, char** argv)
+@@ -1136,8 +1574,26 @@ int main(int argc, char** argv)
      /* Reserve the full 4 GB guest space; pages commit on first touch via the VEH. */
      AddVectoredExceptionHandler(1, guard_report_veh);  /* diagnose 0x80000001 silent deaths */
      AddVectoredExceptionHandler(1, vm_commit_veh);
@@ -47477,7 +47558,7 @@ index a55afb0..04d7be6 100644
  #else
      vm_base = (uint8_t*)calloc(1, 0xE0000000u);
      ppu_vm_size = 0xE0000000u;
-@@ -1242,7 +1664,8 @@ int main(int argc, char** argv)
+@@ -1242,7 +1698,8 @@ int main(int argc, char** argv)
  #ifdef _WIN32
      fprintf(stderr, "[boot] MAIN guest thread tid=%lu\n", (unsigned long)GetCurrentThreadId());
  #endif

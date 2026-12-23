@@ -110,6 +110,9 @@ extern "C" void ps3_indirect_call(ppu_context* ctx)
     case 0x000EF3A8: func_000EF3A8(ctx); break;
     case 0x00CFEC70: func_00CFEC70(ctx); break;
     case 0x00B5D8D8: func_00B5D8D8(ctx); break;
+    case 0x00A43718: func_00A43718(ctx); break;
+    case 0x0094FB58: func_0094FB58(ctx); break;
+    case 0x0094FCA8: func_0094FCA8(ctx); break;
     default: printf("a call of 0x%08X\n", (uint32_t)ctx->ctr); exit(1);
     }
 }
@@ -126,8 +129,14 @@ static void diff_at(const char* what, long k, const char* mode, uint32_t base, c
     o &= ~3u;
     if (bad++ < 10) printf("DIFF %s case %ld, %s: 0x%08X lifted %08X, now %08X\n", what, k, mode, base + o, be32(a + o), be32(b + o));
 }
+static bool cosine;
+static long boxes[3];
 static void fn(int part, ppu_context* c)
-{ if (part == PALETTE) func_0006DF60(c); else if (part == BONES) func_000EF3A8(c); else func_00CFEC70(c); drain(c); }
+{
+    if (part == PALETTE) func_0006DF60(c); else if (part == BONES) func_000EF3A8(c); else if (part == CONSTS) func_00CFEC70(c);
+    else if (part == BOX) func_00A43718(c); else if (cosine) func_0094FCA8(c); else func_0094FB58(c);
+    drain(c);
+}
 
 static void one(int part, long k, const ppu_context& in)
 {
@@ -162,6 +171,12 @@ static void one(int part, long k, const ppu_context& in)
         for (int r = 14; r < 32; r++) abi = abi && c.gpr[r] == in.gpr[r];
         for (int r = 20; r < 32; r++) abi = abi && !memcmp(&c.vr[r], &in.vr[r], 16);
         if (!abi && bad++ < 10) printf("DIFF %s case %ld, %s: a register the caller keeps\n", what, k, name);
+        if (part == BOX || part == SINE) {
+            const bool same = part == BOX ? c.gpr[3] == c1.gpr[3] : !memcmp(&c.fpr[1], &c1.fpr[1], 8);
+            if (!same && bad++ < 10) printf("DIFF %s case %ld, %s: lifted r3 %d f1 %.9g, now r3 %d f1 %.9g (x %.9g)\n", what, k, name,
+                                            (int)c1.gpr[3], c1.fpr[1], (int)c.gpr[3], c.fpr[1], in.fpr[1]);
+            if (!mode && part == BOX) boxes[c.gpr[3] % 3]++;
+        }
         if (mode == 2) {
             if (g_count[part].skipped != skipped) not_compared++;
             else if (g_count[part].differ && bad++ < 10) printf("DIFF %s case %ld: the compare mode counts a difference\n", what, k);
@@ -288,6 +303,42 @@ static void case_upload(long k)
     one(CONSTS, k, c);
 }
 
+static void case_box(long k)
+{
+    const uint32_t P = WIN + 0x100, B = WIN + 0x200;
+    const int wild = one_in(4) ? 12 : 0;
+    ppu_context c = base_ctx();
+    fill_f(P, 24, wild); fill_f(B, 8, wild);
+    float lo[3], size = (float)(1 + rn(400)) / 16.0f;
+    for (int i = 0; i < 3; i++) { lo[i] = (float)(int)(rn(4000) - 2000) / 40.0f; }
+    auto put_f = [](uint32_t a, float f) { uint32_t u; memcpy(&u, &f, 4); wr(a, u); };
+    if (!wild) for (int i = 0; i < 3; i++) { put_f(B + 4 * i, lo[i]); put_f(B + 16 + 4 * i, lo[i] + size * (float)rn(16)); }
+    if (!wild || one_in(2)) for (int p = 0; p < 6; p++) {                  // most planes look away from the box: the later ones count too
+        const float m = one_in(3) ? 0.0f : (float)rn(200) / 2.0f;
+        put_f(P + 16 * p + 12, -m);
+        if (one_in(4)) for (int i = 0; i < 3; i++) if (one_in(2)) wr(P + 16 * p + 4 * i, one_in(2) ? 0u : 0x80000000u);
+        if (one_in(8)) {                                                   // a plane through a corner: the sum is 0 or just beside it
+            float n[3], d = 0; for (int i = 0; i < 3; i++) { uint32_t u = rd(P + 16 * p + 4 * i); memcpy(&n[i], &u, 4); u = rd(B + 4 * i + (one_in(2) ? 16 : 0)); float q; memcpy(&q, &u, 4); d += n[i] * q; }
+            put_f(P + 16 * p + 12, -d);
+        }
+    }
+    const uint32_t off = one_in(16) ? 4 * rn(4) : 0;
+    c.gpr[3] = P + off; c.gpr[4] = B + off;
+    one(BOX, k, c);
+}
+static void case_sine(long k)
+{
+    ppu_context c = base_ctx();
+    float x;
+    if (one_in(16)) { const uint32_t u = rf(48); memcpy(&x, &u, 4); }      // the odd ones, NaN and infinity as well
+    else if (one_in(8)) x = (float)(int)(rn(64) - 32) * 1.57079637f;       // the quarter turns
+    else x = ((float)(int32_t)rnd() / 2147483648.0f) * (one_in(4) ? 1000.0f : 7.0f);
+    if (one_in(64)) x *= 1e6f;
+    c.fpr[1] = (double)x;
+    cosine = one_in(2);
+    one(SINE, k, c);
+}
+
 // ---- a real second thread as the reader: nothing lost, nothing read early ----
 static bool with_reader(uint32_t rounds)
 {
@@ -385,7 +436,13 @@ static void times()
         wr(o + 0x10, 0xF0FFFFFFu); wr(o + 0x14, 0xFFFFFFFFu); wr(o + 0x18, 0xFFFFFFF0u); wr(o + 0x1C, 0x40000000u); wr(o + 0x11F0, 0xC1000000u);
     };
     c.gpr[3] = o;
-    printf("; constants of a draw (5 commands, 1.5 KB) %.0f / %.0f\n", ns_of(CONSTS, 0, c, 4000, draw), ns_of(CONSTS, 1, c, 4000, draw));
+    printf("; constants of a draw (5 commands, 1.5 KB) %.0f / %.0f", ns_of(CONSTS, 0, c, 4000, draw), ns_of(CONSTS, 1, c, 4000, draw));
+    // a box inside all six planes, the longest way
+    fill_f(WIN + 0x200, 8, 0);
+    for (int p = 0; p < 6; p++) { for (int i = 0; i < 3; i++) wr(WIN + 0x100 + 16 * p + 4 * i, i == p / 2 ? 0x3F800000u | (uint32_t)(p & 1) << 31 : 0); wr(WIN + 0x10C + 16 * p, 0xC47A0000u); }
+    c.gpr[3] = WIN + 0x100; c.gpr[4] = WIN + 0x200; c.fpr[1] = 2.5;
+    printf("; box %.0f / %.0f", ns_of(BOX, 0, c, 20000, rest), ns_of(BOX, 1, c, 20000, rest));
+    printf("; sine %.0f / %.0f\n", ns_of(SINE, 0, c, 20000, rest), ns_of(SINE, 1, c, 20000, rest));
 }
 
 int main(int argc, char** argv)
@@ -401,6 +458,18 @@ int main(int argc, char** argv)
     wr(TOC - 0x7D58, TAB + 0x8100); wr(TAB + 0x8100 - 0x7FA0, TAB + 0x9000); wr(TAB + 0x900C, 0x3F800000u);
     wr(TOC - 0x7F78, TAB + 0x18000); wr(TAB + 0x10000, TAB + 0x9100); wr(TAB + 0x9100, OPTION);
     wr(TOC - 0x6600, TAB + 0x20000); wr(TAB + 0x20000 - 0x7FD0, CTL); wr(TAB + 0x20000 - 0x7FCC, LAST);
+    // the box's constants: which lanes are the corner's, and its w; the sine's as the game has them (sin and cos series)
+    wr(TOC - 0x6C38, TAB + 0x28000); wr(TAB + 0x28000 - 0x7FF0, TAB + 0x9200); wr(TAB + 0x28000 - 0x7FEC, TAB + 0x9210);
+    for (int i = 0; i < 4; i++) { wr(TAB + 0x9200 + 4 * i, i < 3 ? 0xFFFFFFFFu : 0); wr(TAB + 0x9210 + 4 * i, i < 3 ? 0 : 0x3F800000u); }
+    {
+        const uint32_t K = TAB + 0x30000; auto pf = [](uint32_t a, float f) { uint32_t u; memcpy(&u, &f, 4); wr(a, u); };
+        wr(TOC - 0x6E38, K); pf(K - 0x8000, 1.0f); pf(K - 0x7FD4, 6.28318548f); pf(K - 0x7FCC, -6.28318548f);
+        static const uint32_t AT[6] = { 0x7FC4, 0x7FC0, 0x7FBC, 0x7FB8, 0x7FB4, 0x7FB0 };
+        for (int v = 0; v < 6; v++) {
+            wr(K - AT[v], TAB + 0x9300 + 16 * v);
+            for (int i = 0; i < 4; i++) { double f = 1; const int n = 2 * (4 * (v % 3) + i) + (v < 3); for (int q = 2; q <= n; q++) f *= q; pf(TAB + 0x9300 + 16 * v + 4 * i, (float)((i & 1 ? -1 : 1) / f)); }
+        }
+    }
     // lines an SPU has reserved: the producer's, and some of the ring's and of the block's
     static unsigned char bits[(0x02000000u >> 7) >> 3];
     auto reserve = [&](uint32_t a) { bits[a >> 10] |= (unsigned char)(1u << ((a >> 7) & 7)); ppu_pgcls[a >> 12] |= 2; };
@@ -414,7 +483,7 @@ int main(int argc, char** argv)
     uint64_t ch[PARTS];
     for (int part = 0; part < PARTS; part++) {
         const uint64_t before = changed_bytes;
-        for (long k = 0; k < cases && bad < 10; k++) part == PALETTE ? case_palette(k) : part == BONES ? case_bones(k) : case_upload(k);
+        for (long k = 0; k < cases && bad < 10; k++) part == PALETTE ? case_palette(k) : part == BONES ? case_bones(k) : part == CONSTS ? case_upload(k) : part == BOX ? case_box(k) : case_sine(k);
         ch[part] = changed_bytes - before;
     }
     // nothing written anywhere else
@@ -440,6 +509,7 @@ int main(int argc, char** argv)
     printf("OK %ld cases each; words changed by the lifted code: palette %.1f, bones %.1f, constants %.1f a case; %ld waits, %ld commands, "
            "%llu checked stores; %ld constant cases not compared in mode 2 (no room without waiting)\n", cases,
            ch[0] / 4.0 / cases, ch[1] / 4.0 / cases, ch[2] / 4.0 / cases, sleeps, commands, (unsigned long long)slow_stores, not_compared);
+    printf("boxes: %ld outside, %ld cut, %ld inside\n", boxes[0], boxes[1], boxes[2]);
     times();
     return 0;
 }

@@ -607,10 +607,20 @@ set(DS_PPU_O2_UNITS 013 014 015 016 040 056 061 074 075 116 126 CACHE STRING
 option(DS_PPU_HAVOK_O2 "Also build the Havok PPU units at -O2 (NOTES fix 363)" OFF)
 set(DS_PPU_HAVOK_O2_UNITS 092 105 106 107 CACHE STRING "The units DS_PPU_HAVOK_O2 adds")
 # Fix 373 (off: not measured yet): the units a big break runs in -- 020 022 the clones and the queue, 097 098 101 Havok's memory and
-# lists, 102 103 104 bodies, world and contacts, 105 broadphase, 123 pair filter. The two lists may be on together.
+# lists, 091 mesh and convex shapes, 093 job queue, 102 103 104 bodies, world and contacts, 105 broadphase, 123 pair filter. The two lists may be on together.
 option(DS_PPU_BREAK_O2 "Also build the PPU units of a big break at -O2 (NOTES fix 373)" OFF)
-set(DS_PPU_BREAK_O2_UNITS 020 022 097 098 101 102 103 104 105 123 CACHE STRING "The units DS_PPU_BREAK_O2 adds")
+set(DS_PPU_BREAK_O2_UNITS 020 022 091 093 097 098 101 102 103 104 105 123 CACHE STRING "The units DS_PPU_BREAK_O2 adds")
+# Fix 382 (off): the units of particles and draw calls that HighGraphics runs in besides the list above while hundreds of
+# pieces and the effects of an explosion are drawn -- 036 067 draw queue, 112 113 115 117 125 particle shapes; and those the main
+# thread makes and moves the effects in -- 086 111 114 119 124.
+option(DS_PPU_DRAW_O2 "Also build the PPU units of particles and draw calls at -O2 (NOTES fix 382)" OFF)
+set(DS_PPU_DRAW_O2_UNITS 036 067 086 111 112 113 114 115 117 119 124 125 CACHE STRING "The units DS_PPU_DRAW_O2 adds")
 set(DS_PPU_O2_ALL ${DS_PPU_O2_UNITS})
+if(DS_PPU_DRAW_O2)
+    list(APPEND DS_PPU_O2_ALL ${DS_PPU_DRAW_O2_UNITS})
+    list(REMOVE_DUPLICATES DS_PPU_O2_ALL)
+    message(STATUS "PPU units of particles and draw calls at -O2 (DS_PPU_DRAW_O2): ${DS_PPU_DRAW_O2_UNITS}")
+endif()
 if(DS_PPU_HAVOK_O2)
     list(APPEND DS_PPU_O2_ALL ${DS_PPU_HAVOK_O2_UNITS})
     list(REMOVE_DUPLICATES DS_PPU_O2_ALL)

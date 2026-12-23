@@ -419,6 +419,11 @@ def perf_flags(avx2):
         f.append('-DDS_PPU_BREAK_O2=' + ('ON' if brk else 'OFF'))
         if brk:
             say('  PPU units of a big break at -O2 (DES_PPU_BREAK_O2=1)')
+        # fix 382, a test switch too: the units that draw particles and hundreds of pieces
+        draw = os.environ.get('DES_PPU_DRAW_O2', '').strip() == '1'
+        f.append('-DDS_PPU_DRAW_O2=' + ('ON' if draw else 'OFF'))
+        if draw:
+            say('  PPU units of particles and draw calls at -O2 (DES_PPU_DRAW_O2=1)')
         if v3 and not cpu_has_v3():
             say('  DES_MARCH=1: this CPU lacks part of x86-64-v3, so the exe built here will refuse to start on it')
         say('  lifted code: ' + ('lift_opt' if '-DDS_LIFT_OPT=ON' in f else 'as lifted')

@@ -535,15 +535,20 @@ static int one_step()
     same_abi(before, c, "queue");
     return r;
 }
-static void test_queue()                                           /* DES_BREAK_SPREAD=200 */
+static void step_is(float s) { uint32_t w; memcpy(&w, &s, 4); vm_write32(0x018C8DB4, w); }
+static void test_queue()                                           /* DES_BREAK_SPREAD=200, steps of 1/60 s */
 {
     typedef std::vector<uint32_t> V;
-    const auto reset = [] { fresh(); vm_write32(QUEUE + 4, 1); vm_write32(QUEUE + 0xC, VEC); vm_write32(QUEUE + 0x10, VEC); };
-    reset();                                                       /* 600 waiting: all at once */
-    uint32_t a = object(300, true, false), b = object(300, true, false);
+    const auto reset = [] { fresh(); step_is(1.0f / 60); vm_write32(QUEUE + 4, 1); vm_write32(QUEUE + 0xC, VEC); vm_write32(QUEUE + 0x10, VEC); };
+    reset();                                                       /* 300 waiting: all at once */
+    uint32_t a = object(150, true, false), b = object(150, true, false);
     queue({ a, 0, b });
-    CHECK(one_step() == 0 && g_flushed == V({ a, 0, b }), "queue: 600 pieces were held back");
-    reset();                                                       /* eight objects of 100: two a step while more than 600 wait */
+    CHECK(one_step() == 0 && g_flushed == V({ a, 0, b }), "queue: 300 pieces were held back");
+    reset(); step_is(1.0f / 120);                                  /* at 120 steps a second half as many a step */
+    a = object(100, true, false); b = object(100, true, false);
+    queue({ a, b });
+    CHECK(one_step() == 1 && g_flushed == V({ a }) && g_pushed == V({ b }) && one_step() == 0 && g_flushed == V({ b }), "queue: 120 fps");
+    reset();                                                       /* eight objects of 100: two a step while more than 300 wait */
     V o; for (int i = 0; i < 8; i++) o.push_back(object(100, true, false));
     const uint32_t gone = object(100, false, true), system = object(50, true, false, 0x1000), rest = object(100, false, false);
     queue({ o[0], o[1], o[2], gone, 0, o[3], system, o[4], rest, o[5], o[6], o[7] });
@@ -553,7 +558,8 @@ static void test_queue()                                           /* DES_BREAK_
     const uint32_t late = object(100, true, false);                /* broken in the meantime: after those that wait */
     queue({ late });
     CHECK(one_step() == 1 && g_flushed == V({ o[2], o[3] }) && g_pushed == V({ o[4], o[5], o[6], o[7], late }), "queue: second step");
-    CHECK(one_step() == 0 && g_flushed == V({ o[4], o[5], o[6], o[7], late }), "queue: 500 left, all at once");
+    CHECK(one_step() == 1 && g_flushed == V({ o[4], o[5] }) && g_pushed == V({ o[6], o[7], late }), "queue: third step");
+    CHECK(one_step() == 0 && g_flushed == V({ o[6], o[7], late }), "queue: 300 left, all at once");
     CHECK(one_step() == 0 && g_flushed.empty(), "queue: empty");
     reset();                                                       /* one object larger than the budget goes in whole */
     a = object(700, true, false); b = object(30, true, false);

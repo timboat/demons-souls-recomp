@@ -10,9 +10,10 @@
  *  DES_BREAK_PAIRS=<n>      func_015C1CD0: which of the new pairs may collide, by the game's own filter (Class01858CF0),
  *                           alone or in a list with Havok's filter for bodies that a constraint joins (as in every map)
  *  DES_BREAK_CLONE=<n>      func_001E19F8: collision layer, friction and damping steps of the pieces of a fresh clone
- *  DES_BREAK_SPREAD=<n>     func_001E80F8, the queue that puts pieces into the physics at the start of a step: when more than 600
- *                           wait, only about <n> go in, whole objects, the rest one step later in the same order. NOT the same
- *                           result: held pieces stand still for a step or two, and may be put to rest without ever moving.
+ *  DES_BREAK_SPREAD=<n>     func_001E80F8, the queue that puts pieces into the physics at the start of a step: <n> pieces for every
+ *                           1/60 s of the step go in (400: 200 a step at 120 fps), whole objects in their order, the rest in the
+ *                           next steps; up to half as many again go in at once. NOT the same result: held pieces stand still for
+ *                           that long. With 400, 1,000 pieces are all in after 2.5/60 s, which is one frame of the game at 30 fps.
  *
  * With 1 the memory of the game afterwards is the same byte for byte, except that lists which must grow may land at other addresses: the
  * lifted broadphase borrows memory for its own lists when more than 256 bodies are open, the native one does not. */
@@ -63,7 +64,7 @@ struct Switches {
         }
         e = getenv("DES_BREAK_SPREAD");
         spread = e && atoi(e) > 0 ? atoi(e) : 0;
-        if (spread) fprintf(stderr, "[break] at most about %d new pieces a step when more than 600 wait (DES_BREAK_SPREAD)\n", spread);
+        if (spread) fprintf(stderr, "[break] about %d new pieces for every 1/60 s of a step (DES_BREAK_SPREAD)\n", spread);
     }
 };
 const Switches& sw() { static const Switches s; return s; }
@@ -610,6 +611,16 @@ Waiting waiting(uint32_t inst)
     return r;
 }
 
+/* The budget of one step: the game's step in seconds is the float at 0x018C8DB4 (NOTES fix 28; the hook is in the US disc's code only). */
+int step_budget(int per60)
+{
+    const uint32_t w = vm_read32(0x018C8DB4);
+    float s; memcpy(&s, &w, 4);
+    if (!(s > 0.0f)) s = 1.0f / 60;
+    const int n = (int)(per60 * 60.0f * (s < 1.0f / 240 ? 1.0f / 240 : s > 1.0f / 30 ? 1.0f / 30 : s) + 0.5f);
+    return n < 50 ? 50 : n;
+}
+
 /* Keeps back what is over the budget; returns the instances that wait for the next step. */
 std::vector<uint32_t> hold_back(uint32_t queue, int budget)
 {
@@ -625,7 +636,7 @@ std::vector<uint32_t> hold_back(uint32_t queue, int budget)
         pieces.push_back(pure ? w.add : 0);
         total += w.add;
     }
-    if (total <= 600) return held;
+    if (total <= budget + budget / 2) return held;
     int used = 0;
     uint32_t to = begin;
     for (uint32_t p = begin; p != end; p += 4) {
@@ -768,7 +779,7 @@ extern "C" int ds_brk_queue(ppu_context* ctx, Lifted self)
     Work& w = work();
     const uint32_t queue = (uint32_t)ctx->gpr[3], toc = (uint32_t)ctx->gpr[2];
     if (w.inside_queue || !vm_read32(queue + 4)) return 0;
-    const std::vector<uint32_t> held = hold_back(queue, budget);
+    const std::vector<uint32_t> held = hold_back(queue, step_budget(budget));
     if (held.empty()) return 0;
     lifted(ctx, self, w.inside_queue);
     for (uint32_t inst : held) {                                 /* back into the emptied queue, before anything else gets in */

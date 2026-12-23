@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""project/ds_draw_native.cpp does what the lifted functions do (NOTES fix 372), on made-up data, without the game.
+"""project/ds_draw_native.cpp does what the lifted functions do (NOTES fixes 372 and 380), on made-up data, without the game.
 
     python3 tools/tests/test_draw_native.py            (under a minute, one core, two for a second)
 
-Takes func_0006DF60 (with 0006DC48 and 000840C8), func_000EF3A8 and func_00CFEC70 out of the lifted, patched tree
+Takes func_0006DF60 (with 0006DC48 and 000840C8), func_000EF3A8, func_00CFEC70, func_00A43718, func_0094FB58 and 0094FCA8 out of the lifted, patched tree
 (port/recompiled, or DS_RECOMP_DIR), builds them with draw_native_check.cpp and runs the cases: once with the lifter's
 text, once after tools/lift_opt.py as the Windows build has it, once with all its passes, and that
 once more with the NEON forms (neon_shim/arm_neon.h). The lifted text stays in a temporary folder. Skipped when there is no lifted tree, no patched runtime or no clang.
@@ -23,8 +23,10 @@ import neon_forms   # noqa: E402
 
 RECOMP = os.environ.get('DS_RECOMP_DIR') or os.path.join(ROOT, 'port', 'recompiled')
 DEPS = os.environ.get('PS3RECOMP_DIR') or os.path.join(ROOT, 'deps', 'ps3recomp')
-FUNCS = (('013', '000840C8'), ('013', '0006DC48'), ('013', '0006DF60'), ('015', '000EF3A8'), ('075', '00CFEC70'))
-HOOKS = {'0006DF60': 'ds_palette_set', '000EF3A8': 'ds_model_bones', '00CFEC70': 'ds_const_upload'}
+FUNCS = (('013', '000840C8'), ('013', '0006DC48'), ('013', '0006DF60'), ('015', '000EF3A8'), ('075', '00CFEC70'),
+         ('061', '00A43718'), ('056', '0094FCA8'), ('056', '0094FB58'))
+HOOKS = {'0006DF60': 'ds_palette_set', '000EF3A8': 'ds_model_bones', '00CFEC70': 'ds_const_upload',
+         '00A43718': 'ds_box_visible', '0094FB58': 'ds_draw_sin', '0094FCA8': 'ds_draw_cos'}
 ALL_PASSES = 'drain,mem,so,cs,cr,noalias,vscr,vbyte,nan,tail'
 CASES = os.environ.get('DS_DRAW_CASES', '20000')
 

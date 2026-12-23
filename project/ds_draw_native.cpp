@@ -1,4 +1,4 @@
-/* Demon's Souls: native forms of three functions of the drawing thread HighGraphics (docs/NOTES.md fix 372). Off
+/* Demon's Souls: native forms of some functions of the drawing thread HighGraphics (docs/NOTES.md fix 372). Off
  * unless asked for. Each lifted function calls its native form at its top: if (ds_x(ctx)) return;
  *
  *   ds_palette_set    func_0006DF60 with 0006DC48, 000840C8, 00023958: the bone palette of one part of a model. Up to
@@ -8,10 +8,13 @@
  *   ds_const_upload   func_00CFEC70: before every draw: the dirty vertex constants, booleans and pixel constants as
  *                     commands 0x13, 0x14 and 0x15 in the ring the renderer thread reads.
  *
+ *   ds_box_visible    func_00A43718: a box against the six planes of the view: 0 outside, 1 cut, 2 inside (fix 380).
+ *   ds_draw_sin, ds_draw_cos   func_0094FB58, func_0094FCA8: the game's sine and cosine of one float (fix 380).
+ *
  *  - DES_DRAW_NATIVE=0 off (default), 1 on, 2 compare: the native form runs, its result is kept and the memory put
  *    back, the lifted function runs, the two are compared byte for byte and the lifted result stays. Every 10 s one
  *    line per function with the counts, and the first 10 differences in full.
- *  - DES_DRAW_NATIVE_PARTS=<sum of 1 palette, 2 bones, 4 constants>, default 7: which of the three.
+ *  - DES_DRAW_NATIVE_PARTS=<sum of 1 palette, 2 bones, 4 constants, 8 box, 16 sine>, default 31.
  *
  * The arithmetic is that of vmx_vmaddfp / vmx_vaddfp / vmx_vcmpeqfp in runtime/ppu/ppu_vmx.h, bit for bit: one rounding,
  * the VSCR[NJ] flush of denormals, NaN results 0x7FC00000. The compare with the shadow is by value, as the game's:
@@ -37,6 +40,9 @@ void ps3_indirect_call(ppu_context* ctx);
 int ds_palette_set(ppu_context* ctx);
 int ds_model_bones(ppu_context* ctx);
 int ds_const_upload(ppu_context* ctx);
+int ds_box_visible(ppu_context* ctx);
+int ds_draw_sin(ppu_context* ctx);
+int ds_draw_cos(ppu_context* ctx);
 }
 
 #ifdef VMX_HAVE_FAST
@@ -44,6 +50,8 @@ int ds_const_upload(ppu_context* ctx);
 namespace {
 
 /* ---- four lanes, host order, element 0 in lane 0 ---- */
+typedef float dnf4 __attribute__((vector_size(16)));
+typedef int32_t dni4 __attribute__((vector_size(16)));
 #if defined(__aarch64__)
 #define DN_INL static inline __attribute__((always_inline))
 #define DN_FN  static __attribute__((noinline))
@@ -56,6 +64,7 @@ DN_INL dnv dn_eq(dnv a, dnv b) { return vceqq_f32(VMXQ_F(a), VMXQ_F(b)); }
 DN_INL dnv dn_and(dnv a, dnv b) { return vandq_u32(a, b); }
 DN_INL bool dn_all(dnv m) { return vminvq_u32(m) != 0; }
 DN_INL dnv dn_set1(uint32_t w) { return vdupq_n_u32(w); }
+DN_INL bool dn_any(dni4 m) { uint32x4_t u; memcpy(&u, &m, 16); return vmaxvq_u32(u) != 0; }
 #else
 #define DN_INL static inline __attribute__((always_inline, target("ssse3,sse4.1,fma")))
 #define DN_FN  static __attribute__((noinline, target("ssse3,sse4.1,fma")))
@@ -68,6 +77,7 @@ DN_INL dnv dn_eq(dnv a, dnv b) { return _mm_cmpeq_ps(a, b); }
 DN_INL dnv dn_and(dnv a, dnv b) { return _mm_and_ps(a, b); }
 DN_INL bool dn_all(dnv m) { return _mm_movemask_ps(m) == 15; }
 DN_INL dnv dn_set1(uint32_t w) { return _mm_castsi128_ps(_mm_set1_epi32((int)w)); }
+DN_INL bool dn_any(dni4 m) { return _mm_movemask_ps((__m128)m) != 0; }
 #endif
 template<bool NJ> DN_INL dnv dn_flush(dnv v) { return NJ ? vmxq_flush(v, VMX_NJ) : v; }
 
@@ -97,13 +107,13 @@ template<bool NJ> DN_INL Mat dn_mul(const Mat& m, dnv k, const Mat& b) {
 template<bool NJ> DN_INL Mat dn_flush3(Mat m) { return Mat{ { dn_flush<NJ>(m.r[0]), dn_flush<NJ>(m.r[1]), dn_flush<NJ>(m.r[2]) } }; }
 
 /* ---- switches ---- */
-enum { PALETTE = 0, BONES = 1, CONSTS = 2, PARTS = 3 };
-const char* const PART_NAME[PARTS] = { "palette", "bones", "constants" };
-const uint32_t PART_FN[PARTS] = { 0x0006DF60u, 0x000EF3A8u, 0x00CFEC70u };
-const uint32_t US_TOC = 0x019B5040u;                  /* the TOC all three run with (their descriptors in the EBOOT) */
+enum { PALETTE = 0, BONES = 1, CONSTS = 2, BOX = 3, SINE = 4, PARTS = 5 };
+const char* const PART_NAME[PARTS] = { "palette", "bones", "constants", "box", "sine" };
+const uint32_t PART_FN[PARTS] = { 0x0006DF60u, 0x000EF3A8u, 0x00CFEC70u, 0x00A43718u, 0x0094FB58u };
+const uint32_t US_TOC = 0x019B5040u;                  /* the TOC all of them run with (their descriptors in the EBOOT) */
 
 std::atomic<int> g_mode{ -1 };                        /* -1 not read yet, 0 off, 1 on, 2 compare */
-int g_parts = 7;
+int g_parts = 31;
 PPU_THREAD_LOCAL int t_lifted;                        /* compare: the lifted form is running on this thread */
 
 int mode_init()
@@ -111,14 +121,15 @@ int mode_init()
     const char* e = getenv("DES_DRAW_NATIVE");
     int m = e ? atoi(e) : 0;
     if (m < 0 || m > 2) m = 0;
-    if ((e = getenv("DES_DRAW_NATIVE_PARTS")) && *e) g_parts = atoi(e) & 7;
+    if ((e = getenv("DES_DRAW_NATIVE_PARTS")) && *e) g_parts = atoi(e) & 31;
     if (m && !ppu_vmx_fma) {
         fprintf(stderr, "[draw] DES_DRAW_NATIVE ignored: PPU_VMX_FAST=0 or a CPU without FMA\n");
         m = 0;
     }
     if (g_mode.exchange(m) < 0 && m)
-        fprintf(stderr, "[draw] DES_DRAW_NATIVE=%d%s:%s%s%s\n", m, m == 2 ? " (compare, slow)" : "",
-                g_parts & 1 ? " palette" : "", g_parts & 2 ? " bones" : "", g_parts & 4 ? " constants" : "");
+        fprintf(stderr, "[draw] DES_DRAW_NATIVE=%d%s:%s%s%s%s%s\n", m, m == 2 ? " (compare, slow)" : "",
+                g_parts & 1 ? " palette" : "", g_parts & 2 ? " bones" : "", g_parts & 4 ? " constants" : "",
+                g_parts & 8 ? " box" : "", g_parts & 16 ? " sine" : "");
     return m;
 }
 /* 0 = the lifted code does it */
@@ -205,10 +216,10 @@ void lines()
                     (unsigned long long)g_count[p].skipped, (double)g_count[p].bytes / 1e6);
 }
 /* the lifted function with this very state; its hook finds t_lifted and stays out of the way */
-void run_lifted(ppu_context* ctx, int part)
+void run_lifted(ppu_context* ctx, int part, uint32_t fn = 0)
 {
     t_lifted = 1;
-    ctx->ctr = PART_FN[part];
+    ctx->ctr = fn ? fn : PART_FN[part];
     ps3_indirect_call(ctx);
     drain(ctx);
     t_lifted = 0;
@@ -467,6 +478,101 @@ bool upload_run(const Upload& u, Ring& r)
     return true;
 }
 
+/* ======================================================================
+ * func_00A43718(six planes, box) and the sine and cosine (fix 380). They read memory and return one value; what the
+ * lifted code leaves below the stack pointer is nobody's. VSCR[NJ] set (the game never does) = the lifted code.
+ * ==================================================================== */
+DN_INL dnf4 dn_f4(const uint8_t* vb, uint32_t ea) { const dnv v = vmxq_ld(vb + (ea & ~15u)); dnf4 f; memcpy(&f, &v, 16); return f; }
+
+/* Planes at +0x00 .. +0x50 of planes; the box's low corner at +0, the high one at +0x10. For every plane the corner that
+ * lies nearest along it (low where the plane's x, y, z is >= 0) and the one opposite; the constants give the corners their
+ * w. 0 = a nearest corner has plane . corner > 0; else 1 = an opposite one has; else 2. The lifted code leaves at the first
+ * plane that says 0; the answer is the same. Its sum (0 + 2) + (1 + 3) has the same value in each lane, NaN is not > 0. */
+DN_FN uint32_t box_run(const uint8_t* vb, uint32_t planes, uint32_t box, uint32_t mask_ea, uint32_t w_ea)
+{
+    const dni4 m = (dni4)dn_f4(vb, mask_ea), one = (dni4)dn_f4(vb, w_ea);
+    const dnf4 lo = (dnf4)((one & ~m) | ((dni4)dn_f4(vb, box) & m)), hi = (dnf4)((one & ~m) | ((dni4)dn_f4(vb, box + 0x10) & m));
+#define DN_SP(v, k) __builtin_shufflevector(v, v, k, k, k, k)
+    const dnf4 L[4] = { DN_SP(lo, 0), DN_SP(lo, 1), DN_SP(lo, 2), DN_SP(lo, 3) }, H[4] = { DN_SP(hi, 0), DN_SP(hi, 1), DN_SP(hi, 2), DN_SP(hi, 3) };
+    const dni4 M[4] = { DN_SP(m, 0), DN_SP(m, 1), DN_SP(m, 2), DN_SP(m, 3) };
+#undef DN_SP
+    bool cut = false;
+    for (uint32_t g = 0; g < 2; g++) {                                   /* planes 0 to 3, then 2 to 5 */
+        const uint32_t at = planes + g * 0x20;
+        const dnf4 a = dn_f4(vb, at), b = dn_f4(vb, at + 0x10), c = dn_f4(vb, at + 0x20), d = dn_f4(vb, at + 0x30);
+        const dnf4 ab0 = __builtin_shufflevector(a, b, 0, 4, 1, 5), ab1 = __builtin_shufflevector(a, b, 2, 6, 3, 7);
+        const dnf4 cd0 = __builtin_shufflevector(c, d, 0, 4, 1, 5), cd1 = __builtin_shufflevector(c, d, 2, 6, 3, 7);
+        const dnf4 P[4] = { __builtin_shufflevector(ab0, cd0, 0, 1, 4, 5), __builtin_shufflevector(ab0, cd0, 2, 3, 6, 7),
+                            __builtin_shufflevector(ab1, cd1, 0, 1, 4, 5), __builtin_shufflevector(ab1, cd1, 2, 3, 6, 7) };
+        dnf4 n[4], f[4];
+        for (int i = 0; i < 4; i++) {
+            const dni4 s = (dnf4)((dni4)P[i] & M[i]) >= dnf4{ 0, 0, 0, 0 };
+            n[i] = P[i] * (dnf4)(((dni4)L[i] & s) | ((dni4)H[i] & ~s));
+            f[i] = P[i] * (dnf4)(((dni4)H[i] & s) | ((dni4)L[i] & ~s));
+        }
+        if (dn_any((n[0] + n[2]) + (n[1] + n[3]) > dnf4{ 0, 0, 0, 0 })) return 0;
+        cut |= dn_any((f[0] + f[2]) + (f[1] + f[3]) > dnf4{ 0, 0, 0, 0 });
+    }
+    return cut ? 1 : 2;
+}
+inline uint32_t box_args(ppu_context* ctx)
+{
+    const uint32_t k = vm_read32((uint32_t)ctx->gpr[2] - 0x6C38);
+    return box_run(vm_base, (uint32_t)ctx->gpr[3], (uint32_t)ctx->gpr[4], vm_read32(k - 0x7FF0), vm_read32(k - 0x7FEC));
+}
+
+DN_INL float dn_word(uint32_t ea) { const uint32_t w = vm_read32(ea); float f; memcpy(&f, &w, 4); return f; }
+/* x minus the nearest whole number of turns (truncated after half a turn with x's sign); then twelve powers of it times
+ * twelve constants, summed in the lifted code's order: (0 + 2) + (1 + 3) of each four, (first + second) + third. */
+DN_FN bool sine_run(const uint8_t* vb, uint32_t k, float x, bool cosine, float* out)
+{
+    if (!(__builtin_fabsf(x) < 1e6f)) return false;                      /* also a NaN: the lifted code knows what to do */
+    float half; { uint32_t b; memcpy(&b, &x, 4); b = (b & 0x80000000u) | 0x40490FDBu; memcpy(&half, &b, 4); }
+    const float turns = (x + half) / dn_word(k - 0x7FD4);
+    const float w = (float)fma((double)(float)(int32_t)turns, (double)dn_word(k - 0x7FCC), (double)x), w2 = w * w;
+    dnf4 a = dnf4{ dn_word(k - 0x8000), w, w2, w * w2 };
+    a = a * a;
+    const uint32_t t = k - (cosine ? 0x7FB8u : 0x7FC4u);                 /* the addresses of the three groups of constants */
+    const float step = cosine ? w2 : w;
+    const dnf4 s = dnf4{ step, step, step, step };
+    if (!cosine) a = a * s;
+    dnf4 b = dnf4{ a[3], a[3], a[3], a[3] } * s;                         /* four powers on */
+    const dnf4 a2 = a * b, a3 = a2 * b;
+    const dnf4 p = a * dn_f4(vb, vm_read32(t)), q = a2 * dn_f4(vb, vm_read32(t + 4)), u = a3 * dn_f4(vb, vm_read32(t + 8));
+    const float r = (((p[0] + p[2]) + (p[1] + p[3])) + ((q[0] + q[2]) + (q[1] + q[3]))) + ((u[0] + u[2]) + (u[1] + u[3]));
+    if (r != r) return false;
+    *out = r;
+    return true;
+}
+/* the answer in f1 (as a double) or r3 */
+int pure_compare(ppu_context* ctx, int part, uint32_t fn, uint64_t native, const char* what)
+{
+    ppu_context* in = (ppu_context*)malloc(sizeof(ppu_context));
+    *in = *ctx;
+    run_lifted(ctx, part, fn);
+    uint64_t want = ctx->gpr[3];
+    if (part == SINE) memcpy(&want, &ctx->fpr[1], 8);
+    const bool same = want == native;
+    if (!same && g_shown.fetch_add(1) < 10)
+        fprintf(stderr, "[draw] DIFFERENCE %s: native %016llX, lifted %016llX (r3 0x%08X r4 0x%08X f1 %.9g)\n", what,
+                (unsigned long long)native, (unsigned long long)want, (uint32_t)in->gpr[3], (uint32_t)in->gpr[4], in->fpr[1]);
+    free(in);
+    count(part, same, 8);
+    lines();
+    return 1;
+}
+inline int sine_entry(ppu_context* ctx, bool cosine)
+{
+    const int m = mode_of(ctx, SINE);
+    if (!m || ctx->vscr & VMX_NJ) return 0;
+    float r;
+    if (!sine_run(vm_base, vm_read32((uint32_t)ctx->gpr[2] - 0x6E38), (float)ctx->fpr[1], cosine, &r)) return 0;
+    const double d = r;
+    if (m == 1) { ctx->fpr[1] = d; return 1; }
+    uint64_t b; memcpy(&b, &d, 8);
+    return pure_compare(ctx, SINE, cosine ? 0x0094FCA8u : 0x0094FB58u, b, cosine ? "cosine" : "sine");
+}
+
 } /* namespace */
 
 int ds_palette_set(ppu_context* ctx)
@@ -564,8 +670,22 @@ int ds_const_upload(ppu_context* ctx)
     return 1;
 }
 
+int ds_box_visible(ppu_context* ctx)
+{
+    const int m = mode_of(ctx, BOX);
+    if (!m || ctx->vscr & VMX_NJ) return 0;
+    const uint32_t r = box_args(ctx);
+    if (m == 1) { ctx->gpr[3] = r; return 1; }
+    return pure_compare(ctx, BOX, 0, r, "box");
+}
+int ds_draw_sin(ppu_context* ctx) { return sine_entry(ctx, false); }
+int ds_draw_cos(ppu_context* ctx) { return sine_entry(ctx, true); }
+
 #else   /* neither x86-64 nor arm64: the lifted code */
 int ds_palette_set(ppu_context*) { return 0; }
 int ds_model_bones(ppu_context*) { return 0; }
 int ds_const_upload(ppu_context*) { return 0; }
+int ds_box_visible(ppu_context*) { return 0; }
+int ds_draw_sin(ppu_context*) { return 0; }
+int ds_draw_cos(ppu_context*) { return 0; }
 #endif
