@@ -39199,7 +39199,7 @@ index 0000000..3c3d77d
 +
 +#endif
 diff --git a/libs/video/rsx_vulkan_backend.c b/libs/video/rsx_vulkan_backend.c
-index db64302..7dc60cb 100644
+index db64302..8e72683 100644
 --- a/libs/video/rsx_vulkan_backend.c
 +++ b/libs/video/rsx_vulkan_backend.c
 @@ -20,10 +20,12 @@
@@ -43044,7 +43044,7 @@ index db64302..7dc60cb 100644
 +    if (s_wd.pending) { vk_wait_all(); vk_wd_write(); }   /* PS3RECOMP_VK_WINDOW_DUMP_AT: this very frame */
 +    if (ss_t) { const u64 t = vk_now_ns(); vk_sync_note((char*)(void*)&vk_eng_present_direct + 2, t - ss_t); ss_t = t; }
 +#if defined(__ANDROID__)
-+    r = vk_pace_present(s_vk.sc_done[idx], idx, s_g.draws, vk_android_sc_spare);
++    r = vk_pace_present(s_vk.sc_done[idx], idx, rsx_draw_engine_guest_draws(), vk_android_sc_spare);
 +#else
 +    VkPresentInfoKHR pi = {
 +        .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
