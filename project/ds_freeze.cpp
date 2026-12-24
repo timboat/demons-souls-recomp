@@ -349,7 +349,7 @@ void look_wait(Guest& t)
                 const uint32_t h = (uint32_t)t.c.gpr[31];
                 uint32_t at, id, w;
                 if (g32(h + 12, &id) && id == r3 && g32(h + 4, &at) && g32(at, &w)) {
-                    say("; Havok semaphore %08X: value %u, %u asleep", h, w & 0xFFFFu, w >> 16);
+                    say("; Havok semaphore %08X: value %u, %u asleep", h, w & 0xFFFFu, (w >> 16) & 0xFFu);   /* the top byte is the SPU port */
                     if (w & 0xFFFFu) t.there = true;
                 }
             }
@@ -499,8 +499,8 @@ void guests()
             t.there ? "   <<< it is there" : "", t.waits);
         put("    last call made in func_%08X, lr %s, r1 %08X, ctr %08X, r3-r10", t.fn, where((uint32_t)t.c.lr), (uint32_t)t.c.gpr[1], (uint32_t)t.c.ctr);
         for (int r = 3; r <= 10; r++) put(" %llX", (unsigned long long)t.c.gpr[r]);
-        put(", r28-r31");
-        for (int r = 28; r <= 31; r++) put(" %llX", (unsigned long long)t.c.gpr[r]);
+        put(", r20-r31");
+        for (int r = 20; r <= 31; r++) put(" %llX", (unsigned long long)t.c.gpr[r]);
         put("\n");
         back_trace(t);
     }
@@ -631,12 +631,31 @@ bool hk_semaphore(uint32_t s, const char* what)
 {
     uint32_t at, port, queue, w;
     if (!g32(s + 4, &at) || !g32(at, &w) || !g32(s + 8, &port) || !g32(s + 12, &queue) || port > 0xFFFFu || queue > 0xFFFFu) return false;
-    put("  %s %08X: value %u, %u asleep, port %u, queue %u", what, s, w & 0xFFFFu, w >> 16, port, queue);
+    put("  %s %08X: value %u, %u asleep, port %u, queue %u", what, s, w & 0xFFFFu, (w >> 16) & 0xFFu, port, queue);   /* the top byte of w is the SPU port */
     if (queue && queue <= SYS_EVENT_QUEUE_MAX) put(" (%d events in it)", g_sys_event_queues[queue - 1].count);
     const uint32_t was = w;
-    if ((w & 0xFFFFu) && (w >> 16)) nap20();
-    put("%s\n", (w & 0xFFFFu) && (w >> 16) && g32(at, &w) && w == was ? "   LOST WAKE? a value and a sleeper" : "");
+    if ((w & 0xFFFFu) && ((w >> 16) & 0xFFu)) nap20();
+    put("%s\n", (w & 0xFFFFu) && ((w >> 16) & 0xFFu) && g32(at, &w) && w == was ? "   LOST WAKE? a value and a sleeper" : "");
     return true;
+}
+/* main's batch of animation tasks (func_003CA678 waits for it without a time limit), and ChrInsMan's part of a step */
+void batch()
+{
+    uint32_t obj = 0, jq = 0, ctl = 0, sem = 0, v = 0, a = 0, b = 0;
+    put("--- the batch of animation tasks\n");
+    if (!g32(0x01B3BFE8u, &obj) || !g32(obj + 0x2C, &jq)) put("  not there\n");
+    else {
+        if (!hk_semaphore(jq + 0x280, "its jobs")) put("  its jobs: no semaphore at %08X\n", jq + 0x280);
+        if (!g32(jq + 0xB0, &sem) || !hk_semaphore(sem, "its tasks")) put("  its tasks: no semaphore\n");
+        if (g32(jq + 0x78, &ctl) && g32(ctl + 0x60, &a) && g32(ctl, &b)) put("  control %08X: jobs left %d, being worked on %d\n", ctl, (int)a, (int)b);
+        if (g32(0x01B42444u, &a) && g32(a, &v)) put("  count of jobs %d\n", (int)v);
+        if (g32(obj + 0x34, &a) && g32(a + 0x60, &b) && g32(b, &v)) put("  tasks %d\n", (int)v);
+    }
+    for (const Guest& t : g_now) {
+        if (!t.used || strncmp(t.name, "ChrIns", 6)) continue;
+        const uint32_t m = (uint32_t)t.c.gpr[25];                  /* func_002A6AA8 keeps it there */
+        if (g32(m + 0x1C, &a) && g32(m + 0x14, &b)) put("--- ChrInsMan %08X (r25 of its thread): the step is %s (+1C %02X), +14 %08X\n", m, a >> 24 ? "done" : "to be done", a >> 24, b);
+    }
 }
 void queue()
 {
@@ -922,6 +941,7 @@ void report(int which)
     stands_out(); send_text();
     guests(); send_text();
     spus(); send_text();
+    batch();
     queue();
     objects(); send_text();
     hosts();

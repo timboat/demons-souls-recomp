@@ -14733,7 +14733,7 @@ index 3673985c..91069803 100644
      setcontext(&f->sched->back);
  #endif
 diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
-index 82ea66c6..59ebed19 100644
+index 82ea66c..94d2328 100644
 --- a/libs/spurs/cellSpurs.c
 +++ b/libs/spurs/cellSpurs.c
 @@ -12,6 +12,15 @@
@@ -14845,7 +14845,7 @@ index 82ea66c6..59ebed19 100644
                     " ctx=0x%08X lsp=%08X %08X %08X %08X)\n",
                     s_tasks[i].id, elf, task_arg[0], task_arg[1], task_arg[2], task_arg[3],
                     context_ea, task_lsp[0], task_lsp[1], task_lsp[2], task_lsp[3]);
-@@ -1157,11 +1194,18 @@ s32 cellSpursCreateTask(CellSpursTaskset* taskset, CellSpursTaskId* taskId,
+@@ -1157,11 +1194,22 @@ s32 cellSpursCreateTask(CellSpursTaskset* taskset, CellSpursTaskId* taskId,
                   * as the guest EA (the SPU job's DMA uses guest EAs / r3). */
                  const uint8_t* host_elf = GUEST_PTR(elf, const uint8_t*);
                  size_t sz = spu_elf_image_size(host_elf, 2u * 1024 * 1024);
@@ -14861,11 +14861,15 @@ index 82ea66c6..59ebed19 100644
                       * inline would block this PPU thread forever (deadlock). */
                      spu_workload_dispatch_async(host_elf, (uint32_t)sz,
                                                  (uint32_t)(uintptr_t)context);
++                } else {   /* whoever waits for this task waits for good */
++                    static int s_n = 0;
++                    if (s_n < 16) { s_n++; fprintf(stderr, "[cellSpurs] task %u of taskset 0x%08X NOT started: no program at 0x%08X\n",
++                                                   (unsigned)i, (unsigned)taskset_ea, (unsigned)elf); }
 +                }
              }
              return CELL_OK;
          }
-@@ -1216,8 +1260,9 @@ s32 _cellSpursTaskAttributeInitialize(CellSpursTaskAttribute* attr, u32 revision
+@@ -1216,8 +1264,9 @@ s32 _cellSpursTaskAttributeInitialize(CellSpursTaskAttribute* attr, u32 revision
        if (s_r8) {
            attr->argument_ea  = (u32)sizeContext;   /* r8 */
            attr->lsPattern_ea = 0;                  /* r9 was a leftover */
@@ -14877,7 +14881,7 @@ index 82ea66c6..59ebed19 100644
        } }
      /* SPURS_TASKATTR_DESC: a THIRD caller shape, found in Saints Row 2. Its
       * taskset builder (func_009F56E0) does not pass eaContext/sizeContext/
-@@ -1250,7 +1295,7 @@ s32 _cellSpursTaskAttributeInitialize(CellSpursTaskAttribute* attr, u32 revision
+@@ -1250,7 +1299,7 @@ s32 _cellSpursTaskAttributeInitialize(CellSpursTaskAttribute* attr, u32 revision
                   d, (u32)attr->eaContext, attr->sizeContext,
                   attr->lsPattern_ea, attr->argument_ea);
        } }
@@ -14886,7 +14890,7 @@ index 82ea66c6..59ebed19 100644
             (u32)eaElf, (u32)eaContext, sizeContext,
             attr->lsPattern_ea, attr->argument_ea);
      return CELL_OK;
-@@ -2127,6 +2172,15 @@ s32 cellSpursEventFlagWait(CellSpursEventFlag* eventFlag, u16* bits,
+@@ -2127,6 +2176,15 @@ s32 cellSpursEventFlagWait(CellSpursEventFlag* eventFlag, u16* bits,
                              (unsigned long)GetCurrentThreadId(), waits / 500, pattern,
                              mode == CELL_SPURS_EVENT_FLAG_AND ? "AND" : "OR",
                              current, ea);
@@ -14902,7 +14906,7 @@ index 82ea66c6..59ebed19 100644
                      fflush(stderr);
                  }
              }
-@@ -2257,7 +2311,7 @@ s32 _cellSpursEventFlagInitialize(void* spurs, void* taskset,
+@@ -2257,7 +2315,7 @@ s32 _cellSpursEventFlagInitialize(void* spurs, void* taskset,
  s32 _cellSpursSendSignal(void* taskset, u32 taskId)
  {
      uint32_t taskset_ea = (uint32_t)(uintptr_t)taskset;
@@ -14911,7 +14915,7 @@ index 82ea66c6..59ebed19 100644
      /* Real delivery now that SPU tasks execute (comment was stale). */
      if (taskset_ea) spu_taskset_signal_task(taskset_ea, taskId);
      return CELL_OK;
-@@ -2340,6 +2394,7 @@ s32 _cellSpursJobChainAttributeInitialize(u32 jmRevision, u32 sdkRevision, u64 a
+@@ -2340,6 +2398,7 @@ s32 _cellSpursJobChainAttributeInitialize(u32 jmRevision, u32 sdkRevision, u64 a
      vm_write32((u32)attr_ea + JCATTR_MAX_SIZE_D, 0);
      vm_write32((u32)attr_ea + JCATTR_INIT_SPU,   0);
      vm_write32((u32)attr_ea + JCATTR_NAME,       0);
@@ -14919,7 +14923,7 @@ index 82ea66c6..59ebed19 100644
      printf("[cellSpurs] _JobChainAttributeInitialize(attr=0x%08X entry=0x%08X sizeDesc=%u maxGrab=%u maxCont=%u)\n",
             (u32)attr_ea, (u32)entry_ea, sizeJobDescriptor, maxGrabbedJob, maxContention);
      return CELL_OK;
-@@ -2394,6 +2449,7 @@ s32 cellSpursCreateJobChainWithAttribute(u64 spurs_ea, u64 jc_ea, u64 attr_ea)
+@@ -2394,6 +2453,7 @@ s32 cellSpursCreateJobChainWithAttribute(u64 spurs_ea, u64 jc_ea, u64 attr_ea)
          }
          _n++;
      }
@@ -14927,7 +14931,7 @@ index 82ea66c6..59ebed19 100644
      printf("[cellSpurs] CreateJobChainWithAttribute(jc=0x%08X entry=0x%08X sizeDesc=%u maxGrab=%u name=\"%s\")\n",
             (u32)jc_ea, entry, sd_mg >> 16, sd_mg & 0xFFFFu,
             name_ea ? (const char*)(vm_base + name_ea) : "-");
-@@ -2683,6 +2739,16 @@ static void jc_signal_done(u32 jc_ea, int job_index)
+@@ -2683,6 +2743,16 @@ static void jc_signal_done(u32 jc_ea, int job_index)
       * so a data2 pinned at 0 never ends that loop -- with the chain's lwmutex
       * held, which blocks the main thread's teardown behind it. A chain-level
       * signal (job_index < 0) sends 0. */
@@ -14944,7 +14948,7 @@ index 82ea66c6..59ebed19 100644
      u64 d2 = (u64)(unsigned)(job_index < 0 ? 0 : job_index);
      u64 mbox = 0, d3 = 0;
      (void)spurs_event_data3_probe();   /* prime d3_probe_valid */
-@@ -2760,7 +2826,8 @@ static void jc_execute(u32 entry_ea, u32 jc_ea, u32 size_desc)
+@@ -2760,7 +2830,8 @@ static void jc_execute(u32 entry_ea, u32 jc_ea, u32 size_desc)
          if (op == 4) { ret_pc = pc + 8; pc = (u32)(cmd & ~7ull); continue; }  /* CALL */
          if (op == 7) {
              if (ext == (7 | (15 << 3))) {                     /* END */
@@ -14954,7 +14958,7 @@ index 82ea66c6..59ebed19 100644
                  if (jobs) jc_signal_done(jc_ea, jobs - 1);
                  return;
              }
-@@ -2778,8 +2845,33 @@ static void jc_execute(u32 entry_ea, u32 jc_ea, u32 size_desc)
+@@ -2778,8 +2849,33 @@ static void jc_execute(u32 entry_ea, u32 jc_ea, u32 size_desc)
              if (!jg_wait(g_ea)) return;                  /* still closed */
              pc += 8; continue;
          }
@@ -14989,7 +14993,7 @@ index 82ea66c6..59ebed19 100644
          pc += 8;
      }
      printf("[cellSpurs] chain 0x%08X: 4096 commands with no job run after %d "
-@@ -2828,7 +2920,7 @@ static s32 jc_start(u64 jc_ea, const char* who)
+@@ -2828,7 +2924,7 @@ static s32 jc_start(u64 jc_ea, const char* who)
      for (int i = 0; i < MAX_JOBCHAINS; i++) {
          if (s_jobchains[i].jc_ea != (u32)jc_ea) continue;
          s_jobchains[i].run_count++;
@@ -14998,7 +15002,7 @@ index 82ea66c6..59ebed19 100644
              printf("[cellSpurs] %s(jc=0x%08X) run#%d entry=0x%08X\n",
                     who, (u32)jc_ea, s_jobchains[i].run_count, s_jobchains[i].entry_ea);
              jc_dump_commands(who, s_jobchains[i].entry_ea, 16);
-@@ -2937,42 +3029,45 @@ s32 cellSpursKickJobChain(u64 jc_ea, u32 numReadyCount)
+@@ -2937,42 +3033,45 @@ s32 cellSpursKickJobChain(u64 jc_ea, u32 numReadyCount)
  s32 _cellSpursQueueInitialize(u64 spurs_ea, u64 taskset_ea, u64 queue_ea,
                                u64 buffer_ea, u32 size, u32 depth, u32 direction)
  {
@@ -15076,7 +15080,7 @@ index 82ea66c6..59ebed19 100644
      return CELL_OK;
  }
  
-@@ -3446,6 +3541,28 @@ s32 _cellSpursLFQueueInitialize(u64 owner_ea, u64 queue_ea, u64 buffer_ea,
+@@ -3446,6 +3545,28 @@ s32 _cellSpursLFQueueInitialize(u64 owner_ea, u64 queue_ea, u64 buffer_ea,
      uint32_t q = (uint32_t)queue_ea;
      for (uint32_t o = 0; o < 128; o += 4) vm_write32(q + o, 0);
  
@@ -15105,7 +15109,7 @@ index 82ea66c6..59ebed19 100644
      /* W3 at +0x0C is the ring modulus the consumer reduces indices by: the
       * empty test is (W1-W0) mod 2*W3 and the buffer slot is index mod W3
       * (derived at 0x12914..0x129B8). Leaving it zero degenerated both and made
-@@ -3479,3 +3596,202 @@ s32 cellSpursLFQueueAttachLv2EventQueue(u64 queue_ea)
+@@ -3479,3 +3600,202 @@ s32 cellSpursLFQueueAttachLv2EventQueue(u64 queue_ea)
      if (PS3_LOG_FIRST(_n, 8)) printf("[cellSpurs] LFQueueAttachLv2EventQueue(q=0x%08X)\n", (u32)queue_ea);
      return CELL_OK;
  }
@@ -53437,7 +53441,7 @@ index 4b7df8c5..e74674e3 100644
  
  #endif /* PS3_LOG_H */
 diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
-index 5fc5020..8f7fc48 100644
+index 5fc5020..9c199bd 100644
 --- a/runtime/spu/spu_channels.c
 +++ b/runtime/spu/spu_channels.c
 @@ -12,12 +12,20 @@
@@ -54114,8 +54118,8 @@ index 5fc5020..8f7fc48 100644
 +          }
 +      }
 +      if (down) {
-+          static int _n = 0;
-+          if (PS3_LOG_FIRST(_n, 16))
++          static int _n[2] = {0, 0};                  /* image 1 ends this way all the time: a count of its own */
++          if (PS3_LOG_FIRST(_n[ctx->image_id != 1], 16))
 +              fprintf(stderr, "[spu] task of shut-down taskset 0x%08X stopped (img=%d pc=0x%05X)\n",
 +                      T->cur_taskset, ctx->image_id, (uint32_t)ctx->pc & SPU_LS_MASK);
 +          ctx->status = SPU_STATUS_STOPPED_BY_STOP;
@@ -62248,7 +62252,7 @@ index 0000000..1750e2b
 +}
 +#endif
 diff --git a/runtime/syscalls/lv2_register.c b/runtime/syscalls/lv2_register.c
-index 96266731..bb4c6d3d 100644
+index 9626673..728d5fe 100644
 --- a/runtime/syscalls/lv2_register.c
 +++ b/runtime/syscalls/lv2_register.c
 @@ -339,6 +339,11 @@ typedef struct {
@@ -62275,10 +62279,13 @@ index 96266731..bb4c6d3d 100644
      spu_lifted_thread_result r;
      spu_lifted_thread_run(t->sctx, &r);
      t->exit_status = r.exit_status;
-@@ -1710,6 +1718,10 @@ static int spu_deliver_user_event(spu_context* spu, uint32_t value)
+@@ -1710,6 +1718,13 @@ static int spu_deliver_user_event(spu_context* spu, uint32_t value)
              result = rc == 0 ? CELL_OK : CELL_EBUSY;
          }
      }
++    /* A SPURS task may take no notice of a refusal (Havok's semaphores do not): the wake is lost then. */
++    if (result != CELL_OK && !spu->spu_group_id) { static int n; if (PS3_LOG_FIRST(n, 16))
++        fprintf(stderr, "[spu-evt] REFUSED: code %u, image %d, result 0x%08X\n", code, spu->image_id, (unsigned)result); }
 +    /* SPU_EVT_LOG=1: every SPU user event send and what the SPU was told. */
 +    { static int s_l = -1; if (s_l < 0) s_l = getenv("SPU_EVT_LOG") ? 1 : 0;
 +      if (s_l) fprintf(stderr, "[spu-evt] img=%d code=%u value=0x%08X -> result=0x%08X\n",
@@ -62286,7 +62293,7 @@ index 96266731..bb4c6d3d 100644
      if (code < 64) spu_channel_write(&spu->ch_in_mbox, result);
      return 1;
  }
-@@ -2440,6 +2452,90 @@ static int64_t sys_spu_thread_stub(ppu_context* ctx)
+@@ -2440,6 +2455,90 @@ static int64_t sys_spu_thread_stub(ppu_context* ctx)
      return 0;
  }
  
@@ -62377,7 +62384,7 @@ index 96266731..bb4c6d3d 100644
  
  
  /* sys_usbd_receive_event (540) -- a BLOCKING receive, not a poll.
-@@ -2587,8 +2683,8 @@ void lv2_register_all_syscalls(lv2_syscall_table* tbl)
+@@ -2587,8 +2686,8 @@ void lv2_register_all_syscalls(lv2_syscall_table* tbl)
      lv2_syscall_register(tbl, SYS_SPU_THREAD_SET_SPU_CFG,    sys_spu_thread_set_spu_cfg_handler);
      lv2_syscall_register(tbl, SYS_SPU_THREAD_GET_SPU_CFG,    sys_spu_thread_get_spu_cfg_handler);
      lv2_syscall_register(tbl, SYS_SPU_THREAD_WRITE_SPU_MB,  sys_spu_thread_write_spu_mb_handler);

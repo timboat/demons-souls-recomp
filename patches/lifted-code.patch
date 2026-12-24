@@ -1747,6 +1747,21 @@ diff -ruN a/recompiled/ppu_recomp_024.cpp b/recompiled/ppu_recomp_024.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -10522,13 +10524,13 @@
+         if (((ctx->cr >> 1) & 1)) goto loc_002A6C7C;
+         /* nop */;
+ loc_002A6BC0:
++        vm_write8(ctx->gpr[25] + 0x1C, 1);   /* PORT PATCH, NOTES fix 466: "done" before main hears of it. After it, main's next job could come first and was dropped */
+         ctx->gpr[3] = ctx->gpr[24] + (int64_t)(8);
+         ctx->gpr[4] = (int64_t)(int32_t)(1);
+         ctx->gpr[3] = ppc_rldicl(ctx->gpr[3], 0, 32);
+         ctx->lr = 0x002A6BD0; func_009E0148(ctx); DRAIN_TRAMPOLINE(ctx);
+         /* nop */;
+         ctx->gpr[0] = (int64_t)(int32_t)(1);
+-        vm_write8(ctx->gpr[25] + 0x1C, ctx->gpr[0]);
+         goto loc_002A6B08;
+ loc_002A6BE0:
+         ctx->gpr[3] = ctx->gpr[27] | ctx->gpr[27];
 diff -ruN a/recompiled/ppu_recomp_025.cpp b/recompiled/ppu_recomp_025.cpp
 --- a/recompiled/ppu_recomp_025.cpp	2026-11-05 20:02:36.127352000 -0700
 +++ b/recompiled/ppu_recomp_025.cpp	2026-11-05 20:02:36.143880000 -0700

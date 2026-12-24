@@ -108,7 +108,7 @@ static void scene()
     g_sys_semaphores[2].active = 1; g_sys_semaphores[2].value = 1; g_sys_semaphores[2].max_value = 8; g_sys_semaphores[2].waiters = 1;
     ppu_context& h = guest(7, "Havok PPU T", SYS_EVENT_QUEUE_RECEIVE);
     h.gpr[3] = 9; h.gpr[31] = 0x22000u; h.gpr[1] = 7;      /* and one that cannot be */
-    w32(0x22004u, 0x22010u); w32(0x22008u, 4); w32(0x2200Cu, 9); w32(0x22010u, 0x00010001u);
+    w32(0x22004u, 0x22010u); w32(0x22008u, 4); w32(0x2200Cu, 9); w32(0x22010u, 0x04010001u);   /* port 4, one asleep, value 1 */
     g_sys_event_queues[8].active = 1; g_sys_event_queues[8].capacity = 127;
     ppu_context& f = guest(8, "ChrInsManTh", SYS_EVENT_FLAG_WAIT);
     f.gpr[3] = 2; f.gpr[4] = 0x6; f.gpr[5] = SYS_EVENT_FLAG_WAIT_AND;
@@ -122,6 +122,12 @@ static void scene()
     g_ds_jobs_at[0] = 0x23000u; g_ds_jobs_at[1] = 0x24000u;
     w32(0x24008u, 3); w32(0x24064u, 0x25000u); w32(0x24068u, 64); w32(0x2406Cu, 5); w32(0x24070u, 6); w32(0x24074u, 1);
     w32(0x23074u, 0x26000u); w32(0x26004u, 0x26010u); w32(0x26008u, 5); w32(0x2600Cu, 11); w32(0x26010u, 0x00030000u);
+    /* the batch of animation tasks: a job is out, its semaphore's word holds only the port (nobody asleep); and the step ChrIns was given */
+    w32(0x01B3BFE8u, 0x40000u); w32(0x4002Cu, 0x41000u); w32(0x40034u, 0x42000u); w32(0x42060u, 0x42100u); w32(0x42100u, 3);
+    w32(0x41284u, 0x41300u); w32(0x41288u, 3); w32(0x4128Cu, 0); w32(0x41300u, 0x03000000u);
+    w32(0x410B0u, 0x41400u); w32(0x41404u, 0x41410u); w32(0x41408u, 3); w32(0x4140Cu, 0); w32(0x41410u, 0x03010000u);
+    w32(0x41078u, 0x43000u); w32(0x43060u, 0); w32(0x43000u, 1); w32(0x01B42444u, 0x43100u); w32(0x43100u, 7);
+    f.gpr[25] = 0x44000u; w32(0x4401Cu, 0x01000000u); w32(0x44014u, 0x55u);
     vm_base[0x30040u] = 0x20;                              /* taskset 30000: task 2 is signalled */
     guest(20, "gone", 0); g_ppu_threads[19].state = PPU_THREAD_STATE_FINISHED;
     /* one of the sound's threads, which runs on: caught while its event is there */
@@ -182,6 +188,11 @@ static void test_report()
     CHECK(has("semaphore_wait(id 3 ''): value 1 of 8, 1 waiting"));
     CHECK(has("LOST WAKE? guest thread 7 Havok PPU T"));
     CHECK(has("Havok semaphore 00022000: value 1, 1 asleep"));
+    CHECK(has("its jobs 00041280: value 0, 0 asleep, port 3"));
+    CHECK(has("its tasks 00041400: value 0, 1 asleep, port 3"));
+    CHECK(has("control 00043000: jobs left 0, being worked on 1"));
+    CHECK(has("count of jobs 7") && has("  tasks 3\n"));
+    CHECK(has("ChrInsMan 00044000 (r25 of its thread): the step is done (+1C 01), +14 00000055"));
     CHECK(has("event_flag_wait(id 2 ''): has 2, wants 6, mode 1"));
     CHECK(g_out.find("LOST WAKE? guest thread 8") == std::string::npos);
     CHECK(has("mutex_lock(id 7 'physmtx'): owner 1 main"));
@@ -312,9 +323,11 @@ int main(int n, char** a)
 #ifdef _WIN32
     g_mem = (uint8_t*)VirtualAlloc(nullptr, 1ull << 32, MEM_RESERVE, PAGE_READWRITE);
     CHECK(g_mem && VirtualAlloc(g_mem, MEM, MEM_COMMIT, PAGE_READWRITE));
+    CHECK(VirtualAlloc(g_mem + 0x01B30000u, 0x20000, MEM_COMMIT, PAGE_READWRITE));   /* the program's own words of batch() */
 #else
     g_mem = (uint8_t*)mmap(nullptr, 1ull << 32, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     CHECK(g_mem != MAP_FAILED && !mprotect(g_mem, MEM, PROT_READ | PROT_WRITE));
+    CHECK(!mprotect(g_mem + 0x01B30000u, 0x20000, PROT_READ | PROT_WRITE));
 #endif
     vm_base = g_mem;
     if (what == 1) test_watch();
