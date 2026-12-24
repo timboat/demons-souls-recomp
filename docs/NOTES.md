@@ -7539,7 +7539,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - The animation batch (func_003CA678, SPU program 0009) was followed from end to end and run on the PC (9.0 million batches, 2.8 million of them with random delays): no fault found. A task whose thread cannot be started, a refused event or a damaged count do hang it. arm64 was only read, not run. In a freeze file the sleeper byte tells: 1 = the post never came, 0 = it came and the wake was lost.
     - Recorder and log: the count of sleepers in Havok's semaphores was read together with the SPU port (a false "LOST WAKE?" was possible); r20 to r31 of every thread, the words of the animation batch and of ChrInsMan are in the report; new lines when a SPURS task is not started, when an SPU event is refused, and when a task other than image 1 ends because its taskset was shut down.
     - Regions: in the patches of Asia, Japan, their 1.04 updates and Europe too (checked against each EBOOT and applied to fresh lifts; not built or played).
-467. **Android: the pacing finds the system's edge at 60 fps too, checks it, and throws a wrong one away (DES_PACE_EDGE60=0 = as before, for all frame rates; 2026-12-24).** From the 60 fps runs on the AYN Thor (soak1 to soak3, build dc0a73d). Tried on the PC in models only; NOT built for Android, NOT run on a device.
+467. **Android: the pacing finds the system's edge at 60 fps too, checks it, and throws a wrong one away (DES_PACE_EDGE60=0 = as before, for all frame rates; 2026-12-24).** From the 60 fps runs on the AYN Thor (soak1 to soak3, build dc0a73d). Run on the AYN Thor; not on another device.
     - The reason: at 60 fps (2 refreshes a frame) the edge of 451 was never found, "edge 0.0 ms (not known yet)" in every line. The probe is shown a refresh later than planned, the next frame then lies one refresh behind it, both fall on the same refresh, the system drops the probe, and its time never comes back. The search began again for ever. Most frames were shown a refresh before their plan, and about 1.6 % came uneven.
     - The second reason: one of 59 runs at 30 fps (n3t3d) settled on a wrong edge, 4.0 instead of 7.2 to 8.8 ms, and 65 % of its frames were uneven to the end. The rule "12 early frames in a row" never fired, because early frames and frames on time came in turn.
     - Measured in the logs of 58 runs at 30 fps: with a right edge 0 of about 187,000 frames came before their plan. Of 460 probes asked past the edge 307 came two refreshes late, which the old search ignored. A frame a refresh late with time left happens with a right edge too, up to 15 of 200.
@@ -7558,9 +7558,18 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       | 12 % missed refreshes for 200 frames | 3.09 / 3.18 % | 2.98 / 1.31 % |
       | 20 % for 200 frames | 3.95 / 4.20 % | 3.17 / 1.54 % |
       | hand-over to the screen | 21.7 / 21.8 ms | 13.8 / 22.2 ms |
-    - The price at 60 fps is that last line: about 8 ms, one refresh, because frames are now shown at their plan and not before it. For about 0.6 points fewer uneven frames. Whether that is worth it has to be decided on the device.
+    - The price at 60 fps is that last line: about 8 ms, one refresh, because frames are now shown at their plan and not before it. For about 0.6 points fewer uneven frames. Decided with the runs on the device below: it stays on.
+    - On the AYN Thor at 60 fps (tuned build of cc0ebaa, five minutes a run through four worlds; two runs each, in the order new, old, old, new):
+      | | new | DES_PACE_EDGE60=0 |
+      |---|---|---|
+      | uneven frames, loading left in | 0.92, 1.00 % | 1.99, 1.70 % |
+      | the same, only stretches of 5 s below 5 % | 0.66, 0.68 % | 0.96, 1.08 % |
+      | hand-over to the screen, median | 20.0, 18.8 ms | 13.2, 12.7 ms |
+      | edge | 8.8, 7.2 ms | never found |
+      | thrown away | 0, 0 | - |
+      Half the uneven frames for 6 to 7 ms. 30 fps, one run: edge 8.2 ms, 1.32 %, as before. No freeze report in five whole runs. The runs with a larger reserve and the second pair were cut off by the battery (29 %).
     - The logged frames of the 58 runs through the guard: n3t3d's 4.0 ms goes after 12 frames and becomes 8.2, no other run is touched.
     - With DES_PACE_EDGE60=0 the plan, the clock and the whole state are those of before: 12 million random frames, the same after every call.
     - The log line [pace] says at its end how many searches ended, were confirmed, thrown away, put back, and the probes. The buffer for DES_PACE_LOG=2 holds 5 s at 120 fps (it lost a quarter of the lines at 60).
     - test_vsync_pace.c: the search at 1 to 4 refreshes a frame over all edges, with late and lost answers; wrong, remembered and moving edges; jumps of the refreshes, missed refreshes and long GPU work in play; edges above the range; no times at all. With the header of before 73 of its checks fail.
-    - Open: that the Thor answers probes at 60 fps as it does at 30 is a guess (the game tells the system "60" there, "120" at 30). An edge that moves down by more than a refresh in play stays uneven until the next loading screen in some runs. On a 60 Hz panel the edge is often not found in a short loading screen, and the first 2 to 5 s of play have up to 20 ms more delay than before.
+    - Open: an edge that moves down by more than a refresh in play stays uneven until the next loading screen in some runs. On a 60 Hz panel the edge is often not found in a short loading screen, and the first 2 to 5 s of play have up to 20 ms more delay than before.
