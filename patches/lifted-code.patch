@@ -1590,18 +1590,7 @@ diff -ruN a/recompiled/ppu_recomp_020.cpp b/recompiled/ppu_recomp_020.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
-@@ -7755,8 +7757,10 @@
-         goto loc_001D2DC8;
- }
- 
-+extern "C" void ds_phys_threads(ppu_context* ctx);   /* project/ds_phys_native.cpp */
- void func_001D2E68(ppu_context* ctx) {
-     PPU_MM_SNAP
-+        ds_phys_threads(ctx);   /* PORT PATCH, NOTES fix 383: DES_PHYS_THREADS, the number of PPU threads of Havok's step; off by default */
-         uint64_t _cs_29 = ctx->gpr[29];
-         uint64_t _cs_31 = ctx->gpr[31];
-         vm_write64(ctx->gpr[1] + -0x90, ctx->gpr[1]); ctx->gpr[1] += -0x90;
-@@ -25544,6 +25548,7 @@
+@@ -25544,6 +25546,7 @@
          return;
  }
  
@@ -1609,7 +1598,7 @@ diff -ruN a/recompiled/ppu_recomp_020.cpp b/recompiled/ppu_recomp_020.cpp
  void func_001E19F8(ppu_context* ctx) {
      PPU_MM_SNAP
          uint64_t _cs_22 = ctx->gpr[22];
-@@ -25556,6 +25561,7 @@
+@@ -25556,6 +25559,7 @@
          uint64_t _cs_29 = ctx->gpr[29];
          uint64_t _cs_30 = ctx->gpr[30];
          uint64_t _cs_31 = ctx->gpr[31];
@@ -1617,7 +1606,7 @@ diff -ruN a/recompiled/ppu_recomp_020.cpp b/recompiled/ppu_recomp_020.cpp
          vm_write64(ctx->gpr[1] + -0xD0, ctx->gpr[1]); ctx->gpr[1] += -0xD0;
          ctx->gpr[0] = ctx->lr;
          vm_write64(ctx->gpr[1] + 0x90, ctx->gpr[25]);
-@@ -33227,6 +33233,7 @@
+@@ -33227,6 +33231,7 @@
          { g_trampoline_fn = (void(*)(void*))func_001E80F8; return; }
  }
  
@@ -1625,7 +1614,7 @@ diff -ruN a/recompiled/ppu_recomp_020.cpp b/recompiled/ppu_recomp_020.cpp
  void func_001E80F8(ppu_context* ctx) {
      PPU_MM_SNAP
          uint64_t _cs_26 = ctx->gpr[26];
-@@ -33235,6 +33242,7 @@
+@@ -33235,6 +33240,7 @@
          uint64_t _cs_29 = ctx->gpr[29];
          uint64_t _cs_30 = ctx->gpr[30];
          uint64_t _cs_31 = ctx->gpr[31];

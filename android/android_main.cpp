@@ -552,7 +552,7 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
     // The native and parallel parts of fixes 372 to 397 (NOTES fix 435); NAME=0 in des.ini turns one back.
     for (const char* k : {"DES_DISPQ_FAST", "DES_LOCK_TICKET", "DES_JOBS_WAKE", "DES_DRAW_NATIVE", "DES_FX_SPU", "DES_FX_NATIVE",
                           "DES_BREAK_NATIVE", "DES_PHYS_NATIVE"}) def(k, "1");
-    def("DES_PHYS_THREADS", "1");      // the game's own number: on the Thor a round of an explosion takes 40 us with one thread, 68 with two, 105 with three (NOTES 464)
+    // Havok's step stays on the game's own single PPU thread: more were slower (NOTES 464) and could damage its data (NOTES 468).
     def("DES_PHYS_SCRATCH", "1");      // scratch memory that fits (NOTES fix 459)
     def("DES_PHYS_DIRECT", "1000");    // the pairs of a round without the job queue (NOTES fix 460)
     def("DES_PHYS_MOPP", "1");         // the tree query of a map mesh, native (NOTES fix 462)

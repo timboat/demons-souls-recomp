@@ -7139,7 +7139,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
 381. **DES_DISPQ_FAST=1: the plain commands of the SPU command dispatcher in one run (branch break-all, 2026-12-22; off by default; compared in the game: 0 differences).**
     - Needs DES_DISPQ_BATCH=1 (fix 150). 2 = compare. Unit test tools/tests/test_dispq_fast.py.
 382. **DES_PPU_DRAW_O2=1 (build option): the PPU units of particles and draw calls at -O2 (branch break-all, 2026-12-22).**
-383. **DES_PHYS_THREADS=<n>: PPU threads for Havok's step; DES_BREAK_SPREAD counts by the length of a step (branch break-all, 2026-12-22; off by default).**
+383. **DES_PHYS_THREADS=<n>: PPU threads for Havok's step; DES_BREAK_SPREAD counts by the length of a step (branch break-all, 2026-12-22; off by default).** DES_PHYS_THREADS is gone again since 468.
     - The game steps its physics on one PPU thread and its SPU threads. With 3 the parts Havok can split run on three.
     - DES_BREAK_SPREAD=400 is about 400 new pieces for every 1/60 s, so 200 in a step of 1/120 s. See fix 389 for what can be seen of it.
 384. **A frame that is late no longer waits for the next vblank: GCM_DRAIN_TICKS=1, DES_LATE_FRAME=1 (branch break-all, 2026-12-23; off by default).**
@@ -7573,3 +7573,18 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - The log line [pace] says at its end how many searches ended, were confirmed, thrown away, put back, and the probes. The buffer for DES_PACE_LOG=2 holds 5 s at 120 fps (it lost a quarter of the lines at 60).
     - test_vsync_pace.c: the search at 1 to 4 refreshes a frame over all edges, with late and lost answers; wrong, remembered and moving edges; jumps of the refreshes, missed refreshes and long GPU work in play; edges above the range; no times at all. With the header of before 73 of its checks fail.
     - Open: an edge that moves down by more than a refresh in play stays uneven until the next loading screen in some runs. On a 60 Hz panel the edge is often not found in a short loading screen, and the first 2 to 5 s of play have up to 20 ms more delay than before.
+468. **Havok's step runs on one PPU thread again, everywhere: DES_PHYS_THREADS (383) is removed (2026-12-24).** With three threads Havok's data was damaged in some runs; the game then crashed or stood still. Never in a release.
+    - Found on the PC in the tour for 460 to 462: 0.9 s after 3,858 pieces broke loose the game stood still for good, with SPU image 8 (Havok's collision program) asking for transfers from addresses that are floats (0x3F5333C9 and others). Places seen to hold floats: entries of the list of pairs of an SPU job, an entry of a contact agent, a pointer to a contact manager.
+    - Stress run on the PC, test level at 120 fps, 11 times: warp, then 10, 50 and 150 objects broken two seconds apart:
+      | | runs | crashed or stood still |
+      |---|---|---|
+      | 3 threads, DES_PHYS_DIRECT and DES_PHYS_MOPP on or off | 9 | 5 |
+      | 1 thread, with them | 9 | 0 |
+      | 1 thread, without them | 4 | 0 |
+      | none of our switches | 4 | 0 |
+      It failed with 460 and 462 on and off, so they are not the cause. One thread: 0 of 17.
+    - NOT understood: which code writes the floats. Four memory pictures and the code of the job queue, the thread memory and the SPU side were read without finding the writer. Best clue, from a check in the allocator that stopped the game at the first bad free list: one block was in use as a 512-byte sector of a contact track and lay in a thread's list of free 256-byte blocks as well, so it had two owners. In a second picture the head of a list of 8-byte blocks was a float. Who frees or hands out the block twice is open. The game's makers never ran it with more than one PPU thread (its constructor sets 1), so a fault of the program itself is as possible as one of ours.
+    - One thread is also the faster setting on the AYN Thor (464), so nothing is lost there. On the PC, explosions at 120 fps with 150 objects ran at about 95 to 98 fps with one and with three.
+    - Android builds from 383 up to 464 had three threads.
+    - A second fault found on the way, not corrected: when 213 objects break at once (5,372 pieces) the picture is lost. The program's own list of draw commands (1 MB, func_00CEF0A0) runs over without a check. Two lists of 2 MB would do; low priority, it takes more than any place of the game has.
+469. **460 and 462 on the PC (2026-12-24): right, but not faster, so they stay off there.** Tour of the maps, picture sheet as before. DES_PHYS_MOPP=2: 675,301 queries, 0 differences, one left to the lifted code. Explosions at 120 fps, two rounds in mixed order: no clear difference between off, DIRECT and three threads.
