@@ -7419,7 +7419,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       Processor 84 C in the middle, 86 at most (30 fps walk: 61 and 66), battery 26 C. No long run and no other world measured.
     - **The explosion of 26 barrels again, with call stacks** (simpleperf 2 kHz, smooth/boom.sh and crit.py; the recording itself costs something): 18 frames over 45 ms, 14 longest 832 ms in all. In 588 of them a Havok thread ran; func_011BF690 (new pairs, one thread only) CPU 149 ms, 10 to 37 ms of every one of these frames.
       Longest frame 110 ms: Havok 78, of it 30 the new pairs. Break of 200: 115 ms, Havok 81, of it 35. So sharing out the new pairs over the three threads can take 7 to 24 ms off a slow frame, more than was thought from the old samples. Wrong, see 459: they are shared out already.
-459. **Android/Havok: the time of impact step: scratch memory that fits, no other PPU thread for a few pairs, a short look before a thread sleeps (DES_PHYS_SCRATCH, DES_PHYS_QUIET, DES_PHYS_SPIN; 2026-12-24; all off until measured).** Not run on a device yet.
+459. **Android/Havok: the time of impact step: scratch memory that fits, no other PPU thread for a few pairs, a short look before a thread sleeps (DES_PHYS_SCRATCH, on for Android; DES_PHYS_QUIET, DES_PHYS_SPIN, off; 2026-12-24).** Measured on the AYN Thor, see below.
     - Correction to 458: func_011BF690 is not "new pairs". It is the time of impact step, one event after the other, and each event depends on the one before. Its tasks (type 0xF, made in func_011DD538) already go through the job queue to the other Havok threads (queue 0) and the SPUs (queue 4). So there is nothing left to share out, and the 7 to 24 ms named there cannot come from sharing.
     - What the recordings of 458 show instead: during func_011BF690 the first thread runs only about half of the time (307 of 596 ms in the explosion, 207.5 of 400 ms in the break of 200). In most of the longer gaps nobody does a task: probably wakes that come late, or threads without a core.
     - The queue's policy: in every update the game sets policy 2 (func_001D1E30, func_011DDB00, func_010CE738). The PPU threads then look into queues 0 and 1 only; integrate and collide jobs in queues 3 and 4 are done by SPUs alone.
@@ -7433,3 +7433,14 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Hooks in func_010CF7A8, 010D0EB8, 010D3A78, 010D43E8 (unit 093), 011DD538 (103) and 01328E80 (110), US disc only; native part in project/ds_phys_native.cpp.
     - test_phys_rounds.py: the program's own queue code with up to 3 PPU and 3 SPU threads (these a model), 4 at once, policies 2 and 0, 4,000 rounds each, seven settings of QUIET and SPIN: every task once, no wake left over; the lifter's text and lift_opt's for Windows and Android, on a PC. With 2 + 2 threads and policy 2 the sleeps fall from 4,845 to 292 with 300 us. The first version's fault is found.
       The scratch memory: 10 events, 10 times to the heap before, never after.
+    - **AYN Thor, 3a4275d, 2026-12-24** (Stonefang: break of 28, break of 200, 26 barrels; 30 fps; 10 runs, a warm-up and nine in mirrored order; two-sided permutation test, 5 runs without against 4 with, over the other switch).
+      | | without | with SCRATCH=1 | p | without | with SPIN=200 | p |
+      |---|---|---|---|---|---|---|
+      | mean time of a round | 144 us | 135 | 0.008 | 140 | 140 | 0.91 |
+      | time over 33.4 ms in frames over 40 ms, a run | 488 ms | 411 | 0.04 | 469 | 435 | 0.41 |
+      | longest frame | 103 ms | 91 | 0.016 | 96 | 100 | 0.71 |
+      | frames over 45 ms | 14.2 | 12.0 | 0.25 | 14.2 | 12.0 | 0.25 |
+      Several values were tested, so only the round's time counts as shown by itself; the others point the same way.
+      SPIN ends 85 to 95 % of the waits without the kernel, and yet a round takes as long as before: late wakes are not what the time goes to. It stays off. QUIET=2 had one run (134 us, 407 ms): open.
+      A round is 3 to 6 PPU tasks and takes 100 to 200 us; an explosion has about 7,000 of them in 10 s. The longest frames are still 75 to 100 ms.
+    - Not yet checked with SCRATCH=1: an ordinary route through several worlds (128 KB more of the game's memory).

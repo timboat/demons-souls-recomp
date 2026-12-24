@@ -540,6 +540,7 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
     for (const char* k : {"DES_DISPQ_FAST", "DES_LOCK_TICKET", "DES_JOBS_WAKE", "DES_DRAW_NATIVE", "DES_FX_SPU", "DES_FX_NATIVE",
                           "DES_BREAK_NATIVE", "DES_PHYS_NATIVE"}) def(k, "1");
     def("DES_PHYS_THREADS", "3");
+    def("DES_PHYS_SCRATCH", "1");      // scratch memory that fits (NOTES fix 459)
     // The cheap report lines (play.sh).
     def("AUDIO_RATE", "1");
     def("DES_STEP_STATS", "1");
