@@ -554,6 +554,8 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
                           "DES_BREAK_NATIVE", "DES_PHYS_NATIVE"}) def(k, "1");
     def("DES_PHYS_THREADS", "1");      // the game's own number: on the Thor a round of an explosion takes 40 us with one thread, 68 with two, 105 with three (NOTES 464)
     def("DES_PHYS_SCRATCH", "1");      // scratch memory that fits (NOTES fix 459)
+    def("DES_PHYS_DIRECT", "1000");    // the pairs of a round without the job queue (NOTES fix 460)
+    def("DES_PHYS_MOPP", "1");         // the tree query of a map mesh, native (NOTES fix 462)
     // The cheap report lines (play.sh).
     def("AUDIO_RATE", "1");
     def("DES_STEP_STATS", "1");

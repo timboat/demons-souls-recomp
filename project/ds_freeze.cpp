@@ -591,13 +591,13 @@ void spus()
     }
     if (!n) put("  none\n");
     const uint32_t ended = __atomic_load_n(&g_spu_ended_n, __ATOMIC_ACQUIRE);
-    put("--- the last SPU tasks that ended (%u in all; stop code 102 is the ordinary end), the newest first\n", ended);
+    put("--- the last SPU tasks that ended (%u in all; stop code 102, or a return to the SPURS kernel at 00A70, is the ordinary end), the newest first\n", ended);
     for (uint32_t k = 0; k < SPU_ENDED_MAX && k < ended; k++) {
         const uint32_t want = ended - k;
         const spu_ended_entry e = g_spu_ended[(want - 1u) % SPU_ENDED_MAX];
         if (e.seq != want) continue;
         put("  %u: image %d, argument %08X, pc %05X, status %X, stop code %X%s, r3 %08X, host thread %u\n", e.seq, e.image, e.args, e.pc & 0x3FFFFu, e.status,
-            e.stop, e.stop == 0x102u ? "" : " (NOT the ordinary end)", e.r3, e.host_tid);
+            e.stop, e.stop == 0x102u || (!e.stop && (e.pc & 0x3FFFFu) == 0xA70u) ? "" : " (NOT the ordinary end)", e.r3, e.host_tid);
     }
     uint64_t key[64];
     uint32_t obj[64];

@@ -7444,7 +7444,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       SPIN ends 85 to 95 % of the waits without the kernel, and yet a round takes as long as before: late wakes are not what the time goes to. It stays off. QUIET=2 had one run (134 us, 407 ms): open.
       A round is 3 to 6 PPU tasks and takes 100 to 200 us; an explosion has about 7,000 of them in 10 s. The longest frames are still 75 to 100 ms.
     - Not yet checked with SCRATCH=1: an ordinary route through several worlds (128 KB more of the game's memory).
-460. **Havok: the pairs of a time of impact round without the job queue (DES_PHYS_DIRECT=<n>, off; 2026-12-24).** Not yet run on a device.
+460. **Havok: the pairs of a time of impact round without the job queue (DES_PHYS_DIRECT=<n>, 1000 = always on Android, off elsewhere; 2026-12-24).** Measured with 461 and 462, see 465.
     - In the explosion there are about 5,000 rounds of 4 to 6 PPU tasks, about 100 us each. A good part of that is thought to be handing out: lock, wake, sleep.
     - With the switch the first Havok thread does the PPU tasks of a round itself when there are n or less (0 = never, 1000 = always; 1 is not "on", it means only rounds of one task). What an SPU can do goes to queue 4 first, as before, and the first thread waits for it afterwards.
     - The tasks are those the queue would hand out (func_0121D0A0: number, pairs, + 4), done by the program's own func_011E3DE8 on the same place of the stack, with a context made as func_011DD1D8 makes it. func_011E7EC0 puts the results together in the old order. No calculation is new, so there is no compare mode.
@@ -7458,7 +7458,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - test_phys_direct.py: the program's own round, task, results and queue with and without the switch, made-up pairs, 0 to 20 a round, 1 and 4 a task, 1 and 3 PPU threads, with and without SPU threads (a model). Job fields, context, results, order and counters are the same, the stack is used less deep. 19 faults made on purpose are found.
       Its first version compared two heap addresses as well, which depend on how quick the helpers are, and failed at random; now these count only with one PPU thread. 1,709 runs in a row without a difference.
     - test_phys_native.py counted every ds_phys_ hook of the patch and had failed since 459; it now takes only those of the sort and the sweep.
-461. **DES_WAKE_FAST=1: cheaper wakes between PPU and SPU threads on Linux and Android (off; 2026-12-24).** Not yet measured on a device.
+461. **DES_WAKE_FAST=1: cheaper wakes between PPU and SPU threads on Linux and Android (off; 2026-12-24).** Measured with 460 and 462, see 465.
     - WaitOnAddress was 64 mutexes with condition variables, and the wake of an SPU thread that lost its reservation was made while the program-wide lock-line lock was held: everybody else waited for the length of a system call.
     - With the switch WaitOnAddress is a private futex (8 byte values: the first half, all 8 bytes compared before each sleep and once a second). Under the lock the sequence number is raised and the address noted (up to 15; more are woken at once, as before); the unlock makes the calls. Only the address is used then, so the SPU context may be gone.
     - ppu_stwcx32 and ppu_stdcx64 also held their reservation spin lock during that wake, and Havok's queue posts through them (func_010D4808). With the switch the reservation lock is given back first. On the model, 3 PPU threads posting to one word: without this order 28 % fewer hand-offs than with the switch off and four times the failed commits, with it 7 % fewer and a sixth of them.
@@ -7468,7 +7468,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - test_wake_fast.py: the runtime's own text, on Windows over a model of futex and pthread, 4 cores, a poll of 1 s so that a lost wake shows. None lost either way, also with random delays between unlock and wake and 21 sleepers; three faults made on purpose are found. The test's first version had two faults of its own at the end of a run, a token or a sleeper left behind, with the switch off too.
     - The number of kernel calls does not fall (ticket lock 3.8 and 3.8) and rises with posts close together (2.5 to 4.2 a hand-off), probably because more threads are asleep again at each post.
     - Several functions lose their PGO profile, also with the switch off: compare 0 and 1 on one build. Open: the real kernel, the Thor, a new profile.
-462. **Havok: which triangles of a map mesh does a box touch, natively (DES_PHYS_MOPP, off; 2026-12-24).** Not yet measured on the AYN Thor.
+462. **Havok: which triangles of a map mesh does a box touch, natively (DES_PHYS_MOPP, on for Android, off elsewhere; 2026-12-24).** Measured with 460 and 461, see 465.
     - Every loose piece asks each map mesh whose box it touches for its triangles, in every step and every event of the time of impact step. The mesh holds a tree of byte commands (Havok's MOPP); func_01286120 and func_01285458 walk through it, one guest byte at a time. In the explosion of 26 barrels that was 57.5 ms of processor time in the 14 longest frames, 40 of it on the helper threads.
     - `DES_PHYS_MOPP=1`: project/ds_mopp_native.cpp does the walk. It loads a command with its numbers at once, and keeps the other half of a split on its own stack instead of calling itself. The walk only reads; the keys go on the program's list at the end, in the same order, and the list grows through the program's own function at the same moments.
       What it does not know goes to the lifted code from the start: a command without a meaning, a jump out of the tree, more than 255 open splits or 23 scales, the fourth property command. A script walked all 963 trees of the maps completely and found none of the unknown commands or jumps, and at most 9 scales.
@@ -7501,3 +7501,17 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       Four more runs with 3 threads from the hour before (uB1 to uB4): 97-109 us, 384-571 ms, 8 to 13 frames over 50 ms.
     - A task of a round takes 10 to 20 us. Handing it to another thread costs about as much, for the one who gives and the one who takes, and the rounds come one after the other.
     - The measurements of 383 were made on a PC, those of 433 to 447 on the Thor always with other switches changed at the same time. PC, Mac and Linux keep their setting; not measured there again.
+465. **460 to 462 on the AYN Thor (build dc0a73d, tuned; 2026-12-24).** Stonefang, break of 28, break of 200, 26 barrels, 30 fps, one Havok thread unless said; 5 settings, 3 runs each, mixed order. The ranges are the runs.
+    | | base | DIRECT=1000 | DIRECT + MOPP | DIRECT + MOPP + WAKE_FAST | DIRECT, 3 threads |
+    |---|---|---|---|---|---|
+    | a round after the explosion, about 5,000 of them | 40.0-43.7 us | 37.4-38.7 | 37.5-38.8 | 33.8-35.3 | 42.6-44.4 |
+    | all rounds, about 11,900 | 70.3-73.4 us | 64.1-65.8 | 64.4-64.8 | 60.9-62.3 | 69.7-71.8 |
+    | time over the frame, last 42 s | 189-302 ms | 145-267 | 136-188 | 70-139 | 134-212 |
+    | longest frame | 67-72 ms | 72-83 | 67-73 | 58-62 | 66-81 |
+    | Havok's processor time, busiest 4 s | 1816-1965 ms | 1765-1844 | 1665-1735 | 1640-1698 | 2598-2689 |
+    - Together with 464: time over the frame about 570 -> 105 ms, longest frame about 100 -> 60 ms, against the three threads of the evening before.
+    - DIRECT alone saves 3 to 4 us a round. The hoped for 5 to 9 ms a frame were counted against three threads; most of that is 464.
+    - Three threads for the ordinary step with DIRECT are no better than one and cost 800 ms more processor time.
+    - WAKE_FAST is the only one that shortens the longest frame. It changes how every SPU thread is woken, so it stays off until a long run says it is safe.
+    - DES_PHYS_MOPP=2: 0 differences; 80 to 83 % of the queries find nothing; the native walk is 3 to 5 times as fast (the compare mode shows a little too much); one query was left to the lifted code.
+    - The recorder of 463 works on the device (DES_FREEZE_TEST=60 with KICK=1): report 1 took 220 ms, report 2 21 ms, all six kinds of kick were made and the game ran on.
