@@ -10,6 +10,10 @@
  *  DES_PHYS_SORT=<n>    the two quicksorts of func_011DE908: the pairs of bodies that begin and end to touch, by the bodies' numbers
  *
  *  DES_PHYS_THREADS=<n> 1 to 6: how many PPU threads Havok's step runs on (fix 383; without it the game's own number, 1). See ds_phys_threads.
+ *  DES_PHYS_SCRATCH=<KB> 128 to 1024, or 1 for 256: scratch memory of the first of them (fix 459; without it the game's own 128). See ds_phys_scratch.
+ *  DES_PHYS_QUIET=<n>   time of impact: for n pairs or less no other PPU thread is woken (fix 459; 0, the default: always). See ds_phys_quiet.
+ *  DES_PHYS_SPIN=<us>   a thread of Havok's step looks for its wake that long before it sleeps (fix 459; 0, the default: sleeps at once). See ds_phys_spin.
+ *  DES_PHYS_PAIRS_LOG=1 how many pairs these rounds have and how long they take, every 5 s
  *
  * With 1 the game's memory afterwards is the same byte for byte, the order of the pairs too (what a function leaves on its own stack
  * is not looked at: nobody may read that). Lists still grow through the program's own functions, at the same moments. */
@@ -35,6 +39,9 @@ unsigned long long ps3_qpc_us(void);
 void ps3_indirect_call(ppu_context* ctx);
 }
 typedef void (*Lifted)(ppu_context* ctx);
+#if defined(__aarch64__) && defined(__linux__)
+#include <sys/auxv.h>
+#endif
 
 namespace {
 
@@ -523,6 +530,155 @@ extern "C" void ds_phys_threads(ppu_context* ctx)
     vm_write8(world + 0x6F, (uint8_t)n);
     static std::atomic<int> told{0};
     if (!told++) fprintf(stderr, "[phys] Havok's step on %d PPU threads (the game: %d)\n", n, was);
+}
+
+/* In func_01328E80, where a Havok thread gets its scratch memory (a stack of blocks): `size` = what the program asks for, 128 KB, and
+ * `thread` = its number. The first thread also does the time of impact step, and for every single event there
+ * hkpDefaultToiResourceMgr takes a block of 128 KB and 16 bytes from that same stack. It never fits. So each event gets its block, and
+ * then every small one after it (16 KB for a pair with a map's mesh), from the game's heap, under two locks. With 256 KB it fits. The
+ * size is kept in front of the block, and the free call reads it there. */
+extern "C" uint32_t ds_phys_scratch(uint32_t size, uint32_t thread)
+{
+    static const uint32_t kb = [] {
+        const char* e = getenv("DES_PHYS_SCRATCH");
+        const int v = e ? atoi(e) : 0;
+        return v == 1 ? 256u : v >= 128 && v <= 1024 ? (uint32_t)v : 0u;
+    }();
+    if (thread || size != 0x20000u || kb * 1024u <= size) return size;
+    static std::atomic<int> told{0};
+    if (!told++) fprintf(stderr, "[phys] scratch memory of Havok's first thread: %u KB (the game: %u)\n", kb, size / 1024u);
+    return kb * 1024u;
+}
+
+/* ------------------------------------------------------------------------------------------------ the rounds of time of impact */
+
+/* After the step proper, func_012931F8 goes through the times of impact one event at a time. Each event calls func_011DD538 with the
+ * few pairs to work out again: they go into the job queue, one task a pair (type 0xF; what an SPU can do into queue 4, the rest into
+ * queue 0), the first Havok thread works off queue 0 together with whoever was woken, and waits until all are done. The results are
+ * put together in the order of the tasks. One pair in queue 0 still wakes another PPU thread, and the first thread may then sleep
+ * until that one is done.
+ *
+ * With DES_PHYS_QUIET=<n> no other PPU thread is woken for n tasks or less in queue 0, and in a larger round not for the last n. The
+ * first thread then does them itself, the way it already does when no other thread is quick enough. The tasks, their own result
+ * buffers and the order in which they are put together stay. Nobody waits for a wake that is left out: queue 0 is in the list of
+ * every PPU thread, the first one takes from it until it is empty before it can sleep, and if it sleeps the wakes are as before.
+ * The wake of an SPU thread for queue 4 is never left out: in its steps the game sets policy 2 (func_001D1E30, func_011DDB00), and
+ * then the PPU threads look into queues 0 and 1 only. Without that wake the first thread sleeps for ever. */
+namespace {
+
+struct Round {
+    int tasks, own;                                                  /* of the round this thread is in, 0 = none; own = those in queue 0 */
+    unsigned long long start, said, us[7], longest, spu;
+    unsigned rounds[7];
+};
+Round& round_of() { static thread_local Round r; return r; }
+
+int pairs_quiet() { static const int n = [] { const char* e = getenv("DES_PHYS_QUIET"); const int v = e ? atoi(e) : 0; return v < 0 ? 0 : v; }(); return n; }
+bool pairs_log() { static const bool on = [] { const char* e = getenv("DES_PHYS_PAIRS_LOG"); return e && atoi(e); }(); return on; }
+
+}   // namespace
+
+/* In func_011DD538, when its two lists are made: the pairs in each and how many go into a task. */
+extern "C" void ds_phys_round(uint32_t spu, uint32_t ppu, int per)
+{
+    if (__builtin_expect(!pairs_quiet() && !pairs_log(), 1)) return;
+    Round& r = round_of();
+    const uint32_t p = per > 0 ? (uint32_t)per : 1u;
+    r.own = (int)((ppu + p - 1u) / p);
+    r.tasks = (int)((spu + p - 1u) / p) + r.own;
+    if (pairs_log()) r.start = ps3_qpc_us();
+}
+
+/* There, when the first thread comes back from the queue: every task is done. */
+extern "C" void ds_phys_round_end(void)
+{
+    if (__builtin_expect(!pairs_quiet() && !pairs_log(), 1)) return;
+    Round& r = round_of();
+    const int tasks = r.tasks, own = r.own;
+    r.tasks = r.own = 0;
+    if (!pairs_log() || tasks <= 0) return;
+    const unsigned long long now = ps3_qpc_us(), us = now - r.start;
+    const int k = own <= 3 ? own : own <= 6 ? 4 : own <= 12 ? 5 : 6;
+    r.rounds[k]++; r.us[k] += us; r.spu += (unsigned long long)(tasks - own);
+    if (us > r.longest) r.longest = us;
+    if (!r.said) r.said = now;
+    if (now - r.said < 5000000ull) return;
+    r.said = now;
+    unsigned long long all = 0; unsigned n = 0;
+    for (int i = 0; i < 7; i++) { all += r.us[i]; n += r.rounds[i]; }
+    const auto mean = [&r](int i) { return r.rounds[i] ? (double)r.us[i] / r.rounds[i] : 0.0; };
+    fprintf(stderr, "[phys] pairs: DES_PHYS_QUIET=%d, %u rounds in %.1f ms, longest %.2f ms, %llu tasks for the SPUs; PPU tasks a round: how many rounds, us each: "
+            "0: %u, %.0f; 1: %u, %.0f; 2: %u, %.0f; 3: %u, %.0f; to 6: %u, %.0f; to 12: %u, %.0f; more: %u, %.0f\n",
+            pairs_quiet(), n, (double)all / 1e3, (double)r.longest / 1e3, r.spu, r.rounds[0], mean(0), r.rounds[1], mean(1), r.rounds[2], mean(2),
+            r.rounds[3], mean(3), r.rounds[4], mean(4), r.rounds[5], mean(5), r.rounds[6], mean(6));
+    memset(r.us, 0, sizeof r.us); memset(r.rounds, 0, sizeof r.rounds); r.longest = r.spu = 0;
+}
+
+/* Under the queue's lock, where the program is about to wake a PPU thread for queue 0 or 1: 1 = leave it asleep. `control` = the control block: + 4
+ * and + 8 the sleeping PPU and SPU threads, + 0xC the first thread, byte + 0x10 set as long as the first thread has work to give out,
+ * + 0x14 the queues of 20 bytes {data, room, first, end, count} with entries of 128 bytes. `adding` = func_010CF7A8 (addJob): only
+ * the thread in the round adds there. Else the thread has just taken a task (func_010D3A78, func_010D0EB8) and there is more. */
+extern "C" int ds_phys_quiet(uint32_t control, int adding)
+{
+    const int most = pairs_quiet();
+    if (__builtin_expect(!most, 1)) return 0;
+    if (!vm_read8(control + 0x10) || vm_read32(control + 0xC)) return 0;
+    if (adding) { const int own = round_of().own; return own > 0 && own <= most; }
+    if (vm_read32(control + 0x38)) return 0;                                   /* queue 1 */
+    uint32_t left = 0;
+    const uint32_t q = control + 0x14;                                         /* queue 0 */
+    const uint32_t data = vm_read32(q), room = vm_read32(q + 4), first = vm_read32(q + 8), count = vm_read32(q + 0x10);
+    if (!count || count > 4 || count > room || first >= room) return 0;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint32_t e = data + (first + i) % room * 0x80u, pairs = vm_read16(e + 0x14), per = vm_read16(e + 0x16);
+        if (vm_read16(e) != 0xF) return 0;
+        left += per && pairs > per ? (pairs + per - 1u) / per : 1u;
+    }
+    return left <= (uint32_t)most;
+}
+
+/* At the top of func_010D43E8, the wait of the job queue's semaphores. The word at M32[sem + 4]: the low half = wakes nobody has taken,
+ * the high half = threads that sleep. The program counts itself asleep at once and goes into the kernel; whoever wakes it then has to
+ * go there too, and the sleeper needs a core again. Between the small rounds of time of impact that is most of the time.
+ * With DES_PHYS_SPIN=<us> the thread first looks at the low half for that long. It takes nothing and changes nothing: the program's
+ * own loop below does that, whether a wake came or not. A wake that comes meanwhile is only counted, without the kernel.
+ * Only for the calls from the job queue's three functions (`lr`); the others wait for whole frames. */
+extern "C" void ds_phys_spin(uint32_t sem, uint32_t lr)
+{
+    static const uint32_t most = [] { const char* e = getenv("DES_PHYS_SPIN"); const int v = e ? atoi(e) : 0; return v < 0 ? 0u : v > 2000 ? 2000u : (uint32_t)v; }();
+    if (__builtin_expect(!most, 1)) return;
+    if (lr < 0x010CFEE0u || lr >= 0x010D43E0u) return;
+    static std::atomic<unsigned> came{0}, slept{0};
+    static std::atomic<unsigned long long> said{0};
+    const uint32_t word = vm_read32(sem + 4);
+    if (vm_read32(word) & 0xFFFFu) return;
+    const unsigned long long t0 = ps3_qpc_us();
+    unsigned long long now = t0;
+    bool got = false;
+#if defined(__aarch64__) && defined(__linux__)
+    static const bool wfe = (getauxval(AT_HWCAP) & (1ul << 2)) != 0;             /* the kernel's timer ends a WFE after 100 us at the latest */
+    const volatile void* const host = vm_base + word;
+#endif
+    while (!got && now - t0 < most) {
+#if defined(__aarch64__) && defined(__linux__)
+        uint32_t v;
+        if (wfe) {                                                                /* as SPU_WFE, fix 444: a store to the line ends it */
+            __asm__ volatile("ldaxr %w0, [%1]" : "=r"(v) : "r"(host) : "memory");
+            if (!(__builtin_bswap32(v) & 0xFFFFu)) __asm__ volatile("wfe" ::: "memory");
+            else __asm__ volatile("clrex" ::: "memory");
+        } else __asm__ volatile("isb" ::: "memory");
+#elif defined(PHY_SSE2)
+        for (int k = 0; k < 16; k++) _mm_pause();
+#endif
+        got = (vm_read32(word) & 0xFFFFu) != 0;
+        now = ps3_qpc_us();
+    }
+    (got ? came : slept).fetch_add(1, std::memory_order_relaxed);
+    if (!pairs_log()) return;
+    unsigned long long s = said.load(std::memory_order_relaxed);
+    if (now - s < 5000000ull || !said.compare_exchange_strong(s, now) || !s) return;
+    const unsigned a = came.exchange(0), b = slept.exchange(0);
+    fprintf(stderr, "[phys] DES_PHYS_SPIN=%u: %u waits ended by a wake in time, %u went to sleep\n", most, a, b);
 }
 
 extern "C" int ds_phys_sweep(ppu_context* ctx, Lifted self)

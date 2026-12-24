@@ -317,6 +317,9 @@ extern void func_010CE738(ppu_context*);
 extern void func_010CF7A8(ppu_context*);
 extern void func_010CFEE0(ppu_context*);
 extern void func_010D4808(ppu_context*);
+#ifndef PHYS_ROUNDS_TEST
+extern "C" int ds_phys_quiet(uint32_t, int) { return 0; }           /* fix 459's hook in the same functions, off; test_phys_rounds.cpp has the real one */
+#endif
 static const uint32_t QUEUE = CS, CTRL = 0x00101000u, SEM = 0x00102000u, SEMW = 0x00102800u, OPD = 0x00103000u, DATA = 0x00110000u, TLS = 0x00180000u, STACKS = 0x00300000u;
 static const uint32_t ROOM = 512;
 static std::atomic<uint32_t> g_heap{0x00400000u};

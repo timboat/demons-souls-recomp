@@ -56,7 +56,7 @@ def lifted():
     with open(os.path.join(PORT, 'ppu_recomp_093.cpp'), encoding='latin-1') as h:
         text = hooks(h.read())
     head = text[:re.search(r'(?m)^(extern "C" .*\n)?void func_', text).start()]
-    decl = ''.join(l + '\n' for l in dict.fromkeys(re.findall(r'(?m)^extern "C" void ds_jobs_.*;', text)))
+    decl = ''.join(l + '\n' for l in dict.fromkeys(re.findall(r'(?m)^extern "C" (?:void ds_jobs|int ds_phys)_.*;', text)))
     out = ''
     for a in LIFTED:
         i = text.find('\nvoid func_%s(ppu_context* ctx) {' % a)

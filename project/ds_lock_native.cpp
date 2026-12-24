@@ -8,8 +8,8 @@
  *  DES_JOBS_WAKE=<n>     0 the game's own way (default): a new entry in the queue wakes one SPU thread, that one the next, ...
  *                        1 a new entry wakes as many sleeping SPU threads as there are collide tasks in the queue
  *                        2 only count what 1 would do
- *  DES_JOBS_ORDER=1      off by default: the PPU thread takes broadphase jobs before integrate jobs (the queue's own policy 1; the
- *                        game sets policy 0). Not the same order of work as with 0, see the notes.
+ *  DES_JOBS_ORDER=1      off by default: the PPU thread takes broadphase jobs before integrate jobs (the queue's own policy 1). It
+ *                        only replaces policy 0; in its steps the game sets policy 2 (fix 459), so it does nothing there.
  *
  * The lock (hkCriticalSection, 0x20 bytes): +0 CellSyncMutex, big endian: u16 freed, u16 order, free when they are equal; +4 how
  * often the owner holds it; +8 u64 owner thread or -1; +0x10 an lwmutex that lets one PPU thread at a time as far as the ticket
@@ -296,9 +296,10 @@ extern "C" void ds_jobs_wake(ppu_context* ctx, void (*post)(ppu_context*), uint6
     }
 }
 
-/* At the top of func_010CE738(queue, policy), which writes the order in which each kind of thread looks into the queues. Policy 0, the
- * game's: the PPU thread looks for its own jobs, then integrate, then broadphase, then collide. Policy 1: broadphase before
- * integrate. Policy 2 (all on one thread) is left alone. */
+/* At the top of func_010CE738(queue, policy), which writes the order in which each kind of thread looks into the queues. Policy 0:
+ * the PPU threads look for their own jobs, then integrate, then broadphase, then collide. Policy 1: broadphase before integrate.
+ * Policy 2: queues 0 and 1 only, integrate and collide are the SPUs'. That is what the game sets in every update (func_001D1E30,
+ * func_011DDB00; found in fix 459), and it is left alone, so this switch does nothing in the game's steps. */
 extern "C" void ds_jobs_order(ppu_context* ctx)
 {
     if (sw().order && !(uint32_t)ctx->gpr[4]) ctx->gpr[4] = 1;
