@@ -1512,6 +1512,21 @@ diff -ruN a/recompiled/ppu_recomp_024.cpp b/recompiled/ppu_recomp_024.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -11840,13 +11842,13 @@
+         if (((ctx->cr >> 1) & 1)) goto loc_002B296C;
+         /* nop */;
+ loc_002B28B0:
++        vm_write8(ctx->gpr[25] + 0x1C, 1);   /* PORT PATCH, NOTES fix 466: "done" before main hears of it. After it, main's next job could come first and was dropped */
+         ctx->gpr[3] = ctx->gpr[24] + (int64_t)(8);
+         ctx->gpr[4] = (int64_t)(int32_t)(1);
+         ctx->gpr[3] = ppc_rldicl(ctx->gpr[3], 0, 32);
+         ctx->lr = 0x002B28C0; func_009FEF18(ctx); DRAIN_TRAMPOLINE(ctx);
+         /* nop */;
+         ctx->gpr[0] = (int64_t)(int32_t)(1);
+-        vm_write8(ctx->gpr[25] + 0x1C, ctx->gpr[0]);
+         goto loc_002B27F8;
+ loc_002B28D0:
+         ctx->gpr[3] = ctx->gpr[27] | ctx->gpr[27];
 diff -ruN a/recompiled/ppu_recomp_025.cpp b/recompiled/ppu_recomp_025.cpp
 --- a/recompiled/ppu_recomp_025.cpp
 +++ b/recompiled/ppu_recomp_025.cpp
@@ -3229,6 +3244,17 @@ diff -ruN a/recompiled/ppu_recomp_075.cpp b/recompiled/ppu_recomp_075.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -64126,6 +64128,10 @@
+         ctx->gpr[3] = (int64_t)(int32_t)(0x1E);
+         ctx->lr = 0x00D4DC08; func_00B7E518(ctx); DRAIN_TRAMPOLINE(ctx);
+         /* nop */;
++        /* PORT PATCH (Demon's Souls NOTES fix 453): the program sleeps once and does not look again; still no room for the
++         * 0x20 bytes: wait on, or the producer passes the consumer and the whole ring, a scene, is lost. */
++        { const uint32_t w453 = (uint32_t)ctx->gpr[31], c453 = vm_read32(ctx->gpr[28] + 0x0);
++          if (c453 == w453 + 0x10u || c453 == w453 + 0x20u) goto loc_00D4DC00; }
+         goto loc_00D4D96C;
+ loc_00D4DC10:
+         ctx->lr = 0x00D4DC14; func_00B7E518(ctx); DRAIN_TRAMPOLINE(ctx);
 diff -ruN a/recompiled/ppu_recomp_076.cpp b/recompiled/ppu_recomp_076.cpp
 --- a/recompiled/ppu_recomp_076.cpp
 +++ b/recompiled/ppu_recomp_076.cpp

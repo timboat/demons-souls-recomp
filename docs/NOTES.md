@@ -7352,7 +7352,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       runs full, and every writer waits for room: usleep(30), look again. One does not: func_00D22670 (viewport, the only entry of 0x20 bytes) sleeps once and writes without a second look (0x00D229A4: bl usleep; nop; b 0x00D22704).
       On a PS3 the SPU had always gone on by then. Here it sometimes had not, the writer passed the reader, the ring looked empty, and a whole lap of it, some 700 draws, was dropped.
     - Now it looks again, as the others do. Shown with GCM_LOST_FRAME=<n>, which records every wait on that ring with its caller, the writer's and the reader's position: in all losses this writer slept once with the reader exactly 0x20 bytes ahead.
-    - The same code runs on every platform. The patches of the other regions do not have it yet.
+    - The same code runs on every platform. In the patches of Asia, Japan, their 1.04 updates and Europe since 2026-12-24 (checked against each EBOOT word by word and applied to fresh lifts; not built or played).
 454. **Android: three faults in the pacing of 450 and 451 (2026-12-23).** Found by reading the code and the logs of nine runs with 451; run on the AYN Thor together with 455 to 457, see the end.
     - The edge was thrown away when the system named another refresh rate for a moment (the AYN Thor names 60 Hz for a while after the app takes the screen) and was searched again only in frames
       without a scene. Now it is kept for up to three rates and used again; while a search runs, the old value stays in use.
@@ -7522,4 +7522,4 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - NOT proven to be the freeze of run uA1 (463): there main had used 0.75 ms and ChrIns nothing, which speaks against it. A new freeze file tells: main at 002A668C and "the step is done".
     - The animation batch (func_003CA678, SPU program 0009) was followed from end to end and run on the PC (9.0 million batches, 2.8 million of them with random delays): no fault found. A task whose thread cannot be started, a refused event or a damaged count do hang it. arm64 was only read, not run. In a freeze file the sleeper byte tells: 1 = the post never came, 0 = it came and the wake was lost.
     - Recorder and log: the count of sleepers in Havok's semaphores was read together with the SPU port (a false "LOST WAKE?" was possible); r20 to r31 of every thread, the words of the animation batch and of ChrInsMan are in the report; new lines when a SPURS task is not started, when an SPU event is refused, and when a task other than image 1 ends because its taskset was shut down.
-    - Regions: lifted-code-asia/-japan/-eu patches do not have it yet.
+    - Regions: in the patches of Asia, Japan, their 1.04 updates and Europe too (checked against each EBOOT and applied to fresh lifts; not built or played).
