@@ -35,6 +35,17 @@ target_link_libraries(test_vertex_fetch PRIVATE Threads::Threads)
 add_executable(test_subchannels test_subchannels.c engine_host_stubs.c ${VERTEX}
     "${VIDEO}/rsx_draw_engine.c" "${VIDEO}/rsx_texture_layout.c"
     "${VIDEO}/rsx_vp_decompiler.c" "${VIDEO}/rsx_fp_decompiler.c" "${VIDEO}/des_screen.c")
+# One inline transfer of up to 1792 words (NV308A, cellGcmSys.c); from pull request 79
+add_executable(test_nv308a_inline "${VIDEO}/tests/test_nv308a_inline.c")
+target_include_directories(test_nv308a_inline PRIVATE "${PS3RECOMP_DIR}/include" "${VIDEO}")
+target_compile_options(test_nv308a_inline PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
+if(APPLE)
+    target_link_options(test_nv308a_inline PRIVATE -Wl,-dead_strip)
+else()
+    target_link_options(test_nv308a_inline PRIVATE -Wl,--gc-sections)
+endif()
+target_link_libraries(test_nv308a_inline PRIVATE Threads::Threads)
+add_test(NAME nv308a_inline COMMAND test_nv308a_inline)
 add_executable(test_res_scale test_res_scale.c)
 target_include_directories(test_res_scale PRIVATE "${VIDEO}")
 target_compile_options(test_res_scale PRIVATE -UNDEBUG)

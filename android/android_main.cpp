@@ -43,7 +43,7 @@
 #include "perf_recorder.h"
 
 int ds_boot_main(int argc, char** argv);   // boot_main.cpp's main (C++ linkage: main=ds_boot_main)
-extern "C" unsigned ppu_boot_frames_presented(void);   // boot_main.cpp: frames shown at a guest flip
+extern "C" unsigned long long cellGcm_last_flip(void);   // cellGcmSys.c: the game's last flip and how many there were
 extern "C" void ps3_timer_slack_init(void);   // runtime/diag/timer_slack.c: once; the runner's main calls it too
 extern "C" void ps3_pad_touch_set(uint32_t buttons, uint32_t sticks);   // cellPad.c: port 0's touch source
 extern "C" void dsmod_touch_ui(int shown);   // ds_modmenu.cpp: the mod menu's panel goes to the middle, clear of the touch controls
@@ -213,61 +213,143 @@ void* pin_thread(void*) {
 // minimum is 29). The game's work is spread over a dozen threads that are each busy about half of a
 // frame, and for that load the phone's governor keeps the cores well below their top frequency (Pixel 10
 // Pro XL: 1.2-2.6 GHz seen on cores that reach 3.05 and 3.78) while frames come late. A hint session
-// over all of the process's threads says how long a frame took against how long it may take, and the
-// system raises or lowers the clocks from that -- both ways, so a frame rate that is held costs no more
-// than it needs. Every 100 ms: the mean frame time since the last report; every 5 s the thread list is
-// read again (the game makes threads as it goes) and the session made anew when it changed.
+// over the threads that do the work says how long a frame took against how long it may take, and the
+// system sets the clocks from that. Every 100 ms, if a frame came: the mean time of the frames since the last report while
+// they are late, the target itself while they come in time. The times are those of the game's own flips
+// (cellGcm_last_flip), not the number of frames in 100 ms.
+// The session has the threads that take 2 % of the time or more; the list is looked at every 5 s, and the session is made
+// anew only when a busy thread (10 %) is missing or has ended, not at every thread that comes or goes.
 // DES_PERF_HINT=0 (des.ini) turns it off; the target is one frame of DES_FPS.
-// DES_PERF_HINT=2 (NOTES fix 448): the frame time above never falls below the target at a held frame rate, so it can only
-// ask for more speed. This way reports the work: while frames come in time, the CPU time a frame takes on the busiest
-// thread and a quarter on top (never more than 95 % of the target); when they come late, the frame time as before. Only the
-// threads that do the work are in the session (2 % of the time or more), and it is made anew only when a busy one is missing.
+// DES_PERF_HINT=2 (NOTES fix 448): the report above is never below the target, so it can only ask for more speed. This way
+// reports the work: while frames come in time, the CPU time a frame takes on its longest way through the threads
+// (hint_work::frame_cpu) and a quarter on top, never more than 95 % of the target; when they come late, the frame time as before.
+
+int64_t hint_cpu_ns(int32_t tid) {   // the kernel's clock id of another thread's CPU time; -1 = the thread is gone
+    struct timespec t;
+    return clock_gettime((clockid_t)((~(unsigned)tid << 3) | 6u), &t) ? -1 : t.tv_sec * 1000000000ll + t.tv_nsec;
+}
+// ---- the arithmetic, without the hint calls (tools/tests/test_perf_hint.py cuts it out) ----
+struct hint_late {
+    // `over`: how far the frames are behind, with 4 % allowed: 30 fps is 29.5 on a panel of 118 Hz (NOTES fix 450). They are
+    // late from 40 % of a frame on. The flips scatter by up to 5 ms to either side of an even 30, which never adds up to that; a frame
+    // of 52 ms or more does at once, 27 fps after some six frames. One of 50 ms alone comes to 38 to 42 %, so it counts or not by
+    // where the 100 ms begin. Kept at 60 % at most: some five frames in time end it.
+    int64_t over = 0;
+    // n frames took dt ns: what to report as the time of one. In time it is the target, not less: the game waits for its
+    // rate, so a mean below it is only the flips' scatter (in recorded runs at 30 up to a quarter of the means were more than
+    // 2 % below), and as those above it are not reported, the others would ask for less speed all the time.
+    int64_t frame_ns(int64_t dt, unsigned n, int64_t target, bool* late) {
+        over += dt - (int64_t)n * (target + target / 25);
+        if (over < 0) over = 0;
+        if (over > target * 3 / 5) over = target * 3 / 5;
+        *late = over > target * 2 / 5;
+        const int64_t mean = dt / n;
+        return *late && mean > target ? mean : target;
+    }
+};
+struct hint_thread_row { int32_t tid; char name[16]; };
 struct hint_work {
-    int32_t tid[512]; int64_t cpu[512]; size_t n = 0;      // every thread and its CPU time at the last list
-    int32_t in[32]; int64_t last[32]; size_t n_in = 0;     // the session's
-    static int64_t cpu_ns(int32_t tid) {                   // the kernel's clock id of another thread's CPU time
-        struct timespec t;
-        return clock_gettime((clockid_t)((~(unsigned)tid << 3) | 6u), &t) ? -1 : t.tv_sec * 1000000000ll + t.tv_nsec;
+    int32_t tid[512]; int64_t cpu[512]; size_t n = 0;                       // every thread and its CPU time at the last list
+    int32_t in[32]; bool busy[32]; size_t n_in = 0;                         // the session's
+    int32_t way[48]; int64_t last[48]; int8_t kind[48]; size_t n_way = 0;   // the frame's
+    bool ended = false;                                                     // one of the frame's in turn is gone: list again
+
+    // A frame's way through the threads. The game's main thread waits in its step for ChrInsMan, ChrProxy and Havok: they work in
+    // turn, so their times add up (of several Havok threads the longest). HighGraphics, the SPU command dispatcher
+    // ("spu job") and the render thread ("Thread-<n>": it has only its Java name) work beside them, and at a frame's end the
+    // game waits for the slowest: the longest of all of these. Not the sound: the synthesiser is often the busiest thread of
+    // all and waits for nobody's frame. Nor the loaders, the shader workers and Android's own threads.
+    static int kind_of(const char* s) {
+        static const struct { const char* name; int8_t kind; } k[] = {
+            { "ppu main", 0 }, { "ppu ChrInsMan", 1 }, { "ppu ChrProxy", 2 }, { "ppu Havok", 3 },
+            { "ppu HighGraphic", 4 }, { "spu job", 4 }, { "Thread-", 4 }, { "rsx render", 4 } };
+        for (const auto& e : k) if (!strncmp(s, e.name, strlen(e.name))) return e.kind;
+        return -1;
     }
     // the new list; true when `in` changed
-    bool list(const int32_t* tids, size_t count, int64_t wall_ns) {
+    bool list(const hint_thread_row* t, size_t count, int64_t wall_ns) {
         struct { int32_t tid; int64_t d; } top[32]; size_t nt = 0; bool missing = false;
         static int64_t now[512];
+        n_way = 0; ended = false;
         for (size_t i = 0; i < count; i++) {
-            now[i] = cpu_ns(tids[i]);
-            int64_t was = -1;
-            for (size_t k = 0; k < n; k++) if (tid[k] == tids[i]) { was = cpu[k]; break; }
-            const int64_t d = was < 0 || now[i] < 0 ? 0 : now[i] - was;
+            now[i] = hint_cpu_ns(t[i].tid);
+            const int k = kind_of(t[i].name);
+            if (k >= 0 && now[i] >= 0 && n_way < 48) { way[n_way] = t[i].tid; last[n_way] = now[i]; kind[n_way++] = (int8_t)k; }
+            int64_t was = n ? 0 : now[i];                  // new since the last list: all of its time is
+            for (size_t j = 0; j < n; j++) if (tid[j] == t[i].tid) { was = cpu[j]; break; }
+            const int64_t d = now[i] < 0 ? 0 : now[i] < was ? now[i] : now[i] - was;   // less than before: another thread with its number
             if (d * 50 < wall_ns) continue;
             bool have = false;
-            for (size_t k = 0; k < n_in; k++) have |= in[k] == tids[i];
+            for (size_t j = 0; j < n_in; j++) have |= in[j] == t[i].tid;
             if (!have && d * 10 >= wall_ns) missing = true;
             size_t at = nt < 32 ? nt++ : 32;
             for (; at > 0 && top[at - 1].d < d; at--) if (at < 32) top[at] = top[at - 1];
-            if (at < 32) { top[at].tid = tids[i]; top[at].d = d; }
+            if (at < 32) { top[at].tid = t[i].tid; top[at].d = d; }
         }
-        memcpy(tid, tids, count * sizeof *tids); memcpy(cpu, now, count * sizeof *now); n = count;
-        for (size_t k = 0; k < n_in; k++) if (cpu_ns(in[k]) < 0) missing = true;   // one has ended
+        for (size_t i = 0; i < count; i++) { tid[i] = t[i].tid; cpu[i] = now[i]; }
+        n = count;
+        for (size_t j = 0; j < n_in; j++) if (busy[j] && hint_cpu_ns(in[j]) < 0) missing = true;
         if (!nt || (n_in && !missing)) return false;
-        for (size_t k = 0; k < nt; k++) { in[k] = top[k].tid; last[k] = cpu_ns(in[k]); }
+        // Those of the session that are quiet now stay in it while there is room: a loading screen quiets the frame's threads
+        // and wakes the loaders, and without this it cost a session at its start and one at its end.
+        int32_t old[32]; const size_t n_old = n_in;
+        memcpy(old, in, sizeof old);
+        for (size_t j = 0; j < nt; j++) { in[j] = top[j].tid; busy[j] = top[j].d * 10 >= wall_ns; }
         n_in = nt;
+        for (size_t j = 0; j < n_old && n_in < 32; j++) {
+            bool have = hint_cpu_ns(old[j]) < 0;
+            for (size_t i = 0; i < nt; i++) have |= in[i] == old[j];
+            if (!have) { in[n_in] = old[j]; busy[n_in++] = false; }
+        }
         return true;
     }
-    int64_t busiest() {                                    // since the last call
-        int64_t m = 0;
-        for (size_t k = 0; k < n_in; k++) {
-            const int64_t c = cpu_ns(in[k]);
-            if (c >= 0 && last[k] >= 0 && c - last[k] > m) m = c - last[k];
-            last[k] = c;
+    // CPU time on the frame's longest way since the last call or list
+    int64_t frame_cpu() {
+        int64_t turn[4] = {0, 0, 0, 0}, beside = 0;
+        for (size_t j = 0; j < n_way; j++) {
+            const int64_t c = hint_cpu_ns(way[j]), d = c >= 0 && last[j] >= 0 ? c - last[j] : 0;
+            if (c < 0 && last[j] >= 0 && kind[j] < 4) ended = true;
+            last[j] = c;
+            int64_t& m = kind[j] < 4 ? turn[kind[j]] : beside;
+            if (d > m) m = d;
         }
-        return m;
+        const int64_t sum = turn[0] + turn[1] + turn[2] + turn[3];
+        return sum > beside ? sum : beside;
+    }
+    // Mode 2's report for a frame in time: `cpu` of the way in `wall` ns, a frame of frame_ns. 0 = not known.
+    static int64_t report_ns(int64_t cpu, int64_t wall, int64_t frame_ns, int64_t target) {
+        if (cpu <= 0 || wall <= 0) return 0;
+        const int64_t w = (int64_t)((double)cpu / (double)wall * (double)frame_ns * 1.25), most = target * 95 / 100;
+        return w > most ? most : w;
     }
 };
+// ---- end of the arithmetic ----
+int64_t mono_ns() {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000000000ll + t.tv_nsec;
+}
+size_t hint_threads(hint_thread_row* t, size_t cap) {
+    size_t n = 0;
+    DIR* d = opendir("/proc/self/task");
+    if (!d) return 0;
+    while (dirent* e = readdir(d)) {
+        if (e->d_name[0] == '.' || n >= cap) continue;
+        char p[64], c[32] = "";
+        snprintf(p, sizeof p, "/proc/self/task/%s/comm", e->d_name);
+        if (FILE* f = fopen(p, "r")) { if (!fgets(c, sizeof c, f)) c[0] = 0; fclose(f); }
+        c[strcspn(c, "\n")] = 0;
+        if (!strncmp(c, "rsx_vk_list", 11)) continue;   // the background pipeline list (rsx_vulkan_pipes.h) is no part of a frame's work
+        t[n].tid = atoi(e->d_name);
+        snprintf(t[n++].name, sizeof t->name, "%.15s", c);
+    }
+    closedir(d);
+    return n;
+}
 void* hint_thread(void*) {
     const char* off = getenv("DES_PERF_HINT");
     if (off && *off == '0') return nullptr;
-    static hint_work work_;
-    hint_work* const work = off && *off == '2' ? &work_ : nullptr;
+    const bool report_work = off && *off == '2';
     void* lib = dlopen("libandroid.so", RTLD_NOW);
     if (!lib) return nullptr;
     typedef void* (*get_manager_t)();
@@ -285,59 +367,55 @@ void* hint_thread(void*) {
     if (fps && !strcmp(fps, "unlimited")) hz = 120;
     if (hz < 20 || hz > 240) hz = 30;
     const int64_t target_ns = 1000000000ll / hz;
+    static hint_work work;
+    static hint_thread_row rows[512];
+    hint_late lateness;
     void* session = nullptr;
-    size_t n_threads = 0;
-    unsigned frames0 = ppu_boot_frames_presented(), ticks = 0;
-    struct timespec t0;
-    clock_gettime(CLOCK_MONOTONIC, &t0);
+    unsigned ticks = 0, next_list = 0, reports = 0, lates = 0, sessions = 0, failed = 0;
+    int64_t work_sum = 0;
+    unsigned long long flip0 = cellGcm_last_flip();
+    int64_t t_list = mono_ns(), t_cpu = t_list, t_said = t_list;
     for (;;) {
-        if (ticks++ % 50 == 0) {
-            int32_t tids[512];
-            size_t n = 0;
-            if (DIR* d = opendir("/proc/self/task")) {
-                while (dirent* e = readdir(d))
-                    if (e->d_name[0] != '.' && n < 512) {
-                        // the background pipeline list (rsx_vulkan_pipes.h) is no part of a frame's work
-                        char p[64], c[16] = "";
-                        snprintf(p, sizeof p, "/proc/self/task/%s/comm", e->d_name);
-                        if (FILE* f = fopen(p, "r")) { if (!fgets(c, sizeof c, f)) c[0] = 0; fclose(f); }
-                        if (strncmp(c, "rsx_vk_list", 11)) tids[n++] = atoi(e->d_name);
-                    }
-                closedir(d);
-            }
-            if (work) {
-                static struct timespec w0;
-                struct timespec w;
-                clock_gettime(CLOCK_MONOTONIC, &w);
-                const bool fresh = work->list(tids, n, (w.tv_sec - w0.tv_sec) * 1000000000ll + (w.tv_nsec - w0.tv_nsec));
-                w0 = w;
-                if (fresh) { n = work->n_in; memcpy(tids, work->in, n * sizeof *tids); n_threads = 0; }
-                else n = 0;
-            }
-            if (n && n != n_threads) {
-                if (session) close_session(session);
-                session = create(mgr, tids, n, target_ns);
-                fprintf(stderr, "[android] performance hints: %s, %zu threads, target %.1f ms\n",
-                        session ? "session" : "no session", n, target_ns / 1e6);
-                n_threads = session ? n : 0;
+        if (ticks >= next_list || (work.ended && ticks + 40 >= next_list)) {
+            // the first list only gives the threads' times to compare with: the second, a second later, makes the session
+            next_list = ticks + (work.n ? 50 : 10);
+            const size_t n = hint_threads(rows, 512);
+            const int64_t t = mono_ns();
+            const bool fresh = work.list(rows, n, t - t_list);
+            t_list = t_cpu = t;
+            if (fresh) {
+                void* const made = create(mgr, work.in, work.n_in, target_ns);
+                if (made || !failed++)
+                    fprintf(stderr, "[android] performance hints: %s, %zu threads, target %.1f ms\n",
+                            made ? "session" : "no session", work.n_in, target_ns / 1e6);
+                if (made) { if (session) close_session(session); session = made; sessions++; }
+                else work.n_in = 0;   // tried again at the next list; the old session stays until then
             }
         }
         usleep(100000);
-        const unsigned frames = ppu_boot_frames_presented();
-        struct timespec t;
-        clock_gettime(CLOCK_MONOTONIC, &t);
-        int64_t dt = (t.tv_sec - t0.tv_sec) * 1000000000ll + (t.tv_nsec - t0.tv_nsec);
-        if (work && frames != frames0) {
-            const int64_t k = (int64_t)(frames - frames0);
-            int64_t w = work->busiest() * 5 / 4, most = target_ns * k * 95 / 100;
-            if (w > most) w = most;
-            // a frame count over 100 ms jumps by one either way: late is more than a frame too long
-            if (w > 0 && dt < target_ns * (k + 1)) dt = w;
+        ticks++;
+        const unsigned long long flip = cellGcm_last_flip();
+        const unsigned frames = (unsigned)(flip - flip0) & 0xFFFFu;
+        if (!frames) continue;
+        const int64_t dt = (int64_t)((flip >> 16) - (flip0 >> 16)) * 1000, t = mono_ns();
+        flip0 = flip;
+        const int64_t cpu = report_work ? work.frame_cpu() : 0, wall = t - t_cpu;
+        t_cpu = t;
+        if (dt <= 0 || dt > 1000000000ll) { lateness.over = 0; continue; }   // the first flip, or back from the background
+        bool late = false;
+        int64_t actual = lateness.frame_ns(dt, frames, target_ns, &late);
+        if (report_work && !late) {
+            const int64_t w = hint_work::report_ns(cpu, wall, dt / frames, target_ns);
+            if (w > 0) actual = w;
         }
-        if (session && frames != frames0 && dt > 0) report(session, dt / (int64_t)(frames - frames0));
-        if (frames != frames0 && dt > 0) perfrec::adpf(target_ns, dt / (int64_t)(frames - frames0));
-        frames0 = frames;
-        t0 = t;
+        if (session) report(session, actual);
+        perfrec::adpf(target_ns, actual);
+        reports++; lates += late; work_sum += actual;
+        if (t - t_said >= 60000000000ll) {
+            fprintf(stderr, "[android] performance hints: %u reports, %u of them late, mean %.1f ms; %u sessions so far\n",
+                    reports, lates, (double)work_sum / reports / 1e6, sessions);
+            t_said = t; reports = lates = 0; work_sum = 0;
+        }
     }
     return nullptr;
 }

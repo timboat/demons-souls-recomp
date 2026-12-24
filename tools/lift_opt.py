@@ -287,7 +287,8 @@ def tail_left(text):
 # per-function passes
 # ---------------------------------------------------------------------------------------------
 
-FDEF_RE = re.compile(r'^void (?:__attribute__\(\(weak\)\) )?(func_[0-9A-Fa-f]+)\(ppu_context\* ctx\) \{$')
+# weak before or after `void`: some tools that make lifted functions weak write it in front (from pull request 79)
+FDEF_RE = re.compile(r'^(?:__attribute__\(\(weak\)\) )?void (?:__attribute__\(\(weak\)\) )?(func_[0-9A-Fa-f]+)\(ppu_context\* ctx\) \{$')
 
 # --- cs: dead callee-saved register spills ---------------------------------------------------
 CS_DECL_RE = re.compile(r'^\s+uint64_t _cs_(\d+) = ctx->gpr\[\1\];$')

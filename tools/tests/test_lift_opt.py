@@ -1451,5 +1451,31 @@ class TailTests(unittest.TestCase):
 
 
 
+class WeakFunctions(unittest.TestCase):
+    """`__attribute__((weak))` before or after `void`: both are lifted functions, and get the same body."""
+    PLAIN = 'void func_00001000(ppu_context* ctx) {'
+    BODY = [I + 'ctx->gpr[3] = ctx->gpr[4];', I + 'return;', '}', '']
+    FORMS = ('void __attribute__((weak)) func_00001000(ppu_context* ctx) {',
+             '__attribute__((weak)) void func_00001000(ppu_context* ctx) {')
+
+    def test_both_places(self):
+        for h in (self.PLAIN,) + self.FORMS:
+            self.assertEqual(L.FDEF_RE.match(h).group(1), 'func_00001000', h)
+        for h in ('static void func_00001000(ppu_context* ctx) {', 'void func_00001000(ppu_context* ctx);',
+                  '__attribute__((weak)) void helper(ppu_context* ctx) {'):
+            self.assertIsNone(L.FDEF_RE.match(h), h)
+
+    def test_the_body_is_optimised(self):
+        for h in (self.PLAIN,) + self.FORMS:
+            got = L.opt_body('\n'.join([h] + self.BODY), {'noalias'}, set())
+            self.assertTrue(got.startswith(h.replace('ctx) {', '__restrict ctx) {')), got)
+
+    def test_exposed_is_found(self):
+        body = [I + 'if (ctx->cr & 0x80000000u) goto loc_00001008;', '}', '']
+        for h in (self.PLAIN,) + self.FORMS:
+            self.assertEqual(L.find_exposed('\n'.join([h] + body)), {'func_00001000'}, h)
+
+
+
 if __name__ == '__main__':
     unittest.main()
