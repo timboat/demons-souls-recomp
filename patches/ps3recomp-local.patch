@@ -39128,10 +39128,10 @@ index ba6c18e..aeb07ba 100644
  
 diff --git a/libs/video/rsx_vsync_pace.h b/libs/video/rsx_vsync_pace.h
 new file mode 100644
-index 0000000..cd44616
+index 0000000..d407cdc
 --- /dev/null
 +++ b/libs/video/rsx_vsync_pace.h
-@@ -0,0 +1,356 @@
+@@ -0,0 +1,485 @@
 +/*
 + * ps3recomp - even frame pacing on a panel with a fixed refresh rate (Demon's Souls NOTES fix 434)
 + *
@@ -39160,6 +39160,9 @@ index 0000000..cd44616
 +#define RVP_SURE  8        /* gaps between refreshes until the period counts as measured */
 +#define RVP_SLACK 2.0e6    /* a frame counts as late only when it is short by more than this (at most a quarter of a refresh) */
 +#define RVP_EDGES 3        /* display modes an edge is remembered for */
++#define RVP_LOOK  200      /* frames shown that a known edge is judged by (3 s at 60, 7 s at 30) */
++#define RVP_TRIES 40       /* probes in one quiet time at most */
++#define RVP_HOLD  3600     /* frames an edge that was thrown away for late frames and proved right is safe from them */
 +#define RVP_OFF   0.03     /* how far a panel may be from the rate asked for (118 for 120 Hz) */
 +#define RVP_MS    1000000ll
 +/* What is added to the reserve. Chosen with recorded frames of a Pixel 10 Pro XL, played in a loop: 4 ms take away a third to
@@ -39180,10 +39183,12 @@ index 0000000..cd44616
 +    int64_t prev;          /* the last sample */
 +    double  sum_t, sum_k;  /* time and refreshes between samples, the old ones fading */
 +    int     n;             /* how many went in */
++    unsigned jumps;        /* how often it was put somewhere else at once */
 +} rvp_grid;
 +
-+typedef struct { uint32_t id; int64_t ready, slot, show, shift, moved, least; int state, calm; } rvp_fly;
-+/* state 1: in cadence, 0: free; least: the smallest spare time when it was handed over; calm: rvp.calm then */
++typedef struct { uint32_t id; int64_t ready, slot, show, shift, moved, least; int state, calm; double edge; unsigned jumps; } rvp_fly;
++/* state 1: in cadence, 0: free; least: the smallest spare time when it was handed over; calm: rvp.calm then;
++ * edge, jumps: the edge and the grid it was planned with */
 +
 +typedef struct {
 +    rvp_grid g;
@@ -39215,7 +39220,19 @@ index 0000000..cd44616
 +    int      e_kn, e_again;           /* e_again: the plan moved this often in a row with a known edge */
 +    unsigned e_moved;                 /* n_all at the last such move */
 +    unsigned n_all;                   /* frames since the start */
-+    uint32_t e_id; int64_t e_x;       /* the probe: asked for e_x + the middle of lo and hi */
++    uint32_t e_id; int64_t e_x;       /* the probe: asked for e_x + e_ask */
++    /* Fix 467. A found edge is checked with three more probes before it is used, and the frames shown are watched. */
++    int      e_old;        /* DES_PACE_EDGE60=0: all of the search as it was before */
++    double   e_ask;        /* where the probe asks */
++    int      e_check;      /* 0: halving the range, 1 to 3: checking the result with this probe */
++    int      e_late, e_next;          /* a check failed once; the next frame is the one after a probe */
++    int      e_tries, e_guess;        /* probes in this quiet time; the edge in use is 1: a guess, 2: the one thrown away, still even */
++    int      e_second;                /* a known edge is checked once more; when a scene comes first it is known as before */
++    double   e_was; int e_wl;         /* the edge before the guess; it was thrown away for late frames */
++    unsigned e_hold;                  /* until n_all is this, late frames do not throw it away again */
++    uint8_t  w[RVP_LOOK];             /* frames shown lately: 1 before their plan, 2 a refresh after it with time left, 0 other */
++    int      wn, wp, wc[3];
++    unsigned n_ended, n_sure, n_out, n_back, n_probe, n_lost;   /* log: searches at their end, edges confirmed, thrown away, put back, probes, those without an answer */
 +    int      off, offn;    /* the last frames all came this many refreshes after their plan; how many frames */
 +    /* for the log, since rvp_stats_reset */
 +    unsigned n_frames, n_late, n_cut, n_free, n_moved, n_more;   /* n_more: reserve raised */
@@ -39224,7 +39241,15 @@ index 0000000..cd44616
 +static inline int64_t rvp_round(double x) { return (int64_t)floor(x + 0.5); }
 +
 +static inline void rvp_edge_search(rvp* p)      /* from the start; until it is found again the old value stays in use */
-+{ p->e_state = 0; p->e_wait = p->e_bad = p->e_again = 0; p->e_lo = -p->g.period / 2; p->e_hi = 1.5 * p->g.period; }
++{
++    p->e_state = 0; p->e_wait = p->e_bad = p->e_again = 0; p->e_lo = -p->g.period / 2; p->e_hi = 1.5 * p->g.period;
++    p->e_check = p->e_late = p->e_guess = p->e_second = p->wn = p->wp = p->wc[0] = p->wc[1] = p->wc[2] = 0; p->e_hold = p->n_all;
++}
++
++static inline void rvp_edge_again(rvp* p)       /* check the edge in use with three probes */
++{
++    rvp_edge_search(p); p->e_lo = p->e_hi = p->edge; p->e_check = p->e_second = 1;
++}
 +
 +static inline void rvp_edge_keep(rvp* p)        /* remember a found edge for this display mode */
 +{
@@ -39241,6 +39266,74 @@ index 0000000..cd44616
 +        { p->edge = p->e_kept[i].edge; p->e_state = 2; }
 +}
 +
++/* The edge is wrong: it must not come back from e_kept. */
++static inline void rvp_edge_forget(rvp* p)
++{
++    for (int i = 0; i < RVP_EDGES; i++) if (p->e_kept[i].nominal > 0 && fabs(p->e_kept[i].nominal - p->e_nom) <= p->e_nom * 0.05) p->e_kept[i].nominal = 0;
++    p->n_out++;
++}
++
++/* A frame in cadence was shown m refreshes after its plan. A right edge never shows one before it (AYN Thor, 30 fps: 0 of 187,000
++ * frames in 57 runs, 32 % in the one with a wrong edge). A refresh late with time left happens: up to 15 of 200 after a return to
++ * the app. More of either: frames come at their plan and beside it in turn, so the time asked for lies on the system's edge, and
++ * half a refresh away from there is right. Frames before their plan mean a higher edge for sure, again and again if need be. Late
++ * ones can also come from a busy system: then the guess, half a refresh lower, lies on the edge itself and frames come early. So
++ * the old value was right, comes back, and is safe from late frames for RVP_HOLD frames. When no guess helps: 0, as when nothing is
++ * known. Never a probe in play. lead: this frame's own; one that took long itself says nothing. */
++static inline void rvp_edge_watch(rvp* p, const rvp_fly* f, int m, int64_t lead)
++{
++    const int64_t need = lead > rvp_round(p->lead) ? lead : rvp_round(p->lead);
++    const int c = m < 0 ? 1 : m == 1 && f->ready + need <= f->show ? 2 : 0;
++    p->e_bad = m < 0 ? p->e_bad + 1 : 0;
++    if (p->e_state != 2 && !p->e_guess) return;
++    if (p->wn == RVP_LOOK) p->wc[p->w[p->wp]]--; else p->wn++;
++    p->w[p->wp] = (uint8_t)c; p->wc[c]++; p->wp = (p->wp + 1) % RVP_LOOK;
++    const int all = p->e_bad >= 12;                 /* they are even, so the edge stays in use, and is watched on */
++    const int early = p->wc[1] > RVP_LOOK / 40 && p->wc[0] > RVP_LOOK / 40 && !p->e_bad;
++    const int late = p->wc[2] > RVP_LOOK / 8 && c != 2 && (int32_t)(p->n_all - p->e_hold) >= 0;
++    if (all && p->e_guess == 2) { p->e_bad = 0; return; }
++    if (!early && !all && !late) return;
++    if (p->e_guess && p->e_wl && (early || all)) {           /* the old value was right */
++        p->edge = p->e_was; rvp_edge_again(p); p->e_hold = p->n_all + RVP_HOLD; p->n_back++; rvp_edge_keep(p); return;
++    }
++    const int guess = !all && (p->e_state == 2 || p->e_guess == 2 || (early && p->edge < 2 * p->g.period));
++    if (p->e_state == 2) rvp_edge_forget(p);
++    p->e_was = p->edge; p->e_wl = guess && !early;
++    if (!all) p->edge = !guess ? 0 : p->edge + (early ? 0.5 : -0.5) * p->g.period;
++    rvp_edge_search(p);
++    p->e_guess = all ? 2 : guess;
++}
++
++/* Where the next probe asks: the middle of the range; to check the result a quarter of a refresh above it, below it, above it. */
++static inline double rvp_edge_ask(const rvp* p)
++{ return (p->e_lo + p->e_hi) / 2 + (!p->e_check ? 0 : p->e_check == 2 ? -p->g.period / 4 : p->g.period / 4); }
++
++/* The probe was shown d refreshes after e_x. Not later than e_x: the edge is above the place asked for, for sure. Later: it is
++ * below, or the system was late. The AYN Thor shows two of three of these two refreshes later, with a lead a refresh longer. */
++static inline void rvp_edge_answer(rvp* p, double d, int ready)
++{
++    p->e_state = 0; p->e_wait = 0;
++    if (d < -1.5 || d >= 2.5 || (d >= 0.5 && !ready)) return;          /* says nothing: the same again */
++    const int late = d >= 0.5;
++    if (!p->e_check) {
++        if (late) p->e_hi = p->e_ask; else p->e_lo = p->e_ask;
++        if (p->e_hi - p->e_lo < 0.6e6) { p->e_check = 1; p->n_ended++; }
++    } else if (late == (p->e_check != 2)) {                            /* as it should be */
++        p->e_late = 0;
++        if (++p->e_check > 3) {
++            p->edge = (p->e_lo + p->e_hi) / 2; rvp_edge_search(p); p->e_state = 2; p->n_sure++; rvp_edge_keep(p);
++        }
++    } else if (late && !p->e_late) p->e_late = 1;                      /* once can be the system */
++    else {                                                             /* a wrong answer on the way: search on where it must be */
++        const double a = p->e_ask;
++        const int guess = p->e_guess;
++        rvp_edge_forget(p); rvp_edge_search(p); p->e_guess = guess;
++        /* the edge may lie outside the range looked at first */
++        if (late) { p->e_hi = a; if (p->e_lo > a - p->g.period / 2) p->e_lo = a - p->g.period / 2; }
++        else      { p->e_lo = a; if (p->e_hi < a + p->g.period / 2) p->e_hi = a + p->g.period / 2; }
++    }
++}
++
 +/* The refresh nearest to t, or the first at or after it. */
 +static inline int64_t rvp_nearest(const rvp_grid* g, int64_t t)
 +{ return g->base + rvp_round(floor((double)(t - g->base) / g->period + 0.5) * g->period); }
@@ -39253,7 +39346,7 @@ index 0000000..cd44616
 +static inline void rvp_grid_sample(rvp_grid* g, int64_t t, double nominal)
 +{
 +    if (nominal > 0 && fabs(nominal - g->nominal) > nominal * 0.05) {   /* first sample, or another display mode */
-+        g->nominal = g->period = nominal; g->base = g->seen = g->prev = t; g->bad = g->n = 0; g->sum_t = g->sum_k = 0; return;
++        g->nominal = g->period = nominal; g->base = g->seen = g->prev = t; g->bad = g->n = 0; g->sum_t = g->sum_k = 0; g->jumps++; return;
 +    }
 +    if (!(g->period > 0)) return;
 +    const double dt = (double)(t - g->prev), n = floor(dt / g->period + 0.5);
@@ -39270,7 +39363,7 @@ index 0000000..cd44616
 +    const double err = (double)(t - g->base) - k * g->period;
 +    if (g->n < RVP_SURE) g->base = t;       /* the period is not sure yet: from one sample to the next */
 +    else if (fabs(err) > g->period / 8) {   /* not on the grid: believed when it stays so */
-+        if (++g->bad >= 4) { g->base = g->seen = t; g->bad = 0; }
++        if (++g->bad >= 4) { g->base = g->seen = t; g->bad = 0; g->jumps++; }
 +        return;
 +    } else g->base += rvp_round(k * g->period + err * 0.2);
 +    g->bad = 0;
@@ -39295,7 +39388,7 @@ index 0000000..cd44616
 + * in a row belongs to the old cadence. The grid, the edge and the game's clock stay. */
 +static inline void rvp_restart(rvp* p)
 +{
-+    p->last = 0; p->calm = 0; p->vn = p->vp = 0; memset(p->fly, 0, sizeof p->fly);
++    p->last = 0; p->calm = 0; p->vn = p->vp = 0; memset(p->fly, 0, sizeof p->fly); p->e_next = 0;
 +    if (p->stay) return;
 +    p->ln = p->lp = p->lsum = 0;
 +    p->off = p->offn = p->e_bad = p->e_again = 0;
@@ -39363,7 +39456,15 @@ index 0000000..cd44616
 +static inline void rvp_shown(rvp* p, uint32_t id, int64_t actual, int64_t lead)
 +{
 +    rvp_fly* f = &p->fly[id % RVP_FLY];
-+    if (p->e_state == 1 && id == p->e_id && p->g.period > 0) {
++    if (!p->e_old && p->e_state == 1 && p->g.period > 0) {
++        if (id == p->e_id) {
++            if (p->g.bad || f->jumps != p->g.jumps) { p->e_state = 0; p->e_wait = 0; }          /* the refreshes moved meanwhile */
++            else rvp_edge_answer(p, (double)(actual - p->e_x) / p->g.period, (double)lead <= p->lead + 1.25 * p->g.period);
++            if (f->id == id) f->id = 0;
++            return;                       /* its lead says nothing about the others */
++        }
++        if ((int32_t)(id - p->e_id) >= 3) { p->e_state = 0; p->e_wait = 0; p->n_lost++; }     /* later ones are back: it was dropped */
++    } else if (p->e_state == 1 && id == p->e_id && p->g.period > 0) {
 +        const double mid = (p->e_lo + p->e_hi) / 2, d = (double)(actual - p->e_x) / p->g.period;
 +        if (d > -1.5 && d < 0.5) p->e_lo = mid; else if (d < 1.5) p->e_hi = mid;      /* further away: says nothing */
 +        p->e_state = 0; p->e_wait = 0;
@@ -39375,7 +39476,10 @@ index 0000000..cd44616
 +     * perhaps the other ones): then the plan moves there, once. */
 +    if (p->k && f->state && f->show && actual > 0) {
 +        const int m = (int)rvp_round((double)(actual - f->show) / p->g.period);
-+        if (p->e_state == 2) {            /* a frame before its plan: the edge has moved; 12 in a row, search it again */
++        if (!p->e_old) {                  /* planned with this edge, and the refreshes have not moved since */
++            if (f->edge == p->edge && f->jumps == p->g.jumps && !p->g.bad) rvp_edge_watch(p, f, m, lead);
++        }
++        else if (p->e_state == 2) {       /* a frame before its plan: the edge has moved; 12 in a row, search it again */
 +            if (m >= 0) p->e_bad = 0;
 +            else if (++p->e_bad >= 12) rvp_edge_search(p);
 +        }
@@ -39385,9 +39489,10 @@ index 0000000..cd44616
 +            /* Late again and again although the plan moved: then it is not the system but the edge, which is taken too high
 +             * (it has moved down by more than half a refresh). Ask half a refresh earlier and search it again. */
 +            p->e_again = p->e_state == 2 && p->n_all - p->e_moved < 100 ? p->e_again + 1 : 1; p->e_moved = p->n_all;
-+            if (p->e_again >= 3) { p->edge -= p->g.period / 2; rvp_edge_search(p); }
++            if (p->e_again >= 3) { if (!p->e_old) rvp_edge_forget(p); p->edge -= p->g.period / 2; rvp_edge_search(p); }
 +            else { p->last += rvp_round(m * p->g.period); p->shift += rvp_round(m * p->g.period); p->n_moved++; }
 +            for (int i = 0; i < RVP_FLY; i++) p->fly[i].state = 0;     /* those on their way still have the old plan */
++            p->wn = p->wp = p->wc[0] = p->wc[1] = p->wc[2] = 0;
 +            p->calm = 0;
 +        }
 +    }
@@ -39421,7 +39526,7 @@ index 0000000..cd44616
 +    const int64_t may = rvp_after(&p->g, ready + rvp_round(p->lead - (RVP_SLACK < P / 4 ? RVP_SLACK : P / 4)));
 +    if (fabs(p->e_nom - p->g.nominal) > p->g.nominal * 0.05) rvp_edge_mode(p);
 +    const int64_t ask = rvp_round(p->edge - P / 2);                      /* half a refresh from either side of the edge */
-+    int late = 0;
++    int late = 0, probe = 0;
 +    if (!p->last || ready - p->ready_last > 8 * p->frame) {             /* a new cadence */
 +        r.show = rvp_after(&p->g, ready + rvp_round(p->lead) + rvp_reserve(p));
 +        if (p->last) { p->vn = p->vp = 0; }
@@ -39429,11 +39534,11 @@ index 0000000..cd44616
 +    } else {
 +        const int64_t slot = rvp_nearest(&p->g, p->last + hold);
 +        r.show = slot; r.wish = slot + ask;
-+        f->slot = slot; f->shift = p->shift; f->moved = p->moved; f->state = 1;
++        f->slot = slot; f->shift = p->shift; f->moved = p->moved; f->state = 1; f->edge = p->edge; f->jumps = p->g.jumps;
 +        if (may > slot + half) {                                         /* late: as soon as it can, and on from there */
 +            late = 1; p->n_late++;
 +            r.show = can; p->shift += can - slot;
-+        } else if (r.show - ready - rvp_round(p->lead) > p->frame + p->frame / 2) {   /* too many waiting: one short frame */
++        } else if (!p->e_next && r.show - ready - rvp_round(p->lead) > p->frame + p->frame / 2) {   /* too many waiting: one short frame */
 +            const int64_t most = rvp_after(&p->g, ready + rvp_round(p->lead) + p->frame);
 +            int64_t s = most;
 +            if (s < rvp_nearest(&p->g, p->last + rvp_round(P))) s = rvp_nearest(&p->g, p->last + rvp_round(P));
@@ -39441,7 +39546,24 @@ index 0000000..cd44616
 +        }
 +    }
 +    if (p->e_state == 1 && ++p->e_wait > 60) { p->e_state = 0; p->e_wait = 0; }      /* the probe's time never came back */
-+    if (feedback && p->quiet && p->e_state == 0 && f->state && !late && ++p->e_wait >= 8) {
++    if (!p->quiet) {
++        p->e_tries = 0;
++        if (p->e_second) { p->e_second = p->e_check = 0; p->e_state = 2; }    /* the second check, cut short */
++    }
++    if (!p->e_old) {
++        /* Late more often than usual, not enough to throw the edge away in play: check it once more. It stays in use. */
++        if (p->quiet && p->e_state == 2 && !p->e_tries && p->wc[2] > RVP_LOOK / 20) rvp_edge_again(p);
++        /* A probe: a refresh later than planned, so it is surely ready, and asked for at rvp_edge_ask. The next one waits until
++         * its answer is there and most of the delay it made is gone. */
++        if (feedback && p->quiet && p->e_state == 0 && f->state && !late && p->e_tries < RVP_TRIES
++            && (double)(r.show - ready) - p->lead <= 1.5 * P * (p->k > 2 ? p->k : 2) && ++p->e_wait >= 4) {
++            p->e_x = rvp_nearest(&p->g, r.show + rvp_round(P));
++            p->shift += p->e_x - r.show; r.show = p->e_x;
++            p->e_ask = rvp_edge_ask(p); r.wish = p->e_x + rvp_round(p->e_ask);
++            p->e_id = id; p->e_state = 1; p->e_wait = 0; f->state = 0;
++            p->e_tries++; p->n_probe++; probe = 1;
++        }
++    } else if (feedback && p->quiet && p->e_state == 0 && f->state && !late && ++p->e_wait >= 8) {
 +        /* A probe: a refresh later than planned, so it is surely ready, and asked for at the middle of what the edge can be. */
 +        p->e_x = rvp_nearest(&p->g, r.show + rvp_round(P));
 +        p->shift += p->e_x - r.show; r.show = p->e_x;
@@ -39450,7 +39572,14 @@ index 0000000..cd44616
 +    }
 +    r.late = late; f->show = r.show;
 +    if (late) f->show = 0;                    /* says nothing about the plan */
-+    p->last = r.show; p->ready_last = ready;
++    p->last = r.show; p->ready_last = ready; p->e_next = probe;
++    if (probe) {
++        /* The probe may be shown up to two refreshes after e_x, the frame after it one before its plan: with less than four
++         * between them (three when the edge is known to be low) both fall on one refresh, the system drops the probe, and its
++         * time never comes. At 30 fps on a 120 Hz panel there are four anyway. */
++        const int apart = p->edge - P / 2 - p->e_hi > -P ? 3 : 4;
++        if (p->k < apart) { const int64_t x = rvp_round((apart - p->k) * P); p->last += x; p->shift += x; }
++    }
 +    p->calm = f->state && r.show == f->slot && !p->quiet ? p->calm + 1 : 0;    /* not after a late or a short one, a probe, a loading screen */
 +    f->calm = p->calm; f->least = rvp_min_spare(p);
 +    if (p->more && feedback && p->calm >= RVP_CALM && (p->idle += p->frame) >= RVP_KEEP) {
@@ -39485,7 +39614,7 @@ index 0000000..cd44616
 +    return 1;
 +}
 +
-+static inline void rvp_stats_reset(rvp* p) { p->n_frames = p->n_late = p->n_cut = p->n_free = p->n_moved = p->n_more = 0; }
++static inline void rvp_stats_reset(rvp* p) { p->n_frames = p->n_late = p->n_cut = p->n_free = p->n_moved = p->n_more = p->n_ended = p->n_sure = p->n_out = p->n_back = p->n_probe = p->n_lost = 0; }
 +
 +#endif
 diff --git a/libs/video/rsx_vulkan_backend.c b/libs/video/rsx_vulkan_backend.c
@@ -47254,10 +47383,10 @@ index db64302..e89a676 100644
  void rsx_vulkan_backend_present_begin(void)
 diff --git a/libs/video/rsx_vulkan_pace.h b/libs/video/rsx_vulkan_pace.h
 new file mode 100644
-index 0000000..5aa73ab
+index 0000000..ef98d6a
 --- /dev/null
 +++ b/libs/video/rsx_vulkan_pace.h
-@@ -0,0 +1,429 @@
+@@ -0,0 +1,435 @@
 +/*
 + * ps3recomp - the Vulkan backend's frame pacing on Android (Demon's Souls NOTES fix 434)
 + *
@@ -47276,6 +47405,7 @@ index 0000000..5aa73ab
 + *   DES_PACE_RESERVE_MS=<n>  spare time kept, default 4; up to 4 more are learned on phones that need them
 + *   DES_PACE_LEARN=0         nothing is learned
 + *   DES_PACE_BACK=0          what the last moments before the app was left added to the reserve stays, as before fix 458
++ *   DES_PACE_EDGE60=0        the edge is searched as before fix 467: never found at 60 fps, a wrong one stays; for all frame rates
 + *   DES_PACE_STEER=0       do not move the game's clock against the panel (it still runs at the panel's speed)
 + *   DES_PACE_TIMES=0       do as if display timing were missing (to test the other way)
 + *   DES_PACE_LOG=0|1|2     nothing, a line every 5 s (default), also a line for every frame
@@ -47311,7 +47441,7 @@ index 0000000..5aa73ab
 +    /* the log, since the last line */
 +    int64_t  st_t0, st_last_actual, st_moved; u32 st_last_id;
 +    unsigned st_n, st_exact, st_o50, st_o67, st_known, st_empty; double st_sum, st_max, st_gap;
-+    char     buf[24576]; size_t bn;
++    char     buf[131072]; size_t bn;      /* 5 s at 120 fps are 600 lines of at most 160 bytes */
 +} s_pace = { .vs_mu = PTHREAD_MUTEX_INITIALIZER, .mu = PTHREAD_MUTEX_INITIALIZER, .sc_mu = PTHREAD_MUTEX_INITIALIZER,
 +             .cv_free = PTHREAD_COND_INITIALIZER };
 +
@@ -47331,6 +47461,8 @@ index 0000000..5aa73ab
 +    rvp_init(&s_pace.p, fps >= 10 && fps <= 240 ? fps : 0, res, !(s && *s == '0'));
 +    const char* b = getenv("DES_PACE_BACK");
 +    s_pace.p.stay = b && *b == '0';
++    const char* g = getenv("DES_PACE_EDGE60");
++    s_pace.p.e_old = g && *g == '0';
 +    s_pace.sf_lead = 14e6;
 +}
 +
@@ -47569,17 +47701,20 @@ index 0000000..5aa73ab
 +    if (now - s_pace.st_t0 < 5000 * RVP_MS) return;
 +    const double secs = (double)(now - s_pace.st_t0) / 1e9;
 +    if (s_pace.bn) { fwrite(s_pace.buf, 1, s_pace.bn, stderr); s_pace.bn = 0; }
-+    char scr[256];
++    char scr[256], srch[160];
++    if (s_pace.p.e_old) snprintf(srch, sizeof srch, "searched as before fix 467");
++    else snprintf(srch, sizeof srch, "search ended %u, confirmed %u, thrown away %u (%u put back), probes %u (%u without an answer)",
++                  s_pace.p.n_ended, s_pace.p.n_sure, s_pace.p.n_out, s_pace.p.n_back, s_pace.p.n_probe, s_pace.p.n_lost);
 +    if (s_pace.st_n)
 +        snprintf(scr, sizeof scr, "on the screen: %.2f %% exactly %.1f ms (%u of %u), over 50 ms %u, over 67 ms %u, longest %.1f ms; hand-over to screen %.1f ms (max %.1f)",
 +                 100.0 * s_pace.st_exact / s_pace.st_n, (double)s_pace.p.frame / 1e6, s_pace.st_exact, s_pace.st_n, s_pace.st_o50, s_pace.st_o67,
 +                 s_pace.st_gap / 1e6, s_pace.st_sum / s_pace.st_known / 1e6, s_pace.st_max / 1e6);
 +    else snprintf(scr, sizeof scr, "on the screen: not known here");
 +    fprintf(stderr, "[pace] %s, %u frames in %.1f s, %s; refresh %.4f ms, %d a frame; late %u, short %u, without pacing %u, without a scene %u; "
-+                    "spare %.1f ms of %.1f (raised %u), need %.1f ms, clock moved %+.1f ms, edge %.1f ms%s\n",
++                    "spare %.1f ms of %.1f (raised %u), need %.1f ms, clock moved %+.1f ms, edge %.1f ms%s, %s\n",
 +            s_pace.on ? (s_pace.times ? "on" : "on (choreographer)") : "off", s_pace.p.n_frames, secs, scr, s_pace.p.g.period / 1e6, s_pace.p.k,
 +            s_pace.p.n_late, s_pace.p.n_cut, s_pace.p.n_free, s_pace.st_empty, (double)rvp_min_spare(&s_pace.p) / 1e6, (double)rvp_reserve(&s_pace.p) / 1e6, s_pace.p.n_more, s_pace.p.lead / 1e6,
-+            (double)(s_pace.p.moved - s_pace.st_moved) / 1e6, s_pace.p.edge / 1e6, s_pace.p.e_state == 2 ? "" : " (not known yet)");
++            (double)(s_pace.p.moved - s_pace.st_moved) / 1e6, s_pace.p.edge / 1e6, s_pace.p.e_state == 2 ? "" : " (not known yet)", srch);
 +    s_pace.st_t0 = now; s_pace.st_moved = s_pace.p.moved;
 +    s_pace.st_n = s_pace.st_exact = s_pace.st_o50 = s_pace.st_o67 = s_pace.st_known = s_pace.st_empty = 0;
 +    s_pace.st_sum = s_pace.st_max = s_pace.st_gap = 0;
@@ -49398,10 +49533,10 @@ index 0000000..cec4658
 +}
 diff --git a/libs/video/tests/test_vsync_pace.c b/libs/video/tests/test_vsync_pace.c
 new file mode 100644
-index 0000000..1e5dbca
+index 0000000..1debf9e
 --- /dev/null
 +++ b/libs/video/tests/test_vsync_pace.c
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,465 @@
 +/* rsx_vsync_pace.h against a model of the panel: frames of a perfect clock, stalls, other rates, a mode change, and recorded
 + * hand-over times (argv: files with one time in microseconds a line; prints a table, checks nothing there).
 + *   clang -O2 -I libs/video libs/video/tests/test_vsync_pace.c -o t && ./t [files] */
@@ -49518,6 +49653,174 @@ index 0000000..1e5dbca
 +        if (i && W[i] <= W[i - 1]) W[i] = W[i - 1] + 1000;
 +    }
 +    return n;
++}
++
++/* ---- the search for the edge (fix 467): a loading screen, then play, on a system like the AYN Thor's ----
++ * What it does there was measured in 58 runs at 30 fps: a frame asked for past the edge comes two refreshes later in two of three
++ * cases, with a lead a refresh longer; near the edge (0.6 ms to either side) it is chance; answers come in threes, five frames old
++ * or older. When two frames fall on one refresh the newer is shown, and the time of the older never comes back. */
++typedef struct {
++    double P, name[2]; int k; double edge, edge2; int at2;      /* from frame at2 on the edge is edge2 */
++    double late, lost;       /* of the probes: shown a refresh late; the answer never comes */
++    int quiet, n, quiet2;    /* no scene in the first `quiet` frames and in the 600 from quiet2 on */
++    double stored; int has;  /* an edge remembered for this display mode */
++    int old, blind;          /* 1: DES_PACE_EDGE60=0; no time ever comes back */
++    double shift, busy, slow;   /* from at2 on: the refreshes move by this share of one; for 200 frames this share of them comes one
++                              * late; this many ns more GPU work in three of ten frames */
++} world;
++typedef struct { int found, sure, out, probes, lost, title, uneven, cnt, tail, early, frames_out; double edge, wait, per_min; } seen;
++static seen search(const world* c)
++{
++    enum { N = 40000 };
++    static int64_t sh[N], ld[N]; static int gone[N];
++    rvp p; rvp_init(&p, 1e9 / (c->k * (c->P < 8.4e6 ? c->P : 8333333.0)), 4, 1);
++    seen r = { .found = -1, .frames_out = -1 };
++    if (c->has) { p.e_kept[0].nominal = c->name[0]; p.e_kept[0].edge = c->stored; }
++#ifdef RVP_LOOK
++    p.e_old = c->old;
++#endif
++    double phase = 1234567 + rnd() * c->P; int64_t prev = 0, last = 0; int back = 0; double wsum = 0;
++    for (int i = 0; i < c->n && i < N; i++) {
++        double t = (double)i * c->k * c->P + (rnd() + rnd()) / 2 * (c->k == 1 ? 2e6 : 5e6) + (rnd() < .01 ? 3e6 : 0) + (double)p.moved;
++        int64_t now = 1000000000ll + (int64_t)t; if (now <= prev) now = prev + 1;
++        if (i > 4 && now < sh[i - 4]) now = sh[i - 4];       /* five images: the sixth frame has to wait */
++        prev = now;
++        const int feed = !c->blind || i < 300;
++        if (c->blind) { if (i >= 300) { rvp_grid_sample(&p.g, (int64_t)(phase + floor(((double)now - phase) / c->P) * c->P), c->name[0]); p.lead = 12e6; p.lead_known = 1; } }
++        else if (i % 3 == 2) for (; back <= i - 5; back++) if (gone[back] != 1) {
++            rvp_grid_sample(&p.g, sh[back] + (int64_t)((rnd() - .5) * 60e3), c->name[i / 30 % 2]);
++            if (!gone[back]) rvp_shown(&p, (uint32_t)back + 1, sh[back], ld[back]); }
++        p.quiet = i < c->quiet || (c->quiet2 && i >= c->quiet2 && i < c->quiet2 + 600);
++        const rvp_plan pl = rvp_frame(&p, (uint32_t)i + 1, now, feed);
++        const int probe = p.e_state == 1 && p.e_id == (uint32_t)i + 1;
++        if (c->shift && i == c->at2) phase = (double)last + (1 + c->shift) * c->P;
++        const int hard = c->slow && i >= c->at2 && rnd() < .3;
++        double lead = 3e6 + 2e6 * rnd() + (hard ? c->slow * (.8 + .4 * rnd()) : 0), at = (double)now + lead; const double e = (c->edge2 != 0 && i >= c->at2 ? c->edge2 : c->edge) + (rnd() - .5) * 1.2e6;
++        if (pl.wish && (double)pl.wish - e > at) at = (double)pl.wish - e;
++        int64_t s = (int64_t)(phase + ceil((at - phase) / c->P) * c->P + .5);
++        gone[i] = 0;
++        if (probe) {
++            if (s > p.e_x + (int64_t)(c->P / 2) && rnd() < .67) { s += (int64_t)c->P; lead += c->P; }
++            else if (rnd() < c->late) s += (int64_t)c->P;
++            if (rnd() < c->lost) gone[i] = 2;
++        }
++        if (c->busy && i >= c->at2 && i < c->at2 + 200 && rnd() < c->busy) s += (int64_t)c->P;
++        const double gap = (double)(s - last) / c->P;
++        int un = fabs(gap - c->k) > .3;
++        if (i && s <= last + (int64_t)(c->P / 2)) { s = last; gone[i - 1] = 1; r.lost++; un = 1; }
++        sh[i] = s; ld[i] = (int64_t)lead;
++        if (p.e_state == 2 && r.found < 0) r.found = i;
++#ifdef RVP_LOOK
++        if (p.n_out && r.frames_out < 0) r.frames_out = i;
++#endif
++        if (i < c->quiet) { if (i > 40) r.title += un; }
++        else if (i > c->quiet + 60 && !p.quiet) { r.cnt++; r.uneven += un; if (c->quiet2 && i > c->quiet2) r.tail += un; wsum += (double)(s - now) / 1e6; r.early += pl.show && s < pl.show - (int64_t)(c->P / 2); }
++        last = s;
++    }
++#ifdef RVP_LOOK
++    r.sure = (int)p.n_sure; r.out = (int)p.n_out; r.probes = (int)p.n_probe;
++#endif
++    r.edge = p.edge; r.wait = wsum / (r.cnt ? r.cnt : 1); r.per_min = r.uneven * 60e9 / (r.cnt * (double)c->k * c->P + 1);
++    if (p.e_state != 2) r.found = -1;
++    return r;
++}
++static int by_int(const void* a, const void* b) { return *(const int*)a - *(const int*)b; }
++/* the edge over the whole range the search looks at; counts the runs in which it was found and right within a quarter of a refresh */
++static int edges(world c, const char* what, double* per_min, double* wait)
++{
++    enum { E = 16, PH = 6 };
++    static int ts[E * PH]; int found = 0, right = 0, title = 0, lost = 0, probes = 0, un = 0, cnt = 0, early = 0; double w = 0, worst = 0;
++    for (int e = 0; e < E; e++) for (int j = 0; j < PH; j++) {
++        c.edge = -4.0e6 + e * (1.5 * c.P + 3.6e6) / (E - 1);
++        const seen r = search(&c); if (r.per_min > worst) worst = r.per_min;
++        if (r.found >= 0) ts[found++] = r.found;
++        if (r.found >= 0 && fabs(r.edge - c.edge) < c.P / 4 + .6e6) right++;
++        title += r.title; lost += r.lost; probes += r.probes; un += r.uneven; cnt += r.cnt; w += r.wait / (E * PH); early += r.early;
++    }
++    qsort(ts, (size_t)found, sizeof ts[0], by_int);
++    const double f = c.k * c.P / 1e9; *per_min = un / (cnt * f / 60); *wait = w;
++    printf("  %3.0f Hz, %d a frame, %-26s found %2d right %2d of %d, after %4.1f s (longest %4.1f); in the loading screen %5.1f uneven, %4.1f dropped, %4.1f probes; in play %6.1f uneven a minute (worst %6.1f), before the plan %5.1f %%, to the screen %4.1f ms\n",
++           1e9 / c.P, c.k, what, found, right, E * PH, found ? ts[found / 2] * f : 0, found ? ts[found - 1] * f : 0, title / (double)(E * PH), lost / (double)(E * PH), probes / (double)(E * PH),
++           *per_min, worst, 100.0 * early / cnt, w);
++    return right;
++}
++static void test_search(void)
++{
++    static const double PD[] = { 8480500, 8331900 };
++    for (int h = 0; h < 2; h++) for (int k = 1; k <= 4; k++) {
++        world c = { .P = PD[h], .name = { 8333333, h ? 8333333 : 8483700 }, .k = k }; double u, w, u0 = 0, w0 = 0;
++        c.quiet = (int)(20e9 / (k * c.P)); c.n = c.quiet + (int)(60e9 / (k * c.P));
++#ifdef RVP_LOOK
++        c.old = 1; edges(c, "search as before", &u0, &w0); c.old = 0;
++#endif
++        int right = edges(c, "", &u, &w); CHECK(right == 96, "the edge is found at %d a frame: %d", k, right);
++        CHECK(u < 12, "uneven a minute at %d a frame: %.1f, before %.1f", k, u, u0);
++        c.late = c.lost = .05; if (k == 1) { c.quiet *= 2; c.n += c.quiet / 2; }
++#ifdef RVP_LOOK
++        c.old = 1; edges(c, "1/20 late, lost; as before", &u0, &w0); c.old = 0;
++#endif
++        right = edges(c, "1/20 late, 1/20 lost", &u, &w); CHECK(right >= 95, "with late and lost answers at %d a frame: %d", k, right);
++        CHECK(u < 12, "uneven a minute with late and lost answers at %d a frame: %.1f, before %.1f", k, u, u0);
++    }
++    /* A wrong edge, remembered (100) or by the edge moving in play: away within a few seconds, no probe while a scene is drawn, the
++     * right one found in the next loading screen. One that is off by a little less than half a refresh may stay for a while. */
++    for (int k = 2; k <= 4; k += 2) for (int i = 0; i < 7; i++) {
++        static const double from[] = { 100, 100, 100, 8.2, 8.2, 8.2, 1.0 }, to[] = { 4.0, 0.0, 12.0, 4.0, 11.9, 1.0, 5.2 };
++        const double f = k * 8480500 / 1e9; const int kept = from[i] == 100;
++        world c = { .P = 8480500, .name = { 8333333, 8483700 }, .k = k, .quiet = kept ? 0 : (int)(20 / f), .edge = (kept ? (i == 1 ? 4.2 : 8.2) : from[i]) * 1e6 };
++        c.stored = to[i] * 1e6; c.has = kept;
++        if (!kept) { c.edge2 = to[i] * 1e6; c.at2 = c.quiet + (int)(10 / f); }
++        double ub = 0;
++        for (int old = 1; old >= 0; old--) {
++#ifndef RVP_LOOK
++            if (old) continue;
++#endif
++            c.old = old; const double is = kept ? c.edge : c.edge2;
++            double um = 0, w = 0, tail = 0; int right = 0, longest = 0, thrown = 0; const int R = 20;
++            for (int j = 0; j < R; j++) {
++                c.quiet2 = 0; c.n = c.quiet + (int)(70 / f); seen a = search(&c); um += a.uneven / (double)R; w += a.wait / R;
++                if (a.frames_out >= c.at2) { thrown++; if (a.frames_out - c.at2 > longest) longest = a.frames_out - c.at2; }
++                c.quiet2 = c.n; c.n += 600 + (int)(30 / f); a = search(&c); right += a.found >= 0 && fabs(a.edge - is) < c.P / 4 + .6e6; tail += a.tail / (double)R; }
++            printf("  %d a frame, %s %4.1f, it is %4.1f%-11s %6.1f uneven in 70 s of play, thrown away in %2d of %d after at most %4d frames, to the screen %4.1f ms; after the next loading screen right in %2d, %5.1f uneven in 30 s\n",
++                   k, kept ? "remembered" : "found     ", kept ? to[i] : from[i], is / 1e6, old ? ", as before" : "", um, thrown, R, longest, w, right, tail);
++            if (old) ub = um; else CHECK(um < ub / 4 + 10 && tail < .6 / f && right >= R / 2, "a wrong edge: %.1f uneven, then %.1f, right in %d", um, tail, right);
++        }
++    }
++    /* Things in play that say nothing about the edge: it stays, or is back soon. After them 30 s of play. */
++    for (int k = 1; k <= 4; k++) for (int i = 0; i < 6; i++) {
++        static const char* const what[] = { "the refreshes move by 0.5", "by 0.4", "12 % late for 200 frames", "20 %", "18 ms more GPU work", "12 ms" };
++        static const double v[] = { .5, .4, .12, .2, 18e6, 12e6 };
++        const double f = k * 8480500 / 1e9;
++        world c = { .P = 8480500, .name = { 8333333, 8483700 }, .k = k, .quiet = (int)(20 / f), .edge = 8.2e6 };
++        c.at2 = c.quiet + (int)(5 / f); c.n = c.at2 + (int)(40 / f);
++        if (i < 2) c.shift = v[i]; else if (i < 4) c.busy = v[i]; else c.slow = v[i];
++        double um = 0; int right = 0, thrown = 0; enum { R = 60 };
++        for (int j = 0; j < R; j++) { const seen a = search(&c); um += 100.0 * a.uneven / a.cnt / R; thrown += a.out > 0; right += a.found >= 0 && fabs(a.edge - c.edge) < c.P / 4; }
++        printf("  %d a frame, %-26s right at the end in %d of %d (thrown away in %d), %4.1f %% uneven\n", k, what[i], right, R, thrown, um);
++        /* with one frame in five late the lower guess can look as bad as the right edge: then it is lost until the next search */
++        CHECK(right >= R * 9 / 10, "%s, %d a frame: right in %d of %d", what[i], k, right, R);
++        if (i < 2) CHECK(um < 1, "%s, %d a frame: %.1f %% uneven", what[i], k, um);
++    }
++    /* An edge above the range looked at first; and one that moves up by half a refresh to more than one in play. */
++    for (int k = 2; k <= 4; k += 2) for (int i = 0; i < 8; i++) {
++        static const double to[] = { 13.5, 14.5, 15.5, 16.8, 12.6, 13.2, 15.2, 17.2 };
++        const double f = k * 8480500 / 1e9; const int moves = i >= 4;
++        world c = { .P = 8480500, .name = { 8333333, 8483700 }, .k = k, .quiet = (int)(20 / f), .edge = (moves ? 8.2 : to[i]) * 1e6 };
++        c.n = c.quiet + (int)(70 / f); if (moves) { c.edge2 = to[i] * 1e6; c.at2 = c.quiet + (int)(10 / f); }
++        double um = 0; int right = 0; enum { R = 60 };
++        for (int j = 0; j < R; j++) { const seen a = search(&c); um += 100.0 * a.uneven / a.cnt / R; right += a.found >= 0 && fabs(a.edge - c.edge) < c.P / 4; }
++        printf("  %d a frame, the edge is %4.1f%s: %4.1f %% uneven in play", k, to[i], moves ? " in play, 8.2 before" : "", um);
++        if (moves) puts(""); else printf(", found in %d of %d\n", right, R);
++        CHECK(um < 2 && (moves || right >= R - 1), "edge %.1f, %d a frame: %.1f %% uneven, right in %d", to[i], k, um, right);
++    }
++    /* No time ever comes back; or those of the probes never do: an end after RVP_TRIES. */
++    for (int k = 1; k <= 4; k++) {
++        world c = { .P = 8480500, .name = { 8333333, 8483700 }, .k = k, .quiet = 6000 / k, .n = 12000 / k, .edge = 8.2e6, .blind = 1 };
++        seen a = search(&c); c.blind = 0; c.lost = 1; c.quiet = 9000; c.n = 11000; const seen b = search(&c);
++        printf("  %d a frame, no times: %.1f uneven a minute, %d probes; none for the probes: %.1f uneven a minute in play, %d uneven of %d in the loading screen, %d probes\n",
++               k, a.per_min, a.probes, b.per_min, b.title, c.quiet, b.probes);
++        CHECK(!a.probes && a.per_min < 12 && b.probes <= 40 && b.found < 0, "no answers, %d a frame", k);
++    }
 +}
 +
 +int main(int argc, char** argv)
@@ -49696,6 +49999,7 @@ index 0000000..1e5dbca
 +    { double t = 0; n = 3000; for (int i = 0; i < n; i++) { t += 50e6; W[i] = (int64_t)(t + rnd() * 4e6); }
 +      a = run(W, n, d120, 30, 4, 0, 0, 200, 0, end); b = run(W, n, d120, 30, 4, 1, 0, 200, 0, end); show("30 wanted, 20 made, before", a); show("30 wanted, 20 made, paced", b);
 +      CHECK(b.wait < a.wait + 5 && fabs(b.moved) < 5, "much too slow"); }
++    puts("the search for the edge"); test_search();
 +    puts(fails ? "FAILED" : "all right"); return fails != 0;
 +}
 diff --git a/libs/video/tests/test_vulkan_pace.c b/libs/video/tests/test_vulkan_pace.c
