@@ -39124,10 +39124,10 @@ index ba6c18e..aeb07ba 100644
  
 diff --git a/libs/video/rsx_vsync_pace.h b/libs/video/rsx_vsync_pace.h
 new file mode 100644
-index 0000000..755505f
+index 0000000..cd44616
 --- /dev/null
 +++ b/libs/video/rsx_vsync_pace.h
-@@ -0,0 +1,334 @@
+@@ -0,0 +1,356 @@
 +/*
 + * ps3recomp - even frame pacing on a panel with a fixed refresh rate (Demon's Souls NOTES fix 434)
 + *
@@ -39141,7 +39141,7 @@ index 0000000..755505f
 + *    `reserve` by moving the game's clock against the panel, a little per frame: too much spare time is delay the player
 + *    feels, too little makes late frames. So no frame has to be shown short to get rid of delay after a stall.
 + *    A phone that now and then needs a few ms longer to the screen gets up to RVP_MORE on top, learned from the frames that
-+ *    were short; given back after a long time without need.
++ *    were short; given back after a long time without need. The last moments before the app is left teach it nothing.
 + */
 +#ifndef PS3RECOMP_RSX_VSYNC_PACE_H
 +#define PS3RECOMP_RSX_VSYNC_PACE_H
@@ -39166,6 +39166,7 @@ index 0000000..755505f
 +#define RVP_DOWN  1.0e6    /* given back in one step ... */
 +#define RVP_KEEP  (300000 * RVP_MS)   /* ... after so much play in which no frame needed it */
 +#define RVP_CALM  150      /* frames in cadence, with a scene and none late, before a short one counts */
++#define RVP_BACK  (3000 * RVP_MS)     /* a new start takes back what was added in this time before it, up to twice as long */
 +
 +typedef struct {
 +    int64_t base, seen;    /* a refresh; the newest one a sample was taken from */
@@ -39192,6 +39193,8 @@ index 0000000..755505f
 +    int64_t  last, ready_last;
 +    double   lead;         /* hand-over to the first refresh that can show the frame (GPU + compositor), about the 90 % value */
 +    int      lead_known;
++    int64_t  was[2], was_at;   /* `more` as it was RVP_BACK ago or longer, and since; when the newer one was noted, 0: not yet */
++    int      stay;         /* a new start forgets the cadence only, as before fix 458 */
 +    int64_t  shift, moved; /* sums: cadence moved later by late frames, game clock moved later by steering */
 +    int64_t  v[RVP_WIN];   /* spare times, with the two sums taken out */
 +    int      vn, vp;
@@ -39282,9 +39285,27 @@ index 0000000..755505f
 +    p->steer = steer;
 +}
 +
-+/* Forget the cadence (a new surface, pacing switched): the next frame starts one. */
++/* Forget the cadence (a new surface, pacing switched): the next frame starts one. While the app is being left, frames take
++ * long for reasons of their own, and nobody knows before that it will be left: so what they added to the reserve goes. The lead
++ * stays: too low a one starts a cadence that is too tight, and the steering needs seconds to make up for it. What was counted
++ * in a row belongs to the old cadence. The grid, the edge and the game's clock stay. */
 +static inline void rvp_restart(rvp* p)
-+{ p->last = 0; p->calm = 0; p->vn = p->vp = 0; memset(p->fly, 0, sizeof p->fly); }
++{
++    p->last = 0; p->calm = 0; p->vn = p->vp = 0; memset(p->fly, 0, sizeof p->fly);
++    if (p->stay) return;
++    p->ln = p->lp = p->lsum = 0;
++    p->off = p->offn = p->e_bad = p->e_again = 0;
++    if (p->e_state == 1) { p->e_state = 0; p->e_wait = 0; }      /* the time of a probe on its way does not come any more */
++    if (p->more > p->was[0]) p->more = p->was[0];
++    p->was[0] = p->was[1] = p->more; p->was_at = 0;
++}
++
++/* Every RVP_BACK of play: note what is added to the reserve, for rvp_restart. */
++static inline void rvp_note(rvp* p, int64_t ready)
++{
++    if (!p->was_at) p->was_at = ready;
++    else if (ready - p->was_at >= RVP_BACK) { p->was[0] = p->was[1]; p->was[1] = p->more; p->was_at = ready; }
++}
 +
 +static inline void rvp_pick_k(rvp* p)
 +{
@@ -39431,6 +39452,7 @@ index 0000000..755505f
 +    if (p->more && feedback && p->calm >= RVP_CALM && (p->idle += p->frame) >= RVP_KEEP) {
 +        p->idle = 0; p->more = p->more > rvp_round(RVP_DOWN) ? p->more - rvp_round(RVP_DOWN) : 0;
 +    }
++    rvp_note(p, ready);
 +    if (p->ln == RVP_RATE) p->lsum -= p->l[p->lp]; else p->ln++;
 +    p->l[p->lp] = (uint8_t)late; p->lsum += late; p->lp = (p->lp + 1) % RVP_RATE;
 +    if (!feedback) rvp_spare(p, f, p->lead);
@@ -47228,10 +47250,10 @@ index db64302..e89a676 100644
  void rsx_vulkan_backend_present_begin(void)
 diff --git a/libs/video/rsx_vulkan_pace.h b/libs/video/rsx_vulkan_pace.h
 new file mode 100644
-index 0000000..0cd7718
+index 0000000..5aa73ab
 --- /dev/null
 +++ b/libs/video/rsx_vulkan_pace.h
-@@ -0,0 +1,423 @@
+@@ -0,0 +1,429 @@
 +/*
 + * ps3recomp - the Vulkan backend's frame pacing on Android (Demon's Souls NOTES fix 434)
 + *
@@ -47249,6 +47271,7 @@ index 0000000..0cd7718
 + *   DES_PACE_FPS=<n>       the frame rate to hold (android_main.cpp sets it from DES_FPS); unset: no pacing
 + *   DES_PACE_RESERVE_MS=<n>  spare time kept, default 4; up to 4 more are learned on phones that need them
 + *   DES_PACE_LEARN=0         nothing is learned
++ *   DES_PACE_BACK=0          what the last moments before the app was left added to the reserve stays, as before fix 458
 + *   DES_PACE_STEER=0       do not move the game's clock against the panel (it still runs at the panel's speed)
 + *   DES_PACE_TIMES=0       do as if display timing were missing (to test the other way)
 + *   DES_PACE_LOG=0|1|2     nothing, a line every 5 s (default), also a line for every frame
@@ -47302,6 +47325,8 @@ index 0000000..0cd7718
 +    s_pace.log = l ? atoi(l) : 1;
 +    /* With pacing off the rule still has the frame rate, for the log's "exactly n refreshes". */
 +    rvp_init(&s_pace.p, fps >= 10 && fps <= 240 ? fps : 0, res, !(s && *s == '0'));
++    const char* b = getenv("DES_PACE_BACK");
++    s_pace.p.stay = b && *b == '0';
 +    s_pace.sf_lead = 14e6;
 +}
 +
@@ -47475,7 +47500,10 @@ index 0000000..0cd7718
 +/* A new swapchain: its first frame starts a new cadence. Times of the old one do not come any more. */
 +static void vk_pace_new_swapchain(void)
 +{
++    const int64_t res = rvp_reserve(&s_pace.p);
 +    rvp_restart(&s_pace.p);
++    if (s_pace.log && res != rvp_reserve(&s_pace.p))
++        VK_LOG("pacing: reserve as before the last seconds: %.1f ms (was %.1f)\n", (double)rvp_reserve(&s_pace.p) / 1e6, (double)res / 1e6);
 +    memset(s_pace.rec, 0, sizeof s_pace.rec);
 +    s_pace.st_last_id = 0; s_pace.since_refresh = 1000; s_pace.blind = 0; s_pace.async_r = VK_SUCCESS;
 +}
@@ -49366,10 +49394,10 @@ index 0000000..cec4658
 +}
 diff --git a/libs/video/tests/test_vsync_pace.c b/libs/video/tests/test_vsync_pace.c
 new file mode 100644
-index 0000000..6983e58
+index 0000000..1e5dbca
 --- /dev/null
 +++ b/libs/video/tests/test_vsync_pace.c
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,296 @@
 +/* rsx_vsync_pace.h against a model of the panel: frames of a perfect clock, stalls, other rates, a mode change, and recorded
 + * hand-over times (argv: files with one time in microseconds a line; prints a table, checks nothing there).
 + *   clang -O2 -I libs/video libs/video/tests/test_vsync_pace.c -o t && ./t [files] */
@@ -49390,6 +49418,9 @@ index 0000000..6983e58
 +static int sys_every;    /* every so many frames the system shows one a refresh late, with time left */
 +static int quiet_to;     /* no scene up to here (at least 180) */
 +static int learn_off;    /* the reserve stays as set */
++/* at away_at the swapchain is made again too, and the times of the frames on their way are lost; stay: as before fix 458.
++ * From frame odd_at on, odd_n frames need 8.5 ms longer to the screen (the system is busy with leaving the app). */
++static int left, stay, odd_at, odd_n;
 +static rvp end_p; static double more_max;    /* the state at the end of a run; the most that was added to the reserve, ms */
 +static double edge;      /* a frame goes to the first refresh R with R + edge after the time asked for */
 +typedef struct { double P, phase, gpu, gpu_j, latch; int64_t prev; } panel;    /* ns */
@@ -49413,7 +49444,7 @@ index 0000000..6983e58
 + * timing, 2: paced without feedback. skip: frames at the start left out of the count */
 +static result run(const int64_t* w, int n, panel d, double fps, double reserve, int mode, double clock_ppm, int skip, int64_t from, int64_t to)
 +{
-+    rvp p; rvp_init(&p, fps, reserve, 1);
++    rvp p; rvp_init(&p, fps, reserve, 1); p.stay = stay;
 +    const double K = floor(1e9 / fps / d.P + 0.5);
 +    int64_t q_t[64], q_lead[64]; uint32_t q_id[64]; int qh = 0, qn = 0;
 +    int64_t prev = 0; result r = { 0 }; int ex = 0, o50 = 0, o67 = 0, cnt = 0; double wsum = 0;
@@ -49434,6 +49465,7 @@ index 0000000..6983e58
 +        if (i && now <= (int64_t)stretch) now = (int64_t)stretch + 1;
 +        stretch = (double)now;
 +        rvp_plan pl = { 0, 0, 0 };
++        if (left && i == away_at) { qh += qn; qn = 0; rvp_restart(&p); }
 +        if (mode == 1) {
 +            while (qn > 5) { rvp_grid_sample(&p.g, q_t[qh % 64] + (int64_t)((rnd() - .5) * 60e3), away_at && i >= away_at && i < away_at + 30 ? 16666667.0 : named[0] > 0 ? named[i / 30 % 2] : d.P * 1.0002); rvp_shown(&p, q_id[qh % 64], q_t[qh % 64], q_lead[qh % 64]); qh++; qn--; }
 +            p.quiet = i < 180 || i < quiet_to;
@@ -49447,6 +49479,7 @@ index 0000000..6983e58
 +        }
 +        const double gpu = d.gpu;
 +        if (need_every && i < need_to && i % need_every >= need_every - need_n) d.gpu += need_tail;
++        if (i >= odd_at && i < odd_at + odd_n) d.gpu += 8.5e6;
 +        int64_t s = panel_show(&d, now, pl.wish, &lead);
 +        d.gpu = gpu;
 +        if (sys_every && i > 180 && i % sys_every == sys_every - 1) d.prev = s = s + (int64_t)d.P;
@@ -49604,6 +49637,34 @@ index 0000000..6983e58
 +      { rvp q = end_p; q.more = 2083333; const unsigned was = q.n_more; const uint32_t id = (uint32_t)n; rvp_fly* f = &q.fly[id % RVP_FLY];
 +        f->least = rvp_reserve(&q); rvp_shown(&q, id, f->slot + 8333333, f->slot - f->ready + 3 * RVP_MS);
 +        CHECK(!q.idle && q.more == 2083333 && q.n_more == was, "120: raised by nothing, %u", q.n_more - was); }
++    }
++
++    /* The app is left and comes back (fix 458). Frames that take long in the last moments before raise the reserve: that is taken
++     * back, and the frames after the return come later. What was learned 10 s before stays. */
++    { panel d = d120; d.gpu_j = 1.0e6; n = make(30, 5140, 4, 0, 0); away_at = 5000; left = 1;
++      odd_at = 4980; odd_n = 12;
++      stay = 1; a = run(W, n, d, 30, 4, 1, 0, 5050, 0, end); show("left after odd frames, before", a); printf("    reserve +%.1f ms\n", end_p.more / 1e6);
++      CHECK(end_p.more > 2000000, "the old way keeps it: %.1f", end_p.more / 1e6);
++      stay = 0; b = run(W, n, d, 30, 4, 1, 0, 5050, 0, end); show("left after odd frames", b); printf("    reserve +%.1f ms (at most %.1f)\n", end_p.more / 1e6, more_max);
++      CHECK(more_max > 2 && !end_p.more, "taken back: %.1f", end_p.more / 1e6);
++      CHECK(b.exact > 99.9 && b.wait <= a.wait, "after the return: %.2f %%, %.1f ms, before %.1f", b.exact, b.wait, a.wait);
++      odd_at = 4700; odd_n = 3; b = run(W, n, d, 30, 4, 1, 0, 5050, 0, end); show("left 10 s after odd frames", b);
++      CHECK(end_p.more > 1500000 && b.exact > 99.9, "10 s before stays: %.1f", end_p.more / 1e6);
++      left = away_at = odd_at = odd_n = 0;
++      rvp q = end_p; const int64_t t = q.ready_last, more = q.was[0]; const double lead = q.lead;
++      q.off = 1; q.offn = 11; q.e_bad = 11; q.e_again = 2; q.e_state = 1; q.edge = 7e6; q.more = more + 1000000;
++      rvp_restart(&q);
++      CHECK(!q.off && !q.offn && !q.e_bad && !q.e_again && !q.e_state && !q.ln && !q.lsum && !q.last && !q.vn, "what was counted in a row");
++      CHECK(q.edge == 7e6 && q.g.n == end_p.g.n && q.g.period == end_p.g.period && q.moved == end_p.moved && q.lead == lead, "edge, grid, clock and lead stay");
++      CHECK(q.more == more, "reserve");
++      rvp_restart(&q); CHECK(q.more == more, "twice in a row");        /* the window's size changes right after */
++      /* back for one or three seconds only, with odd frames: still what was known before; after more than six: the new value */
++      static const int back[] = { 1000, 3100, 6300 };
++      for (int i = 0; i < 3; i++) { rvp s = q; s.more = more + 1000000;
++        for (int ms = 0; ms <= back[i]; ms += 33) rvp_note(&s, t + 20000 * RVP_MS + ms * RVP_MS);
++        rvp_restart(&s); CHECK(s.more == more + (i == 2 ? 1000000 : 0), "left again after %d ms", back[i]); }
++      /* given back since the note: a new start does not add it again */
++      q.more = more - 1000000; rvp_restart(&q); rvp_restart(&q); CHECK(q.more == more - 1000000 && q.was[0] == q.more, "a new start adds nothing");
 +    }
 +
 +    /* a stall of 100 ms every 600 frames: one long frame each, no short ones, the delay goes away */
