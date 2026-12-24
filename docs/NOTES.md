@@ -7588,3 +7588,18 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Android builds from 383 up to 464 had three threads.
     - A second fault found on the way, not corrected: when 213 objects break at once (5,372 pieces) the picture is lost. The program's own list of draw commands (1 MB, func_00CEF0A0) runs over without a check. Two lists of 2 MB would do; low priority, it takes more than any place of the game has.
 469. **460 and 462 on the PC (2026-12-24): right, but not faster, so they stay off there.** Tour of the maps, picture sheet as before. DES_PHYS_MOPP=2: 675,301 queries, 0 differences, one left to the lifted code. Explosions at 120 fps, two rounds in mixed order: no clear difference between off, DIRECT and three threads.
+470. **AYN Thor at 60 fps: where the last uneven frames come from, and DES_NICE / the names JOB1 and JOBS for DES_PIN (off by default; 2026-12-24).** Runs of build cc0ebaa, tuned, the route of 467 (five minutes, four worlds) and the breaks of 465 at 60 fps.
+    - Normal play: 0.6 to 0.7 % of the frames come uneven, and the game had almost all of them ready in time. They are lost in the system's own step. In the panel's 120 Hz mode SurfaceFlinger wakes 2.2 ms before the refresh a frame is shown at (its own plan is one refresh later, the display is simply faster), and it needs nearly all of that. When another window changes in the same step it is too late, and the frame comes a refresh, 8.5 ms, later.
+      The other window is mostly the overlay of AYN's own com.odin.gameassistant, drawn anew once a second, sometimes the status bar. 35 of 38 late frames had such a change within three refreshes, of the frames on time 8 %. Nothing the game can do about it; not tried: the overlay switched off.
+    - The recorder (DES_PERF_REC) is not the cause: its ticks do not fall on the late frames.
+    - DES_DISPLAY_HZ=60, two runs each against 120 Hz, mixed order:
+      | | 120 Hz mode | 60 Hz mode |
+      |---|---|---|
+      | frames a second | 58.97 | 59.54 |
+      | uneven steps | 0.64, 0.61 % | 0.28, 0.28 % |
+      | which are, in each run | about 45 frames one refresh of 8.5 ms late (two uneven steps each) | about 42 frames one refresh of 16.8 ms late |
+      | hand-over to the screen, median | 22.5, 21.2 ms | 32.0, 31.7 ms |
+      As many hitches, twice as long, and 10 ms more delay. So 120 Hz stays. At 30 fps (one run) 0.24 against 0.34 %, 35.5 against 20.8 ms.
+    - Breaks and the explosion of 26 barrels at 60 fps: 57 fps over 42 s, longest frame 71 ms, 36 of 584 frames of the explosion over 25 ms. On the longest way through the threads (every thread switch recorded by the kernel, thor/sixty/boomt.sh and wayb.py) 34 ms before an uneven frame hold 23.4 ms of work, 3.2 ms of waiting for a core, the rest asleep. In one of ten it is more than 8 ms.
+      All of the game's threads have the same nice value, -4, only the sound's output has -16. HighGraphics, ChrInsMan and the SPU dispatcher are put off the fastest core by the SPU jobs' threads for 8 to 27 ms and stay in its queue, while other cores are idle.
+    - DES_NICE="name=value;..." gives threads a nice value, with the names of DES_PIN; JOB1 is the SPU dispatcher, JOBS are the other SPU job threads. Both off unless set. Not measured yet.

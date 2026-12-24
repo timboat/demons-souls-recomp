@@ -26,6 +26,7 @@
 #include <SDL.h>
 
 #include <dirent.h>
+#include <sys/resource.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <ftw.h>
@@ -177,10 +178,14 @@ void* pgo_thread(void*) {
 // one another and each is busy about half the time, which the scheduler spreads over the mid cores at
 // a middling clock. Example for a Pixel 10 Pro XL (core 7 the prime core, 5-6 mid):
 //   DES_PIN=MAIN=80;ChrInsManTh=80;ChrProxyThr=80;HighGraphic=40;Thread-2=20
-void pin_threads(const char* spec) {
+// Two more names, as the SPU command dispatcher and the SPU jobs' own threads are all called "spu job": JOB1 = the first of them,
+// the dispatcher; JOBS = the others.
+// DES_NICE (des.ini; unset = nothing is changed): "name=value;..." with the same names -- the thread gets that nice value (-20 to 19;
+// Android gives all of the game's threads -4, the sound's output -16), NOTES fix 470.
+void pin_threads(const char* spec, bool nice) {
     DIR* d = opendir("/proc/self/task");
     if (!d) return;
-    bool main_seen = false;
+    bool main_seen = false, job_seen = false;
     static int said = 0;
     while (dirent* e = readdir(d)) {
         if (e->d_name[0] == '.') continue;
@@ -194,12 +199,23 @@ void pin_threads(const char* spec) {
         comm[strcspn(comm, "\n")] = 0;
         const bool is_main = !main_seen && !strcmp(comm, "Thread-3");
         if (is_main) main_seen = true;
+        const bool is_job = !strcmp(comm, "spu job"), is_job1 = is_job && !job_seen;
+        if (is_job) job_seen = true;
         for (const char* q = spec; q && *q;) {
             const char* eq = strchr(q, '=');
             if (!eq) break;
             const std::string name(q, eq - q);
-            const unsigned long mask = strtoul(eq + 1, nullptr, 16);
-            const bool hit = name == "MAIN" ? is_main : (strstr(comm, name.c_str()) != nullptr && !(is_main && name == "Thread-3"));
+            const unsigned long mask = nice ? 0 : strtoul(eq + 1, nullptr, 16);
+            const bool hit = name == "MAIN" ? is_main : name == "JOB1" ? is_job1 : name == "JOBS" ? is_job && !is_job1
+                           : (strstr(comm, name.c_str()) != nullptr && !(!nice && is_main && name == "Thread-3"));
+            if (hit && nice) {
+                const int v = atoi(eq + 1);
+                if (getpriority(PRIO_PROCESS, (id_t)tid) != v) {
+                    const int rc = setpriority(PRIO_PROCESS, (id_t)tid, v);
+                    if (said < 48) { said++; fprintf(stderr, "[android] nice %s (tid %d) -> %d%s\n", comm, tid, v, rc ? " FAILED" : ""); }
+                }
+                break;
+            }
             if (hit && mask) {
                 cpu_set_t set;
                 CPU_ZERO(&set);
@@ -217,8 +233,10 @@ void pin_threads(const char* spec) {
 
 void* pin_thread(void*) {
     const char* spec = getenv("DES_PIN");
-    if (!spec || !*spec) return nullptr;
-    for (;;) { pin_threads(spec); sleep(2); }
+    const char* prio = getenv("DES_NICE");
+    const bool pin = spec && *spec, nice = prio && *prio;
+    if (!pin && !nice) return nullptr;
+    for (;;) { if (pin) pin_threads(spec, false); if (nice) pin_threads(prio, true); sleep(2); }
     return nullptr;
 }
 
