@@ -7352,7 +7352,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       On a PS3 the SPU had always gone on by then. Here it sometimes had not, the writer passed the reader, the ring looked empty, and a whole lap of it, some 700 draws, was dropped.
     - Now it looks again, as the others do. Shown with GCM_LOST_FRAME=<n>, which records every wait on that ring with its caller, the writer's and the reader's position: in all losses this writer slept once with the reader exactly 0x20 bytes ahead.
     - The same code runs on every platform. The patches of the other regions do not have it yet.
-454. **Android: three faults in the pacing of 450 and 451 (2026-12-23).** Found by reading the code and the logs of nine runs with 451; not yet run on the device.
+454. **Android: three faults in the pacing of 450 and 451 (2026-12-23).** Found by reading the code and the logs of nine runs with 451; run on the AYN Thor together with 455 to 457, see the end.
     - The edge was thrown away when the system named another refresh rate for a moment (the AYN Thor names 60 Hz for a while after the app takes the screen) and was searched again only in frames
       without a scene. Now it is kept for up to three rates and used again; while a search runs, the old value stays in use.
     - An edge that is too high was never corrected: the plan moved a refresh later every 18 frames, without end. When it moves for the third time within 100 frames each, the edge goes down by half a
@@ -7363,6 +7363,10 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - The draw count given to the pacing was the one of the frame before; the [pace-f] lines were off by one frame.
     - test_vsync_pace.c: away for 20 s with 60 Hz named on return, the edge falling in play, frames a little short once in 800. With 451's rules a model of the first gave 49 to 63 %, of the second 94 %.
     - Left: most uneven frames in the walks (42 of 50) were finished 10 to 18 ms before their refresh, asked for in time, and still shown one refresh late. That is on the system's side; the cause is not known.
+    - On the Thor with 454 to 457: walk 99.84 % (13 of 7,989 frames off; the two before: 5 and 13), route without the breaking and explosions 6 of 4,308 off (was 7 of 4,301), explosions 93.0 % (88.9). Home and back, and the screen off and on, work and the picture is right.
+      The edge was kept. But for half a minute afterwards 90 to 99 % instead of 100: frames finished in time and shown a refresh late.
+    - That slip depends on how early a frame is handed over: 12 to 21 ms before its refresh 4 of 5,600 slip, 21 to 30 ms before 45 of 5,800 (smooth/early.py). After the return the frames came earlier, partly because 456 took the frame on its way at the moment of leaving for a short one and raised the reserve by 2 ms.
+    - The Thor's display hardware turns the picture itself (composition DEVICE with ROT_90), so 455 changes nothing there.
 455. **Android: the picture is drawn turned, as the panel is built (DES_PRETURN=0 = the system turns it; 2026-12-23).**
     - A phone's panel is upright and the game is held sideways. The swapchain was made upright for the game (preTransform IDENTITY), so the system turned every frame. On the Pixel 10 Pro XL the display hardware cannot do that
       for RGB pictures (dumpsys SurfaceFlinger: composition CLIENT, kRgbTransformNotSupported), so it was done on the GPU, 30 times a second. A frame took about 31 ms from the hand-over to the first refresh that could show it.
