@@ -13056,7 +13056,7 @@ index c4e4d849..659bb02f 100644
  /* ---- decoded state getters -------------------------------------------- */
  
 diff --git a/libs/video/rsx_draw_engine.c b/libs/video/rsx_draw_engine.c
-index 8dff6011..a7be2b5b 100644
+index 8dff6011..8cd7faf4 100644
 --- a/libs/video/rsx_draw_engine.c
 +++ b/libs/video/rsx_draw_engine.c
 @@ -11,9 +11,11 @@
@@ -13119,17 +13119,19 @@ index 8dff6011..a7be2b5b 100644
  } eng_surface;
  
  typedef struct {
-@@ -144,6 +165,9 @@ typedef struct {
+@@ -144,6 +165,11 @@ typedef struct {
      u32 depth;                  /* slices of a 3D texture, else 1 */
      u32 levels;                 /* SET_TEXTURE_FORMAT mipmap count it was built with */
      int rewritten;              /* guest bytes rewritten by the engine itself */
 +    u64 kbm_hash;               /* the content_hash kbm_file was looked up for */
 +    int kbm_file;               /* 1 + its keyboard / mouse icon file, 0 = none */
 +    int changed;                /* its guest bytes have changed since it was first cached */
++    int pending;                /* being decoded by a worker (PS3RECOMP_ENG_TEX_ASYNC): no handle yet */
++    u32 async_gen;              /* which decode job it waits for */
  
  } eng_texture;
  
-@@ -153,6 +177,7 @@ typedef struct {
+@@ -153,6 +179,7 @@ typedef struct {
      u8 fixed;
      u16 tex_used;           /* units the pixel program samples */
      u64 fp_hash;            /* eng_fp_debug_hash of the guest fragment program */
@@ -13137,7 +13139,7 @@ index 8dff6011..a7be2b5b 100644
  } eng_pipeline;
  
  typedef struct { u32 first, count; } eng_batch;
-@@ -205,6 +230,7 @@ static struct {
+@@ -205,6 +232,7 @@ static struct {
      u8* tex_staging;
      u32 tex_staging_cap;
      u8* vp_cb;
@@ -13145,7 +13147,7 @@ index 8dff6011..a7be2b5b 100644
      u8* fp_cb;
      u32 fp_cb_cap;
      u32* indices;
-@@ -706,6 +732,7 @@ static u32 eng_surface_get(u32 location, u32 offset, u32 want_w, u32 want_h,
+@@ -706,6 +734,7 @@ static u32 eng_surface_get(u32 location, u32 offset, u32 want_w, u32 want_h,
      s->color_serial = 0;
      s->guest_dirty = 0;
      s->last_use = g.frames;
@@ -13153,10 +13155,12 @@ index 8dff6011..a7be2b5b 100644
      if (slot == g.n_surfaces) g.n_surfaces++;
      { static u32 logs = 0; if (PS3_LOG_FIRST(logs, 16))
          fprintf(stderr, "[rsx engine] surface %u:0x%08X %ux%u fmt %d%s\n",
-@@ -1168,6 +1195,15 @@ static void eng_deswizzle_3d_slice(u8* dst, const u8* src, u32 w, u32 h, u32 d,
+@@ -1168,13 +1197,47 @@ static void eng_deswizzle_3d_slice(u8* dst, const u8* src, u32 w, u32 h, u32 d,
  /* One hash per cached texture per presented frame. Word-at-a-time FNV over
   * the whole span is deliberately cheap: this is a mutation detector, not a
   * content id (rsx_live_draw.c:2002-2026). */
+-static u64 eng_texture_content_hash(u32 location, u32 offset, u32 span,
+-                                    int* readable)
 +/* A read hint for the full hash below, which walks guest memory faster than
 + * the hardware prefetcher follows it. A hint has no effect on what is read or
 + * computed. */
@@ -13166,11 +13170,19 @@ index 8dff6011..a7be2b5b 100644
 +#define ENG_PREFETCH(p) ((void)0)
 +#endif
 +static int s_texhash_lanes = -1;
- static u64 eng_texture_content_hash(u32 location, u32 offset, u32 span,
-                                     int* readable)
++static void eng_texhash_lanes_init(void)
++{
++    if (s_texhash_lanes < 0) {
++        const char* e = getenv("PS3RECOMP_ENG_TEXHASH_LANES");
++        s_texhash_lanes = !(e && e[0] == '0');
++    }
++}
++/* The full hash of span bytes at src. Also run by the texture decode workers (PS3RECOMP_ENG_TEX_ASYNC),
++ * so it reads nothing but its arguments and s_texhash_lanes (set before the first worker starts). */
++static u64 eng_hash_full_ptr(const u8* src, u32 span)
  {
-@@ -1175,6 +1211,29 @@ static u64 eng_texture_content_hash(u32 location, u32 offset, u32 span,
-     if (!src) { *readable = 0; return 0; }
+-    const u8* src = span ? eng_guest_ptr(NULL, location, offset, span) : NULL;
+-    if (!src) { *readable = 0; return 0; }
      u64 hash = 1469598103934665603ull;
      u32 i = 0;
 +    /* Four independent lanes, folded at the end: the serial chain ran at one
@@ -13179,10 +13191,6 @@ index 8dff6011..a7be2b5b 100644
 +     * with this function's own earlier value for the same entry, so a
 +     * different function is just as good a mutation detector.
 +     * PS3RECOMP_ENG_TEXHASH_LANES=0 is the serial one. */
-+    if (s_texhash_lanes < 0) {
-+        const char* e = getenv("PS3RECOMP_ENG_TEXHASH_LANES");
-+        s_texhash_lanes = !(e && e[0] == '0');
-+    }
 +    if (s_texhash_lanes) {
 +        u64 h0 = hash, h1 = hash ^ 1u, h2 = hash ^ 2u, h3 = hash ^ 3u;
 +        for (; i + 32 <= span; i += 32) {
@@ -13199,12 +13207,33 @@ index 8dff6011..a7be2b5b 100644
      for (; i + 8 <= span; i += 8) {
          u64 word;
          memcpy(&word, src + i, sizeof(word));
-@@ -1192,8 +1251,13 @@ static u64 eng_texture_content_hash(u32 location, u32 offset, u32 span,
+@@ -1182,9 +1245,17 @@ static u64 eng_texture_content_hash(u32 location, u32 offset, u32 span,
+         hash *= 1099511628211ull;
+     }
+     for (; i < span; i++) { hash ^= src[i]; hash *= 1099511628211ull; }
+-    *readable = 1;
+     return hash;
+ }
++static u64 eng_texture_content_hash(u32 location, u32 offset, u32 span,
++                                    int* readable)
++{
++    const u8* src = span ? eng_guest_ptr(NULL, location, offset, span) : NULL;
++    if (!src) { *readable = 0; return 0; }
++    eng_texhash_lanes_init();
++    *readable = 1;
++    return eng_hash_full_ptr(src, span);
++}
+ 
+ /* The cheap per-frame change check: 64 bytes out of every 2 KB, plus the
+  * last 64. A rewrite of the whole texture (a video frame, a UI redraw, a
+@@ -1192,13 +1263,15 @@ static u64 eng_texture_content_hash(u32 location, u32 offset, u32 span,
   * sampled blocks is left to the full hash, which every texture still gets
   * every ENG_TEXHASH_FULL_EVERY frames. */
  #define ENG_TEXHASH_STRIDE      2048u
 -#define ENG_TEXHASH_FULL_EVERY  8u          /* a power of two */
 -#define ENG_TEXHASH_SMALL       16384u      /* at or below: full every frame */
+-static u64 eng_texture_sparse_hash(u32 location, u32 offset, u32 span,
+-                                   int* readable)
 +#define ENG_TEXHASH_FULL_EVERY  16u         /* a power of two */
 +#define ENG_TEXHASH_SMALL       2048u       /* at or below: full every frame (the sparse check reads 64 bytes of it) */
 +/* NOTES fix 302 (as rsx_live_draw.c since fixes 48 / 138): a texture whose bytes have ever changed
@@ -13212,10 +13241,32 @@ index 8dff6011..a7be2b5b 100644
 + * a title rewrites in place can change between the sparse check's samples. One that never has
 + * gets the sparse check and its full hash every 16th frame (was: every 8th, and every frame up
 + * to 16 KB), which is most of a scene's textures. */
- static u64 eng_texture_sparse_hash(u32 location, u32 offset, u32 span,
-                                    int* readable)
++static u64 eng_hash_sparse_ptr(const u8* src, u32 span)
  {
-@@ -1219,9 +1283,9 @@ static u64 eng_texture_sparse_hash(u32 location, u32 offset, u32 span,
+-    const u8* src = span ? eng_guest_ptr(NULL, location, offset, span) : NULL;
+-    if (!src) { *readable = 0; return 0; }
+     u64 hash = 1469598103934665603ull;
+     for (u32 i = 0; i + 64 <= span; i += ENG_TEXHASH_STRIDE)
+         for (u32 k = 0; k < 64; k += 8) {
+@@ -1208,9 +1281,16 @@ static u64 eng_texture_sparse_hash(u32 location, u32 offset, u32 span,
+         }
+     for (u32 i = span > 64 ? span - 64 : 0; i < span; i++)
+         hash = (hash ^ src[i]) * 1099511628211ull;
+-    *readable = 1;
+     return hash;
+ }
++static u64 eng_texture_sparse_hash(u32 location, u32 offset, u32 span,
++                                   int* readable)
++{
++    const u8* src = span ? eng_guest_ptr(NULL, location, offset, span) : NULL;
++    if (!src) { *readable = 0; return 0; }
++    *readable = 1;
++    return eng_hash_sparse_ptr(src, span);
++}
+ 
+ /* Whether a cached texture gets the full hash at this use: always when it
+  * is small or under PS3RECOMP_ENG_TEXHASH_FULL=1 (the old behaviour, read
+@@ -1219,9 +1299,9 @@ static u64 eng_texture_sparse_hash(u32 location, u32 offset, u32 span,
   * hashes of a scene's textures spread over the frames instead of landing on
   * the same one. */
  static int s_texhash_full_always;
@@ -13227,7 +13278,7 @@ index 8dff6011..a7be2b5b 100644
             (u32)(g.frames - last_full_frame) >= ENG_TEXHASH_FULL_EVERY;
  }
  
-@@ -1235,6 +1299,410 @@ static int eng_staging_reserve(u32 bytes)
+@@ -1235,6 +1315,410 @@ static int eng_staging_reserve(u32 bytes)
      return 1;
  }
  
@@ -13638,7 +13689,7 @@ index 8dff6011..a7be2b5b 100644
  /* Decode a guest texture out of guest memory and hand every face and level to
   * the backend. Returns the backend handle, or 0. `into`, when nonzero, is an
   * existing 2D texture of exactly this key to rewrite instead of creating one
-@@ -1293,6 +1761,41 @@ static u32 eng_texture_upload(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
+@@ -1293,6 +1777,41 @@ static u32 eng_texture_upload(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
      const u8* src = eng_guest_ptr(NULL, location, offset, span);
      if (!src) return 0;
  
@@ -13680,7 +13731,7 @@ index 8dff6011..a7be2b5b 100644
      const u32 handle = into ? into
          : g.be->texture_create(g.be->user, eng_texfmt(lv[0].tl.fmt), w, h, nlv, faces, remap, fmt);
      if (!handle) return 0;
-@@ -1308,6 +1811,8 @@ static u32 eng_texture_upload(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
+@@ -1308,6 +1827,8 @@ static u32 eng_texture_upload(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
              rsx_texture_decode(g.tex_staging, tl->dst_row_bytes,
                                 face + lv[m].offset, lv[m].w, lv[m].h, tl,
                                 rsx_texture_argb_is_rgba());
@@ -13689,7 +13740,7 @@ index 8dff6011..a7be2b5b 100644
              g.be->texture_upload(g.be->user, handle, f, m, lv[m].w, lv[m].h,
                                   g.tex_staging, tl->dst_row_bytes, tl->rows);
          }
-@@ -1315,6 +1820,161 @@ static u32 eng_texture_upload(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
+@@ -1315,6 +1836,401 @@ static u32 eng_texture_upload(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
      return handle;
  }
  
@@ -13835,6 +13886,246 @@ index 8dff6011..a7be2b5b 100644
 +static u32 eng_kbm_handle(eng_texture* e, u32 span) { (void)span; return e->handle; }
 +#endif
 +
++/* ---- new textures decoded off the render thread (PS3RECOMP_ENG_TEX_ASYNC) ----
++ *
++ * A texture the cache has never seen was hashed twice, decoded into the staging buffer and copied into
++ * the backend's upload ring right there in the draw that first used it. Walking into a new area of
++ * Demon's Souls that is a few hundred textures within a few frames: 100-490 ms frames on an Adreno
++ * tablet, the textures visibly arriving. With PS3RECOMP_ENG_TEX_ASYNC=1 a frame still creates new
++ * textures inline until it has spent PS3RECOMP_ENG_TEX_ASYNC_SYNC_US on them (default 2000: a few
++ * new textures never change anything); past that, a new texture becomes a pending entry, its hashes
++ * and decode run on PS3RECOMP_ENG_TEX_ASYNC_THREADS workers (default 2), and the draws that sample it
++ * are skipped until it is ready -- as RSX_VK_ASYNC_SHADERS does for a pipeline still compiling. The
++ * render thread creates and uploads the finished ones, at most PS3RECOMP_ENG_TEX_ASYNC_APPLY_US a
++ * frame (default 3000, at least one). A changed texture is still re-decoded inline, and so is any
++ * texture while texture packs are on. Not on Windows (no pthreads there): the switch is ignored. */
++#if !defined(_WIN32)
++#define ENG_TEX_ASYNC 1
++#include <pthread.h>
++#endif
++static void eng_clock_now(struct timespec* ts);
++static u64 eng_ns_now(void)
++{
++    struct timespec ts;
++    eng_clock_now(&ts);
++    return (u64)ts.tv_sec * 1000000000ull + (u64)ts.tv_nsec;
++}
++static int s_tex_async_on = -1;          /* PS3RECOMP_ENG_TEX_ASYNC, read at the first new texture */
++static u64 s_tex_sync_budget_ns, s_tex_apply_budget_ns;
++static u64 s_tex_sync_ns, s_tex_apply_ns; /* spent this frame (eng_present resets them) */
++static u32 s_tex_apply_n;                /* applied this frame */
++static int s_tex_async_ok;               /* this bind may leave a new texture pending */
++static int s_tex_pending_hit;            /* a texture of this draw is still being decoded */
++static u32 s_tex_async_gen;              /* the last pending entry's async_gen */
++
++static int eng_tex_async_enabled(void)
++{
++    if (s_tex_async_on < 0) {
++        const char* e = getenv("PS3RECOMP_ENG_TEX_ASYNC");
++        s_tex_async_on = e && e[0] == '1';
++        const char* b = getenv("PS3RECOMP_ENG_TEX_ASYNC_SYNC_US");
++        s_tex_sync_budget_ns = (u64)(b && *b ? strtoul(b, NULL, 0) : 2000ul) * 1000ull;
++        const char* a = getenv("PS3RECOMP_ENG_TEX_ASYNC_APPLY_US");
++        s_tex_apply_budget_ns = (u64)(a && *a ? strtoul(a, NULL, 0) : 3000ul) * 1000ull;
++#ifndef ENG_TEX_ASYNC
++        s_tex_async_on = 0;
++#endif
++        if (s_tex_async_on)
++            fprintf(stderr, "[rsx engine] new textures decoded off the render thread past %llu us a frame "
++                    "(PS3RECOMP_ENG_TEX_ASYNC)\n", (unsigned long long)(s_tex_sync_budget_ns / 1000ull));
++    }
++    return s_tex_async_on;
++}
++
++#ifdef ENG_TEX_ASYNC
++typedef struct eng_tex_job {
++    struct eng_tex_job* next;
++    u32 index, gen;                      /* g.textures[index], while its async_gen is still gen */
++    const u8* src;
++    u32 span, fmt, w, h, remap, faces, face_stride, nlv;
++    int argb_rgba;
++    rsx_tex_level lv[RSX_MAX_TEXTURE_LEVELS];
++    u8* out;                             /* the decoded levels, face by face, level by level */
++    u64 content_hash, sparse_hash;
++} eng_tex_job;
++
++static struct {
++    pthread_mutex_t mu;
++    pthread_cond_t cv;
++    eng_tex_job *todo, *todo_tail, *done, *done_tail;
++    pthread_t thr[4];
++    int n_thr, stop;
++    u32 done_n;                          /* jobs on the done list (read without the lock) */
++    u64 n_async, n_applied, n_dropped;
++} s_ta = { PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, NULL, NULL, NULL, NULL, {0}, 0, 0, 0, 0, 0, 0 };
++
++static void eng_tex_job_run(eng_tex_job* j)
++{
++    j->content_hash = eng_hash_full_ptr(j->src, j->span);
++    j->sparse_hash = eng_hash_sparse_ptr(j->src, j->span);
++    size_t total = 0;
++    for (u32 m = 0; m < j->nlv; m++)
++        total += (size_t)j->lv[m].tl.dst_row_bytes * j->lv[m].tl.rows;
++    total *= j->faces;
++    j->out = total ? (u8*)malloc(total) : NULL;
++    if (!j->out) return;
++    u8* dst = j->out;
++    for (u32 f = 0; f < j->faces; f++) {
++        const u8* face = j->src + (size_t)f * j->face_stride;
++        for (u32 m = 0; m < j->nlv; m++) {
++            const rsx_tex_layout* tl = &j->lv[m].tl;
++            rsx_texture_decode(dst, tl->dst_row_bytes, face + j->lv[m].offset,
++                               j->lv[m].w, j->lv[m].h, tl, j->argb_rgba);
++            dst += (size_t)tl->dst_row_bytes * tl->rows;
++        }
++    }
++}
++
++static void* eng_tex_worker(void* arg)
++{
++    (void)arg;
++#if defined(__APPLE__)
++    pthread_setname_np("rsx_tex_decode");
++#else
++    pthread_setname_np(pthread_self(), "rsx_tex_decode");
++#endif
++    pthread_mutex_lock(&s_ta.mu);
++    for (;;) {
++        while (!s_ta.todo && !s_ta.stop) pthread_cond_wait(&s_ta.cv, &s_ta.mu);
++        if (s_ta.stop) break;
++        eng_tex_job* j = s_ta.todo;
++        s_ta.todo = j->next;
++        if (!s_ta.todo) s_ta.todo_tail = NULL;
++        pthread_mutex_unlock(&s_ta.mu);
++        eng_tex_job_run(j);
++        pthread_mutex_lock(&s_ta.mu);
++        j->next = NULL;
++        if (s_ta.done_tail) s_ta.done_tail->next = j; else s_ta.done = j;
++        s_ta.done_tail = j;
++        __atomic_add_fetch(&s_ta.done_n, 1u, __ATOMIC_RELEASE);
++    }
++    pthread_mutex_unlock(&s_ta.mu);
++    return NULL;
++}
++
++static int eng_tex_async_start(void)
++{
++    if (s_ta.n_thr) return 1;
++    const char* e = getenv("PS3RECOMP_ENG_TEX_ASYNC_THREADS");
++    long n = e && *e ? strtol(e, NULL, 0) : 2;
++    if (n < 1) n = 1;
++    if (n > 4) n = 4;
++    eng_texhash_lanes_init();             /* the workers read it */
++    s_ta.stop = 0;
++    for (long i = 0; i < n; i++)
++        if (pthread_create(&s_ta.thr[s_ta.n_thr], NULL, eng_tex_worker, NULL) == 0) s_ta.n_thr++;
++    if (!s_ta.n_thr) {
++        fprintf(stderr, "[rsx engine] texture decode workers could not start: textures decoded inline\n");
++        s_tex_async_on = 0;
++    }
++    return s_ta.n_thr > 0;
++}
++
++/* Queues the decode of a new texture for entry `index`; 0 when it cannot (the caller decodes inline). */
++static int eng_tex_async_enqueue(u32 index, u32 gen, u32 location, u32 offset, u32 fmt, u32 w, u32 h,
++                                 u32 levels, u32 pitch, int cube, u32 remap, u32 span)
++{
++    if (!eng_tex_async_start()) return 0;
++    eng_tex_job* j = (eng_tex_job*)calloc(1, sizeof *j);
++    if (!j) return 0;
++    j->nlv = rsx_texture_mip_chain(fmt, w, h, levels, pitch, j->lv);
++    j->src = eng_guest_ptr(NULL, location, offset, span);
++    if (!j->nlv || !j->lv[0].tl.face_bytes || !j->src) { free(j); return 0; }
++    j->index = index; j->gen = gen; j->span = span;
++    j->fmt = fmt; j->w = w; j->h = h; j->remap = remap;
++    j->faces = cube ? 6u : 1u;
++    j->face_stride = cube ? rsx_texture_cube_face_stride(fmt, w, h, levels, pitch) : 0u;
++    j->argb_rgba = rsx_texture_argb_is_rgba();
++    pthread_mutex_lock(&s_ta.mu);
++    if (s_ta.todo_tail) s_ta.todo_tail->next = j; else s_ta.todo = j;
++    s_ta.todo_tail = j;
++    s_ta.n_async++;
++    pthread_cond_signal(&s_ta.cv);
++    pthread_mutex_unlock(&s_ta.mu);
++    return 1;
++}
++
++/* Creates and uploads the textures the workers have finished, within this frame's budget. */
++static void eng_tex_async_apply(void)
++{
++    if (!__atomic_load_n(&s_ta.done_n, __ATOMIC_ACQUIRE)) return;
++    const u64 t0 = eng_ns_now();
++    for (;;) {
++        if (s_tex_apply_n && s_tex_apply_ns + (eng_ns_now() - t0) >= s_tex_apply_budget_ns) break;
++        pthread_mutex_lock(&s_ta.mu);
++        eng_tex_job* j = s_ta.done;
++        if (j) {
++            s_ta.done = j->next;
++            if (!s_ta.done) s_ta.done_tail = NULL;
++            __atomic_sub_fetch(&s_ta.done_n, 1u, __ATOMIC_RELEASE);
++        }
++        pthread_mutex_unlock(&s_ta.mu);
++        if (!j) break;
++        eng_texture* e = j->index < g.n_textures ? &g.textures[j->index] : NULL;
++        if (e && e->pending && e->async_gen == j->gen) {
++            u32 handle = 0;
++            if (j->out)
++                handle = g.be->texture_create(g.be->user, eng_texfmt(j->lv[0].tl.fmt), j->w, j->h,
++                                              j->nlv, j->faces, j->remap, j->fmt);
++            if (handle) {
++                const u8* p = j->out;
++                for (u32 f = 0; f < j->faces; f++)
++                    for (u32 m = 0; m < j->nlv; m++) {
++                        const rsx_tex_layout* tl = &j->lv[m].tl;
++                        g.be->texture_upload(g.be->user, handle, f, m, j->lv[m].w, j->lv[m].h,
++                                             p, tl->dst_row_bytes, tl->rows);
++                        p += (size_t)tl->dst_row_bytes * tl->rows;
++                    }
++            }
++            e->pending = 0;
++            e->handle = handle;
++            e->content_hash = j->content_hash;
++            e->sparse_hash = j->sparse_hash;
++            e->last_hash_frame = g.frames - 1u;   /* its next use checks the bytes again */
++            s_ta.n_applied++;
++            s_tex_apply_n++;
++        } else {
++            s_ta.n_dropped++;                     /* evicted (or the cache reset) meanwhile */
++        }
++        free(j->out);
++        free(j);
++    }
++    s_tex_apply_ns += eng_ns_now() - t0;
++}
++
++static void eng_tex_async_shutdown(void)
++{
++    if (!s_ta.n_thr) return;
++    pthread_mutex_lock(&s_ta.mu);
++    s_ta.stop = 1;
++    pthread_cond_broadcast(&s_ta.cv);
++    pthread_mutex_unlock(&s_ta.mu);
++    for (int i = 0; i < s_ta.n_thr; i++) pthread_join(s_ta.thr[i], NULL);
++    s_ta.n_thr = 0;
++    s_ta.stop = 0;
++    eng_tex_job* lists[2] = { s_ta.todo, s_ta.done };
++    for (int k = 0; k < 2; k++)
++        for (eng_tex_job* j = lists[k]; j; ) { eng_tex_job* n = j->next; free(j->out); free(j); j = n; }
++    s_ta.todo = s_ta.todo_tail = s_ta.done = s_ta.done_tail = NULL;
++    s_ta.done_n = 0;
++}
++#else
++static int eng_tex_async_enqueue(u32 index, u32 gen, u32 location, u32 offset, u32 fmt, u32 w, u32 h,
++                                 u32 levels, u32 pitch, int cube, u32 remap, u32 span)
++{
++    (void)index; (void)gen; (void)location; (void)offset; (void)fmt; (void)w; (void)h;
++    (void)levels; (void)pitch; (void)cube; (void)remap; (void)span;
++    return 0;
++}
++static void eng_tex_async_apply(void) {}
++static void eng_tex_async_shutdown(void) {}
++#endif
++
 +static u32 eng_tex_cap(void)
 +{
 +    static u32 cap;
@@ -13851,7 +14142,19 @@ index 8dff6011..a7be2b5b 100644
  /* The cache slot for a texture unit's bytes, keyed on where they are and what
   * the registers say they are. An already-cached entry is re-hashed at most
   * once per presented frame and re-decoded when the guest changed it, which is
-@@ -1375,19 +2035,20 @@ static u32 eng_texture_slot(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
+@@ -1357,6 +2273,11 @@ static u32 eng_texture_slot(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
+ #undef ENG_TEXTURE_KEY_MATCHES
+     if (hit) {
+         eng_texture* e = hit;
++        if (e->pending) {                 /* a worker is still decoding it: the draw waits */
++            s_tex_pending_hit = 1;
++            e->last_use_serial = ++g.texture_use_serial;
++            return 0;
++        }
+         if (e->handle && e->last_hash_frame != g.frames) {
+             /* Every cached texture used to be hashed in full every frame;
+              * in a big scene that is hundreds of MB a second for the few
+@@ -1375,19 +2296,20 @@ static u32 eng_texture_slot(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
                  hash = ~e->content_hash;
                  e->rewritten = 0;
              } else if (readable && (sparse != e->sparse_hash ||
@@ -13874,7 +14177,7 @@ index 8dff6011..a7be2b5b 100644
                  const u32 fresh = eng_texture_upload(location, offset, fmt, w, h,
                                                       levels, pitch, cube, remap, depth, into);
                  if (fresh && !into) {
-@@ -1399,12 +2060,12 @@ static u32 eng_texture_slot(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
+@@ -1399,12 +2321,12 @@ static u32 eng_texture_slot(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
              }
          }
          e->last_use_serial = ++g.texture_use_serial;
@@ -13889,16 +14192,38 @@ index 8dff6011..a7be2b5b 100644
          index = g.n_textures++;
      } else {
          index = 0;
-@@ -1428,7 +2089,7 @@ static u32 eng_texture_slot(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
+@@ -1422,13 +2344,29 @@ static u32 eng_texture_slot(u32 location, u32 offset, u32 fmt, u32 w, u32 h,
+     e.last_hash_frame = g.frames;
+     e.last_full_frame = g.frames - (index & (ENG_TEXHASH_FULL_EVERY - 1u));
+     e.last_use_serial = ++g.texture_use_serial;
++    /* Past this frame's inline budget, the decode goes to a worker (PS3RECOMP_ENG_TEX_ASYNC). */
++    if (s_tex_async_ok && depth <= 1 && eng_tex_async_enabled() &&
++        s_tex_sync_ns >= s_tex_sync_budget_ns && !eng_mods_wanted()) {
++        e.pending = 1;
++        e.async_gen = ++s_tex_async_gen;
++        if (eng_tex_async_enqueue(index, e.async_gen, location, offset, fmt, w, h, levels, pitch,
++                                  cube, remap, span)) {
++            if (evicted) g.be->texture_release(g.be->user, evicted);
++            g.textures[index] = e;
++            s_tex_pending_hit = 1;
++            return 0;
++        }
++        e.pending = 0;                    /* could not queue it: decoded here, as before */
++    }
++    const u64 t_sync = s_tex_async_on > 0 ? eng_ns_now() : 0;
+     { int readable = 0;
+       e.content_hash = eng_texture_content_hash(location, offset, span, &readable);
+       e.sparse_hash = eng_texture_sparse_hash(location, offset, span, &readable); }
      e.handle = eng_texture_upload(location, offset, fmt, w, h, levels, pitch,
                                    cube, remap, depth, 0u);
++    if (t_sync) s_tex_sync_ns += eng_ns_now() - t_sync;
      if (e.handle && evicted) g.be->texture_release(g.be->user, evicted);
 -    if (e.handle || !evicted) g.textures[index] = e;
 +    if (e.handle || !evicted) { g.textures[index] = e; return eng_kbm_handle(&g.textures[index], span); }
      return e.handle;
  }
  
-@@ -1489,6 +2150,106 @@ static int eng_surface_to_guest(u32 slot)
+@@ -1489,6 +2427,106 @@ static int eng_surface_to_guest(u32 slot)
      return 1;
  }
  
@@ -14005,7 +14330,7 @@ index 8dff6011..a7be2b5b 100644
  static float* s_depth_rows;
  static u32 s_depth_cap;
  
-@@ -1629,6 +2390,33 @@ static void eng_decode_sampler(u32 filter, u32 wrap, u32 control0,
+@@ -1629,6 +2667,33 @@ static void eng_decode_sampler(u32 filter, u32 wrap, u32 control0,
  
  /* ---- pipelines ----------------------------------------------------------- */
  
@@ -14039,7 +14364,7 @@ index 8dff6011..a7be2b5b 100644
  static u32 eng_vtex_mask(void)
  {
      u32 mask = 0;
-@@ -1649,7 +2437,7 @@ static u32 eng_unnorm_units(u32 dim[RSX_DSP_NUM_TEXTURES][3])
+@@ -1649,7 +2714,7 @@ static u32 eng_unnorm_units(u32 dim[RSX_DSP_NUM_TEXTURES][3])
      u32 mask = 0;
      for (u32 u = 0; u < RSX_DSP_NUM_TEXTURES; u++) {
          rsx_dsp_texture t;
@@ -14048,7 +14373,7 @@ index 8dff6011..a7be2b5b 100644
          dim[u][0] = dim[u][1] = dim[u][2] = 0;
          if (!t.enabled || !(t.format & RSX_TEX_FMT_UNNORM) || !t.width || !t.height)
              continue;
-@@ -1671,7 +2459,7 @@ static u32 eng_volume_mask(void)
+@@ -1671,7 +2736,7 @@ static u32 eng_volume_mask(void)
      u32 mask = 0;
      for (u32 u = 0; u < RSX_DSP_NUM_TEXTURES; u++) {
          rsx_dsp_texture t;
@@ -14057,7 +14382,7 @@ index 8dff6011..a7be2b5b 100644
          if (t.enabled && !t.cubemap && t.dimension == 3 && t.depth > 1 && t.width && t.height)
              mask |= 1u << u;
      }
-@@ -1683,7 +2471,7 @@ static u32 eng_cube_mask(void)
+@@ -1683,7 +2748,7 @@ static u32 eng_cube_mask(void)
      u32 mask = 0;
      for (u32 u = 0; u < RSX_DSP_NUM_TEXTURES; u++) {
          rsx_dsp_texture t;
@@ -14066,7 +14391,7 @@ index 8dff6011..a7be2b5b 100644
          /* A cube face is square by construction, so a non-square image
           * cannot be one; the fragment program is compiled against this mask
           * and a texturecube slot filled with a 2D texture is a validation
-@@ -1694,20 +2482,170 @@ static u32 eng_cube_mask(void)
+@@ -1694,20 +2759,170 @@ static u32 eng_cube_mask(void)
      return mask;
  }
  
@@ -14240,7 +14565,7 @@ index 8dff6011..a7be2b5b 100644
      }
  
      /* A zero SET_SHADER_PROGRAM is "none", not "the program at offset 0": the
-@@ -1715,13 +2653,24 @@ static int eng_guest_programs(const u8** out_vp, u32* out_vp_instrs,
+@@ -1715,13 +2930,24 @@ static int eng_guest_programs(const u8** out_vp, u32* out_vp_instrs,
       * never read back as zero. */
      const u8* fp_uc = NULL;
      u32 fp_size = 0;
@@ -14268,7 +14593,7 @@ index 8dff6011..a7be2b5b 100644
      }
  
      if (out_vp) *out_vp = vp_uc;
-@@ -1739,10 +2688,20 @@ static void eng_vertex_layout(rsx_vertex_layout_plan* layout)
+@@ -1739,10 +2965,20 @@ static void eng_vertex_layout(rsx_vertex_layout_plan* layout)
      const u8* uc = NULL;
      u32 instrs = 0;
      if (eng_guest_programs(&uc, &instrs, NULL, NULL)) {
@@ -14293,7 +14618,7 @@ index 8dff6011..a7be2b5b 100644
      }
      rsx_vertex_layout_plan_init(layout, mask);
  }
-@@ -1910,11 +2869,22 @@ static u64 eng_fp_debug_hash(const u8* fp_uc, u32 fp_size)
+@@ -1910,11 +3146,22 @@ static u64 eng_fp_debug_hash(const u8* fp_uc, u32 fp_size)
      return fp_uc && fp_size
          ? rsx_fp_structural_hash(fp_uc, fp_size, 1469598103934665603ull) : 0;
  }
@@ -14318,7 +14643,7 @@ index 8dff6011..a7be2b5b 100644
  {
      *out_fixed = 1;
      *out_tex_used = 0;
-@@ -1934,27 +2904,69 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+@@ -1934,27 +3181,69 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
      const u32 vtex_mask = eng_vtex_mask();
      /* BRB/CLB outcomes are baked into the program: the branch bits are
       * identity only for a program that tests them. */
@@ -14393,7 +14718,7 @@ index 8dff6011..a7be2b5b 100644
      for (u32 u = 0; u < RSX_DSP_NUM_TEXTURES; ++u)
          if (!(gamma_units & (1u << u))) gamma_masks[u] = 0;
      /* Texture sign expansion: SET_TEXTURE_ADDRESS's UNSIGNED_REMAP_BIASED
-@@ -1962,10 +2974,18 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+@@ -1962,10 +3251,18 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
       * gamma: only units the program samples count. */
      u8 expand_masks[RSX_DSP_NUM_TEXTURES] = {0};
      if (!fixed) for (u32 u = 0; u < RSX_DSP_NUM_TEXTURES; ++u) {
@@ -14414,7 +14739,7 @@ index 8dff6011..a7be2b5b 100644
      for (u32 u = 0; u < RSX_DSP_NUM_TEXTURES; ++u)
          if (!(expand_units & (1u << u))) expand_masks[u] = 0;
  
-@@ -1979,14 +2999,49 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+@@ -1979,14 +3276,49 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
              unnorm_dim[u][0] = unnorm_dim[u][1] = unnorm_dim[u][2] = 0;
  
      g.fp_constants.count = 0;
@@ -14467,7 +14792,7 @@ index 8dff6011..a7be2b5b 100644
      const int wpos_scaled = !fixed && (wpos_grid[0] > 1u || wpos_grid[1] > 1u);
  
      /* Identity: the vertex program's own bytes, the fragment program's
-@@ -2001,8 +3056,15 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+@@ -2001,8 +3333,15 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
      } else {
          key = eng_vp_hash(vp_uc, vp_instrs * 16u, key);
          if (vp_branch_bits_used) key = eng_fnv1a(&vp_branch_bits, sizeof vp_branch_bits, key);
@@ -14485,7 +14810,7 @@ index 8dff6011..a7be2b5b 100644
          const u32 fp_ctrl_key = fp_ctrl & 0x4Eu; /* colour width and fragment depth export */
          key = eng_fnv1a(&fp_ctrl_key, sizeof fp_ctrl_key, key);
          if (srgb_output) key = eng_fnv1a(&srgb_output, sizeof srgb_output, key);
-@@ -2013,6 +3075,7 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+@@ -2013,6 +3352,7 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
          if (shadow_mask) {
              key = eng_fnv1a(&shadow_mask, sizeof shadow_mask, key);
              key = eng_fnv1a(shadow, sizeof shadow, key);
@@ -14493,7 +14818,7 @@ index 8dff6011..a7be2b5b 100644
          }
          key = eng_fnv1a(&vtex_mask, sizeof vtex_mask, key);
          if (ucp) key = eng_fnv1a(&ucp, sizeof ucp, key);
-@@ -2028,17 +3091,48 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+@@ -2028,17 +3368,48 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
      key = eng_fnv1a(&rt_count, sizeof rt_count, key);
      key = rsx_draw_engine_hash_render_state(rs, key);
  
@@ -14544,7 +14869,7 @@ index 8dff6011..a7be2b5b 100644
  
      u32 handle = 0;
      int vi = 1, fi = 1;
-@@ -2062,9 +3156,43 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+@@ -2062,9 +3433,43 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
                  shadow_mask ? shadow : NULL, gamma_masks, expand_units ? expand_masks : NULL,
                  s_ps_hlsl, sizeof s_ps_hlsl, &nconst);
          if (fi > 0 && nconst != g.fp_constants.count) fi = -1;
@@ -14589,7 +14914,7 @@ index 8dff6011..a7be2b5b 100644
          if (fi > 0 && rsx_fp_apply_unnorm_scale(s_ps_hlsl, sizeof s_ps_hlsl, unnorm_mask,
                                                  (const u32 (*)[3])unnorm_dim, cube_mask,
                                                  vol_mask) < 0)
-@@ -2080,7 +3208,13 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+@@ -2080,7 +3485,13 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
      if (vi > 0 && fi > 0)
          handle = g.be->pipeline_create(g.be->user, s_vs_hlsl, s_ps_hlsl, rs,
                                         layout, layout->stride, rt_fmt, rt_count);
@@ -14604,7 +14929,7 @@ index 8dff6011..a7be2b5b 100644
      /* RSX_ENGINE_SHADER_DUMP=<existing dir>: each new pipeline's two programs
       * as <dir>/pipe<handle>.vs.hlsl and .ps.hlsl, the handle being the one
       * RSX_ENGINE_PASS_DUMP's index names, and a guest fragment program's own
-@@ -2119,10 +3253,16 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+@@ -2119,10 +3530,16 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
                  vi, fi, nconst, (unsigned long long)fp_hash,
                  handle ? "ok" : "FAILED (draw dropped)"); }
  
@@ -14621,7 +14946,7 @@ index 8dff6011..a7be2b5b 100644
      g.pipelines[g.n_pipelines].tex_used =
          (u16)(fixed ? 0xFFFFu : eng_sampled_units(s_ps_hlsl));
      *out_tex_used = g.pipelines[g.n_pipelines].tex_used;
-@@ -2137,6 +3277,19 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
+@@ -2137,6 +3554,19 @@ static u32 eng_pipeline_get(const rsx_vertex_layout_plan* layout,
  
  static void dc_reset(void)
  {
@@ -14641,7 +14966,7 @@ index 8dff6011..a7be2b5b 100644
      dc.n_arr = dc.n_idx = dc.n_packets = 0;
      dc.n_refs = dc.n_source_refs = dc.n_verts = dc.n_cuts = 0;
      dc.refs_remapped = 0;
-@@ -2244,6 +3397,491 @@ static int dc_reserve_indices(u32 count)
+@@ -2244,6 +3674,491 @@ static int dc_reserve_indices(u32 count)
      return 1;
  }
  
@@ -15133,7 +15458,7 @@ index 8dff6011..a7be2b5b 100644
  /* Turn this group's batches into a reference list, recording a CUT rather
   * than fetching a phantom vertex wherever the restart sentinel appears, then
   * collapse repeated references and fetch each unique vertex once.
-@@ -2326,6 +3964,9 @@ static void dc_fetch(const rsx_vertex_layout_plan* layout, int allow_remap)
+@@ -2326,6 +4241,9 @@ static void dc_fetch(const rsx_vertex_layout_plan* layout, int allow_remap)
      rsx_vertex_fetch_plan_init(&dc.fetch_plan, &g.rsx, layout, eng_guest_ptr, NULL);
      rsx_vertex_fetch_plan_set_inline(&dc.fetch_plan, &g.rsx, dc.inl, dc.inl_bytes);
      rsx_vertex_fetch_plan_prepare(&dc.fetch_plan, dc.refs, dc.n_refs);
@@ -15143,8 +15468,12 @@ index 8dff6011..a7be2b5b 100644
      if (!dc_reserve_verts((u64)dc.n_refs * layout->stride)) {
          dc.fetch_ok = 0;
          return;
-@@ -2474,7 +4115,7 @@ static u32 sink_bind_textures(const u32* target_slots, u32 n_targets,
+@@ -2472,9 +4390,11 @@ static u32 sink_bind_textures(const u32* target_slots, u32 n_targets,
+ {
+     u32 mask = 0;
      u32 feedback[RSX_BE_MAX_COLOR_TARGETS] = {0};
++    s_tex_pending_hit = 0;
++    eng_tex_async_apply();                /* textures the decode workers have finished */
      for (u32 u = 0; u < RSX_BE_MAX_TEXTURES; u++) {
          rsx_dsp_texture t;
 -        rsx_dsp_get_texture(&g.rsx, u, &t);
@@ -15152,7 +15481,23 @@ index 8dff6011..a7be2b5b 100644
          /* A unit left enabled by an earlier draw but not sampled by this
           * program is skipped: resolving it would cost a cache check, and an
           * aliased surface a store to guest memory, for nothing. */
-@@ -2873,9 +4514,9 @@ static void pd_note(const u32* targets, u32 n_targets, u32 zslot,
+@@ -2593,11 +4513,15 @@ static u32 sink_bind_textures(const u32* target_slots, u32 n_targets,
+                 }
+             if (textures[u]) continue;
+         }
++        s_tex_async_ok = 1;               /* an ordinary texture: a new one may be decoded off-thread */
+         textures[u] = eng_texture_slot(t.location, t.offset, t.format,
+                                        t.width, t.height, t.mipmaps, t.pitch,
+                                        (int)t.cubemap, t.remap & 0xFFFFu,
+                                        (t.dimension == 3 && !t.cubemap) ? t.depth : 1u);
++        s_tex_async_ok = 0;
+     }
++    /* A texture still being decoded: skip the draw (it is drawn once the texture is in). */
++    if (s_tex_pending_hit) { s_tex_pending_hit = 0; return ENG_INVALID; }
+     return mask;
+ }
+ 
+@@ -2873,9 +4797,9 @@ static void pd_note(const u32* targets, u32 n_targets, u32 zslot,
      }
      if (s_pd.draws_log) {
          fprintf(s_pd.draws_log, "pass %03u draw %u: pipe %u cmask %08X blend %u %X/%X"
@@ -15164,7 +15509,7 @@ index 8dff6011..a7be2b5b 100644
          if (rsx_dsp_reg(&g.rsx, M_POLY_OFFSET_FILL) & 1u) {
              const u32 f = rsx_dsp_reg(&g.rsx, M_POLY_OFFSET_FACTOR);
              const u32 b = rsx_dsp_reg(&g.rsx, M_POLY_OFFSET_BIAS);
-@@ -3022,10 +4663,156 @@ static void eng_log_rect_clear(const char* what, const u32 rc[4], u32 w, u32 h)
+@@ -3022,10 +4946,156 @@ static void eng_log_rect_clear(const char* what, const u32 rc[4], u32 w, u32 h)
                  what, rc[0], rc[1], rc[2], rc[3], w, h);
  }
  
@@ -15321,7 +15666,7 @@ index 8dff6011..a7be2b5b 100644
      /* Mixed geometry sources have no defined concatenation here. Reject the
       * whole group instead of drawing partial/misordered geometry. */
      if (dc.n_immediate && (dc.n_arr || dc.n_idx || dc.inl_bytes ||
-@@ -3051,11 +4838,34 @@ static void sink_end(void* user, const rsx_dispatch* r)
+@@ -3051,11 +5121,34 @@ static void sink_end(void* user, const rsx_dispatch* r)
  
      rsx_vertex_layout_plan layout;
      eng_vertex_layout(&layout);
@@ -15356,7 +15701,7 @@ index 8dff6011..a7be2b5b 100644
      if (rebuild) {
          if (!eng_topology_rebuild(prim, dc.refs_remapped, &indexed)) return;
          n_draw = indexed
-@@ -3089,10 +4899,21 @@ static void sink_end(void* user, const rsx_dispatch* r)
+@@ -3089,10 +5182,21 @@ static void sink_end(void* user, const rsx_dispatch* r)
      u64 fp_hash = 0;
      const u32 pipeline = eng_pipeline_get(&layout, &rs,
                                            eng_surface_format(sf.color_format),
@@ -15379,7 +15724,7 @@ index 8dff6011..a7be2b5b 100644
  
      /* Textures before any pipeline or target binding: a cache refresh can
       * replace a resource, and the backend is free to submit while doing it. */
-@@ -3110,7 +4931,11 @@ static void sink_end(void* user, const rsx_dispatch* r)
+@@ -3110,7 +5214,11 @@ static void sink_end(void* user, const rsx_dispatch* r)
      const u32 vtex_mask = sink_bind_vertex_textures(eng_vtex_mask(), vtextures,
                                                      vsamplers);
  
@@ -15391,7 +15736,7 @@ index 8dff6011..a7be2b5b 100644
          if (!dc_reserve_indices(n_draw)) return;
          rsx_draw_engine_write_topology_indices(
              prim, dc.n_source_refs, dc.cuts, dc.n_cuts,
-@@ -3136,7 +4961,7 @@ static void sink_end(void* user, const rsx_dispatch* r)
+@@ -3136,7 +5244,7 @@ static void sink_end(void* user, const rsx_dispatch* r)
          xf[5] = -((vp.translate[1] - Hv * 0.5f) / (Hv * 0.5f));
          xf[6] = vp.translate[2];
      }
@@ -15400,7 +15745,7 @@ index 8dff6011..a7be2b5b 100644
      memcpy(g.vp_cb + RSX_DSP_NUM_CONSTANTS * 16u, xf, sizeof xf);
  
      /* The buffered fragment constants, then fp_alpha: the layout
-@@ -3224,13 +5049,31 @@ static void sink_end(void* user, const rsx_dispatch* r)
+@@ -3224,13 +5332,31 @@ static void sink_end(void* user, const rsx_dispatch* r)
                               sf.depth_format == 1u ? 16u : 24u);
      }
  
@@ -15432,7 +15777,22 @@ index 8dff6011..a7be2b5b 100644
  
      if (rs.color_mask) eng_surfaces_wrote(targets, n_targets);
      if (zslot != ENG_INVALID && rs.depth_test && rs.depth_write) {
-@@ -3375,10 +5218,14 @@ static void eng_present(u32 buffer_id)
+@@ -3363,6 +5489,14 @@ static u32 eng_present_surface(u32 buffer_id)
+ static void eng_present(u32 buffer_id)
+ {
+     if (!g.ready) return;
++    s_tex_sync_ns = s_tex_apply_ns = 0;   /* PS3RECOMP_ENG_TEX_ASYNC: each frame's budgets */
++    s_tex_apply_n = 0;
++#ifdef ENG_TEX_ASYNC
++    if (s_ta.n_async && (g.frames % 600u) == 0)
++        fprintf(stderr, "[rsx engine] textures decoded off-thread: %llu queued, %llu in, %llu dropped\n",
++                (unsigned long long)s_ta.n_async, (unsigned long long)s_ta.n_applied,
++                (unsigned long long)s_ta.n_dropped);
++#endif
+     const u32 target = eng_present_surface(buffer_id);
+     if (target == ENG_INVALID) return;
+     g.surfaces[target].last_use = g.frames;
+@@ -3375,10 +5509,14 @@ static void eng_present(u32 buffer_id)
                      i, g.surfaces[i].location, g.surfaces[i].offset,
                      g.surfaces[i].w, g.surfaces[i].h, g.surfaces[i].handle);
      }
@@ -15447,7 +15807,7 @@ index 8dff6011..a7be2b5b 100644
      g.last_guest_draws = g.guest_draws;
      g.guest_draws = 0;
  }
-@@ -3392,6 +5239,39 @@ static void sink_flip(void* user, const rsx_dispatch* r, u32 arg)
+@@ -3392,6 +5530,39 @@ static void sink_flip(void* user, const rsx_dispatch* r, u32 arg)
  
  /* ---- public API ---------------------------------------------------------- */
  
@@ -15487,7 +15847,12 @@ index 8dff6011..a7be2b5b 100644
  void rsx_draw_engine_set_backend(const rsx_draw_backend* backend)
  {
      g.be = backend;
-@@ -3432,6 +5312,7 @@ int rsx_draw_engine_init(u32 width, u32 height)
+@@ -3428,10 +5599,12 @@ int rsx_draw_engine_init(u32 width, u32 height)
+     g.height = height ? height : 720;
+     { const char* e = getenv("PS3RECOMP_ENG_TEXHASH_FULL");
+       s_texhash_full_always = e && *e && strcmp(e, "0") != 0; }
++    s_tex_async_on = -1;                  /* PS3RECOMP_ENG_TEX_ASYNC: read again at the first new texture */
+     { const char* e = getenv("PS3RECOMP_ENG_DEPTH_VIA_GUEST");
        s_depth_via_guest = e && *e && strcmp(e, "0") != 0; }
      g.vp_cb = (u8*)calloc(1, ENG_VP_CB_BYTES);
      if (!g.vp_cb) return -1;
@@ -15495,15 +15860,18 @@ index 8dff6011..a7be2b5b 100644
      if (g.be->init && g.be->init(g.be->user, g.width, g.height) != 0) {
          free(g.vp_cb); g.vp_cb = NULL;
          return -1;
-@@ -3460,6 +5341,7 @@ void rsx_draw_engine_shutdown(void)
+@@ -3458,8 +5631,10 @@ int rsx_draw_engine_init(u32 width, u32 height)
+ void rsx_draw_engine_shutdown(void)
+ {
      if (!g.be) return;
++    eng_tex_async_shutdown();             /* the decode workers first: they read guest memory */
      if (g.ready && g.be->submit_and_wait)
          g.be->submit_and_wait(g.be->user, RSX_BE_FLUSH_SHUTDOWN);
 +    s_fdefer_n = 0;                       /* the backend frees its tickets' staging */
      for (u32 i = 0; i < g.n_textures; i++)
          if (g.textures[i].handle) g.be->texture_release(g.be->user, g.textures[i].handle);
      for (u32 i = 0; i < g.n_pipelines; i++)
-@@ -3478,15 +5360,50 @@ void rsx_draw_engine_shutdown(void)
+@@ -3478,15 +5653,50 @@ void rsx_draw_engine_shutdown(void)
      free(dc.refs); free(dc.cuts); free(dc.verts); free(dc.immediate);
      rsx_vertex_remap_destroy(&dc.ref_remap);
      memset(&dc, 0, sizeof dc);
@@ -15554,7 +15922,7 @@ index 8dff6011..a7be2b5b 100644
      /* The subchannel is a binding slot, not an engine selector, and a title
       * whose SPU-built command lists bind NV4097 elsewhere would otherwise
       * store its state in the wrong register bank.  Standard NV4097 methods
-@@ -3494,9 +5411,61 @@ void rsx_draw_engine_method(u32 method, u32 arg)
+@@ -3494,9 +5704,61 @@ void rsx_draw_engine_method(u32 method, u32 arg)
       * (0xE9xx, 0xEBxx) encode the subchannel bits as part of the address;
       * preserve them with the wider mask. */
      u32 m = (method >= 0xE000u) ? (method & 0xFFFCu) : (method & 0x1FFCu);
@@ -37751,7 +38119,7 @@ index 00000000..b5564a6e
 +    return fails ? 1 : 0;
 +}
 diff --git a/libs/video/tests/test_rsx_draw_engine.c b/libs/video/tests/test_rsx_draw_engine.c
-index 8099901a..0f4463ed 100644
+index 8099901a..a879f873 100644
 --- a/libs/video/tests/test_rsx_draw_engine.c
 +++ b/libs/video/tests/test_rsx_draw_engine.c
 @@ -765,13 +765,14 @@ static void test_texture_sparse_rehash(void)
@@ -37801,6 +38169,75 @@ index 8099901a..0f4463ed 100644
      /* PS3RECOMP_ENG_TEXHASH_FULL=1: the full hash every frame, as before. */
      setenv("PS3RECOMP_ENG_TEXHASH_FULL", "1", 1);
      engine_up();
+@@ -2438,6 +2459,58 @@ static void test_clear_rect(void)
+     engine_down();
+ }
+ 
++#if !defined(_WIN32)
++#include <time.h>
++static void wait_ms(int ms) { struct timespec ts = { 0, ms * 1000000L }; nanosleep(&ts, NULL); }
++
++/* PS3RECOMP_ENG_TEX_ASYNC with no inline budget: a new texture is decoded by a worker, the draws that
++ * sample it are skipped until it is in, then it is created, uploaded and bound like any other. A pending
++ * entry evicted before its decode lands is dropped, never bound. */
++static void test_texture_async_decode(void)
++{
++    printf("-- new textures decoded off the render thread\n");
++    setenv("PS3RECOMP_ENG_TEX_ASYNC", "1", 1);
++    setenv("PS3RECOMP_ENG_TEX_ASYNC_SYNC_US", "0", 1);
++    engine_up();
++    memset(vm_base + TEX_OFFSET, 0x5A, 4 * 4 * 4);
++    bind_texture_unit(RSX_LOCATION_MAIN, TEX_OFFSET);
++    const int draws0 = stub.n_draw;
++    draw_triangle();
++    CHECK(stub.n_texture_create == 0 && stub.n_draw == draws0,
++          "the first draw is skipped while a worker decodes the texture (%d created, %d drawn)",
++          stub.n_texture_create, stub.n_draw - draws0);
++    for (int tries = 0; stub.n_texture_create == 0 && tries < 2000; tries++) {
++        wait_ms(1);
++        draw_triangle();
++    }
++    CHECK(stub.n_texture_create == 1 && stub.n_texture_upload >= 1,
++          "the decoded texture is created and uploaded on the render thread (%d, %d)",
++          stub.n_texture_create, stub.n_texture_upload);
++    CHECK(stub.n_draw > draws0 && stub.bound_tex[0] == stub.last_created_texture,
++          "the draw that follows samples it");
++    const int creates = stub.n_texture_create;
++    rsx_draw_engine_present();
++    draw_triangle();
++    CHECK(stub.n_texture_create == creates && stub.bound_tex[0] == stub.last_created_texture,
++          "a later frame finds it cached");
++
++    /* Many new textures in one frame, then a reset of the cache's contents by sheer volume: every
++     * draw either waits or binds a texture that was created, never a handle of nothing. */
++    int bad = 0;
++    for (u32 i = 0; i < 64; i++) {
++        bind_texture_unit(RSX_LOCATION_MAIN, TEX_OFFSET + 0x1000u + i * 0x100u);
++        const int before = stub.n_draw;
++        draw_triangle();
++        if (stub.n_draw != before && !stub.alive[stub.bound_tex[0] % STUB_MAX_OBJECTS]) bad++;
++    }
++    for (int tries = 0; tries < 200; tries++) { wait_ms(1); rsx_draw_engine_present(); draw_triangle(); }
++    CHECK(bad == 0, "no draw bound a texture that is not alive (%d)", bad);
++    engine_down();
++    unsetenv("PS3RECOMP_ENG_TEX_ASYNC");
++    unsetenv("PS3RECOMP_ENG_TEX_ASYNC_SYNC_US");
++}
++#endif
++
+ int main(void)
+ {
+     vm_base = (u8*)calloc(1, GUEST_BYTES);
+@@ -2483,6 +2556,9 @@ int main(void)
+     test_immediate_compositor();
+     test_immediate_packed_zero_and_inline();
+     test_clear_rect();
++#if !defined(_WIN32)
++    test_texture_async_decode();
++#endif
+ 
+     free(vm_base);
+     printf(g_failures ? "\n%d check(s) FAILED\n" : "\nall checks passed\n",
 diff --git a/libs/video/vulkan/rsx_vk_depth_color.frag b/libs/video/vulkan/rsx_vk_depth_color.frag
 new file mode 100644
 index 00000000..a6eb429c

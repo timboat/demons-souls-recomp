@@ -459,6 +459,10 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
     def("VK_DRAW_BATCH", "1");
     def("PS3RECOMP_VK_FULLSCREEN", "1");
     def("RSX_VK_ASYNC_SHADERS", "1");
+    // New textures past ~2 ms a frame are decoded by worker threads, their draws waiting a frame or two,
+    // instead of the frame stalling 100-490 ms on a new area's few hundred (PS3RECOMP_ENG_TEX_ASYNC in
+    // rsx_draw_engine.c). PS3RECOMP_ENG_TEX_ASYNC=0 in des.ini decodes them all inline, as before.
+    def("PS3RECOMP_ENG_TEX_ASYNC", "1");
     def("PS3RECOMP_SPIRV_CACHE", (F + "/cache/spirv").c_str());
     // The SPU command dispatcher (NOTES fixes 145, 150).
     def("DES_DISPQ_BATCH", "1");
