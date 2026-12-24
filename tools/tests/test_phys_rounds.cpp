@@ -15,6 +15,9 @@
 #undef ps3_indirect_call
 #undef lv2_syscall
 #undef func_010D43E8
+#ifdef PHYS_DIRECT_TEST                                            /* test_phys_direct.cpp takes the threads and the queue from here */
+#define main rounds_test_main
+#endif
 #include <condition_variable>
 
 extern void func_010D3A78(ppu_context*);
@@ -55,9 +58,11 @@ static bool cut15(uint8_t* entry, uint8_t* out)
     be16(out + 0x14, per);
     return true;
 }
+static bool (*g_call)(ppu_context*, uint32_t);                      /* test_phys_direct.cpp's calls */
 extern "C" void ps3_indirect_call(ppu_context* c)
 {
     const uint32_t f = (uint32_t)c->ctr;
+    if (g_call && g_call(c, f)) return;
     if (f == CUT) c->gpr[3] = cut15(vm_base + (uint32_t)c->gpr[5], vm_base + (uint32_t)c->gpr[6]);
     else if (f == FINISH) c->gpr[3] = 1;                           /* a finished task of this type makes no new job */
     else if (f == FULL) { g_full++; c->gpr[3] = 0x00700000u; }
@@ -80,6 +85,7 @@ static void task(const uint8_t* job, Rng& r, double us)
     x.value = mix(be32(job + 0x1C) * 1000003ull + list * 77u + index);
     x.times++;
 }
+static void (*g_task)(const uint8_t*, Rng&, double) = task;         /* what an SPU thread does with a task */
 static uint32_t job_of(const ppu_context& c) { return STACKS + 0x8000u * (uint32_t)(c.thread_id - 0xFF) - 0x80; }
 /* func_011DD1D8: take, work, finish and take, until the queue says so */
 static uint32_t take_loop(ppu_context& c, int type, Rng& r, double us, std::atomic<unsigned long long>& count)
@@ -100,7 +106,7 @@ static void spu_thread(Spu& s, double us, const std::atomic<bool>& end)
 {
     uint8_t job[128]; bool have = false;
     for (;;) {
-        if (have) { task(job, s.r, us); g_by_spu++; }
+        if (have) { g_task(job, s.r, us); g_by_spu++; }
         uint8_t ctl[128]; bool wake = false, first = false;
         s.take(QUEUE);
         memcpy(ctl, vm_base + CTRL, 128);

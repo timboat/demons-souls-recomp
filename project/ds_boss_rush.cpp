@@ -456,8 +456,11 @@ extern "C" void br_lua_line(const char* line)
 /* Every game step: refresh the clock; save the state every 5 s while running. */
 extern "C" void dsmod_step_here(void);   /* ds_modmenu.cpp (DES_MODMENU) */
 extern "C" void ds_break_step_here(void);   /* ds_break_test.cpp (DES_DEBRIS_LOD, DES_BREAK_AT, DES_PERF; fix 363) */
+extern "C" void ds_freeze_step(void);   /* ds_freeze.cpp: a count, to see when the game stands still */
+extern "C" void ds_freeze_mark(void);
 extern "C" void br_step(void)
 {
+    ds_freeze_step();
     dsmod_step_here();   /* the mod menu's per-step part: first thing of the step, before any early return (spike hook) */
     ds_break_step_here();
     if (!on()) return;
@@ -490,6 +493,7 @@ extern "C" void br_souls_done(int n)
 extern "C" void des_screen_title_pulse(void);   /* DES_SCREEN: the title screen is shown in a 16:9 frame (libs/video/des_screen.c) */
 extern "C" void br_mark(int kind)
 {
+    ds_freeze_mark();
     if (kind == 3) des_screen_title_pulse();   /* before the boss-rush check: every title tick, whatever the mode */
     if (!on()) return;
     Lock lk;

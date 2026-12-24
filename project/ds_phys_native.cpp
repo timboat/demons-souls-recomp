@@ -13,6 +13,8 @@
  *  DES_PHYS_SCRATCH=<KB> 128 to 1024, or 1 for 256: scratch memory of the first of them (fix 459; without it the game's own 128). See ds_phys_scratch.
  *  DES_PHYS_QUIET=<n>   time of impact: for n pairs or less no other PPU thread is woken (fix 459; 0, the default: always). See ds_phys_quiet.
  *  DES_PHYS_SPIN=<us>   a thread of Havok's step looks for its wake that long before it sleeps (fix 459; 0, the default: sleeps at once). See ds_phys_spin.
+ *  DES_PHYS_DIRECT=<n>  time of impact: the first thread does the pairs of a round of n PPU tasks or less itself, without the job queue
+ *                       (fix 460; 0, the default: never; 1000: always; 1 is not "on", it means only rounds of one task). See ds_phys_direct.
  *  DES_PHYS_PAIRS_LOG=1 how many pairs these rounds have and how long they take, every 5 s
  *
  * With 1 the game's memory afterwards is the same byte for byte, the order of the pairs too (what a function leaves on its own stack
@@ -570,6 +572,8 @@ struct Round {
     int tasks, own;                                                  /* of the round this thread is in, 0 = none; own = those in queue 0 */
     unsigned long long start, said, us[7], longest, spu;
     unsigned rounds[7];
+    bool direct;                                                     /* fix 460: this round's PPU tasks were done without the queue */
+    unsigned direct_rounds; unsigned long long direct_us;
 };
 Round& round_of() { static thread_local Round r; return r; }
 
@@ -595,11 +599,13 @@ extern "C" void ds_phys_round_end(void)
     if (__builtin_expect(!pairs_quiet() && !pairs_log(), 1)) return;
     Round& r = round_of();
     const int tasks = r.tasks, own = r.own;
-    r.tasks = r.own = 0;
+    const bool direct = r.direct;
+    r.tasks = r.own = 0; r.direct = false;
     if (!pairs_log() || tasks <= 0) return;
     const unsigned long long now = ps3_qpc_us(), us = now - r.start;
     const int k = own <= 3 ? own : own <= 6 ? 4 : own <= 12 ? 5 : 6;
     r.rounds[k]++; r.us[k] += us; r.spu += (unsigned long long)(tasks - own);
+    if (direct) { r.direct_rounds++; r.direct_us += us; }
     if (us > r.longest) r.longest = us;
     if (!r.said) r.said = now;
     if (now - r.said < 5000000ull) return;
@@ -608,10 +614,135 @@ extern "C" void ds_phys_round_end(void)
     for (int i = 0; i < 7; i++) { all += r.us[i]; n += r.rounds[i]; }
     const auto mean = [&r](int i) { return r.rounds[i] ? (double)r.us[i] / r.rounds[i] : 0.0; };
     fprintf(stderr, "[phys] pairs: DES_PHYS_QUIET=%d, %u rounds in %.1f ms, longest %.2f ms, %llu tasks for the SPUs; PPU tasks a round: how many rounds, us each: "
-            "0: %u, %.0f; 1: %u, %.0f; 2: %u, %.0f; 3: %u, %.0f; to 6: %u, %.0f; to 12: %u, %.0f; more: %u, %.0f\n",
+            "0: %u, %.0f; 1: %u, %.0f; 2: %u, %.0f; 3: %u, %.0f; to 6: %u, %.0f; to 12: %u, %.0f; more: %u, %.0f; without the queue: %u, %.0f\n",
             pairs_quiet(), n, (double)all / 1e3, (double)r.longest / 1e3, r.spu, r.rounds[0], mean(0), r.rounds[1], mean(1), r.rounds[2], mean(2),
-            r.rounds[3], mean(3), r.rounds[4], mean(4), r.rounds[5], mean(5), r.rounds[6], mean(6));
-    memset(r.us, 0, sizeof r.us); memset(r.rounds, 0, sizeof r.rounds); r.longest = r.spu = 0;
+            r.rounds[3], mean(3), r.rounds[4], mean(4), r.rounds[5], mean(5), r.rounds[6], mean(6),
+            r.direct_rounds, r.direct_rounds ? (double)r.direct_us / r.direct_rounds : 0.0);
+    memset(r.us, 0, sizeof r.us); memset(r.rounds, 0, sizeof r.rounds); r.longest = r.spu = r.direct_us = 0; r.direct_rounds = 0;
+}
+
+/* With DES_PHYS_DIRECT=<n> the first thread does the PPU tasks of a round itself when there are n or less: no entry in queue 0, no lock,
+ * no wake, no sleep for them. What an SPU can do is in queue 4 by then, as always, so the SPUs work meanwhile.
+ *
+ * The tasks are the ones the queue would have handed out: func_0121D0A0 (type 0xF) cuts the front `per` pairs off, counts the task's
+ * number (u16 + 0x10, the place of its result) up and fills in + 4. The program's own func_011E3DE8 does each one, on a thread context
+ * made as func_011DD1D8 makes it and on the same place of the stack. Its last call would report the task to the queue as finished and ask
+ * for the next one (func_010D0EB8). The queue never gave it out, and its count of tasks in work (control + 0) must not go down for it:
+ * ds_phys_direct_task leaves that call out. A finished task of type 0xF makes no new one (func_0121D698 answers 1 at once).
+ *
+ * Afterwards func_011DD1D8 waits for the SPUs, or is left out when they had nothing (ds_phys_direct_alone). The other PPU threads sleep in
+ * the queue as they do between two rounds; the end of the step wakes them. func_011E7EC0 puts the results together as before, in the order
+ * of the tasks. The list of new times of impact (func_0128FD68, under the lock at sim + 0x340) gets its entries in the order in which the
+ * tasks end: with several threads that was open before too. */
+namespace {
+
+struct Direct { uint32_t job; bool done; };                          /* the task's copy while func_011E3DE8 has it; this round went this way */
+Direct& direct_of() { static thread_local Direct d; return d; }
+
+int pairs_direct()
+{
+    static const int n = [] {
+        const char* e = getenv("DES_PHYS_DIRECT");
+        const int v = e ? atoi(e) : 0;
+        if (v > 0) fprintf(stderr, "[phys] time of impact: up to %d PPU tasks of a round without the job queue\n", v);
+        return v < 0 ? 0 : v;
+    }();
+    return n;
+}
+
+void run(ppu_context* ctx, Lifted fn, uint32_t lr)
+{
+    ctx->lr = lr;
+    fn(ctx);
+    while (g_trampoline_fn) { void (*tf)(void*) = g_trampoline_fn; g_trampoline_fn = 0; tf(ctx); }
+}
+
+}   // namespace
+
+/* In func_011DD538, where the job with the PPU's pairs is about to go into queue 0. `sim` = hkpMultiThreadedSimulation (+ 0xC the world,
+ * + 0x180 the job queue), `job` = 128 bytes on that function's stack, `context` = func_0121CEC8, `handler` = func_011E3DE8, `get` and
+ * `put` = the thread memory's slow way for a block of size 0xD. 1: all tasks are done, their results are in the places at job + 0xC. */
+extern "C" int ds_phys_direct(ppu_context* ctx, uint32_t sim, uint32_t job, Lifted context, Lifted handler, Lifted get, Lifted put)
+{
+    const int most = pairs_direct();
+    if (__builtin_expect(!most, 1)) return 0;
+    Direct& d = direct_of();
+    uint32_t left = vm_read16(job + 0x14), index = vm_read16(job + 0x10);
+    const uint32_t per = vm_read16(job + 0x16);
+    if (d.job || !left || !per || (left + per - 1u) / per > (uint32_t)most) return 0;
+
+    const uint64_t sp = ctx->gpr[1], toc = ctx->gpr[2], r0 = ctx->gpr[0], r4 = ctx->gpr[4];
+    const uint32_t tls = (uint32_t)ctx->gpr[13] - 28100u;            /* the word with this thread's memory */
+    vm_write64(sp - 0x130, sp);                                      /* func_011DD1D8's frame, with the task at + 0x70 as there */
+    ctx->gpr[1] = sp - 0x130;
+    const uint32_t task = (uint32_t)ctx->gpr[1] + 0x70u;
+
+    uint32_t memory = vm_read32(tls), block = vm_read32(memory + 0x90);
+    if (block) {
+        vm_write32(memory + 0x94, vm_read32(memory + 0x94) - 1u);
+        vm_write32(memory + 0x90, vm_read32(block));
+    } else {
+        ctx->gpr[3] = memory; ctx->gpr[4] = 0xD;
+        run(ctx, get, 0x011DD520);
+        ctx->gpr[2] = toc;
+        block = (uint32_t)ctx->gpr[3];
+        if (!block) { ctx->gpr[1] = sp; ctx->gpr[0] = r0; ctx->gpr[4] = r4; return 0; }      /* the lifted code goes on with these */
+    }
+    ctx->gpr[3] = block; ctx->gpr[4] = vm_read32(sim + 0xC); ctx->gpr[5] = sim; ctx->gpr[6] = 2;
+    run(ctx, context, 0x011DD288);
+
+    const uint32_t queue = sim + 0x180u;
+    for (;; index++, left -= per) {
+        for (uint32_t i = 0; i < 128; i += 8) vm_write64(task + i, vm_read64(job + i));
+        const uint32_t worlds = vm_read32(vm_read32(queue + 0x64) + 0x28);
+        vm_write32(task + 4, vm_read32(worlds + 4u * vm_read16(task + 2)));
+        vm_write16(task + 0x10, (uint16_t)index);
+        vm_write16(task + 0x14, (uint16_t)(left > per ? per : left));
+        ctx->gpr[3] = block; ctx->gpr[4] = queue; ctx->gpr[5] = task;
+        d.job = task;
+        run(ctx, handler, 0x011DD4C8);
+        d.job = 0;
+        ctx->gpr[1] = sp - 0x130; ctx->gpr[2] = toc;
+        if (left <= per) break;
+    }
+
+    memory = vm_read32(tls);
+    const uint32_t kept = vm_read32(memory + 0x94);
+    if ((int32_t)kept < (int32_t)vm_read32(memory + 0x24)) {
+        vm_write32(memory + 0x94, kept + 1u);
+        vm_write32(block, vm_read32(memory + 0x90));
+        vm_write32(memory + 0x90, block);
+    } else {
+        ctx->gpr[3] = memory; ctx->gpr[4] = 0xD; ctx->gpr[5] = block;
+        run(ctx, put, 0x011DD4DC);
+    }
+    ctx->gpr[1] = sp; ctx->gpr[2] = toc;
+    d.done = true;
+    if (pairs_log()) round_of().direct = true;
+    return 1;
+}
+
+/* In func_011E3DE8, at its end, where it would report `job` to the queue as finished: 1 = it is one of the above and was never in it. */
+extern "C" int ds_phys_direct_task(uint32_t job)
+{
+    if (__builtin_expect(!pairs_direct(), 1)) return 0;
+    Direct& d = direct_of();
+    if (!d.job || d.job != job) return 0;
+    d.job = 0;
+    return 1;
+}
+
+/* In func_011DD538, before the first thread goes to the queue until all is done: 1 = there is nothing to wait for. `spu` = the pairs for
+ * the SPUs in this round, `control` = the queue's control block (see ds_phys_quiet): nothing in work, nothing in a queue. Only this
+ * thread adds work during the time of impact step, so without SPU pairs that cannot change; if something is left from before, the first
+ * thread goes to the queue as ever. */
+extern "C" int ds_phys_direct_alone(uint32_t spu, uint32_t control)
+{
+    if (__builtin_expect(!pairs_direct(), 1)) return 0;
+    Direct& d = direct_of();
+    const bool done = d.done;
+    d.done = false;
+    return done && !spu && !vm_read32(control) && !vm_read32(control + 0x24) && !vm_read32(control + 0x38) && !vm_read32(control + 0x60) && !vm_read32(control + 0x74);
 }
 
 /* Under the queue's lock, where the program is about to wake a PPU thread for queue 0 or 1: 1 = leave it asleep. `control` = the control block: + 4

@@ -4835,16 +4835,18 @@ diff -ruN a/recompiled/ppu_recomp_103.cpp b/recompiled/ppu_recomp_103.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
-@@ -40251,6 +40253,8 @@
+@@ -40251,6 +40253,10 @@
          { g_trampoline_fn = (void(*)(void*))func_011DD538; return; }
  }
  
 +extern "C" void ds_phys_round(uint32_t spu, uint32_t ppu, int per);   /* ds_phys_native.cpp */
 +extern "C" void ds_phys_round_end(void);
++extern "C" int ds_phys_direct(ppu_context* ctx, uint32_t sim, uint32_t job, void (*context)(ppu_context*), void (*handler)(ppu_context*), void (*get)(ppu_context*), void (*put)(ppu_context*));
++extern "C" int ds_phys_direct_alone(uint32_t spu, uint32_t control);
  void func_011DD538(ppu_context* ctx) {
      PPU_MM_SNAP
          uint64_t _cs_23 = ctx->gpr[23];
-@@ -40375,6 +40379,7 @@
+@@ -40375,6 +40381,7 @@
          vm_write32(ctx->gpr[1] + 0x74, ctx->gpr[9]);
          if ((--ctx->ctr != 0)) goto loc_011DD6A0;
  loc_011DD6E8:
@@ -4852,15 +4854,26 @@ diff -ruN a/recompiled/ppu_recomp_103.cpp b/recompiled/ppu_recomp_103.cpp
          ctx->gpr[0] = ctx->gpr[26] + (int64_t)(0x90);
          ctx->gpr[3] = vm_read32(ctx->gpr[1] + 0x74);
          ctx->gpr[31] = (int64_t)(int32_t)(0);
-@@ -40475,6 +40480,7 @@
+@@ -40465,6 +40472,7 @@
+         ctx->gpr[4] = ctx->gpr[1] + (int64_t)(0xA0);
+         vm_write32(ctx->gpr[1] + 0xAC, ctx->gpr[3]);
+         ctx->gpr[4] = ppc_rlw64(ctx->gpr[4], 0, 0, 27, 0, 0);
++        if (ds_phys_direct(ctx, (uint32_t)ctx->gpr[30], (uint32_t)ctx->gpr[4], func_0121CEC8, func_011E3DE8, func_0117FAB8, func_0117FBE8)) goto loc_011DD860;   /* PORT PATCH, NOTES fix 460: this thread has done the PPU pairs, nothing goes into the queue; off by default */
+         ctx->gpr[3] = ppc_rldicl(ctx->gpr[0], 0, 32);
+         ctx->gpr[5] = (int64_t)(int32_t)(1);
+         ctx->gpr[6] = (int64_t)(int32_t)(0);
+@@ -40474,7 +40482,10 @@
+         ctx->gpr[31] = ppc_rldicl(ctx->gpr[30], 0, 32);
          ctx->gpr[4] = (int64_t)(int32_t)(2);
          ctx->gpr[3] = ctx->gpr[31] | ctx->gpr[31];
++        if (ds_phys_direct_alone(vm_read32(ctx->gpr[1] + 0x74), vm_read32(ctx->gpr[30] + 0x1B8))) goto loc_011DD870;   /* PORT PATCH, NOTES fix 460: they were all there was: no look into the queue; off by default */
          ctx->lr = 0x011DD870; func_011DD1D8(ctx); DRAIN_TRAMPOLINE(ctx);
++loc_011DD870:
 +        ds_phys_round_end();   /* PORT PATCH, NOTES fix 459: and is done */
          ctx->gpr[0] = vm_read32(ctx->gpr[1] + 0x84);
          { int64_t a = (int32_t)ctx->gpr[0]; int64_t b = (int64_t)0; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
          if ((!((ctx->cr >> 2) & 1))) goto loc_011DD8D8;
-@@ -41691,6 +41697,7 @@
+@@ -41691,6 +41702,7 @@
          { g_trampoline_fn = (void(*)(void*))func_011DE908; return; }
  }
  
@@ -4868,7 +4881,7 @@ diff -ruN a/recompiled/ppu_recomp_103.cpp b/recompiled/ppu_recomp_103.cpp
  void func_011DE908(ppu_context* ctx) {
      PPU_MM_SNAP
          uint64_t _cs_14 = ctx->gpr[14];
-@@ -41955,6 +41962,7 @@
+@@ -41955,6 +41967,7 @@
          ctx->gpr[11] = vm_read64(ctx->gpr[1] + 0xD78);
          ctx->gpr[9] = vm_read32(ctx->gpr[11] + 0x4);
          ctx->gpr[25] = vm_read32(ctx->gpr[11] + 0x0);
@@ -4876,7 +4889,7 @@ diff -ruN a/recompiled/ppu_recomp_103.cpp b/recompiled/ppu_recomp_103.cpp
          { int64_t a = (int32_t)ctx->gpr[9]; int64_t b = (int64_t)1; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
          if ((!((ctx->cr >> 2) & 1))) goto loc_011DF228;
          ctx->gpr[9] = ctx->gpr[9] + (int64_t)(-1);
-@@ -42414,6 +42422,7 @@
+@@ -42414,6 +42427,7 @@
          ctx->gpr[11] = vm_read64(ctx->gpr[1] + 0xD70);
          ctx->gpr[9] = vm_read32(ctx->gpr[11] + 0x4);
          ctx->gpr[25] = vm_read32(ctx->gpr[11] + 0x0);
@@ -4884,6 +4897,25 @@ diff -ruN a/recompiled/ppu_recomp_103.cpp b/recompiled/ppu_recomp_103.cpp
          { int64_t a = (int32_t)ctx->gpr[9]; int64_t b = (int64_t)1; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
          if ((!((ctx->cr >> 2) & 1))) goto loc_011DF3FC;
          ctx->gpr[26] = ctx->gpr[9] + (int64_t)(-1);
+@@ -47744,6 +47758,7 @@
+         return;
+ }
+ 
++extern "C" int ds_phys_direct_task(uint32_t job);   /* ds_phys_native.cpp */
+ void func_011E3DE8(ppu_context* ctx) {
+     PPU_MM_SNAP
+         uint64_t _cs_14 = ctx->gpr[14];
+@@ -48263,8 +48278,10 @@
+         ctx->gpr[7] = ppc_rldicl(ctx->gpr[26], 0, 32);
+         ctx->gpr[4] = (int64_t)(int32_t)ctx->gpr[4];
+         ctx->gpr[8] = (int64_t)(int32_t)(0);
++        if (ds_phys_direct_task((uint32_t)ctx->gpr[16])) { ctx->gpr[3] = 3; goto loc_011E4540; }   /* PORT PATCH, NOTES fix 460: this task was never in the queue, so it is not finished there; off by default */
+         ctx->lr = 0x011E453C; func_01180188(ctx); DRAIN_TRAMPOLINE(ctx);
+         ctx->gpr[2] = vm_read64(ctx->gpr[1] + 0x28);
++loc_011E4540:
+         ctx->gpr[9] = ctx->gpr[1] + (int64_t)(0x80);
+         ctx->gpr[0] = vm_read32(ctx->gpr[2] + -0xA50);
+         ctx->gpr[3] = ppc_rldicl(ctx->gpr[3], 0, 32);
 diff -ruN a/recompiled/ppu_recomp_104.cpp b/recompiled/ppu_recomp_104.cpp
 --- a/recompiled/ppu_recomp_104.cpp	2026-10-31 08:09:14.277427300 -0700
 +++ b/recompiled/ppu_recomp_104.cpp	2026-10-31 08:09:20.459219600 -0700
@@ -4970,6 +5002,22 @@ diff -ruN a/recompiled/ppu_recomp_106.cpp b/recompiled/ppu_recomp_106.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -51434,6 +51436,7 @@
+         goto loc_01285B94;
+ }
+ 
++extern "C" int ds_mopp_query(ppu_context* ctx, void (*self)(ppu_context*), void (*grow)(ppu_context*));   /* ds_mopp_native.cpp */
+ void func_01286120(ppu_context* ctx) {
+     PPU_MM_SNAP
+         uint64_t _cs_24 = ctx->gpr[24];
+@@ -51444,6 +51447,7 @@
+         uint64_t _cs_29 = ctx->gpr[29];
+         uint64_t _cs_30 = ctx->gpr[30];
+         uint64_t _cs_31 = ctx->gpr[31];
++        if (ds_mopp_query(ctx, func_01286120, func_0117F548)) return;   /* PORT PATCH, NOTES fix 462: which triangles of a mesh does a box touch, native; off by default */
+         vm_write64(ctx->gpr[1] + -0x350, ctx->gpr[1]); ctx->gpr[1] += -0x350;
+         ctx->gpr[0] = ctx->lr;
+         ctx->gpr[11] = ctx->gpr[4] + (int64_t)(0x10);
 diff -ruN a/recompiled/ppu_recomp_107.cpp b/recompiled/ppu_recomp_107.cpp
 --- a/recompiled/ppu_recomp_107.cpp	2026-10-31 08:09:14.426754500 -0700
 +++ b/recompiled/ppu_recomp_107.cpp	2026-10-31 08:09:20.604042200 -0700

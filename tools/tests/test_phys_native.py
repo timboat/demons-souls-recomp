@@ -51,7 +51,7 @@ def lifted(folder):
 def hooked(out):
     """The same three once more, with the hooks of patches/lifted-code.patch in their places: 0FFF0011, 0FFF0012 and 0FFF0013."""
     with open(os.path.join(ROOT, 'patches', 'lifted-code.patch'), encoding='utf-8') as h:
-        hooks = re.findall(r'(?m)^ (.*\n)\+( +if \(ds_phys_\w+\(.*\n)', h.read())                     # the line in front, the hook
+        hooks = re.findall(r'(?m)^ (.*\n)\+( +if \(ds_phys_(?:sort|sweep)\(.*\n)', h.read())                     # the line in front, the hook
     assert len(hooks) == 3, 'hooks in the patch: %d' % len(hooks)
     text = 'extern "C" int ds_phys_sort(ppu_context* ctx, uint32_t data, int n, uint32_t cmp);\n' \
            'extern "C" int ds_phys_sweep(ppu_context* ctx, void (*self)(ppu_context*));\n'

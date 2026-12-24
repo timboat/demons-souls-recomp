@@ -202,6 +202,11 @@ bool wait_turn(ppu_context* ctx, uint32_t ea, uint16_t mine, uint32_t lr)
 
 }  // namespace
 
+/* Notes for the freeze recorder (ds_freeze.cpp), which reads them from another thread; nothing here depends on them: per guest thread
+ * that waits for its turn {lock, its number, called from, 1}, the locks taken last, and the job queue {queue, control block}. */
+extern "C" { uint32_t g_ds_lock_wait[64][4], g_ds_lock_seen[16], g_ds_jobs_at[2]; }
+static inline void note(uint32_t* p, uint32_t v) { if (__atomic_load_n(p, __ATOMIC_RELAXED) != v) __atomic_store_n(p, v, __ATOMIC_RELAXED); }
+
 /* The import cellSyncMutexTryLock(r3), asked before the normal handler (ps3_hle_register_fast). 0 = the normal handler does it. */
 extern "C" int ds_lock_try(ppu_context* ctx)
 {
@@ -212,12 +217,18 @@ extern "C" int ds_lock_try(ppu_context* ctx)
     unsigned long long t0 = 0;
     const uint64_t ft0 = PS3_FT_ON() ? ps3_ft_now() : 0;
     uint16_t mine;
+    note(&g_ds_lock_seen[(ea >> 5) & 15u], ea);
     for (;;) {
         const uint32_t was = take_ticket(ea);
         mine = order_of(was);
         if (freed_of(was) == order_of(was)) break;    /* it was free */
         if (!t0) t0 = ps3_qpc_us();
-        if (wait_turn(ctx, ea, order_of(was), lr)) break;
+        uint32_t* const w = g_ds_lock_wait[ctx->thread_id & 63u];
+        w[0] = ea; w[1] = order_of(was); w[2] = lr;
+        __atomic_store_n(&w[3], 1u, __ATOMIC_RELEASE);
+        const bool turn = wait_turn(ctx, ea, order_of(was), lr);
+        __atomic_store_n(&w[3], 0u, __ATOMIC_RELAXED);
+        if (turn) break;
         g_again++;
     }
     /* the waits show in PS3_FTRACE as calls of this import (the runtime makes no spans for fast handlers) */
@@ -261,6 +272,8 @@ struct Register { Register() { ps3_hle_register_fast(NID_TRYLOCK, ds_lock_try); 
  * today when another thread is quicker. */
 extern "C" void ds_jobs_wake(ppu_context* ctx, void (*post)(ppu_context*), uint64_t queue, uint64_t control)
 {
+    note(&g_ds_jobs_at[0], (uint32_t)queue);
+    note(&g_ds_jobs_at[1], (uint32_t)control);
     const int mode = sw().wake;
     if (__builtin_expect(!mode, 1)) return;
     const uint32_t q = (uint32_t)control + 0x64u, asleep_ea = (uint32_t)control + 8u, sem = vm_read32((uint32_t)queue + 0x74u);

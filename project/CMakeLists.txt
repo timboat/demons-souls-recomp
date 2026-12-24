@@ -392,7 +392,9 @@ set(DS_SOURCES
     ds_break_test.cpp   # fixes 363, 366: breakable objects: debris lines in the perf log, DES_DEBRIS_LOD, DES_BREAK_AT and DES_BOOM_AT (tests); effects in the test area 99
     ds_break_native.cpp   # fix 373: native code for the costly parts of a big break (DES_BREAK_NATIVE, DES_BREAK_SPREAD), off by default
     ds_phys_native.cpp   # fix 376: Havok's broadphase update and the sort of the pairs natively (DES_PHYS_NATIVE, off)
+    ds_mopp_native.cpp   # fix 462: Havok's query of a mesh natively (DES_PHYS_MOPP, off)
     ds_draw_native.cpp   # fix 372: HighGraphics' bone palette, pose and constant upload natively (DES_DRAW_NATIVE, off)
+    ds_freeze.cpp   # the freeze recorder: who waits for what when the game stands still (DES_FREEZE_LOG, on for Android)
     ds_lock_native.cpp   # fix 375: the lock of Havok's job queue in turn, waking its SPU threads (DES_LOCK_TICKET, DES_JOBS_WAKE, DES_JOBS_ORDER, off)
     ds_fx_spu.cpp   # fix 377: the two hot particle functions of SPU images 2 to 5 natively (DES_FX_SPU, off)
     ds_fx_native.cpp   # fix 377: HighGraphics' own particle vertices natively (DES_FX_NATIVE, off)
@@ -678,6 +680,8 @@ endif()
 
 # Fix 376: the same for the walks through the end points; integers only.
 set_source_files_properties(ds_phys_native.cpp PROPERTIES COMPILE_OPTIONS "-O2")
+# Fix 462: the walk through a tree of bytes; its few floats are one operation each.
+set_source_files_properties(ds_mopp_native.cpp PROPERTIES COMPILE_OPTIONS "-O2")
 # Fix 375: a handler asked at every cellSyncMutexTryLock.
 set_source_files_properties(ds_lock_native.cpp PROPERTIES COMPILE_OPTIONS "-O2")
 # Fix 377: hand-written loops with intrinsics (their functions carry their own target attribute, no AVX2) and exact

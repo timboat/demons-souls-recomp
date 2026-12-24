@@ -46,6 +46,9 @@ int ds_boot_main(int argc, char** argv);   // boot_main.cpp's main (C++ linkage:
 extern "C" unsigned long long cellGcm_last_flip(void);   // cellGcmSys.c: the game's last flip and how many there were
 extern "C" void ps3_timer_slack_init(void);   // runtime/diag/timer_slack.c: once; the runner's main calls it too
 extern "C" void ps3_pad_touch_set(uint32_t buttons, uint32_t sticks);   // cellPad.c: port 0's touch source
+extern "C" void ds_freeze_tick(void);   // ds_freeze.cpp, once a second: writes down who waits for what when the game stands still (DES_FREEZE_LOG)
+extern "C" void ds_freeze_pause(int on);
+extern "C" void ds_freeze_dir(const char* dir);
 extern "C" void dsmod_touch_ui(int shown);   // ds_modmenu.cpp: the mod menu's panel goes to the middle, clear of the touch controls
 
 // The on-screen controls (TouchControls.java) hand their state over here on every change: the PS3 button
@@ -132,9 +135,19 @@ void rss_kb(long* hwm, long* rss) {
     fclose(f);
 }
 
+int SDLCALL freeze_watch(void*, SDL_Event* e) {   // in the background the game may stand still
+    if (e->type == SDL_APP_WILLENTERBACKGROUND) ds_freeze_pause(1);
+    else if (e->type == SDL_APP_DIDENTERFOREGROUND) ds_freeze_pause(0);
+    return 0;
+}
+
 void* rss_thread(void*) {
-    for (;;) {
-        sleep(10);
+    for (bool watched = false;;) {
+        for (int i = 0; i < 10; i++) {
+            sleep(1);
+            if (!watched && SDL_WasInit(SDL_INIT_EVENTS)) { SDL_AddEventWatch(freeze_watch, nullptr); watched = true; }
+            ds_freeze_tick();
+        }
         long hwm, rss;
         rss_kb(&hwm, &rss);
         fprintf(stderr, "[mem] VmHWM %ld MB, VmRSS %ld MB\n", hwm / 1024, rss / 1024);
@@ -539,7 +552,7 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
     // The native and parallel parts of fixes 372 to 397 (NOTES fix 435); NAME=0 in des.ini turns one back.
     for (const char* k : {"DES_DISPQ_FAST", "DES_LOCK_TICKET", "DES_JOBS_WAKE", "DES_DRAW_NATIVE", "DES_FX_SPU", "DES_FX_NATIVE",
                           "DES_BREAK_NATIVE", "DES_PHYS_NATIVE"}) def(k, "1");
-    def("DES_PHYS_THREADS", "3");
+    def("DES_PHYS_THREADS", "1");      // the game's own number: on the Thor a round of an explosion takes 40 us with one thread, 68 with two, 105 with three (NOTES 464)
     def("DES_PHYS_SCRATCH", "1");      // scratch memory that fits (NOTES fix 459)
     // The cheap report lines (play.sh).
     def("AUDIO_RATE", "1");
@@ -598,6 +611,7 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
 
     fprintf(stderr, "[android] files %s, DES_FPS=%s\n", F.c_str(), getenv("DES_FPS") ? getenv("DES_FPS") : "30");
+    ds_freeze_dir((F + "/logs").c_str());
     pthread_t th;
     if (pthread_create(&th, nullptr, rss_thread, nullptr) == 0) pthread_detach(th);
     if (pthread_create(&th, nullptr, hint_thread, nullptr) == 0) pthread_detach(th);
