@@ -385,7 +385,8 @@ above (game_coop from make_coop.py, saves in `coop/gamedata` copied from `gameda
   for a code, 0 for anything that is not one (a digit, `.` or `:` anywhere, not four words, a word over 15
   letters, or four words of which fewer than three are code words: an address or a host name such as
   `my-pc.example.com` or `big-red-gaming-pc`, used as it is), -1 when three of the four words are code words and
-  one is not (a typo; the launchers say so before Play). The launchers pass the Join box's text through as `DES_COOP_JOIN`; the game
+  one is not (a typo; the launchers say so before Play). The Windows / Mac launcher (coop.rs join_problem) and the native Linux
+  one (launcher.py coop_problem) also refuse a code with words missing or too many. The launchers pass the Join box's text through as `DES_COOP_JOIN`; the game
   decodes it at start-up in ds_coop.cpp, before the runtime's psnr client reads `PSNR_SERVER`
   (`[coop] join code "..." -> the host's address` in the log). The launchers show `Join code: ...` only for a
   public outside address (ds_upnp's classes); no router answer, CGNAT or a private outside address shows the

@@ -51,9 +51,9 @@ The joining player needs nothing opened on their network.
 
 The other player sees your **character's name** (the one in your save) over your character and in messages such
 as "<name> has left.". Behind the scenes each game also has an *online name*, which the players never see but which
-has to differ between the two: on Mac and Linux it is the launcher's **Name** setting, on Windows your Windows user
-name (or `DES_NAME=<name>` under Extra variables in the launcher). It is 3-16 letters, digits, `-` and `_`, starting with
-a letter; otherwise the OS user name, otherwise `PS3Player`. When it is the same as the host's, or the joining player
+has to differ between the two: it is the launcher's **Name** setting (`DES_NAME`), or your user name on the PC when that
+is empty. It is 3-16 letters, digits, `-` and `_`, starting with a letter; otherwise the OS user name, otherwise
+`PS3Player`. When it is the same as the host's, or the joining player
 starts before the host's game is up, the joining player's online name gets `-2` added, so you can both keep the
 defaults. Two characters with the same name are fine.
 

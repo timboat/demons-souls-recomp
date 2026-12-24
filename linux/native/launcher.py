@@ -269,8 +269,8 @@ def coop_on(c):
 
 def coop_problem(c):
     """Why Join cannot start with what is in the box (None: it can): a join code (spaces between its words are
-    fine, the game reads it, ds_coop.cpp) or one address, as the Windows launcher checks: not empty, no commas or
-    semicolons (a list), no spaces in an address."""
+    fine, the game reads it, ds_coop.cpp) or one address, as the Windows launcher checks (coop.rs join_problem): not
+    empty, no commas or semicolons (a list), no spaces in an address, no code with words missing or too many."""
     if not coop_on(c) or c['coop'] != 'join':
         return None
     host = (c['coop_join'] or '').strip()
@@ -283,7 +283,18 @@ def coop_problem(c):
     if rc < 0:
         return ("Co-op: That join code has a word that isn't one of the code words: check the spelling.\n\n"
                 + host)
-    if rc == 0 and any(ch.isspace() for ch in host):
+    spaced = any(ch.isspace() for ch in host)
+    if rc == 0 and re.fullmatch('[A-Za-z _-]+', host):
+        # letters only and not a whole code. With spaces it is never an address; joined by hyphens it can be a PC's
+        # name, unless it is code words only (shortened ones count from three words on, as "fox-den" is a name)
+        words = [w.lower() for w in re.findall('[A-Za-z]+', host)]
+        if spaced and len(words) == 4:
+            return ("Co-op: That join code has words that aren't code words: check the spelling.\n\n" + host)
+        if spaced or (len(words) > 1 and all(
+                w in JOIN_WORDS or (len(words) > 2 and len(w) >= 3 and any(full.startswith(w) for full in JOIN_WORDS))
+                for w in words)):
+            return "Co-op: A join code has four words. Check it with the host:\n\n" + host
+    if rc == 0 and spaced:
         return "Co-op: give one address for the host, without spaces:\n\n" + host
     return None
 

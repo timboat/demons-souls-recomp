@@ -6663,7 +6663,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       closes it after a normal end); menu entries for the F12 captures, frame-timing recordings and models folders; the message for a badly typed
       Extra variable; a window on PCs without WebView2.
     - Not checked: a real Windows with WebView2 missing or damaged, a real update from v2026.12.17, a git clone's SETUP.bat, the release workflow.
-    - Faults seen in the launcher's pictures of 2026-12-22, changed the same day (page tests and tsc pass; the Rust part is not compiled yet and nothing was looked at on the screen):
+    - Faults seen in the launcher's pictures of 2026-12-22, changed the same day (built and looked at in the real program on 2026-12-23, see 421):
       the Mac page showed for 0.3 s at every start on Windows. boot.ts now sets the system's rows, its name and the language box before the page, which shows once the
       settings and the first status are in it (after 1.5 s at the latest). The window was white before the page: tauri.conf.json backgroundColor = the page's --bg.
       A refused Join was English and grey: coop.rs join_problem gives a word (empty, list, misspelt, spaces), i18n.ts has the sentences, in the warning colour, and the box is
@@ -7219,6 +7219,22 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Checked again on the Thor by a second program, not kept: 4,000 random changes of protection (sizes from 1 byte to 384 KB, at the start and the end of guest memory and in the stacks), and after each 60 random ranges of
       up to 16 KB compared with what the kernel lets be read. 240,000 ranges, 104,000 of them closed, no difference.
 
+421. **The launcher in the real program: an unfinished join code is refused, cut and broken words on the Play page (2026-12-23):**
+    - next-batch built with cargo and npm offline, looked at with a test profile and a small test install, English and Portuguese, at 100, 125 and 150 % (the page's own scale, not Windows'; at 125 % in English
+      only the Play page was looked at).
+    - Join took a code with words missing or too many ("acorn-actor-adult", "acorn actor adult") for a PC's name and started the game, which then could not find it. coop.rs join_problem has a
+      new word for it, `words` ("A join code has four words: ..."): letters with spaces are never an address, and two or more words joined by hyphens are refused when all of them are code words;
+      from three words on also with shortened words ("amb-tig-lak", the short form of docs/COOP.md). Four words with spaces of which two or more are wrong: misspelt. Still taken as a PC's name:
+      one code word alone ("tiger"), two shortened ones ("fox-den") and "big-red-gaming-pc". The Linux launcher (linux/native/launcher.py coop_problem) has the same rule, with
+      linux/native/tests/test_coop_join.py; the old Mac launcher (mac/launcher_native) only refuses a misspelt word.
+    - Play page: the ends of g and p were cut off in the names; "Antisserrilhamento" broke before its last letter; the numbers beside the sliders of More picture options stood outside their row, and
+      "Desligado" outside the card; "recomp . Windows" broke after the dot; two cards in Troubleshooting touched; the mods buttons were indented; the
+      arrow of the lists, made of two halves, had a line down its middle at 150 %.
+    - The start: dark window, then the finished page, 0.8 to 1.7 s after the window (the longer times with a new WebView2 folder). No white picture, no Mac page.
+    - WebView2 gone, half there (its loader without the browser program) or not installed, for our own process only: one box each time, and the program ends.
+    - For tests: Tauri's window library (tao force_window_active) sends one made-up Alt key when Windows does not let the new window come to the front. It counts as input: a script that waits for
+      "no input" sees it as the user. Neither happens on a desktop of its own that is never shown (CreateDesktop, then the test script and the launcher started with STARTUPINFO.lpDesktop):
+      pictures (PrintWindow) and UI Automation work there as usual. The Join answers of the final code, short codes and a PC's name included, were tried that way.
 430. **Android: first runs of this version on the AYN Thor, and what they showed (branch android-next, 2026-12-23, test app beside the usual one, USA disc, built without a profile).**
     - This was fix 380 on the branch android-next (its commits still say so); renumbered when break-all, which has a fix 380 of its own, was merged.
     - It runs: title, a test save, Boletaria 1-1 (980 draws) and the Nexus at 30.0 fps, 40 from the first screen at 40.0. At 60 the archstone of 1-1 gave 56 to 58.6 fps for the 30 s that were
