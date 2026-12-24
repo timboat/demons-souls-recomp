@@ -7395,7 +7395,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Tests: tools/tests/test_perf_hint.py, test_lwmutex_resv.py (Windows only), test_lift_opt.py, libs/video/tests/test_nv308a_inline.c. The pull request's parts are not yet played with on PC, Mac or Linux.
     - Power on the Pixel 10 Pro XL, read from its supply rails with perfetto (android.power), 108 s of walking in 1-1, each setting twice in mirrored order, at 37 C skin: hints 1 3.84 W, off 3.92, 2 3.90, 1 with DES_PRETURN=0 3.97, each +- 0.09: no difference that can be told apart.
       The clocks are the same too (2.7 GHz on the middle cores in every mode). Uneven frames of 7,200: 21 with the hints off, 3 with 1, 0 with 2. So the hints are worth having for smoothness, not for heat. About 2.3 cores are busy at 30 fps, 1.7 W of the 3.9; only less work makes the phone cooler.
-458. **Android: leaving the app adds nothing to the pacing's reserve (DES_PACE_BACK=0 = as before; 2026-12-23).** From home1 on the AYN Thor. Not yet run on a device.
+458. **Android: leaving the app adds nothing to the pacing's reserve (DES_PACE_BACK=0 = as before; 2026-12-23).** From home1 on the AYN Thor. Run on the AYN Thor, see below.
     - In the last second before the app was left the system took longer with the frames. One of them (1781, short by 3.9 ms) raised the reserve of 456 by 2 ms, and it stayed raised after the return.
     - It is not known beforehand that the app will be left. So a raise still counts at once, what is added to the reserve is noted every 3 s, and a new swapchain (or another number of refreshes a frame) goes back to the note that is 3 to 6 s old. It never goes up this way. The log says "pacing: reserve as before the last seconds".
     - What was counted in a row (late frames, frames off their plan, plan moves, a probe on its way) starts again too. The grid, the edge, the game's clock and the lead stay.
@@ -7406,3 +7406,15 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       Earliness alone gives only a weak hint (mean rank of the slipped frames 0.58, chance 0.50, z 1.7, 33 slips). A slipped frame's "need" is mostly the usual one plus a refresh. Why this happens more often after a return is not known.
     - So no thread holds finished frames back with display timing. To settle it: the same walk on the Thor with DES_PACE_LEARN=0 and DES_PACE_RESERVE_MS=4 against 12.
     - test_vsync_pace.c: leaving after odd frames, old and new way; what was learned 10 s before stays; leaving again after 1, 3 and 6 s; two new swapchains in a row; a new start after some was given back.
+    - **AYN Thor, 9f206fa, 2026-12-23** (Boletaria standing, home key / screen off / home key, order on, off, on, off; six returns each way). The reserve was taken back in 4 of the 6 returns (raised to 6.0 to 8.0 ms before).
+      | after a return | uneven, on | uneven, off | hand-over to screen, on | off |
+      |---|---|---|---|---|
+      | 0-5 s | 37 of 893 (4.1 %) | 51 of 895 (5.7 %) | 24.1 ms | 28.4 |
+      | 5-15 s | 4 of 1,762 | 4 of 1,761 | 21.2 | 24.1 |
+      | 15 s on | 11 of 1,996 | 8 of 2,142 | 20.7 | 22.5 |
+      So 2 to 4 ms less delay; evenness is not clearly different (0-5 s: z 1.5). From 5 s on both ways are at 99.6 to 99.7 %. The half minute of 90 to 99 % in home1 (fd99c8a, the same rule as "off") did not come back in 12 returns; its cause stays unknown.
+      The trace of the system's frame timeline holds no entries for the game's own layer, so it cannot name the reason of a slip.
+    - **60 fps on the Thor, same build** (DES_FPS=60, 118 Hz panel, so 59; Boletaria stand, walk, turn, 220 s): 95.4 % of 12,933 frames exactly 2 refreshes, 3 over 50 ms, 1 over 67; the 5 s windows from 83 to 99.7 %. Hand-over to screen 13 ms.
+      Processor 84 C in the middle, 86 at most (30 fps walk: 61 and 66), battery 26 C. No long run and no other world measured.
+    - **The explosion of 26 barrels again, with call stacks** (simpleperf 2 kHz, smooth/boom.sh and crit.py; the recording itself costs something): 18 frames over 45 ms, 14 longest 832 ms in all. In 588 of them a Havok thread ran; func_011BF690 (new pairs, one thread only) CPU 149 ms, 10 to 37 ms of every one of these frames.
+      Longest frame 110 ms: Havok 78, of it 30 the new pairs. Break of 200: 115 ms, Havok 81, of it 35. So sharing out the new pairs over the three threads can take 7 to 24 ms off a slow frame, more than was thought from the old samples.
