@@ -4,6 +4,7 @@
  *  DES_LOCK_TICKET=<n>   0 the game's own way (default): cellSyncMutexTryLock, then sleep a microsecond, again and again.
  *                        1 the call takes a ticket and comes back when it is its turn, as cellSyncMutexLock does.
  *                        2 the same, and at every turn the lock's owner field must be empty (mutual exclusion checked).
+ *  DES_LOCK_REST=<n>     1 when the turns take too long, the game's own way for a while (default on Windows; NOTES 484), 0 never
  *  DES_LOCK_LOG=1        with DES_LOCK_TICKET=1 also: the counts every 10 s (mode 2 always prints them)
  *  DES_JOBS_WAKE=<n>     0 the game's own way (default): a new entry in the queue wakes one SPU thread, that one the next, ...
  *                        1 a new entry wakes as many sleeping SPU threads as there are collide tasks in the queue
@@ -57,13 +58,18 @@ int env(const char* name, int top)
     return v < 0 || v > top ? 0 : v;
 }
 struct Switches {
-    int ticket, log, wake, order;
+    int ticket, log, wake, order, rest;
     Switches()
     {
         ticket = env("DES_LOCK_TICKET", 2);
         log = ticket == 2 || env("DES_LOCK_LOG", 1);
         wake = env("DES_JOBS_WAKE", 2);
         order = env("DES_JOBS_ORDER", 1);
+#ifdef _WIN32
+        rest = !getenv("DES_LOCK_REST") || env("DES_LOCK_REST", 1);
+#else
+        rest = env("DES_LOCK_REST", 1);
+#endif
         if (ticket) fprintf(stderr, "[lock] cellSyncMutexTryLock loops wait in turn%s (DES_LOCK_TICKET=%d)\n", ticket == 2 ? ", checked" : "", ticket);
         if (wake) fprintf(stderr, "[jobs] %s (DES_JOBS_WAKE=%d)\n", wake == 1 ? "a new entry wakes an SPU thread for every collide task" : "counting the SPU threads that could be woken at once", wake);
         if (order) fprintf(stderr, "[jobs] the PPU thread takes broadphase jobs before integrate jobs (DES_JOBS_ORDER=1)\n");
@@ -200,6 +206,44 @@ bool wait_turn(ppu_context* ctx, uint32_t ea, uint16_t mine, uint32_t lr)
     }
 }
 
+/* In turn is quick only while everyone in the queue has a core. With too few cores (4 logical processors, or more that other programs
+ * keep busy) the number that is served often belongs to a thread that is not running: all the others spin, and take the core it needs.
+ * Measured on 4: waits of up to 44 ms, 60 fps down to 7 for as long as many pieces moved, where the game's own way kept 60.
+ * TryLock never queues, so it has no such chain, and both ways can be mixed call by call. So: waits of half a millisecond and more
+ * fill a bucket that empties by 2% of the time that goes by; at 10 ms the calls go the game's own way for 10 s, and twice as long each
+ * time (up to 320 s) unless the turns were good for a minute in between. */
+const unsigned long long REST_WAIT = 500, REST_FULL = 10000, REST_FIRST = 10000000ull, REST_MOST = 320000000ull, REST_GOOD = 60000000ull;
+std::atomic<unsigned long long> g_rest_until{0};      /* 0 = in turn */
+std::atomic<unsigned> g_rests{0};
+void long_wait(unsigned long long now, unsigned long long us)
+{
+    static std::atomic_flag busy = ATOMIC_FLAG_INIT;
+    static unsigned long long last = 0, sum = 0, ended = 0, length = REST_FIRST;
+    if (busy.test_and_set(std::memory_order_acquire)) return;       /* another thread's wait is being counted */
+    const unsigned long long out = now > last ? (now - last) / 50 : 0;
+    sum = (sum > out ? sum - out : 0) + us;
+    if (now > last) last = now;
+    if (sum >= REST_FULL && !g_rest_until.load(std::memory_order_relaxed)) {
+        if (now > ended && now - ended > REST_GOOD) length = REST_FIRST;
+        ended = now + length;
+        g_rest_until.store(ended, std::memory_order_relaxed);
+        const unsigned n = ++g_rests;
+        if (n <= 20 || !(n % 20)) fprintf(stderr, "[lock] the turns take too long (%llu us): the game's own way for %llu s (%u)\n", us, length / 1000000ull, n);
+        length = length * 2 < REST_MOST ? length * 2 : REST_MOST;
+        sum = 0;
+    }
+    busy.clear(std::memory_order_release);
+}
+/* true: this call goes the game's own way */
+inline bool resting()
+{
+    unsigned long long until = g_rest_until.load(std::memory_order_relaxed);
+    if (__builtin_expect(!until, 1)) return false;
+    if (ps3_qpc_us() < until) return true;
+    g_rest_until.compare_exchange_strong(until, 0, std::memory_order_relaxed);
+    return false;
+}
+
 }  // namespace
 
 /* Notes for the freeze recorder (ds_freeze.cpp), which reads them from another thread; nothing here depends on them: per guest thread
@@ -213,7 +257,7 @@ extern "C" int ds_lock_try(ppu_context* ctx)
     const Switches& s = sw();
     if (!s.ticket) return 0;
     const uint32_t ea = (uint32_t)ctx->gpr[3], lr = (uint32_t)ctx->lr;
-    if (ea < 0x10000u || (ea & 3u) || !ds_lock_site(lr)) return 0;
+    if (ea < 0x10000u || (ea & 3u) || resting() || !ds_lock_site(lr)) return 0;
     unsigned long long t0 = 0;
     const uint64_t ft0 = PS3_FT_ON() ? ps3_ft_now() : 0;
     uint16_t mine;
@@ -230,6 +274,10 @@ extern "C" int ds_lock_try(ppu_context* ctx)
         __atomic_store_n(&w[3], 0u, __ATOMIC_RELAXED);
         if (turn) break;
         g_again++;
+    }
+    if (t0 && s.rest) {
+        const unsigned long long now = ps3_qpc_us();
+        if (now - t0 >= REST_WAIT) long_wait(now, now - t0);
     }
     /* the waits show in PS3_FTRACE as calls of this import (the runtime makes no spans for fast handlers) */
     if (ft0 && t0) { const uint64_t ft1 = ps3_ft_now(); if (ft1 - ft0 >= ps3_ft_min_ns()) ps3_ft_span(PS3_FT_HLE, (uint32_t)ctx->thread_id, NID_TRYLOCK, lr, ft0, ft1); }

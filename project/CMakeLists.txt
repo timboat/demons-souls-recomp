@@ -70,8 +70,8 @@ option(DS_LIFT_OPT "Optimise the lifted PPU code with tools/lift_opt.py" ${DS_LI
 # set it was tested with until they have been checked there.
 if(ANDROID)   # vsse with NEON since fix 446
     set(DS_LIFT_OPT_PASSES_DEFAULT "drain,mem,so,cs,cr,noalias,vscr,vbyte,vsse,nan,tail")
-elseif(CMAKE_HOST_WIN32 AND WIN32)   # without noalias until it has been played more (fixes 324 and 394)
-    set(DS_LIFT_OPT_PASSES_DEFAULT "drain,mem,so,cs,cr")
+elseif(CMAKE_HOST_WIN32 AND WIN32)   # without noalias, which gained nothing (fix 394); the same list as in setup/build.py
+    set(DS_LIFT_OPT_PASSES_DEFAULT "drain,mem,so,cs,cr,vscr,vsse,nan")
 elseif(DS_MAC_ARM64)   # Android's arm64 passes without noalias (fix 346)
     set(DS_LIFT_OPT_PASSES_DEFAULT "drain,mem,so,cs,cr,vscr,vbyte,nan,tail")
 else()
@@ -401,11 +401,12 @@ set(DS_SOURCES
     ds_modmenu_spawn.cpp   # spawn research spike: live character list dump (DES_MODMENU_TEST_SPAWN)
     ds_break_test.cpp   # fixes 363, 366: breakable objects: debris lines in the perf log, DES_DEBRIS_LOD, DES_BREAK_AT and DES_BOOM_AT (tests); effects in the test area 99
     ds_break_native.cpp   # fix 373: native code for the costly parts of a big break (DES_BREAK_NATIVE, DES_BREAK_SPREAD), off by default
-    ds_phys_native.cpp   # fix 376: Havok's broadphase update and the sort of the pairs natively (DES_PHYS_NATIVE, off)
+    ds_phys_native.cpp   # fix 376: Havok's broadphase update and the sort of the pairs natively (DES_PHYS_NATIVE)
     ds_mopp_native.cpp   # fix 462: Havok's query of a mesh natively (DES_PHYS_MOPP, off)
     ds_draw_native.cpp   # fix 372: HighGraphics' bone palette, pose and constant upload natively (DES_DRAW_NATIVE, off)
+    ds_pc_defaults.cpp   # fix 482: the speed switches a player on Windows gets without setting them (DES_SPEED=0 = none)
     ds_freeze.cpp   # the freeze recorder: who waits for what when the game stands still (DES_FREEZE_LOG, on for Android)
-    ds_lock_native.cpp   # fix 375: the lock of Havok's job queue in turn, waking its SPU threads (DES_LOCK_TICKET, DES_JOBS_WAKE, DES_JOBS_ORDER, off)
+    ds_lock_native.cpp   # fix 375: the lock of Havok's job queue in turn, waking its SPU threads (DES_LOCK_TICKET, DES_JOBS_WAKE; DES_JOBS_ORDER, off)
     ds_fx_spu.cpp   # fix 377: the two hot particle functions of SPU images 2 to 5 natively (DES_FX_SPU, off)
     ds_fx_native.cpp   # fix 377: HighGraphics' own particle vertices natively (DES_FX_NATIVE, off)
     ds_coop.cpp   # co-op step 1: summon between two copies through a key file (DES_COOP)
@@ -707,6 +708,14 @@ set_source_files_properties(ds_phys_native.cpp PROPERTIES COMPILE_OPTIONS "-O2")
 set_source_files_properties(ds_mopp_native.cpp PROPERTIES COMPILE_OPTIONS "-O2")
 # Fix 375: a handler asked at every cellSyncMutexTryLock.
 set_source_files_properties(ds_lock_native.cpp PROPERTIES COMPILE_OPTIONS "-O2")
+# fix 482: only the US disc's lifted code has the hooks of the speed switches; another disc's program sets none of them.
+set(DS_US_HOOKS "")
+if(EXISTS "${RECOMP_DIR}/ppu_recomp_060.cpp")
+    file(STRINGS "${RECOMP_DIR}/ppu_recomp_060.cpp" DS_US_HOOKS LIMIT_COUNT 1 REGEX "DES_LATE_FRAME")
+endif()
+if(DS_US_HOOKS)
+    set_source_files_properties(ds_pc_defaults.cpp PROPERTIES COMPILE_DEFINITIONS DS_US_HOOKS=1)
+endif()
 # Fix 377: hand-written loops with intrinsics (their functions carry their own target attribute, no AVX2) and exact
 # rounding. ds_fx_spu.cpp reads the SPU context.
 foreach(f IN ITEMS ds_fx_spu.cpp ds_fx_native.cpp)

@@ -7702,3 +7702,43 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Review of 475 to 481 as one change (2026-12-25; interactions, macOS and Linux by reading and syntax checks, the other discs): no defect. The gain ramp 2C20 (Asia 2C40), which no test covered: 40,000 cases x86-64 and 4,000 arm64 in an emulator, 0 mismatches.
     - **Normal play, the route through several worlds with the build of 475 to 481 without 480 (thor/sixty/route481.sh, 2026-12-25):** uneven frames at 30 fps 0.40, 0.20 % (before, 470: 0.22), at 60 fps 0.86, 0.66 % (before 0.64).
       No better on the screen and no worse: what is left there is lost in Android's display step (470). The gain is less load and shorter frames in explosions. No freeze, no fault line in the logs.
+    - A longer check of the same build on the Thor at 60 fps, about 37 minutes: no freeze.
+482. **Windows: a player gets the speed work of 372 to 397 without setting anything (USA disc; DES_SPEED=0 = the ten switches off; 2026-12-25).** Until now the native parts were on only on Android, and the build options only where a test set them, so a normal
+    install on a PC had almost nothing of it.
+    - `project/ds_pc_defaults.cpp` sets, before main(): DES_BREAK_NATIVE, DES_DRAW_NATIVE, DES_PHYS_NATIVE, DES_FX_SPU, DES_FX_NATIVE, DES_LOCK_TICKET, DES_JOBS_WAKE, DES_DISPQ_FAST, GCM_DRAIN_TICKS, DES_LATE_FRAME. A variable that is set stays
+      as it is, so NAME=0 turns one part back. DES_DISPQ_BATCH was on already (PLAY.bat). DES_BREAK_SPREAD is not among them: it gave little and changes when pieces start to move (389).
+    - Only the USA disc: its lifted code alone has the hooks. CMakeLists.txt looks for one of them in ppu_recomp_060.cpp and sets DS_US_HOOKS; without it nothing is set. Under Wine and Proton nothing is set either (never played there), DES_SPEED=1 turns it on.
+    - setup/build.py on a Windows host: DES_SPU_RZ=1, DES_SPU_REGIONS=1 with DES_SPU_REGIONS_BLOCKS=40 (these three with AVX2 only), DES_PPU_HAVOK_O2, DES_PPU_BREAK_O2, DES_PPU_DRAW_O2, and the passes drain,mem,so,cs,cr,vscr,vsse,nan. NAME=0 turns one off
+      (DES_LIFT_OPT_PASSES names the passes). An update compiles the whole game again, once.
+    - The other discs get the build options. Their SPU images 6 to 8 are byte for byte the USA ones (Asia and Japan, 1.00 and 1.04; for 1.04 of Asia all twelve), and spu_regions.py finds the same loops. Europe's were not looked at.
+      Asia and Japan, 1.00 and 1.04, lifted afresh, patched and put through the new passes: all 130 units of each pass the compiler's check (syntax and types only, no program made, nothing run).
+    - A run of 12 minutes with the same options (Y3, 60 fps, Boletaria, Shrine of Storms, Latria, Stonefang, twice, with 28, 200 and 26 breaking objects; the native parts off): exit code 0, memory flat at 1,655 MB, 716 sound lines without a late or dropped block,
+      59.8 to 60.0 fps in every minute after the first, one to six frames over 25 ms a minute (a build ran beside it).
+    - DES_SPEED=0 does not undo the build options. For the old build: DES_SPU_RZ=0, DES_SPU_REGIONS=0, DES_PPU_HAVOK_O2=0, DES_PPU_BREAK_O2=0, DES_PPU_DRAW_O2=0, DES_LIFT_OPT_PASSES=drain,mem,so,cs,cr. The log says `[speed] 10 of the 10 quicker parts are on`, counted as the readers see them, or that they are off.
+    - A CPU with AVX2 but without FMA3 (hardly any) now meets the DS_REQUIRE_FMA message in a normal build; its advice was wrong for that and names DS_AVX2=0 now. The normal build could not run there before either.
+    - Review of the change (three readers, one check of what they found, 2026-12-25): these two points and a blank behind DES_SPEED=0 that made it count as on; nothing in the switches themselves, nor in the frame timing of 384 at any rate (read, not run).
+    - The unit test of the lock (375) failed now and then on a busy PC. Two reasons, both in the test: it gave a thread 6 ms to take its number, and its crowded part counted rounds, not time. Now it waits for the number, and the crowded part ends after 8 s.
+    - **In the game with the ten parts really on (after 483 and 484; build Z3; test level: 10, 50 and 150 objects, the barrel rows, then Stonefang's own explosion; break-all/time/day.sh, 74 s each).** Frames a second, 5 s at a time:
+      | | most of the run | lowest 5 s |
+      |---|---|---|
+      | 4 logical processors, 60 fps | 60 | 35 |
+      | 4, three rounds (222 s) | 57 to 60 | 34 |
+      | 8, 60 fps | 60 | 52 |
+      | 16, 60 fps | 60 | 56 |
+      | 16, 30 fps | 30 | 29.6 |
+      | 16, 120 fps | 120 | 109 |
+      | 16, unlimited (240 Hz) | 240 | 193 |
+      No call through a null pointer and no lock report in any of them. This PC held to fewer processors (DES_AFFINITY), not an older one.
+    - **Open: one freeze** in some 30 short runs on 4 logical processors, run t60F_1, with the ten switches off (483): Havok's post-collide job got a header that was not one (func_011E7EC0 from 0x011E3AB4). Not found by reading; a trap build runs the scene again and again.
+483. **Windows: a setting that was asked for before it was set stayed "not set" for the whole program (2026-12-25).** boot_main.cpp keeps every answer of getenv, also "not set", and nothing told it about a later _putenv_s.
+    - Found in the first runs of 482: ds_pc_defaults.cpp asks each name before it sets it, so all ten switches stayed off, while the environment itself had them. The runs of that build (bin_pn_Z1: z60_1, z60F_1, z60FF_1, t60F_1) measured only its build options.
+    - The co-op join code did the same: PSNR_SERVER is read (the code words), replaced by the host's address and read again, and the second reading gave the words. The mod menu's set_env too. Neither has been released in this form (join codes came after v2026.12.17).
+    - Now _putenv_s goes through boot_main.cpp as well: it sets the C library's copy (other DLLs read that one) and the process's, and renews the kept answer. Linux, Android and macOS have no such cache.
+    - Test: tools/tests/test_env_cache.py cuts the cache out of boot_main.cpp; without the new line it fails.
+484. **Windows: the lock in turn (375) steps aside when the turns take too long (DES_LOCK_REST, 1 on Windows, 0 elsewhere; 2026-12-25).** On 4 logical processors the game fell from 60 to 6 to 9 fps for 40 s at a time after a big break.
+    - The cause: with more running threads than processors the number that is served can belong to a thread that has no processor. All others wait for that one, up to 44 ms a turn, where the game's own way lets anybody take the free lock. Shown by leaving one part out:
+      all ten on 7.4 fps, without DES_LOCK_TICKET 60 (lowest 32), without DES_JOBS_WAKE 7.3. 8 and 16 logical processors never fell like that.
+    - Now waits of 0.5 ms and more add up, 2 % of the time that passes is taken off again, and at 10 ms the calls go the game's own way for 10 s. Each next time twice as long, 320 s at most; a good minute starts it at 10 s again. Both ways work on the same lock at the same time.
+    - The log says `[lock] the turns take too long (N us): the game's own way for N s (n)`. In the runs of 482: twice in 74 s and five times in 222 s on 4 logical processors, never on 8 and 16.
+    - DES_LOCK_REST=0 = always in turn. Android, Linux and macOS are as before: the phones' runs were made without it.
+    - Tests: tools/tests/test_lock_native.py, "turns that take too long".

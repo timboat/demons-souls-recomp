@@ -218,6 +218,7 @@ shortcut). Without the launcher, set the switches before running `PLAY.bat`.
 | *Game* | `DES_GAME=game_remaster\|game_mod`, `DES_BOSS_RUSH=1`, `DES_RANDOM=items\|enemies\|both` | the PC Remaster mod, your imported models, [boss rush](#boss-rush) or the [randomiser](#randomiser) |
 | *Skip the intro* | `DES_SKIP_INTRO=1` | starts at PRESS START; story movies still play |
 | *(Extra settings only)* | `DES_SKIP_NOTICE=1` | the auto-save notice at start is not shown, the logos and the opening movie still are (USA disc only; *Skip the intro* skips the notice on every disc) |
+| *(Extra settings only)* | `DES_SPEED=0` | turns off most of the quicker code for breaking objects, explosions and particles (Windows, USA disc; on by default). Try it if something moves or looks wrong there, and please report it, also when it makes no difference: some of it is chosen when the game is built ([build options](#troubleshooting)) |
 | *QoL Fixes: Easy mode* | `DES_EASY=1` | hits take half your HP (F7 in game; `DES_EASY_DAMAGE=1-99` sets the percent) |
 | *QoL Fixes: Mana regen* | `DES_MANA_REGEN=1` | 3 MP a second while alive (`DES_MANA_REGEN_RATE` = MP a minute) |
 | *QoL Fixes: OmniRoll* | `DES_OMNIROLL=1` | locked on, you roll where the stick points instead of in 4 directions ([mods](#mods)) |
@@ -437,8 +438,10 @@ Windows user name is removed. Recording costs nothing visible (`DES_RECORD=0` tu
 - **"needs a CPU with AVX2, BMI1, BMI2, FMA ..." and names what is missing:** the build is the optional x86-64-v3 one
   (`set DES_MARCH=1` before BUILD.bat) and this CPU lacks part of it. It needs AVX2, BMI1/2, FMA, F16C, LZCNT and MOVBE.
   Run BUILD.bat without `DES_MARCH`. v3 was no faster than the default build in tests.
-- **Build options (Windows):** the lifted code goes through tools/lift_opt.py by default (passes drain, mem, so, cs, cr;
-  `noalias` stays off). That set is the tested one. `set DES_LIFT_OPT=0` before BUILD.bat turns it off.
+- **Build options (Windows):** the lifted code goes through tools/lift_opt.py by default (passes drain, mem, so, cs, cr,
+  vscr, vsse, nan; `noalias` stays off). `set DES_LIFT_OPT=0` before BUILD.bat turns it off. To build without the newer speed work, set
+  `DES_SPU_RZ=0`, `DES_SPU_REGIONS=0`, `DES_PPU_HAVOK_O2=0`, `DES_PPU_BREAK_O2=0`, `DES_PPU_DRAW_O2=0` and
+  `DES_LIFT_OPT_PASSES=drain,mem,so,cs,cr` before BUILD.bat.
 - **Online:** the official servers closed in 2018; the game starts straight in offline mode.
 
 ## Repo layout

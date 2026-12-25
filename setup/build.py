@@ -387,9 +387,13 @@ def want_v3(avx2):
     return os.environ.get('DES_MARCH', '').strip() == '1'
 
 
-# Linux's set without noalias. The Windows build stood still at the first lock of the boot with it (NOTES fix 324);
-# the cause is found and gone (fix 394), the default waits for more play with it: DES_LIFT_OPT_PASSES turns it on.
-WIN_LIFT_OPT_PASSES = 'drain,mem,so,cs,cr'
+# Linux's set without noalias, which gained nothing (NOTES fix 394). vscr, vsse and nan: fixes 390 and 482.
+WIN_LIFT_OPT_PASSES = 'drain,mem,so,cs,cr,vscr,vsse,nan'
+
+
+def on_here(name):
+    """NOTES fix 482: on for a Windows host unless NAME=0. The builds that were measured in the game had all of these."""
+    return os.environ.get(name, '').strip() != '0'
 
 
 def lift_opt_flags():
@@ -409,21 +413,16 @@ def perf_flags(avx2):
     v3 = want_v3(avx2)
     f = lift_opt_flags() + ['-DDS_MARCH_V3=' + ('ON' if v3 else 'OFF')]
     if os.name == 'nt':
-        # fix 363, a test switch: the Havok units at -O2 too. Always passed, because CMake keeps the last value.
-        havok = os.environ.get('DES_PPU_HAVOK_O2', '').strip() == '1'
+        # The busy PPU units at -O2 (fixes 363, 373, 382; on since fix 482). Always passed, because CMake keeps the last value.
+        havok = on_here('DES_PPU_HAVOK_O2')
         f.append('-DDS_PPU_HAVOK_O2=' + ('ON' if havok else 'OFF'))
-        if havok:
-            say('  Havok PPU units at -O2 (DES_PPU_HAVOK_O2=1)')
-        # fix 373, a test switch too: the units a big break runs in
-        brk = os.environ.get('DES_PPU_BREAK_O2', '').strip() == '1'
+        brk = on_here('DES_PPU_BREAK_O2')
         f.append('-DDS_PPU_BREAK_O2=' + ('ON' if brk else 'OFF'))
-        if brk:
-            say('  PPU units of a big break at -O2 (DES_PPU_BREAK_O2=1)')
-        # fix 382, a test switch too: the units that draw particles and hundreds of pieces
-        draw = os.environ.get('DES_PPU_DRAW_O2', '').strip() == '1'
+        draw = on_here('DES_PPU_DRAW_O2')
         f.append('-DDS_PPU_DRAW_O2=' + ('ON' if draw else 'OFF'))
-        if draw:
-            say('  PPU units of particles and draw calls at -O2 (DES_PPU_DRAW_O2=1)')
+        off = [n for n, b in (('DES_PPU_HAVOK_O2', havok), ('DES_PPU_BREAK_O2', brk), ('DES_PPU_DRAW_O2', draw)) if not b]
+        if off:
+            say('  busy PPU units not at -O2: ' + ', '.join(n + '=0' for n in off))
         if v3 and not cpu_has_v3():
             say('  DES_MARCH=1: this CPU lacks part of x86-64-v3, so the exe built here will refuse to start on it')
         say('  lifted code: ' + ('lift_opt' if '-DDS_LIFT_OPT=ON' in f else 'as lifted')
@@ -432,25 +431,27 @@ def perf_flags(avx2):
 
 
 def spu_perf_flags(avx2):
-    """fix 374, test switches for the SPU code, all off unless asked for. Always passed: CMake keeps the last value.
+    """fix 374, switches for the SPU code. Always passed: CMake keeps the last value. A Windows host with AVX2 gets
+    DES_SPU_RZ=1, DES_SPU_REGIONS=1 and DES_SPU_REGIONS_BLOCKS=40 by default (fix 482), =0 turns one off; elsewhere all are off.
     DES_SPU_RZ=1 | select | check; DES_SPU_REGIONS=1 or a list of images (6,7,8); DES_SPU_REGIONS_BLOCKS=N;
     DES_SPU_REGIONS_CHECK=1."""
     env = lambda k: os.environ.get(k, '').strip().lower()
-    rz = env('DES_SPU_RZ')
+    std = os.name == 'nt' and avx2
+    rz = env('DES_SPU_RZ') or ('1' if std else '')
     if rz not in ('', '0', '1', 'select', 'check'):
         sys.exit('DES_SPU_RZ=%s: 0, 1, select or check' % rz)
-    rg = env('DES_SPU_REGIONS')
+    rg = env('DES_SPU_REGIONS') or ('1' if std else '')
     rg = {'': 'OFF', '0': 'OFF', '1': 'ON'}.get(rg, rg)
     if rg not in ('OFF', 'ON') and not re.fullmatch(r'\d+(,\d+)*', rg):
         sys.exit('DES_SPU_REGIONS=%s: 0, 1 or image numbers like 6,7,8' % rg)
-    blocks = env('DES_SPU_REGIONS_BLOCKS') or '0'
+    blocks = env('DES_SPU_REGIONS_BLOCKS') or ('40' if std and rg != 'OFF' else '0')
     if not blocks.isdigit():
         sys.exit('DES_SPU_REGIONS_BLOCKS=%s: a number' % blocks)
     rg_check = env('DES_SPU_REGIONS_CHECK') == '1' and rg != 'OFF'
-    if rz not in ('', '0'):
+    if rz not in ('', '0') and not (std and rz == '1'):
         say('  SPU floats: round toward zero mode (DES_SPU_RZ=%s)%s' % (rz, '' if avx2 else ': ignored, it needs AVX2'))
         rz = rz if avx2 else ''
-    if rg != 'OFF':
+    if rg != 'OFF' and (rg_check or rg != 'ON' or not std):
         say('  SPU loops rewritten in images %s%s' % ('6,7,8' if rg == 'ON' else rg, ', compare build' if rg_check else ''))
     on = lambda b: 'ON' if b else 'OFF'
     return ['-DDS_SPU_RZ_ONLY=' + on(rz == '1'), '-DDS_SPU_RZ_SELECT=' + on(rz == 'select'),

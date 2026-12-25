@@ -26,7 +26,7 @@ class PerfFlags(unittest.TestCase):
     def test_windows_default(self):
         f, text = flags({})
         self.assertIn('-DDS_LIFT_OPT=ON', f)
-        self.assertIn('-DDS_LIFT_OPT_PASSES=drain,mem,so,cs,cr', f)
+        self.assertIn('-DDS_LIFT_OPT_PASSES=drain,mem,so,cs,cr,vscr,vsse,nan', f)
         self.assertNotIn('noalias', ' '.join(f))
         self.assertIn('-DDS_MARCH_V3=OFF', f)
         self.assertIn('lift_opt, baseline x86-64 + AVX2', text)
@@ -59,31 +59,18 @@ class PerfFlags(unittest.TestCase):
         self.assertNotIn('-DDS_LIFT_OPT_PASSES', ' '.join(f))
         self.assertIn('as lifted', text)
 
-    def test_havok_o2_is_opt_in(self):
+    def test_busy_units_at_o2(self):
+        """on for Windows since NOTES fix 482, each with a way back"""
         f, text = flags({})
-        self.assertIn('-DDS_PPU_HAVOK_O2=OFF', f)
-        self.assertNotIn('Havok', text)
-        f, text = flags({'DES_PPU_HAVOK_O2': '1'})
-        self.assertIn('-DDS_PPU_HAVOK_O2=ON', f)
-        self.assertIn('Havok', text)
-
-    def test_break_o2_is_opt_in(self):
-        f, text = flags({})
-        self.assertIn('-DDS_PPU_BREAK_O2=OFF', f)
-        self.assertNotIn('big break', text)
-        f, text = flags({'DES_PPU_BREAK_O2': '1'})
-        self.assertIn('-DDS_PPU_BREAK_O2=ON', f)
-        self.assertIn('-DDS_PPU_HAVOK_O2=OFF', f)
-        self.assertIn('big break', text)
-
-    def test_draw_o2_is_opt_in(self):
-        f, text = flags({})
-        self.assertIn('-DDS_PPU_DRAW_O2=OFF', f)
-        self.assertNotIn('particles', text)
-        f, text = flags({'DES_PPU_DRAW_O2': '1'})
-        self.assertIn('-DDS_PPU_DRAW_O2=ON', f)
-        self.assertIn('-DDS_PPU_BREAK_O2=OFF', f)
-        self.assertIn('particles', text)
+        names = ('HAVOK', 'BREAK', 'DRAW')
+        for n in names:
+            self.assertIn('-DDS_PPU_%s_O2=ON' % n, f)
+        self.assertNotIn('O2', text)
+        for n in names:
+            f, text = flags({'DES_PPU_%s_O2' % n: '0'})
+            for m in names:
+                self.assertIn('-DDS_PPU_%s_O2=%s' % (m, 'OFF' if m == n else 'ON'), f)
+            self.assertIn('DES_PPU_%s_O2=0' % n, text)
 
     def test_linux_prints_nothing_and_adds_no_lift_opt(self):
         f, text = flags({}, nt=False)
@@ -91,18 +78,26 @@ class PerfFlags(unittest.TestCase):
         self.assertTrue(all(x.startswith('-DDS_SPU_R') and x.endswith(('=OFF', '=0')) for x in f[1:]), f)
         self.assertEqual(text, '')
 
-    def test_spu_switches_are_opt_in(self):
+    def test_spu_switches(self):
         f, text = flags({})
-        for o in ('RZ_ONLY', 'RZ_SELECT', 'RZ_CHECK', 'REGIONS', 'REGIONS_CHECK'):
-            self.assertIn('-DDS_SPU_%s=OFF' % o, f)
+        for o in ('RZ_ONLY=ON', 'RZ_SELECT=OFF', 'RZ_CHECK=OFF', 'REGIONS=ON', 'REGIONS_BLOCKS=40', 'REGIONS_CHECK=OFF'):
+            self.assertIn('-DDS_SPU_' + o, f)
         self.assertNotIn('SPU', text)
+        f, text = flags({}, avx2=False)
+        for o in ('RZ_ONLY=OFF', 'REGIONS=OFF', 'REGIONS_BLOCKS=0', 'REGIONS_CHECK=OFF'):
+            self.assertIn('-DDS_SPU_' + o, f)
+        self.assertNotIn('SPU', text)
+        f, text = flags({'DES_SPU_RZ': '0', 'DES_SPU_REGIONS': '0'})
+        for o in ('RZ_ONLY=OFF', 'REGIONS=OFF', 'REGIONS_BLOCKS=0'):
+            self.assertIn('-DDS_SPU_' + o, f)
         f, text = flags({'DES_SPU_RZ': '1', 'DES_SPU_REGIONS': '6,7', 'DES_SPU_REGIONS_CHECK': '1', 'DES_SPU_REGIONS_BLOCKS': '40'})
         for o in ('RZ_ONLY=ON', 'RZ_SELECT=OFF', 'RZ_CHECK=OFF', 'REGIONS=6,7', 'REGIONS_CHECK=ON', 'REGIONS_BLOCKS=40'):
             self.assertIn('-DDS_SPU_' + o, f)
-        self.assertIn('round toward zero', text)
+        self.assertIn('compare build', text)
         self.assertIn('-DDS_SPU_RZ_CHECK=ON', flags({'DES_SPU_RZ': 'check'})[0])
         self.assertIn('-DDS_SPU_RZ_ONLY=OFF', flags({'DES_SPU_RZ': '1'}, avx2=False)[0])
-        self.assertIn('-DDS_SPU_REGIONS_CHECK=OFF', flags({'DES_SPU_REGIONS_CHECK': '1'})[0])
+        self.assertIn('-DDS_SPU_REGIONS_CHECK=OFF', flags({'DES_SPU_REGIONS_CHECK': '1', 'DES_SPU_REGIONS': '0'})[0])
+        self.assertIn('ignored', flags({'DES_SPU_RZ': '1'}, avx2=False)[1])
         for bad in ({'DES_SPU_RZ': 'yes'}, {'DES_SPU_REGIONS': '6;7'}, {'DES_SPU_REGIONS_BLOCKS': '-1'}):
             with self.assertRaises(SystemExit):
                 flags(bad)

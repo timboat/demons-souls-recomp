@@ -53815,7 +53815,7 @@ index 35052c6..00545a7 100644
  #ifdef __cplusplus
  }
 diff --git a/runtime/ppu/tests/boot_main.cpp b/runtime/ppu/tests/boot_main.cpp
-index a55afb0..434500c 100644
+index a55afb0..ebcd447 100644
 --- a/runtime/ppu/tests/boot_main.cpp
 +++ b/runtime/ppu/tests/boot_main.cpp
 @@ -42,6 +42,11 @@
@@ -53925,7 +53925,25 @@ index a55afb0..434500c 100644
  /* timeBeginPeriod: windows.h is included with WIN32_LEAN_AND_MEAN, which
   * excludes the multimedia timer API, so it must be asked for by name -- and
   * AFTER windows.h, since timeapi.h uses UINT and friends. */
-@@ -118,28 +199,28 @@ char* __cdecl cached_getenv(const char* name)
+@@ -85,12 +166,14 @@ void     ps3_load_prx_modules(void) {}
+  * GH3's main PPU thread and ~35% of the RSX thread in gameplay. Defining the
+  * import slot here (an object in the link beats the import library's lazy
+  * definition) routes every dllimport'ed getenv call through this cache.
+- * Nothing in the runtime mutates the environment after startup, so a value is
+- * looked up once and the pointer stays valid forever. Reads are lock-free:
++ * A value is looked up once and the pointer stays valid forever; a "not set" is
++ * kept too. _putenv_s goes through this file as well and renews the kept value
++ * (NOTES fix 483): without that a name asked for before it was set stayed "not
++ * set" for the whole program. SetEnvironmentVariable is not seen. Reads are lock-free:
+  * a slot's key is published last, after its value.
+  * ponytail: 1024 open-addressed slots, fixed; names past that fall back to the OS lookup. */
+ namespace {
+-struct EnvSlot { const char* volatile key; const char* val; };
++struct EnvSlot { const char* volatile key; const char* volatile val; };
+ EnvSlot  s_env[1024];
+ SRWLOCK  s_env_lock = SRWLOCK_INIT;
+ 
+@@ -118,28 +201,28 @@ char* __cdecl cached_getenv(const char* name)
          const char* k = s_env[i].key;
          MemoryBarrier();
          if (!k) break;
@@ -53976,7 +53994,36 @@ index a55afb0..434500c 100644
      }
      AcquireSRWLockExclusive(&s_env_lock);
      const char* val = NULL; int found = 0;
-@@ -179,10 +260,54 @@ static LONG WINAPI ydkj_crash_filter(EXCEPTION_POINTERS* ep)
+@@ -159,8 +242,28 @@ char* __cdecl cached_getenv(const char* name)
+     ReleaseSRWLockExclusive(&s_env_lock);
+     return (char*)val;
+ }
++
++errno_t __cdecl cached_putenv_s(const char* name, const char* value)
++{
++    if (!name || !*name || strchr(name, '=') || !value) return EINVAL;
++    typedef errno_t (__cdecl* put_t)(const char*, const char*);
++    static const HMODULE crt = GetModuleHandleA("ucrtbase.dll");
++    static const put_t put = crt ? (put_t)GetProcAddress(crt, "_putenv_s") : NULL;
++    AcquireSRWLockExclusive(&s_env_lock);
++    /* the C library's own copy (other DLLs ask that one) and the process's; an empty value removes the name from both */
++    const errno_t e = put ? put(name, value) : 0;
++    if (!e) {
++        SetEnvironmentVariableA(name, *value ? value : NULL);
++        for (unsigned i = env_hash(name) & 1023, n = 0; n <= 1023 && s_env[i].key; n++, i = (i + 1) & 1023)
++            if (!_stricmp(s_env[i].key, name)) { s_env[i].val = env_lookup_os(name); break; }
++    }
++    ReleaseSRWLockExclusive(&s_env_lock);
++    return e;
++}
+ }
+ extern "C" char* (__cdecl* __imp_getenv)(const char*) = cached_getenv;
++extern "C" errno_t (__cdecl* __imp__putenv_s)(const char*, const char*) = cached_putenv_s;
++/* end of the getenv cache (tools/tests/test_env_cache.py) */
+ 
+ /* Last-chance crash reporter: vm_base accesses are bounds-guarded, so a real
+  * access violation means a HOST pointer deref (e.g. a bad function pointer or a
+@@ -179,10 +282,54 @@ static LONG WINAPI ydkj_crash_filter(EXCEPTION_POINTERS* ep)
              g_last_hle_nid, g_last_hle_name ? g_last_hle_name : "");
      if (er->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && er->NumberParameters >= 2)
          fprintf(stderr, "[CRASH] %s fault address 0x%llX\n",
@@ -54032,7 +54079,7 @@ index a55afb0..434500c 100644
      HMODULE mod = NULL;
      GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
                         GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-@@ -296,6 +421,23 @@ extern "C" int  rsx_metal_backend_pump_messages(void);
+@@ -296,6 +443,23 @@ extern "C" int  rsx_metal_backend_pump_messages(void);
  #  define rsx_backend_init    rsx_metal_backend_init
  #  define rsx_backend_present rsx_metal_backend_present
  #  define rsx_backend_pump    rsx_metal_backend_pump_messages
@@ -54056,7 +54103,7 @@ index a55afb0..434500c 100644
  #else
  extern "C" int  rsx_null_backend_init(uint32_t w, uint32_t h, const char* title);
  extern "C" void rsx_null_backend_present(void);
-@@ -305,7 +447,12 @@ extern "C" int  rsx_null_backend_pump_messages(void);
+@@ -305,7 +469,12 @@ extern "C" int  rsx_null_backend_pump_messages(void);
  #  define rsx_backend_pump    rsx_null_backend_pump_messages
  #endif
  extern "C" void cellGcm_rsx_process_fifo(void);   /* cellGcmSys.c: drain get->put */
@@ -54069,7 +54116,7 @@ index a55afb0..434500c 100644
  extern "C" unsigned cellGcm_flip_request_count(void);
  extern "C" unsigned cellGcmGetCurrentDisplayBufferId(void);
  extern "C" int sys_event_queue_inject(unsigned int, unsigned long long, unsigned long long, unsigned long long, unsigned long long);
-@@ -323,6 +470,7 @@ extern "C" int   rsx_live_draw_init(void* hwnd, uint32_t w, uint32_t h,
+@@ -323,6 +492,7 @@ extern "C" int   rsx_live_draw_init(void* hwnd, uint32_t w, uint32_t h,
  extern "C" void  rsx_live_draw_present(uint32_t buffer_id);
  extern "C" uint32_t rsx_live_draw_get_frames(void);
  extern "C" uint32_t rsx_live_draw_get_last_draws(void);
@@ -54077,7 +54124,7 @@ index a55afb0..434500c 100644
  extern "C" int   rsx_null_backend_init(uint32_t w, uint32_t h, const char* title);
  extern "C" int   rsx_null_backend_pump_messages(void);
  extern "C" void* rsx_null_backend_get_hwnd(void);
-@@ -376,6 +524,7 @@ static void rsx_present_frame(void)
+@@ -376,6 +546,7 @@ static void rsx_present_frame(void)
      if (s_rsx_live) rsx_live_draw_present(cellGcmGetCurrentDisplayBufferId());
      else            rsx_backend_present();   /* platform backend: D3D12 / Metal / null */
  }
@@ -54085,7 +54132,7 @@ index a55afb0..434500c 100644
  static int rsx_pump_messages(void)
  { return s_rsx_live ? rsx_null_backend_pump_messages() : rsx_backend_pump(); }
  
-@@ -386,12 +535,52 @@ static int rsx_pump_messages(void)
+@@ -386,12 +557,52 @@ static int rsx_pump_messages(void)
   * deliberately not counted: they carry no guest frame. */
  static volatile LONG g_frames_presented = 0;
  extern "C" unsigned ppu_boot_frames_presented(void) { return (unsigned)g_frames_presented; }
@@ -54138,7 +54185,7 @@ index a55afb0..434500c 100644
  }
  
  /* ---- Guest-PC sampling profiler (PS3_GUEST_PROF=1) -----------------------
-@@ -446,8 +635,14 @@ static DWORD WINAPI guest_prof_thread(LPVOID)
+@@ -446,8 +657,14 @@ static DWORD WINAPI guest_prof_thread(LPVOID)
  
  extern "C" const char* cellGame_get_title(void);   /* PARAM.SFO TITLE, for the caption */
  
@@ -54153,7 +54200,7 @@ index a55afb0..434500c 100644
      /* Window caption: $PS3_TITLE wins, else the TITLE field PARAM.SFO already
       * gave cellGame, else a neutral name. It used to fall back to a specific
       * other title, so every port announced itself as that game. */
-@@ -479,42 +674,145 @@ static DWORD WINAPI vblank_ticker(LPVOID)
+@@ -479,42 +696,145 @@ static DWORD WINAPI vblank_ticker(LPVOID)
          rsx_ok = (rsx_backend_init(rsx_w, rsx_h, _title) == 0);
      }
      fprintf(stderr, "[rsx] backend init %s\n", rsx_ok ? "OK -- window open" : "FAILED");
@@ -54310,7 +54357,7 @@ index a55afb0..434500c 100644
              fired++;
          }
          if (fired >= 240) next_tick = now;   /* fell too far behind -> resync */
-@@ -523,10 +821,7 @@ static DWORD WINAPI vblank_ticker(LPVOID)
+@@ -523,10 +843,7 @@ static DWORD WINAPI vblank_ticker(LPVOID)
           * at 16ms per fence wave's six passes paced the guest to ~7 fps.
           * The real RSX writes those fences in microseconds. */
          if (rsx_ok) {
@@ -54322,7 +54369,7 @@ index a55afb0..434500c 100644
              cellGcm_rsx_process_fifo();
          }
          /* YDKJ_INJECT_Q3: the main thread polls q3 (load/state-complete) each frame but
-@@ -538,7 +833,17 @@ static DWORD WINAPI vblank_ticker(LPVOID)
+@@ -538,7 +855,17 @@ static DWORD WINAPI vblank_ticker(LPVOID)
              if(++s_q3 % 8 == 0){ int r=sys_event_queue_inject(qid, 0x1234, 0, 0, 0);
                static int _n=0; if(_n++<12) fprintf(stderr,"[INJQ3] injected q%u event rc=%d\n",qid,r); } }
          if (rsx_ok) {
@@ -54340,7 +54387,7 @@ index a55afb0..434500c 100644
              if (getenv("YDKJ_PACETRACE")) {
                  static ULONGLONG s_win=0; static int s_pf=0, s_pres=0; static ULONGLONG s_presms=0;
                  s_pf += fired; s_pres++;
-@@ -934,45 +1239,45 @@ static DWORD WINAPI debug_console(LPVOID param)
+@@ -934,45 +1261,45 @@ static DWORD WINAPI debug_console(LPVOID param)
              dump_threads("console", self);
          } else if (!strcmp(verb, "find32") && sscanf(cmd, "%*s %x", &a) == 1) {
              /* find32 <hex>: every aligned big-endian u32 equal to <hex> in committed
@@ -54415,7 +54462,7 @@ index a55afb0..434500c 100644
          } else if (!strcmp(verb, "prof") && sscanf(cmd, "%*s %u %u", &a, &b) >= 1) {
              dbg_prof((DWORD)a, b ? b : 5);
          } else if (!strcmp(verb, "hle")) {
-@@ -1083,8 +1388,145 @@ static LONG WINAPI vm_commit_veh(EXCEPTION_POINTERS* ep)
+@@ -1083,8 +1410,145 @@ static LONG WINAPI vm_commit_veh(EXCEPTION_POINTERS* ep)
  }
  #endif
  
@@ -54551,7 +54598,7 @@ index a55afb0..434500c 100644
 +        if (r0[0] >= 1) __cpuid(r1f, 1);
 +        if (!IsProcessorFeaturePresent(40) || !((r1f[2] >> 12) & 1)) {
 +            const char* msg = "This build needs a CPU with AVX2 and FMA3 (Intel Haswell / AMD Ryzen or newer).\n"
-+                              "Run BUILD.bat on this PC without DES_SPU_RZ to build without it.";
++                              "Set DS_AVX2=0 and run BUILD.bat on this PC to build without them.";
 +            fprintf(stderr, "%s\n", msg);
 +            MessageBoxA(NULL, msg, "ps3recomp", MB_OK | MB_ICONERROR);
 +            return 3;
@@ -54561,7 +54608,7 @@ index a55afb0..434500c 100644
      /* <PPU ELF> [--username NAME] [--psnr host[:port]], flags in any order. */
      const char* elf = NULL;
      const char* username = NULL;
-@@ -1106,6 +1548,7 @@ int main(int argc, char** argv)
+@@ -1106,6 +1570,7 @@ int main(int argc, char** argv)
  
  #ifdef _WIN32
  #pragma comment(lib, "winmm.lib")
@@ -54569,7 +54616,7 @@ index a55afb0..434500c 100644
      timeBeginPeriod(1);   /* 1ms timer resolution: the default ~15.6ms granularity
                             * inflates every sub-15ms wait (the game's event polls,
                             * usleeps) and throttled the whole title. */
-@@ -1136,13 +1579,36 @@ int main(int argc, char** argv)
+@@ -1136,13 +1601,36 @@ int main(int argc, char** argv)
      /* Reserve the full 4 GB guest space; pages commit on first touch via the VEH. */
      AddVectoredExceptionHandler(1, guard_report_veh);  /* diagnose 0x80000001 silent deaths */
      AddVectoredExceptionHandler(1, vm_commit_veh);
@@ -54607,7 +54654,7 @@ index a55afb0..434500c 100644
  
      uint32_t entry = ppu_load_elf(elf);
      if (!entry) { printf("load failed\n"); return 1; }
-@@ -1242,7 +1708,8 @@ int main(int argc, char** argv)
+@@ -1242,7 +1730,8 @@ int main(int argc, char** argv)
  #ifdef _WIN32
      fprintf(stderr, "[boot] MAIN guest thread tid=%lu\n", (unsigned long)GetCurrentThreadId());
  #endif

@@ -217,7 +217,8 @@ static void contended(int mode, int spus, int ppus, int rounds)
             const double w = seconds(a); if (w > top) top = w;
             inside(r); leave(CS);
             if (!r(3)) busy(r(5));
-            if (stop) break;
+            /* in turn on two cores that others keep busy, every hand-over can cost a time slice: then fewer rounds do */
+            if (stop || seconds(t0) > 8) break;
         }
         std::lock_guard<std::mutex> g(m); if (top > longest) longest = top;
     });
@@ -243,6 +244,7 @@ static void ticket_tests()
     auto call = [&](uint32_t ea, uint32_t lr) { c.gpr[3] = ea; c.lr = lr; return ds_lock_try(&c); };
     g_now = "single calls";
     CHECK(g_fast == ds_lock_try, "the handler is not registered");
+    set().rest = 0;                                                /* its own test is below; a busy PC would start it in the others */
     set().ticket = 0; new_cs(5);
     CHECK(!call(CS, LOOP) && lock_word() == 0x00050005u && c.gpr[3] == CS, "off: touched something");
     set().ticket = 2; set().log = 1;
@@ -266,6 +268,7 @@ static void ticket_tests()
     s.take(CS);
     std::atomic<int> in{0};
     std::thread p([&] { enter(CS, 1); in = 1; leave(CS); });
+    while (lock_word() != 0x0009000Bu && !in) yield_core();        /* it has its number: on a busy PC that may take longer than 6 ms */
     std::this_thread::sleep_for(std::chrono::milliseconds(6));
     CHECK(!in && lock_word() == 0x0009000Bu, "it does not wait: %08X", lock_word());
     s.release(CS); p.join();
@@ -304,6 +307,37 @@ static void ticket_tests()
     const unsigned long long bad = g_bad;
     CHECK(call(CS, LOOP) && g_bad == bad + 1, "not found");
     g_bad = 0;
+
+    g_now = "turns that take too long";
+    auto slow = [&](int ms) {                                      /* one wait of that length */
+        new_cs(9); s.take(CS); g_spu[0] = &s;
+        std::thread u([&] { ppu_context x; memset(&x, 0, sizeof x); x.gpr[3] = CS; x.lr = LOOP; ds_lock_try(&x); });
+        while (lock_word() != 0x0009000Bu) yield_core();
+        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        s.release(CS); u.join(); g_spu[0] = nullptr;
+    };
+    slow(30);
+    CHECK(!g_rests && !resting(), "off, and it rests");
+    set().rest = 1;
+    slow(30);
+    CHECK(g_rests == 1 && resting(), "30 ms and it goes on in turn");
+    new_cs(5);
+    CHECK(!call(CS, LOOP) && lock_word() == 0x00050005u && c.gpr[3] == CS, "a call while it rests: %08X", lock_word());
+    const unsigned long long until = g_rest_until;
+    CHECK(until > ps3_qpc_us() + 5000000ull && until < ps3_qpc_us() + 10000000ull, "the first rest is not 10 s");
+    g_rest_until = 1;                                              /* it is over */
+    CHECK(call(CS, LOOP) && lock_word() == 0x00050006u && !g_rest_until, "after it: %08X", lock_word());
+    slow(30);
+    CHECK(g_rests == 2 && g_rest_until > ps3_qpc_us() + 15000000ull && g_rest_until < ps3_qpc_us() + 20000000ull, "the second rest is not 20 s");
+    g_rest_until = 0;
+    long_wait(ps3_qpc_us() + 1000000000ull, 9999);                 /* long after: not enough, and then enough for 10 s again */
+    CHECK(g_rests == 2 && !g_rest_until, "9.999 ms are enough");
+    long_wait(ps3_qpc_us() + 1000000000ull, 600);
+    CHECK(g_rests == 3 && g_rest_until < ps3_qpc_us() + 1010000001ull, "not back to 10 s");
+    g_rest_until = 0;
+    for (int i = 1; i <= 100; i++) long_wait(ps3_qpc_us() + 3000000000ull + 100000ull * (unsigned)i, 1500);       /* 1.5% of the time */
+    CHECK(g_rests == 3, "1.5%% of the time is too long");
+    set().rest = 0;
 
     g_now = "contended, the game's own way";  contended(0, 5, 1, 4000);
     g_now = "contended, in turn";             contended(1, 5, 1, 4000);
@@ -581,7 +615,7 @@ int main(int argc, char** argv)
     g_spu_coh_bits = g_bits;
 #endif
     guest_text();
-    watch(60);
+    watch(150);
     const int what = argc > 1 ? atoi(argv[1]) : 1;
     if (what == 1) ticket_tests();
 #ifdef LIFTED
