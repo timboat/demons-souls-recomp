@@ -127,6 +127,9 @@ looked for in this order:
    Whoever can write that folder can run code in this app. Tested on the Thor (2026-12-17).
 
 A `libc++_shared.so` beside it is loaded first (a Termux-built library needs Termux's; the NDK build does not).
+`library_version` beside it is a copy of `android/library_version` of the source it was built from. Without it, or with a
+lower number than the app's own, the first screen offers to build again. Raise the number in the repository when the app
+needs a newer library or a release should be built again.
 Both are copied into the app's private storage and made read-only; a source with another size or time is copied
 again. The game files go where they always do. The shell APK is its own app, `io.github.timboat.desrecomp.shell`:
 it installs beside an APK you built yourself (a different signature, so it could not replace it) and keeps its own
@@ -173,6 +176,11 @@ Without the app's guide, get the script first and run it. It finds the disc imag
 curl -fLO https://github.com/timboat/demons-souls-recomp/releases/latest/download/termux_build.sh
 bash termux_build.sh                                    # or: bash termux_build.sh /sdcard/Download/yourdisc.iso
 ```
+
+**Updating.** Install the new APK over the old one; it keeps your saves and settings. The game itself was built on the
+device, so it stays the old one until it is built again: the app's first screen then shows a **Game build** row.
+**Build again** copies the same command and opens Termux; paste it there and press Enter. It fetches the new release and
+builds only what changed. Until then the game plays as before, without the new version's fixes.
 
 `termux_build.sh` is a file of each release from 2026-12-17 on, so these lines get the newest release's script and
 that release's source.

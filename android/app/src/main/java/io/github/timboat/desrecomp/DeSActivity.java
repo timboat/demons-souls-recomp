@@ -211,7 +211,10 @@ public class DeSActivity extends SDLActivity {
                 ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
                 am.getMemoryInfo(mi);
                 perfState(nativePerfEnv(status, head, temp, level, plugged, mi.lowMemory ? 1 : 0, (int) (mi.availMem >> 20)));
-            } catch (Throwable t) { return; /* an older libmain.so without the recorder: nothing to tell */ }
+            } catch (UnsatisfiedLinkError e) {   // an older libmain.so without the recorder
+                say("No recorder in this game build: build the game again", 5000);
+                return;
+            } catch (Throwable t) { return; }
             if (sPerfRec) mUi.postDelayed(this, 1000);
         }
     };

@@ -153,6 +153,7 @@ public class LauncherActivity extends Activity {
         private final Typeface sans = Typeface.create("sans-serif-medium", Typeface.NORMAL);
         private final RectF playBtn = new RectF();
         private Bitmap art;
+        private Opt rebuild;          // the game was built elsewhere from an older source; null when it was not
         private Opt driver;           // the graphics driver row; null when the device is not an Adreno one
         private int focus;            // a row of opts, then SHARE RECORDING when there is one, then Play
         private final PerfShare.Run rec;   // the newest performance recording, null when there is none
@@ -181,6 +182,14 @@ public class LauncherActivity extends Activity {
                             haveBossRush ? "Every boss in a row against the clock. It keeps saves of its own: your normal ones are not used."
                                          : "Not on this device yet: run android/push_bossrush.sh on the computer that built the app." });
             game.off[1] = !haveBossRush;
+            if (haveGame && GameLibrary.isOld(ctx)) {   // built in Termux before this app was updated
+                rebuild = new Opt("Game build", "",
+                        new String[] { "Keep", "Build again" }, new String[] { "", "" },
+                        new String[] { "The game on this device was built for an older version of this app. It plays, but without this version's fixes.",
+                                "Copies the build command and opens Termux: press and hold there, tap Paste, press Enter. Your saves stay." });
+                rebuild.action = 1;
+                opts.add(rebuild);
+            }
             opts.add(game);
             opts.add(new Opt("Frame rate", "DES_FPS",
                     new String[] { "30", "40", "60" }, new String[] { "30", "40", "60" },
@@ -279,6 +288,11 @@ public class LauncherActivity extends Activity {
             invalidate();
         }
 
+        private void act(Opt o) {
+            if (o == rebuild) SetupScreen.build(LauncherActivity.this);
+            else pickDriver();
+        }
+
         private void pickDriver() {
             if (GpuDriver.busy()) return;
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
@@ -337,7 +351,7 @@ public class LauncherActivity extends Activity {
                     if (e.getRepeatCount() > 0) return true;
                     if (focus == last) go();
                     else if (onShare()) PerfShare.share(LauncherActivity.this, rec);
-                    else if (opts.get(focus).sel == opts.get(focus).action) pickDriver();
+                    else if (opts.get(focus).sel == opts.get(focus).action) act(opts.get(focus));
                     else { Opt o = opts.get(focus); int i = o.sel; do { i = (i + 1) % o.labels.length; } while (o.off[i] && i != o.sel); choose(o, i); }
                     return true;
                 default: return super.onKeyDown(code, e);
@@ -360,7 +374,7 @@ public class LauncherActivity extends Activity {
                     if (o.chip[i].contains(x, y)) {
                         focus = r;
                         choose(o, i);
-                        if (i == o.action && !o.off[i]) pickDriver();
+                        if (i == o.action && !o.off[i]) act(o);
                         return true;
                     }
             }
@@ -425,6 +439,9 @@ public class LauncherActivity extends Activity {
             else if (!haveGame)
                 y = para(c, "The game files are not on this device yet. On the computer that built the app, run "
                         + "android/push_game.sh with this device connected.", lx, y, colW, 0.66f * u, WARN);
+            if (rebuild != null)
+                y = para(c, "The game was built for an older version of this app. To get this version's fixes, build it again: "
+                        + "Game build, on the right.", lx, y, colW, 0.6f * u, WARN) + 0.3f * u;
             if (GpuDriver.note() != null) y = para(c, GpuDriver.note(), lx, y, colW, 0.6f * u, WARN) + 0.3f * u;
             if (!overridden.isEmpty())
                 para(c, "des.ini on this device sets " + String.join(", ", overridden)

@@ -107,7 +107,7 @@ final class SetupScreen extends View {
 
     /** The script's command: one line, no path (it finds the disc through disc_path.txt). DES_SETUP_URL in des.ini
      *  points it at another copy of the script (tests). */
-    String command() {
+    static String command(Activity act) {
         String url = SCRIPT_URL;
         Map<String, String> des = LauncherActivity.readIni(new File(act.getExternalFilesDir(null), "des.ini"));
         if (des.containsKey("DES_SETUP_URL")) url = des.get("DES_SETUP_URL");
@@ -281,20 +281,27 @@ final class SetupScreen extends View {
         }
     }
 
-    private void getTermux() {
+    private void getTermux() { getTermux(act); }
+
+    private static void getTermux(Activity act) {
         try { act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(TERMUX_PAGE))); }
         catch (ActivityNotFoundException e) { Toast.makeText(act, "Open " + TERMUX_PAGE + " in a browser.", Toast.LENGTH_LONG).show(); }
     }
 
     private void build() {
-        ClipboardManager cm = (ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
-        cm.setPrimaryClip(ClipData.newPlainText("Demon's Souls build command", command()));
         commandCopied = true;
+        build(act);
+        invalidate();
+    }
+
+    /** The build command into the clipboard, and Termux to paste it into (its page when it is not there). */
+    static void build(Activity act) {
+        ClipboardManager cm = (ClipboardManager) act.getSystemService(Context.CLIPBOARD_SERVICE);
+        cm.setPrimaryClip(ClipData.newPlainText("Demon's Souls build command", command(act)));
         Intent i = act.getPackageManager().getLaunchIntentForPackage(TERMUX);
-        if (i == null) { getTermux(); return; }
+        if (i == null) { getTermux(act); return; }
         Toast.makeText(act, "In Termux: press and hold on the screen, tap Paste, then press Enter.", Toast.LENGTH_LONG).show();
         act.startActivity(i);
-        invalidate();
     }
 
     private void nextDisc() {

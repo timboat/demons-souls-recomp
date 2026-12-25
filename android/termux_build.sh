@@ -222,6 +222,7 @@ step "The game files and code, from your disc"
 # a half-made clone (stopped while downloading) is removed, so that setup clones it again
 r=$root/deps/ps3recomp
 [ ! -d "$r/.git" ] || git -C "$r" rev-parse -q --verify HEAD >/dev/null 2>&1 || rm -rf "$r"
+export DS_SETUP_NAME="bash $here/termux_build.sh"   # what its messages say to run again
 python "$root/setup/setup.py" --lift-only "$@"
 [ -f "$root/port/.lifted" ] || fail "the game's code was not recompiled (see above)"
 
@@ -250,6 +251,7 @@ cmake -S "$root/project" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Fast \
       -DCMAKE_PREFIX_PATH="$prefix" -DCMAKE_FIND_ROOT_PATH="$prefix" -DSDL2_DIR="$prefix/lib/cmake/SDL2" \
       -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
       -DDS_LIFT_OPT=ON -DDS_LIFT_OPT_PASSES=drain,mem,so,cs,cr,noalias,vscr,vbyte,vsse,nan,tail \
+      -DDS_SPU_RZ_ONLY=ON -DDS_SPU_RZ_CHECK=OFF \
       -DDS_AVX2=OFF -DDS_BOOT_HARNESS=ON -DPS3RECOMP_BUILD_TESTS=OFF \
       -DPS3RECOMP_FFMPEG_RUNTIME=OFF -DPS3RECOMP_RSX_VULKAN=ON \
       -DPS3RECOMP_DIR="$root/deps/ps3recomp" -DRECOMP_DIR="$root/port/recompiled" -DSPU_DIR="$root/port/spu" \
@@ -262,6 +264,7 @@ ninja -C "$build" -j "$JOBS" DemonsSoulsRecomp ||
 step "Handing the game to the app"
 mkdir -p "$shared/lib"
 cp "$PREFIX/lib/libc++_shared.so" "$shared/lib/" || fail "could not copy to $shared/lib"
+cp "$here/library_version" "$shared/lib/library_version" || fail "could not copy to $shared/lib"   # GameLibrary.java
 cp "$build/libmain.so" "$shared/lib/libmain.so.part" && mv "$shared/lib/libmain.so.part" "$shared/lib/libmain.so" ||
   fail "could not copy to $shared/lib"
 if [ ! -L "$root/game" ] && [ ! -f "$shared/game/PS3_GAME/USRDIR/EBOOT.elf" ]; then
