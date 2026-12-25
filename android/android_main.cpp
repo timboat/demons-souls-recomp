@@ -574,6 +574,7 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
     def("DES_PHYS_SCRATCH", "1");      // scratch memory that fits (NOTES fix 459)
     def("DES_PHYS_DIRECT", "1000");    // the pairs of a round without the job queue (NOTES fix 460)
     def("DES_PHYS_MOPP", "1");         // the tree query of a map mesh, native (NOTES fix 462)
+    def("DES_PHYS_AHEAD", "1");        // the next pairs, contact blocks and bodies into the cache (NOTES fix 477)
     def("DES_WAKE_FAST", "1");         // cheaper wakes between PPU and SPU threads (NOTES fix 461)
     // The cheap report lines (play.sh).
     def("AUDIO_RATE", "1");

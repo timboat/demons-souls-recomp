@@ -15,6 +15,8 @@
  *  DES_PHYS_DIRECT=<n>  time of impact: the first thread does the pairs of a round of n PPU tasks or less itself, without the job queue
  *                       (fix 460; 0, the default: never; 1000: always; 1 is not "on", it means only rounds of one task). See ds_phys_direct.
  *  DES_PHYS_PAIRS_LOG=1 how many pairs these rounds have and how long they take, every 5 s
+ *  DES_PHYS_AHEAD=<n>   pairs, contact blocks and bodies are asked for before their turn (fix 477): 0 never (default), 1 yes, 2 only where the
+ *                       program itself does it. See ds_phys_ahead_pair.
  *
  * With 1 the game's memory afterwards is the same byte for byte, the order of the pairs too (what a function leaves on its own stack
  * is not looked at: nobody may read that). Lists still grow through the program's own functions, at the same moments. */
@@ -835,4 +837,140 @@ extern "C" int ds_phys_sort(ppu_context* ctx, uint32_t data, int n, uint32_t cmp
     if (differ && say(SORT)) fprintf(stderr, "[phys] compare %s: %d of %d stand elsewhere\n", kWhat[SORT], differ, n);
     compared(SORT, (unsigned)n, !differ, t1 - t0, t2 - t1);
     return 1;
+}
+
+/* ------------------------------------------------------------------------------------------------ reading ahead */
+
+/* Fix 474. With many loose pieces a good part of this thread's time is the first touch of memory that is in no cache near it: which
+ * pair, which body and which contact block comes next is a list of pointers, and no hardware follows that. Havok's own PS3 code asks
+ * for the pair after the next (dcbt), and the lifter drops those as hints. Three things here:
+ *   - the program's own hints, at the program's own places (ds_phys_hint);
+ *   - the same loop one step further: a pair's contact blocks hang on two pointers, and by the time a pair is two away the first of
+ *     them is there (ds_phys_ahead_pair). In the explosion of 26 barrels these two loads alone were 5 % of the thread's samples;
+ *   - the bodies of an island before they are moved, and what the broadphase box reads of them afterwards (ds_phys_ahead_bodies).
+ * Nothing is calculated and nothing written, so there is nothing to compare: the game's memory cannot differ. What is read here on
+ * the way (pointers of a pair that this thread alone works on, and that the program itself reads a moment later) goes through
+ * ahead_ok, so a wrong value cannot fault either. The hooks are plain calls: the shape of the lifted functions stays, and with it
+ * their recorded Android profile. */
+namespace {
+
+int ahead_mode()
+{
+    static const int m = [] {
+        const char* e = getenv("DES_PHYS_AHEAD");
+        const int v = e ? atoi(e) : 0;
+        if (v != 1 && v != 2) return 0;
+        fprintf(stderr, "[phys] reading ahead: %s\n", v == 1 ? "pairs, contact blocks and bodies" : "the program's own hints only");
+        return v;
+    }();
+    return m;
+}
+
+/* a guest range that a plain host load may read: not the null pages, below the thread stacks (their guard pages are closed), no read
+ * diagnostic armed */
+inline bool ahead_ok(uint32_t ea, uint32_t n) { return ea >= 0x10000u && ea < 0xD0000000u - n && (ppu_vm_size == 0 || ea < ppu_vm_size - n); }
+inline uint32_t ahead_be32(uint32_t ea) { uint32_t v; memcpy(&v, vm_base + ea, 4); return __builtin_bswap32(v); }
+
+/* every line of [ea, ea + n), in the host's 64 bytes */
+inline void ahead(uint32_t ea, uint32_t n)
+{
+    if (!ahead_ok(ea, n)) return;
+    for (uint32_t a = ea & ~63u; a < ea + n; a += 64) __builtin_prefetch(vm_base + a);
+}
+/* what dcbt fetches on the PS3: the 128 bytes around ea */
+inline void ahead_dcbt(uint32_t ea) { ahead(ea & ~127u, 128); }
+
+/* The agent of a pair whose contacts live in a list of blocks of 512 bytes: the convex shape against a mesh or a list. The entry's
+ * byte 0 says how it is laid out (func_0122EFE8), byte 1 which agent it is. Gives the address of the list {data, size, capacity}, or 0. */
+uint32_t block_list(uint32_t entry, uint32_t dispatcher)
+{
+    const uint8_t kind = vm_base[entry], agent = vm_base[entry + 1];
+    if (kind != 4 && kind != 2) return 0;
+    const uint32_t slot = dispatcher + 0x16D0u + 64u * agent + 0xCu;
+    if (!ahead_ok(slot, 4)) return 0;
+    const uint32_t process = ahead_be32(slot);                       /* a function descriptor */
+    if (!ahead_ok(process, 4) || ahead_be32(process) != 0x012230C0u) return 0;
+    return entry + (kind == 4 ? 0x30u : 0x20u);
+}
+
+/* a pair that is three away: the program's five hints, and the list of its blocks */
+void ahead_far(uint32_t entry, uint32_t dispatcher)
+{
+    if (!ahead_ok(entry, 0x80)) return;
+    ahead_dcbt(ahead_be32(entry + 0x8));                             /* the contact manager */
+    for (uint32_t k = 0x10; k <= 0x14; k += 4) {                     /* the two collidables */
+        const uint32_t c = ahead_be32(entry + k);
+        ahead_dcbt(c); ahead_dcbt(c + 0xC0);
+    }
+    if (const uint32_t list = block_list(entry, dispatcher)) ahead(ahead_be32(list), 8);
+}
+
+/* a pair that is two away, or the next: ahead_far has been there, so these loads find their lines */
+void ahead_near(uint32_t entry, uint32_t dispatcher)
+{
+    if (!ahead_ok(entry, 0x80)) return;
+    for (uint32_t k = 0x10; k <= 0x14; k += 4) {
+        const uint32_t c = ahead_be32(entry + k);
+        if (!ahead_ok(c, 12)) continue;
+        ahead(ahead_be32(c), 0x20);                                  /* the shape */
+        ahead(ahead_be32(c + 8), 0xB0);                              /* where the body is and where it goes */
+    }
+    const uint32_t list = block_list(entry, dispatcher);
+    if (!list) return;
+    const uint32_t data = ahead_be32(list), n = ahead_be32(list + 4);
+    for (uint32_t i = 0; i < n && i < 2; i++) {
+        if (!ahead_ok(data + 4 * i, 4)) return;
+        ahead(ahead_be32(data + 4 * i), 0x200);
+    }
+}
+
+}   // namespace
+
+/* The program's own dcbt: up to four of them, 0 = none. */
+extern "C" void ds_phys_hint(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
+{
+    if (!ahead_mode()) return;
+    if (a) ahead_dcbt(a);
+    if (b) ahead_dcbt(b);
+    if (c) ahead_dcbt(c);
+    if (d) ahead_dcbt(d);
+}
+
+/* In func_011E3DE8, the loop over the pairs of a task. `input` holds the dispatcher at + 0. At the end of each round: `far` = the pair
+ * after the next two, `near` = the second next; 0 = there is none. With `first` once in front of the loop: `near` is the second pair and
+ * `far` the third. */
+extern "C" void ds_phys_ahead_pair(uint32_t near_, uint32_t far_, uint32_t input, int first)
+{
+    const int m = ahead_mode();
+    if (!m || (first && m != 1) || !vm_inline_ok || !ahead_ok(input, 4)) return;
+    const uint32_t dispatcher = ahead_be32(input);
+    if (first && near_) ahead_far(near_, dispatcher);
+    if (far_) {
+        if (m == 1) ahead_far(far_, dispatcher);
+        else if (ahead_ok(far_, 0x80)) {                             /* as the program has it */
+            ahead_dcbt(ahead_be32(far_ + 0x8));
+            for (uint32_t k = 0x10; k <= 0x14; k += 4) { const uint32_t c = ahead_be32(far_ + k); ahead_dcbt(c + 0xC0); ahead_dcbt(c); }
+        }
+    }
+    if (near_ && m == 1) ahead_near(near_, dispatcher);
+}
+
+/* In func_01216780, the loop that moves the bodies of an island: `list` = the place of the next body in the list, `frame` = the function's
+ * stack frame, which holds the body's number (+ 0xC0), where its motion lies in it (+ 0xC4) and how many there are (+ 0x198). Asks for
+ * the body three away; in front of the first one for the first three too. The first lines of a body are for func_011AFAB8, which works
+ * out the boxes of the same list next. (The frame is handed over, and not its values: a load in the lifted function would change its
+ * shape, and its recorded profile would no longer count.) */
+extern "C" void ds_phys_ahead_bodies(uint32_t list, uint32_t frame)
+{
+    if (ahead_mode() != 1 || !vm_inline_ok) return;
+    enum { AWAY = 3 };
+    const uint32_t i = vm_read32(frame + 0xC0), offset = vm_read32(frame + 0xC4);
+    const int32_t left = (int32_t)(vm_read32(frame + 0x198) - i);
+    for (int32_t k = i ? AWAY : 0; k <= AWAY && k < left; k++) {
+        const uint32_t at = list + 4u * (uint32_t)k;
+        if (!ahead_ok(at, 4)) return;
+        const uint32_t body = ahead_be32(at);
+        ahead(body + 0x10, 0x48);
+        ahead(body + offset, 0xF0);
+    }
 }

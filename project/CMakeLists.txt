@@ -368,6 +368,16 @@ set(DS_SPU_LS_DEF "")
 if(DS_SPU_LS_NODIAG)
     set(DS_SPU_LS_DEF SPU_LS_NODIAG)
 endif()
+# The short arm64 forms of the SPU helpers (spu_helpers.h SPU_NEON_LEAN) and the direct way to the local store
+# (SPU_LS_OWN_STORE: no lifted code runs on a raw SPU, the game creates none; spu_raw.c refuses to start one). OFF = as before.
+option(DS_SPU_LEAN "arm64: short forms of the SPU helpers in the lifted SPU code" ON)
+if(ANDROID AND DS_SPU_LEAN AND DS_SPU_LS_NODIAG)
+    list(APPEND DS_SPU_LS_DEF SPU_LS_OWN_STORE)
+    set_property(SOURCE "${PS3RECOMP_DIR}/runtime/spu/spu_raw.c" DIRECTORY "${PS3RECOMP_DIR}"
+                 APPEND PROPERTY COMPILE_DEFINITIONS SPU_LS_OWN_STORE)
+elseif(NOT DS_SPU_LEAN)
+    list(APPEND DS_SPU_LS_DEF SPU_NEON_FULL)
+endif()
 if(DS_BOOT_HARNESS)
     set(DS_RUNNER "${PS3RECOMP_DIR}/runtime/ppu/tests/boot_main.cpp")
 else()

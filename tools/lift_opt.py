@@ -828,6 +828,7 @@ NOALIAS_CALL_RE = re.compile(r'\b([A-Za-z_]\w*)\s*\(')
 NOALIAS_PURE_RE = re.compile(r'(?:if|for|while|switch|return|sizeof|defined|memcpy|memset|sqrt|fabs|fma|trunc|nearbyint|floor|ceil|'
                              r'vm_(?:read|write)\w+|vm_raw_\w+|VM_RAW_\w+|vmx_\w+|ppc_\w+|ppu_f\w+|ppu_v\w+|ppu_timebase_now|'
                              r'ppu_mtfs\w+|ppu_mcrfs|PPU_FENCE|DRAIN_TRAMPOLINE|PPU_TAIL|PPU_MM_SNAP|cntlzw|_*BitScan\w+|_*u?mul128|'
+                             r'ds_phys_hint|ds_phys_ahead_\w+|'     # project/ds_phys_native.cpp, fix 477: they get numbers, never the context
                              r'__builtin_(?:clz|clzll|expect|bswap\w+|fma\w*|sqrt\w*|trunc|rint|nearbyint)|_mm_\w+|'
                              r'(?:u?int(?:8|16|32|64)_t|double|float|int|void))$')
 

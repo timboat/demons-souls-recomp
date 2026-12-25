@@ -4784,7 +4784,7 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
       is flat (no function above 2%; PPU lifted code 33%, SPU job threads 26%, clock_gettime 3.3% from the
       dispatcher's spin, TLS resolver 2%).
     - Port (patches/lifted-code.patch, spu_0010 file; the other regions' patches were made from the old one and do
-      not have it: regenerate them with their tools to get it there, nothing breaks without): FPCR with RMode = RZ
+      not have it: they have it since fix 479): FPCR with RMode = RZ
       (bits 23:22) and FZ (bit 24) stands for MXCSR's RZ | FTZ | DAZ; scalar fmul / fmadd for vmulss / vfmadd231ss in
       the resampler (the same loop, arch-neutral mode / mul / fma helpers) and two NEON fmla for the AVX2 vfmadd213ps
       in the mixer (spu0010_mix_native's arm64 body; the exact-pass escape for |r| >= FLT_MAX / Inf / NaN and the
@@ -6066,7 +6066,7 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
      launcher's help text; the English and Portuguese hint strings said "US disc only").
    - **Not tested:** the EU lift on a real second language (the run is English text; the disc has En, Fr, De, Es, It), a long session, 16:10 / 21:9 shapes on EU, the Linux build,
      the EU launcher flow (install from the Tauri launcher), the old EU patch's other staleness (see above).
-   - **What the EU patch still lacks (2026-12-22, both patches compared line by line with the addresses blanked):** fix 221's arm64 code of synth2 (three hunks in SPU program 0010: speed on
+   - **What the EU patch still lacks (fix 221: there since fix 479; 2026-12-22, both patches compared line by line with the addresses blanked):** fix 221's arm64 code of synth2 (three hunks in SPU program 0010: speed on
      Android and Apple chips only; the Asia and Japan patches lack it too), fix 340's DES_SKIP_NOTICE and fix 366's test level (both US only so far). Nothing else. Regenerating needs an unpatched EU lift
      (the EU disc, setup steps 1-4) and the address map: see tools/port_patch_eu.py.
 
@@ -6577,7 +6577,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
        - Frame rate and PS3_CLOCK_SCALE: the mixer runs on real time only. 9 recordings of this PC (50-240 fps, 10 to 470 s): game time minus real
          time is within 0.05% outside freezes. The game step is capped at 1/30 s, so under 30 steps a second the picture runs slow, not the sound.
        - Europe's 50 Hz: nothing in the sound path reads the video mode. The synth2 speed-ups (fixes 59, 143, 152) are the same code in the Europe and USA
-         patches on x86-64. Asia and Japan 1.00 have no native resampler (patches/asia/README.md), and only USA has the arm64 versions (fix 221).
+         patches on x86-64. Asia and Japan 1.00 have no native resampler (patches/asia/README.md), and only USA had the arm64 versions (fix 221) until fix 479 brought them to all five.
      - What can still make sound late, now measured: (a) synth2 behind: up to 32 commands wait in its queue = 170 ms; it catches up only with CPU to
        spare, and 120 fps leaves less; (b) blocks the game's mixer misses (its queue holds 2 events): music and cutscene voices lose 5.33 ms each time;
        (c) a frozen game step over 100 ms is not paid back (fix 72), so a cutscene's sound is ahead by that much until it ends, as on a PS3;
@@ -7117,7 +7117,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - **In the game (2026-12-25, build Y1 of android-next, Nexus, 60 fps, the whole process stopped 17 times for 10 to 80 ms; tools/s378.py there):** silent blocks in the final mix at the stalls: none. The same program with AUDIO_BURST=1:
       1 block at 10 ms, 3 at 20, 5 at 30, 6 at 35, 8 at 45 and 48. One lone silent block 4 s after a stall in the new run, none away from the stalls in the old one. The device itself still runs dry for a moment in stalls longer than its queue.
 
-379. **Menu: a click right after leaving a tab was taken as a click on the tab (branch small-faults, 2026-12-22; unit tests only, not run in the game).**
+379. **Menu: a click right after leaving a tab was taken as a click on the tab (branch small-faults, 2026-12-22; run in the game 2026-12-25).**
     - Seen at 30 fps in the test of 362: the arrow went from a tab to a row, the click came in the same pad poll, nothing opened. The hit state is what the game found in its last step, for the arrow's last place; the click rule
       in cellPad.c (both copies) used it as it was. The other way round is worse: a click on a tab right after leaving the selected row opened that row's item.
     - Now each hit state carries the arrow position it was found for: the first one the game asked for in that step (ps3_host_pointer_pos), taken over when the state is published (ps3_host_point_hit). No change in the lifted code.
@@ -7131,7 +7131,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Tests: libs/input/tests/test_menu_mouse.c plays the game's side one step late (moves and clicks 0 to 3 polls apart, held 1 to 5, one to three reports a step; tab to item, item to tab, tab to tab, item with the tab on its
       way, beside everything, a moving arrow; and 15,000 random clicks at any moment of a step). The old file fails it. The same scenes on the text of the macOS / Linux copy: passes (60,000 random clicks), the old one fails (run once, not kept).
     - DES_POINT_LOG=1: such a click is logged "hit=0 (the arrow has just moved: deciding)".
-    - To check in the game: t1 of testenv/nb_results/menu-tabs at 30 fps (the click at 74.11 s must open the row), the e1b pair, check_tabs.py on both.
+    - In the game (2026-12-25, t1 of testenv/nb_results/menu-tabs, the build with 475 to 481): the click 0.11 s after a tab opens the row at 30 fps (after "no item (yet): deciding") and at 60; check_tabs.py 6 of 6 on both. The e1b pair was not run again.
     - Launcher, same branch: "Antisserrilhamento" broke in the narrow Quality rows (now "Antisserrilhado" there); "Desligado" beside the Contrast, Vignette and Film grain sliders ran over the card's edge (the value keeps its
       room, the slider takes the rest); the tails of p and g in the Play page's labels were cut by a pixel. Seen on a plain page with the launcher's own style sheet, before and after; not in the launcher.
 
@@ -7641,3 +7641,64 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       The Havok thread's own work in the explosion: 475, 463 / 444, 475 / 426, 423 million cycles a second. The longest frame (60 ms, the break of 200) stays.
     - A walk costs the same with all three. The new profile alone gave nothing that can be told from the scatter.
     - A unit takes the same time and memory to compile at both levels (105: 29 and 31 s, 834 and 714 MB), so the build on a phone does not get harder.
+    - The list goes by the US disc's unit numbers. Other discs split elsewhere: they get the same number of units, but not always the busy ones. That only costs speed.
+    - All five other discs (Europe, Asia and Japan 1.00 and 1.04) patch without offsets, compile and link on Windows with the code of 4e9314c / b433e95 (2026-12-25; not started).
+
+475. **SPU runtime: the shortest way for what lifted SPU code calls most (all platforms; 2026-12-25).** The code around the lifted jobs took a sixth of the job threads.
+    - The running context holds the addresses of two thread-local variables (SPU_CTX_TLS=0 off): on Android each access was a call of the TLS resolver, 2.4 % of the job threads.
+    - A plain GET or PUT of 16 to 16,384 bytes runs without a stack frame (SPU_DMA_FAST=0 off): all tests first, copies, barriers, line tests, notify and hook in the old order. 122 instructions for a GET of 16 bytes, 286 before.
+    - spu_drain_call answers "came back where it should" before it builds its frame of 416 bytes. spu_lifted_lookup keeps its answers once a process (SPU_LOOKUP_TABLE=0 off), before each job began with an empty table.
+    - A job start writes each byte of the local store once (SPU_JOB_CLEAR=0 off).
+    - New special cases of a transfer have to go into mfc_submit, mfc_submit_lean and spu_wrch_mfc_dma; of a branch into both forms of spu_indirect_branch.
+476. **Draw engine: less work a draw (Linux, Android; 2026-12-25).** RSX_ENGINE_FAST is a sum of bits, all on; 0 = as before.
+    - 1 only the texture units that are on; 2 both programs looked at once; 4 the pipeline key of equal inputs looked up; 8 a fragment program that differs in its constants only takes over the analysis; 16 index batches in a row hashed as one run;
+      32 only the vertex constants the program names; 64 the same for programs that index them (every row the game ever wrote).
+    - VK_STATE_MEMO=0: equal state inside an open pass is set again. VK_CMD_POOL_RESET=1 (off, not measured): a pool a slot, reset whole.
+    - Wrong bones: try RSX_ENGINE_FAST=63 first. A row never written read as 0 before and can hold ring data now, only for an index past every row.
+477. **Android: Havok's own cache hints are back, one step earlier (DES_PHYS_AHEAD, 1 on Android, 0 elsewhere; 2026-12-25).** The lifter drops every dcbt; 57 of the program's 78 are in Havok, which walks lists of pointers to pairs, blocks and bodies.
+    - ds_phys_hint at the program's places, ds_phys_ahead_pair (the pairs after next, with their blocks) and ds_phys_ahead_bodies. Prefetches only: nothing is calculated or written. 2 = only the program's own hints. US disc only (lifted-code.patch).
+    - tools/lift_opt.py knows the three names; without that the functions lose __restrict and get slower.
+    - **475 to 477 on the AYN Thor, 60 fps, two runs each (thor/sixty/ab477.sh).** Million cycles a second in user code; "off" = the same program with the switches at 0:
+      | | before | off | 475 + 476 | and 477 |
+      |---|---|---|---|---|
+      | job threads, walk | 2138, 2136 | 2158, 2154 | 1957, 1974 | 1961, 1967 |
+      | job threads, explosion | 2113, 2027 | 2120, 2079 | 1905, 1979 | 1914, 1908 |
+      | main + drawing thread, walk | 2063, 2071 | 1987, 1974 | 1771, 1746 | 1792, 1742 |
+      | main + drawing thread, explosion | 1478, 1444 | 1427, 1429 | 1320, 1335 | 1324, 1316 |
+      | Havok thread, explosion | 443, 441 | 436, 449 | 433, 432 | 395, 396 |
+      | all threads, walk | 6550, 6773 | 6522, 6506 | 6072, 6056 | 6167, 6066 |
+      | time over the frame, four parts | 1118, 1132 ms | 1346, 1191 | 1087, 1123 | 1022, 869 |
+    - Pictures of the four places before and after look the same (smoke and torches aside).
+478. **Fewer wakes and sleeps for nothing (Android; 2026-12-25).** System time was 14 to 19 % on top of the program's own work.
+    - SPU_SIGNAL_ONE: all SPU tasks in WAIT_SIGNAL slept on one condition. Each of the 187 signals a second to the sound task woke 5 to 10 idle tasks two or three times. Now each sleeper has its own futex word. Log line "a signal without a wake" = a writer that does not notify; never seen.
+    - SPURS_WAKE_ONE: five policy module workers and the coordinator woke at every commit to the SPURS line, and this game registers no workload. The coordinator looks once a second while there is none.
+    - SPURS_POP_WFE: HighGraphics waited for its SPU tasks with sched_yield and the global line lock in a loop. Now one yield, then WFE on the queue's line, 100 us at most.
+    - Each = 0 for the old way. "sleeping 1s in WAIT_SIGNAL" (16 lines at most) is harmless.
+    - Left: SDL's OpenSL ES driver stops and starts the sound track again and again, about 1 % of all cycles.
+479. **Sound mixer (SPU image 10, synth2): a third less work (2026-12-25).** port/spu/spu_0010_*/spu_recomp.c, made by the scripts in nb_results/speed-1225b/synth2/tools.
+    - arm64: the resampler does up to four samples at a time (SYNTH2_RESAMPLE=2 = the old loop), the mixer four passes (SYNTH2_MIX=1), the ADPCM decoder has its registers in locals (SYNTH2_DECODE=0 off). All platforms: fills of one word a pass are one block fill (SYNTH2_FILL=0 off).
+    - Checks in the game: SYNTH2_RESAMPLE_CHECK, SYNTH2_MIX_CHECK, SYNTH2_DECODE_CHECK = 1. On the Thor (Stonefang with breaks and explosion): 24.5 million resampler passes, 6.2 million mixer passes, 81,920 blocks, 0 mismatches. On the PC 19.5 million passes, 0.
+    - **All discs:** SPU image 10 of Europe, Asia 1.04 and Japan 1.04 is byte for byte the US one: the whole part, with fix 221's arm64 code they lacked. Asia and Japan 1.00: other registers in the resampler, so all but that; the code is 0x20 higher.
+      The offline tests ran on the Asia and the US/EU file (arm64 in an emulator, x86-64), 0 mismatches. Not played on a device with those discs.
+480. **Tried, not taken: a cache for indirect calls, a table for the thread pointer, a NEON loop over the coherency slots (2026-12-25).** Same profile, two runs each on the Thor at 60 fps (thor/sixty/ab480.sh). HighGraphic, million cycles a second, without and with:
+    walk 958, 961 and 902, 953; break of 200 761, 759 and 768, 749; explosion 704, 733 and 716, 692. Uneven frames 1.66, 1.44 % and 1.67, 1.46 %. Fewer instructions, the same time: no more than two runs of one build differ.
+    Code and tests are in nb_results/speed-1225b/game-threads.
+481. **arm64: shorter forms of the SPU helpers (DES_SPU_LEAN=0 at build time = the long ones; 2026-12-25).** Float operations are the native one, plus 0 and one range test; rotqby and the cbd/chd/cwd/cdd masks come from tables; float compares are vector code; the local store is addressed without reading its pointer again (Android).
+    - 3,000 random runs of images 1, 9 and 10 and 1.5 million float vectors: the same results as the long forms and as plain C. No lifted code can run on a raw SPU in such a build; spu_raw.c refuses with a message (the game never makes one).
+    - **478 to 481 on the AYN Thor, 60 fps, two runs each (thor/sixty/ab481.sh), million cycles a second:**
+      (these runs still held 480; the runs without it, i0a and i0b, are the same: walk 1799, 1807 job threads, 270, 281 mixer, 664, 662 system)
+      | | before (477) | with them, SPURS_POP_WFE=0 | all |
+      |---|---|---|---|
+      | job threads, walk | 2013, 1944 | 1782, 1791 | 1784, 1699 |
+      | job threads, break of 200 | 2258, 2226 | 2052, 2065 | 1994, 2013 |
+      | sound mixer, walk | 431, 448 | 263, 273 | 268, 273 |
+      | sound mixer, explosion | 838, 839 | 567, 578 | 572, 579 |
+      | system time, walk | 907, 877 | 720, 732 | 669, 672 |
+      | system time, break of 200 | 1174, 1163 | 891, 888 | 704, 718 |
+      | all threads, explosion | 5840, 5724 | 5310, 5245 | 5321, 5296 |
+      | uneven frames on the screen | 1.89, 1.80 % | 1.84, 1.54 | 1.68, 1.74 |
+      Before 475: 2.04 and 2.06 % uneven.
+    - **Never run on a Mac:** the short forms of 481 (all but the local store part) and RSX_ENGINE_FAST of 476 are on there too, by default. Off: CMake DS_SPU_LEAN=OFF, RSX_ENGINE_FAST=0.
+    - Review of 475 to 481 as one change (2026-12-25; interactions, macOS and Linux by reading and syntax checks, the other discs): no defect. The gain ramp 2C20 (Asia 2C40), which no test covered: 40,000 cases x86-64 and 4,000 arm64 in an emulator, 0 mismatches.
+    - **Normal play, the route through several worlds with the build of 475 to 481 without 480 (thor/sixty/route481.sh, 2026-12-25):** uneven frames at 30 fps 0.40, 0.20 % (before, 470: 0.22), at 60 fps 0.86, 0.66 % (before 0.64).
+      No better on the screen and no worse: what is left there is lost in Android's display step (470). The gain is less load and shorter frames in explosions. No freeze, no fault line in the logs.
