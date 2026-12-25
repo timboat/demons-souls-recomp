@@ -341,6 +341,9 @@ public class DeSActivity extends SDLActivity {
         if (best == null) return;
         WindowManager.LayoutParams lp = getWindow().getAttributes();
         lp.preferredDisplayModeId = best.getModeId();
+        // For the picture's own hint to the system (rsx_vulkan_backend.c, vk_android_frame_rate): both say the same rate.
+        try { android.system.Os.setenv("DES_PANEL_HZ", String.valueOf(Math.round(best.getRefreshRate())), true); }
+        catch (android.system.ErrnoException e) { /* the hint stays the frame rate */ }
         getWindow().setAttributes(lp);
     }
 }
