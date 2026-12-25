@@ -95,6 +95,7 @@ static void scene()
     w32(0x00012010u, 0x48000001u); w32(0x00013020u, 0x4E800421u); w32(0x00014030u, 0x4E800021u);
     ppu_context& m = guest(1, "main", 0);
     g_hle_inflight[1] = "sys_lwmutex_lock";
+    m.gpr[2] = 0x019B5040u;                                /* the US program: batch() knows its addresses only */
     m.gpr[3] = 0x20100u; m.lr = 0x00012014u;
     w32(0x20100u, 5); w32(0x2010Cu, 1);
     /* its stack: two frames, the return addresses at + 0x10 of the frame above */
