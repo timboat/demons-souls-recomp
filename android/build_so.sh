@@ -11,7 +11,7 @@
 #   ANDROID_HOME, ANDROID_NDK, DES_ANDROID_PREFIX   the SDK, the NDK, the SDL2 + glslang prefix: android/env.sh
 #   DES_BUILD     the build folder (default port/build_android)
 #   JOBS          parallel compile jobs (ninja's -j)
-#   DES_PPU_O2_UNITS  the ppu_recomp_NNN.cpp units built at -O2, e.g. "013;014;023" (default: project/CMakeLists.txt's)
+#   DES_PPU_O2_UNITS  the ppu_recomp_NNN.cpp units built at -O2, e.g. "013;014;023" (default: project/CMakeLists.txt's; the units of DS_PPU_ANDROID_O2 come on top)
 #   DES_PGO=<file>    an llvm-profdata profile to optimize with (-fprofile-use), as linux/native/build.sh.
 #                     Default: port/pgo/android.profdata when it exists (DES_PGO=0: none)
 #   DES_PGO_GEN=1     an instrumented build that records a profile on the device (docs/ANDROID.md); use it

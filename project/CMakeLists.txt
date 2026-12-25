@@ -641,6 +641,19 @@ set(DS_PPU_BREAK_O2_UNITS 020 022 091 093 097 098 101 102 103 104 105 123 CACHE 
 option(DS_PPU_DRAW_O2 "Also build the PPU units of particles and draw calls at -O2 (NOTES fix 382)" OFF)
 set(DS_PPU_DRAW_O2_UNITS 036 067 086 111 112 113 114 115 117 119 124 125 CACHE STRING "The units DS_PPU_DRAW_O2 adds")
 set(DS_PPU_O2_ALL ${DS_PPU_O2_UNITS})
+# Android (fix 474): every unit with 0.1 % or more of the samples of a walk, a big break and an explosion on the AYN Thor. At
+# -O1 clang leaves the small helpers (vm_read32_mm) as calls. Same compile time and memory per unit. -DDS_PPU_ANDROID_O2=OFF: as before.
+if(ANDROID)
+    option(DS_PPU_ANDROID_O2 "Build the PPU units that are busy on a phone at -O2 (NOTES fix 474)" ON)
+    if(DS_PPU_ANDROID_O2)
+        list(APPEND DS_PPU_O2_ALL
+        012 019 020 021 022 023 024 025 026 027 028 029 030 031 034 036 038 043 044 045
+        046 062 064 066 067 076 077 078 083 085 086 087 089 090 091 092 093 102 103 104
+        105 106 107 109 111 112 114 115 117 120 123 124 125)
+        list(REMOVE_DUPLICATES DS_PPU_O2_ALL)
+        message(STATUS "PPU units busy on a phone at -O2 (DS_PPU_ANDROID_O2)")
+    endif()
+endif()
 if(DS_PPU_DRAW_O2)
     list(APPEND DS_PPU_O2_ALL ${DS_PPU_DRAW_O2_UNITS})
     list(REMOVE_DUPLICATES DS_PPU_O2_ALL)

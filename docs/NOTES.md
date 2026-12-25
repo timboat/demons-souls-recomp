@@ -7114,7 +7114,8 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Limits: a stall that begins in the millisecond between a wake and the game's write can still leave one empty block. If the game needs more than 4 ms from a wake to its block, blocks in the catch-up are empty (a guess
       from the counts above: it needs about 1 to 2 ms on this PC). The voices (synth2) must work a third faster for up to 0.15 s; at 62% of real time they can, on a CPU where they need over 75% they
       come late for a moment (voice= in the perf log).
-    - To check in the game: `stall2` of testenv/nb_results/saves-sound/tools (finish.py stall2, then sil.py stall2), once as it is and once with AUDIO_BURST=1; voice= and missed= at the stalls; sndan.py on a normal run.
+    - **In the game (2026-12-25, build Y1 of android-next, Nexus, 60 fps, the whole process stopped 17 times for 10 to 80 ms; tools/s378.py there):** silent blocks in the final mix at the stalls: none. The same program with AUDIO_BURST=1:
+      1 block at 10 ms, 3 at 20, 5 at 30, 6 at 35, 8 at 45 and 48. One lone silent block 4 s after a stall in the new run, none away from the stalls in the old one. The device itself still runs dry for a moment in stalls longer than its queue.
 
 379. **Menu: a click right after leaving a tab was taken as a click on the tab (branch small-faults, 2026-12-22; unit tests only, not run in the game).**
     - Seen at 30 fps in the test of 362: the arrow went from a tab to a row, the click came in the same pad poll, nothing opened. The hit state is what the game found in its last step, for the arrow's last place; the click rule
@@ -7616,6 +7617,10 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Every run on the device up to here carried the test scripts' own temperature watch, about 0.23 of a core in short bursts. The same for both sides of every comparison.
 471. **Android at 60 fps: the panel could fall back to 60 Hz in the middle of a run (2026-12-24).** The activity asks for the display mode of 120 Hz, the picture's surface said "60 fps, fixed" (DES_ANDROID_FRAME_RATE). Mostly Android follows the mode; in 1 of the last runs (p60Y2) it went to 60 Hz after about 50 s and stayed: hiccups of 16.8 ms and not 8.5, the picture 10 ms later. Never at 30 fps, which says 120 already.
     - The activity now puts the rate of the mode it chose into DES_PANEL_HZ, and a frame rate that fits it a whole number of times says that rate (rsx_vulkan_backend.c, vk_android_frame_rate). A panel without such a mode keeps the frame rate's own hint.
+472. **Android: three look-ups of the drawing thread (2026-12-25).** From a processor recording on the AYN Thor at 60 fps (walk, break of 200, 26 barrels; thor/sixty/prof.sh).
+    - A colour surface keeps a list of its own views; vk_eng_surface_view went through all 2,048 objects of the table, 7 % of the drawing thread in explosions.
+    - Prefetches in the three hashes that read guest memory with long strides (vertex data, sampled vertex data, textures).
+    - Measured with 474's runs: main and drawing thread together 4 % less work in the explosion, no difference in a walk.
 473. **What two reviews of everything since next-batch found (2026-12-25).** 13 findings, one was wrong, none is in the game's own logic. Corrected:
     - Android, game built in Termux: after an update of the app the old library went on without a word. termux_build.sh now puts android/library_version beside it; the app compares it with its own number and shows a "Game build" row
       (Build again = the build command and Termux). It still plays. No file counts as old: the releases up to now wrote none. The recorder's button says so when the library has no recorder. Compiled, not seen on a screen yet (the shell app was not installed).
@@ -7625,3 +7630,14 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - A random run made before update 1.04 was installed is made again after it. Key pictures a player changed stay: tools/kbm_icons.py keeps them as <name>.png.old.
     - tools/tests/test_translations.py had two classes of the same name, so the first one's tests never ran. They run now and pass.
     - Kept on purpose: "English" on a European or Asian disc now means English (341). Who never chose a language and played in the PC's own gets English after the update: goes into the release notes.
+474. **Android: 53 more PPU units at -O2 (DS_PPU_ANDROID_O2, on; 2026-12-25).** The game's threads spent 70 to 90 % of their time in lifted code built at -O1 (main 77, ChrInsMan 81, ChrProxy 86 to 90, Havok 70 to 77 %). The list of -O2 units came from a PC profile.
+    - Now every unit with 0.1 % or more of the samples of the three scenes. Older tries said "no effect" (221, 223): then something else held the frame up.
+    - AYN Thor, 60 fps, two runs each in the order 470, new profile, -O2, -O2, new profile, 470 (thor/sixty/cyc_ab.sh, processor counters per thread, no sampling). Time over the frame in all, breaks of 28 and 200, barrels:
+      | | 28 | 200 | barrels | in all, with the teleport between |
+      |---|---|---|---|---|
+      | build of 470 | 343, 253 ms | 399, 429 | 501, 528 | 1340, 1357 |
+      | 472 and a new profile | 304, 283 | 444, 401 | 478, 446 | 1397, 1282 |
+      | the same and -O2 | 205, 160 | 376, 363 | 408, 409 | 1111, 1087 |
+      The Havok thread's own work in the explosion: 475, 463 / 444, 475 / 426, 423 million cycles a second. The longest frame (60 ms, the break of 200) stays.
+    - A walk costs the same with all three. The new profile alone gave nothing that can be told from the scatter.
+    - A unit takes the same time and memory to compile at both levels (105: 29 and 31 s, 834 and 714 MB), so the build on a phone does not get harder.
