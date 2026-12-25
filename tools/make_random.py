@@ -780,10 +780,17 @@ def tool_hash():
     return hashlib.sha256(rd(os.path.abspath(__file__))).hexdigest()[:16]
 
 
+def update_stamp(game_dir):
+    """As make_boss_rush.update_stamp: a copy made before update 1.04 went in still holds the old files."""
+    p = os.path.join(game_dir, '.update')
+    return ('update %s\n' % hashlib.sha256(rd(p)).hexdigest()) if os.path.isfile(p) else ''
+
+
 def stamp_text(mode, seed, game_dir, hp_match, start_random):
     tr = sorted(d for d in os.listdir(game_dir) if d.endswith('_backup'))
     return 'built by tools/make_random.py from game/\nmode %s\nseed %s\nhp %s\nstart %s\ntool %s\ntranslation %s\n' % (
-        mode, seed, 'match' if hp_match else 'own', 'random' if start_random else 'own', tool_hash(), ','.join(tr))
+        mode, seed, 'match' if hp_match else 'own', 'random' if start_random else 'own', tool_hash(), ','.join(tr)) + \
+        update_stamp(game_dir)
 
 
 def describe(nm, items):

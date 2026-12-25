@@ -609,6 +609,31 @@ def draw_cells(atlas, cl):
     return im
 
 
+def keep_edited(out, name):
+    """Before an icon file is drawn again: one that is not as this script left it (made.txt) was edited by the player and
+    stays beside the new one as <name>.old, which the game does not load. No made.txt (made before it existed): kept too."""
+    p, made = os.path.join(out, name), {}
+    if not os.path.isfile(p):
+        return
+    try:
+        with open(os.path.join(out, 'made.txt'), encoding='utf-8') as f:
+            made = dict(reversed(x.split(None, 1)) for x in f.read().splitlines() if ' ' in x)
+    except OSError:
+        pass
+    if made.get(name) == file_hash(p):
+        return
+    k = 1
+    while os.path.exists(p + '.old' + (str(k) if k > 1 else '')):
+        k += 1
+    os.replace(p, p + '.old' + (str(k) if k > 1 else ''))
+    print(f'  {name}: the one that was there is kept as {name}.old{k if k > 1 else ""}')
+
+
+def file_hash(p):
+    with open(p, 'rb') as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
 def make(usrdir, out, preview=False, keys=None, xbox=False):
     """-> how many atlases were written to out (<KEY>_kbm_<name>.png each), plus out\\version.txt and keys.txt
     (the bindings drawn; keys: action -> [key, key], default read_bindings()). xbox: the Xbox pad's icons instead
@@ -620,7 +645,7 @@ def make(usrdir, out, preview=False, keys=None, xbox=False):
     load_font()
     table = xbox_cells() if xbox else cells()
     os.makedirs(out, exist_ok=True)
-    prev, n = [], 0
+    prev, n, made = [], 0, []
     for tpf, name, key, sha in JOBS:
         cl = table[name]
         orig = tex(os.path.normpath(tpf.replace('NA_ENGLISH', eng_dir()).replace('\\', os.sep)), name)
@@ -628,12 +653,17 @@ def make(usrdir, out, preview=False, keys=None, xbox=False):
             print(f'  {name}: not the BLUS-30443 English one, left as it is')
             continue
         im = draw_cells(orig, cl)
-        im.save(os.path.join(out, '%s_%s_%s.png' % (key, 'xbox' if xbox else 'kbm', name)))
+        fn = '%s_%s_%s.png' % (key, 'xbox' if xbox else 'kbm', name)
+        keep_edited(out, fn)
+        im.save(os.path.join(out, fn))
+        made.append(f'{file_hash(os.path.join(out, fn))} {fn}\n')
         n += 1
         if preview:
             xs = [c[0] for c in cl]
             bx = (min(b[0] for b in xs), min(b[1] for b in xs), max(b[2] for b in xs), max(b[3] for b in xs))
             prev.append((orig.crop(bx), im.crop(bx)))
+    with open(os.path.join(out, 'made.txt'), 'w', encoding='utf-8') as f:
+        f.writelines(made)
     with open(os.path.join(out, 'version.txt'), 'w') as f:
         f.write(f'{XBOX_VERSION if xbox else VERSION}\n')
     if not xbox:

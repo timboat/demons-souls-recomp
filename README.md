@@ -42,7 +42,8 @@ keeps its own saves.
 | Japan | BCJS-30022 | Japanese | [59863](http://redump.org/disc/59863/) |
 
 - **Language:** pick it under **Language** in the launcher, or set `PS3_LANG` (`en`, `fr`, `de`, `es`, `it`, `ko`,
-  `zh-t`, ...); without it the game uses the language of your PC. A language the disc does not have gives English. The
+  `zh-t`, ...). The Windows and Linux launchers start with English; a game started with `PLAY.bat` or `play.sh` and no
+  `PS3_LANG` uses the language of your PC. A language the disc does not have gives English. The
   Japan disc is always Japanese. The [Arabic translation](#arabic-translation) can be chosen on every disc.
 - **Europe** is tested through Proton (setup, the tutorial at 30 and 60 fps, the French text). Native macOS: the install
   and a new game into the tutorial (2026-12-05, the version before this one). Not tested yet:

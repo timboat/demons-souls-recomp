@@ -58,7 +58,11 @@ def repair_command():
     """How this install starts a repair."""
     if os.environ.get('DS_SETUP_NAME') == 'the AppImage':
         return 'the AppImage with: repair'
-    return 'REPAIR.bat' if os.name == 'nt' else '.venv/bin/python setup/repair.py'
+    if os.name == 'nt':
+        return 'REPAIR.bat'
+    if os.path.isfile(os.path.join(ROOT, '.venv', 'bin', 'python')):
+        return '.venv/bin/python setup/repair.py'
+    return f'"{sys.executable}" "{os.path.join(ROOT, "setup", "repair.py")}"'   # Termux: its own Python
 
 
 def tick(done, total):
@@ -271,6 +275,19 @@ def translated(game):
     except OSError:
         pass
     return out
+
+
+def without_translation(game, sizes):
+    """The noted sizes ({relative path: size}) without a translation that was installed when they were noted. Its folder of
+    originals is not part of the game, and where it has gone since, the originals are back: their sizes are the right ones."""
+    out, back = {}, {}
+    for k, v in sizes.items():
+        top, _, rel = k.partition('/')
+        if not top.endswith('_backup') or not rel:
+            out[k] = v
+        elif rel != 'INSTALLED.txt' and not os.path.isdir(os.path.join(game, top)):
+            back[(USR + rel).lower()] = v
+    return {k: back.get(k.lower(), v) for k, v in out.items()}
 
 
 def update_contents(pkg_path, keys_path, title, files):
@@ -591,6 +608,7 @@ def check(root, args, cfg, full=False):
                 raise Refused('this install has no record of the disc\'s files (it was made before this was recorded). '
                               'Give your disc image: --image PATH. It is read once to make the record.')
             say('  No record of the disc\'s files: comparing with the sizes noted when the install finished.')
+            snap = without_translation(game, snap)
             exp = {k: (v, None, 'disc') for k, v in snap.items()
                    if safe_rel(k) and not k.lower().endswith('eboot.elf') and k.lower() not in translated(game)}
             return report(root, exp, compare(game, exp, False))

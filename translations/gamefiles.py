@@ -13,6 +13,7 @@ The European disc also has MSG/NA_ENGLISH and FONT/NA_ENGLISH (and the Asian fol
 them. Read from the executables of the USA and European discs and of update 1.04 of the Asian and Japanese ones; the
 file lists of all four discs agree (docs/NOTES.md fix 341). The string ids are the same on every release.
 """
+import hashlib
 import os
 
 # msg, font: folders under MSG/ and FONT/ ('' = the files in MSG/ and FONT/ themselves). env: what the launcher sets
@@ -26,6 +27,19 @@ RELEASES = {
     'ASIA': {'name': 'Asian', 'msg': 'ASIA_ENGLISH', 'font': 'ASIA_ENGLISH', 'env': {'PS3_LANG': 'en'}},
     'JAPAN': {'name': 'Japanese', 'msg': '', 'font': '', 'env': {}},
 }
+
+
+def source_hash(folder):
+    """A hash of a translation folder's own files. The installer notes it in <backup>/INSTALLED.txt ("source <hash>"), so
+    that an update of the translation is seen (translations.py: up_to_date)."""
+    h = hashlib.sha256()
+    for d, dirs, files in os.walk(folder):
+        dirs[:] = sorted(x for x in dirs if x != '__pycache__')
+        for f in sorted(files):
+            with open(os.path.join(d, f), 'rb') as fh:
+                h.update(os.path.relpath(os.path.join(d, f), folder).replace(os.sep, '/').encode() + b'\0')
+                h.update(hashlib.sha256(fh.read().replace(b'\r\n', b'\n')).digest())   # a git and a ZIP copy differ in line ends
+    return h.hexdigest()[:32]
 
 
 def has(path):

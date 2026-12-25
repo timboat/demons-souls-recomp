@@ -115,6 +115,58 @@ class Choices(Base):
             self.assertIn('European', c['note'])
 
 
+class Rebuild(Base):
+    """A translation whose folder changed since it was installed is built again."""
+    def setUp(self):
+        super().setUp()
+        self.game = make_game(self.tmp, 'US')
+        self.folder = make_translation(self.tmp, {})
+        write(os.path.join(self.folder, 'install.py'), (
+            'import os, sys\nsys.path.insert(0, %r)\nimport gamefiles\nb = os.path.join(sys.argv[2], "xx_backup")\n'
+            'if "--uninstall" in sys.argv:\n    os.remove(os.path.join(b, "INSTALLED.txt")); os.rmdir(b); sys.exit()\n'
+            'os.makedirs(b, exist_ok=True)\nwith open(os.path.join(b, "INSTALLED.txt"), "w") as f:\n'
+            '    f.write("source " + gamefiles.source_hash(os.path.dirname(os.path.abspath(__file__))) + chr(10))\n'
+            % os.path.join(ROOT, 'translations')).encode())
+        with open(os.path.join(self.folder, 'translation.json'), encoding='utf-8') as f:
+            t = dict(json.load(f), folder=self.folder)
+        p = mock.patch.object(tr, 'translations', lambda: [t])
+        p.start()
+        self.addCleanup(p.stop)
+
+    def run_(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(sys, 'argv', ['translations.py', *args, '--game', self.game]):
+            tr.main()
+        return out.getvalue()
+
+    def installed(self):
+        return json.loads(self.run_('list'))['installed']
+
+    def test_changed_folder(self):
+        self.assertIsNone(self.installed())
+        self.run_('apply', 'xx')
+        self.assertEqual(self.installed(), 'xx')
+        self.assertIn('already installed', self.run_('apply', 'xx'))
+        write(os.path.join(self.folder, 'xx.json'), b'{"menu": {}}')
+        self.assertEqual(self.installed(), 'xx-old')
+        self.assertIn('building it again', self.run_('apply', 'xx'))
+        self.assertEqual(self.installed(), 'xx')
+
+    def test_installed_by_an_older_version(self):
+        write(os.path.join(self.game, 'xx_backup', 'INSTALLED.txt'), b'Installed over these files:\n')
+        self.assertEqual(self.installed(), 'xx-old')
+        self.run_('apply', 'en')
+        self.assertIsNone(self.installed())
+
+    def test_line_ends_do_not_matter(self):
+        a = gamefiles.source_hash(self.folder)
+        p = os.path.join(self.folder, 'install.py')
+        with open(p, 'rb') as f:
+            d = f.read()
+        write(p, d.replace(b'\n', b'\r\n'))
+        self.assertEqual(gamefiles.source_hash(self.folder), a)
+
+
 class Layout(Base):
     def test_release_and_folders(self):
         for release in TITLES:
@@ -251,7 +303,7 @@ def drb(boxes):
         sec('SHAP', b''.join(struct.pack('>II', 0, i * size) for i in range(len(boxes))), len(boxes)) + sec('END\0', b'', 0)
 
 
-class Layout(Base):
+class MenuLayout(Base):
     def test_only_the_status_tabs_wide_labels_stay_left(self):
         """The name, sex and class labels as wide as their row; the same strings in narrower boxes go right."""
         boxes = [(12, 10, 336, 33, 77, 32002), (12, 42, 336, 65, 77, 32000), (12, 74, 336, 97, 77, 32001),

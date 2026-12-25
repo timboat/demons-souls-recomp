@@ -263,6 +263,20 @@ class Legacy(Base):
         disc_cleanup.write_phase_a(self.root, kind=kind, image=self.iso, region_key='us', title_id='BLUS30443',
                                    expected_sizes=sizes or self.stream['sizes'], stream=self.stream if stream else None)
 
+    def test_sizes_noted_with_a_translation_in(self):
+        """The noted list holds the translated sizes and the folder of originals; the translation is out again now."""
+        rel = A[len(repair.USR):]
+        write(os.path.join(self.game, 'xx_backup', *rel.split('/')), b'a' * 5000)
+        write(os.path.join(self.game, 'xx_backup', 'INSTALLED.txt'), b'x')
+        write(self.path(A), b'translated')
+        sizes = repair.disc_cleanup.game_snapshot(self.game)
+        shutil.rmtree(os.path.join(self.game, 'xx_backup'))
+        write(self.path(A), b'a' * 5000)
+        with mock.patch.object(repair.disc_cleanup, 'load_manifest', lambda root: {'final': {'files': sizes}}):
+            self.assertEqual(repair.check(self.root, {}, {}), [])
+            write(self.path(A), b'short')
+            self.assertEqual(repair.check(self.root, {}, {}), [(A, 'size')])
+
     def test_the_installed_from_image_is_trusted(self):
         self.manifest()
         write(self.path(S), b'x' * 3000)

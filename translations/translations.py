@@ -16,7 +16,8 @@ Three kinds of choice:
 `list` prints {"disc": "US" | "EU" | "ASIA" | "JAPAN" | null, "installed": <id> | null, "choices": [...]}, each choice
 {"id", "label", "kind", "env": {...}, "available": bool, "note": str}. The launcher shows the labels, keeps the id,
 sets "env" when it starts the game, and calls `apply <id>` before starting when the id is a translation that is not
-installed yet, or when a translation is installed and the choice is now something else.
+installed yet, or when a translation is installed and the choice is now something else. "installed" is "<id>-old" for a
+translation built by an older version of its folder: no choice has that id, so the launcher applies it again.
 
 New translation: a folder translations/<name>/ with translation.json:
   {"id": "ar", "name": "Arabic", "native": "العربية", "discs": ["US", "EU", "ASIA", "JAPAN"],
@@ -24,7 +25,9 @@ New translation: a folder translations/<name>/ with translation.json:
    "text": "ar_text.json", "to_game": "apply_ar.to_game", "adds_glyphs": "make_ar_font.ALL_ADDED"}
 "discs": the releases it can be installed on. The last three are for check_translation.py, which checks a translation's
 text (see its own help); a text file without "to_game" / "adds_glyphs" is taken as it is, with the disc's own letters.
-The installer takes --game <folder> and --uninstall, and keeps the originals in <folder>/<backup>.
+The installer takes --game <folder> and --uninstall, and keeps the originals in <folder>/<backup>. With a line
+"source <gamefiles.source_hash of its folder>" in <backup>/INSTALLED.txt it is built again when the folder changes;
+without INSTALLED.txt it stays as it is.
 """
 import argparse
 import json
@@ -74,6 +77,15 @@ def installed(game):
         if os.path.isdir(os.path.join(game, t.get('backup', t['id'] + '_backup'))):
             return t
     return None
+
+
+def up_to_date(t, game):
+    """False when the installed translation was made by another version of its folder."""
+    try:
+        with open(os.path.join(game, t.get('backup', t['id'] + '_backup'), 'INSTALLED.txt'), encoding='utf-8') as f:
+            return 'source ' + gamefiles.source_hash(t['folder']) in f.read().splitlines()
+    except OSError:
+        return True
 
 
 def choices(game):
@@ -128,11 +140,13 @@ def apply(choice, game):
     if not c['available']:
         sys.exit(f"{c['label']}: {c['note']}.")
     cur = installed(game)
-    if cur and cur['id'] == choice:
+    if cur and cur['id'] == choice and up_to_date(cur, game):
         print(f"{c['label']} is already installed.", flush=True)
         print('OK ' + choice, flush=True)
         return
-    if cur:
+    if cur and cur['id'] == choice:
+        print(f"{cur['name']} has changed since it was installed: building it again.", flush=True)
+    elif cur:
         print(f"Removing {cur['name']} (the original files go back)...", flush=True)
         remove(game)
     if c['kind'] == 'translation':
@@ -155,7 +169,8 @@ def main():
     if a.action == 'list':
         disc, ch = choices(game)
         cur = installed(game)
-        print(json.dumps({'disc': disc, 'installed': cur['id'] if cur else None, 'choices': ch}, ensure_ascii=False))
+        cur = cur and cur['id'] + ('' if up_to_date(cur, game) else '-old')
+        print(json.dumps({'disc': disc, 'installed': cur, 'choices': ch}, ensure_ascii=False))
     else:
         if not a.choice:
             sys.exit('apply needs a language id (see list).')

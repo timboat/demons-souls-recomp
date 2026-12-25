@@ -142,6 +142,7 @@ def install(usrdir):
             replace(os.path.join(out, rel), os.path.join(usrdir, rel))
         with open(os.path.join(bk, 'INSTALLED.txt'), 'w', encoding='utf-8') as f:
             f.write('Arabic translation installed over these files (originals in this folder):\n')
+            f.write('source ' + gamefiles.source_hash(HERE) + '\n')   # translations.py: is it still this version
             f.write(''.join(r + '\n' for r in sorted(files)))
         print(f'Arabic translation installed ({len(files)} files; originals in {bk}).')
     finally:

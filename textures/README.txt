@@ -22,7 +22,8 @@ replace\  Any .png or .dds here whose file name STARTS WITH a KEY is drawn inste
 kbm\      Keyboard / mouse button icons (docs/NOTES.md fix 91): files named like replace\ ones, drawn instead
           of their texture only while the keyboard / mouse was used last (the controller brings the PS3 art
           back). BUILD.bat makes them from your copy of the game (tools\kbm_icons.py); edit them like any
-          replacement, or delete version.txt to have BUILD.bat draw them again.
+          replacement, or delete version.txt to have BUILD.bat draw them again. A new version of the icons
+          or another key binding also draws them again; a file you edited is then kept as <name>.png.old.
           Files with _mod_ in the name are for the menu art of a mod in mods\ (made when the game starts).
 
 Settings (environment variables, set before starting the launcher or PLAY.bat; or in the launcher's
