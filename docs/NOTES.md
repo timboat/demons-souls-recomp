@@ -7728,7 +7728,9 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       | 16, 30 fps | 30 | 29.6 |
       | 16, 120 fps | 120 | 109 |
       | 16, unlimited (240 Hz) | 240 | 193 |
+      At 50 fps (a 100 Hz screen's values, 16 logical processors): 50, lowest 47.
       No call through a null pointer and no lock report in any of them. This PC held to fewer processors (DES_AFFINITY), not an older one.
+    - The run of 12 minutes again with the ten parts on (Z3): exit code 0, memory flat at 1,600 MB, 719 sound lines without a late or dropped block, no 5 s below 58.6 fps after the start, no hitch over 60 ms, the pictures as in the run with them off.
     - **Open: one freeze** in some 30 short runs on 4 logical processors, run t60F_1, with the ten switches off (483): Havok's post-collide job got a header that was not one (func_011E7EC0 from 0x011E3AB4). Not found by reading; a trap build runs the scene again and again.
 483. **Windows: a setting that was asked for before it was set stayed "not set" for the whole program (2026-12-25).** boot_main.cpp keeps every answer of getenv, also "not set", and nothing told it about a later _putenv_s.
     - Found in the first runs of 482: ds_pc_defaults.cpp asks each name before it sets it, so all ten switches stayed off, while the environment itself had them. The runs of that build (bin_pn_Z1: z60_1, z60F_1, z60FF_1, t60F_1) measured only its build options.
