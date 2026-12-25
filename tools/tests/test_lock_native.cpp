@@ -2,7 +2,7 @@
  * game data is read. The PPU side of the lock is the real one (libs/sync/cellSync.c and our file, and with LIFTED also the
  * program's own addJob and finishAddJobAndGetNextJob from the build folder of whoever runs this). The SPU side is written here after
  * what images 6, 7 and 8 do: whole 128-byte lines, GETLLAR and PUTLLC, a ticket, a semaphore, one wakes the next.
- *   argument 1 = the ticket lock, 2 = the job queue (LIFTED only) */
+ *   argument 1 = the ticket lock, 2 = the job queue (LIFTED only), 3 = room for the finished islands (NOTES 485) */
 #include "../../project/ds_lock_native.cpp"
 #include <chrono>
 #include <mutex>
@@ -604,6 +604,58 @@ static void queue_tests()
 }
 #endif
 
+/* ------------------------------------------------------------------------------ room for the finished islands (NOTES 485) */
+static const uint32_t RQ = 0x01F00000u, RD = 0x01F01000u, RING = 0x01F02000u;     /* queue, its control block, room for the entries */
+static unsigned g_reserved; static uint32_t g_reserve_n;
+/* stands for the game's own func_010CF180: longer (powers of two), what is in it stays, and every volatile register is another one after it */
+static void fake_reserve(ppu_context* c)
+{
+    g_reserved++; g_reserve_n = (uint32_t)c->gpr[4];
+    CHECK((uint32_t)c->gpr[3] == RQ && c->lr == 0x0121D384u, "called with %08X, lr %08X", (uint32_t)c->gpr[3], (uint32_t)c->lr);
+    const uint32_t cap = vm_read32(RD + 0x18), head = vm_read32(RD + 0x1C), n = vm_read32(RD + 0x24);
+    uint32_t want = cap; while (want < g_reserve_n) want *= 2;
+    std::vector<uint32_t> keep; for (uint32_t i = 0; i < n; i++) keep.push_back(vm_read32(RING + (head + i) % cap * 4));
+    for (uint32_t i = 0; i < n; i++) vm_write32(RING + i * 4, keep[i]);
+    vm_write32(RD + 0x18, want); vm_write32(RD + 0x1C, 0); vm_write32(RD + 0x20, n);
+    for (int i = 0; i < 13; i++) c->gpr[i] = 0xDEAD0000u + i;
+    for (int i = 0; i < 14; i++) c->fpr[i] = -1.0;
+    memset(&c->vr[0], 0xEE, 20 * sizeof c->vr[0]);
+    c->lr = c->ctr = 0xBAD; c->cr = 0xBAD; c->xer = 0xBAD;
+}
+/* an SPU's way to add an entry: it does not look whether there is room */
+static void spu_push(uint32_t job)
+{
+    const uint32_t cap = vm_read32(RD + 0x18), tail = vm_read32(RD + 0x20);
+    vm_write32(RING + tail * 4, job); vm_write32(RD + 0x20, (tail + 1) % cap); vm_write32(RD + 0x24, vm_read32(RD + 0x24) + 1);
+}
+static uint32_t ppu_take()
+{
+    const uint32_t cap = vm_read32(RD + 0x18), head = vm_read32(RD + 0x1C), j = vm_read32(RING + head * 4);
+    vm_write32(RD + 0x1C, (head + 1) % cap); vm_write32(RD + 0x24, vm_read32(RD + 0x24) - 1);
+    return j;
+}
+static void room_tests()
+{
+    static ppu_context c, was;
+    auto fresh = [](uint32_t head) { vm_write32(RQ + 0x38, RD); vm_write32(RD + 0x18, 128); vm_write32(RD + 0x1C, head); vm_write32(RD + 0x20, head); vm_write32(RD + 0x24, 0); g_reserved = 0; };
+    for (int with = 0; with < 2; with++) for (uint32_t islands : { 20u, 90u, 91u, 128u, 141u, 400u, 0x4000u, 0x4001u }) {
+        g_now = with ? "room for the islands" : "no room for the islands";
+        fresh(100);
+        for (uint32_t i = 1; i <= 10; i++) spu_push(i);            /* waiting already, over the end of the ring */
+        for (int i = 0; i < 32; i++) { c.gpr[i] = 0x1111111100000000ull + i; c.fpr[i] = i + 0.5; memset(&c.vr[i], i + 1, sizeof c.vr[i]); }
+        c.lr = 0x1234; c.ctr = 0x55; c.cr = 0x24428842u; c.xer = 0x20000000u; was = c;
+        if (with) ds_jobs_room(&c, fake_reserve, RQ, islands);
+        CHECK(!memcmp(&c, &was, sizeof c), "%u islands: the registers are not as before", islands);
+        const bool call = with && islands > 90 && islands <= 0x4000;
+        CHECK(g_reserved == (call ? 1u : 0u), "%u islands: %u calls", islands, g_reserved);
+        if (call) CHECK(vm_read32(RD + 0x18) >= islands + 10, "%u islands: room for %u", islands, vm_read32(RD + 0x18));
+        if (islands > 400) continue;
+        for (uint32_t i = 11; i <= 10 + islands; i++) spu_push(i);
+        bool right = true; for (uint32_t i = 1; i <= 10 + islands; i++) right &= ppu_take() == i;
+        CHECK(right == (with || islands <= 118), "%u islands: every job once and in order: %d", islands, right);   /* without the call the old fault */
+    }
+}
+
 int main(int argc, char** argv)
 {
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -618,6 +670,7 @@ int main(int argc, char** argv)
     watch(150);
     const int what = argc > 1 ? atoi(argv[1]) : 1;
     if (what == 1) ticket_tests();
+    if (what == 3) room_tests();
 #ifdef LIFTED
     if (what == 2) queue_tests();
 #endif

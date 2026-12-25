@@ -139,6 +139,9 @@ class TicketLock(Base):
     def test_lock(self):
         self.assertIn('WRONG TURN', self.go(1))     # the fault made on purpose; every other one fails the program
 
+    def test_room(self):
+        self.assertIn('is made longer', self.go(3))
+
 
 @unittest.skipUnless(CXX and DEPS and PORT, 'needs a C++ compiler and a build folder (DES_TEST_PORT=<port/recompiled>)')
 class JobQueue(Base):

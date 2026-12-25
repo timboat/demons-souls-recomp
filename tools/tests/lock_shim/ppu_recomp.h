@@ -8,7 +8,7 @@
 #else
 #define PPU_THREAD_LOCAL __thread
 #endif
-struct ppu_context { uint64_t gpr[32], lr, ctr, thread_id; };
+struct ppu_context { uint64_t gpr[32]; double fpr[32]; uint64_t vr[32][2], lr, ctr, thread_id; uint32_t cr, xer; };
 extern "C" {
 extern uint8_t* vm_base;
 uint8_t vm_read8(uint64_t a);

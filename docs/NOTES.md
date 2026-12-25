@@ -7731,7 +7731,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       At 50 fps (a 100 Hz screen's values, 16 logical processors): 50, lowest 47.
       No call through a null pointer and no lock report in any of them. This PC held to fewer processors (DES_AFFINITY), not an older one.
     - The run of 12 minutes again with the ten parts on (Z3): exit code 0, memory flat at 1,600 MB, 719 sound lines without a late or dropped block, no 5 s below 58.6 fps after the start, no hitch over 60 ms, the pictures as in the run with them off.
-    - **Open: one freeze** in some 30 short runs on 4 logical processors, run t60F_1, with the ten switches off (483): Havok's post-collide job got a header that was not one (func_011E7EC0 from 0x011E3AB4). Not found by reading; a trap build runs the scene again and again.
+    - **One freeze** in some 30 short runs on 4 logical processors, run t60F_1, with the ten switches off (483): Havok's post-collide job got a header that was not one (func_011E7EC0 from 0x011E3AB4). Found and fixed: 485.
 483. **Windows: a setting that was asked for before it was set stayed "not set" for the whole program (2026-12-25).** boot_main.cpp keeps every answer of getenv, also "not set", and nothing told it about a later _putenv_s.
     - Found in the first runs of 482: ds_pc_defaults.cpp asks each name before it sets it, so all ten switches stayed off, while the environment itself had them. The runs of that build (bin_pn_Z1: z60_1, z60F_1, z60FF_1, t60F_1) measured only its build options.
     - The co-op join code did the same: PSNR_SERVER is read (the code words), replaced by the host's address and read again, and the second reading gave the words. The mod menu's set_env too. Neither has been released in this form (join codes came after v2026.12.17).
@@ -7744,3 +7744,22 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - The log says `[lock] the turns take too long (N us): the game's own way for N s (n)`. In the runs of 482: twice in 74 s and five times in 222 s on 4 logical processors, never on 8 and 16.
     - DES_LOCK_REST=0 = always in turn. Android, Linux and macOS are as before: the phones' runs were made without it.
     - Tests: tools/tests/test_lock_native.py, "turns that take too long".
+485. **Havok's list of finished islands could run over: a freeze or a crash when much breaks at once (DES_JOBS_ROOM, on; 0 = as before; USA disc; 2026-12-25).** A fault of the game's own code, so in every version of this port up to now, on every system.
+    - Havok's job queue has five rings of 128-byte entries. Ring 0 takes one job of type 0xE for every island whose collide tasks are done; only the PPU thread (guest thread 11) empties it. func_010CF180 makes rings 0, 1, 3 and 4 long enough at the start of a step, 128 places at least.
+      When a broadphase job splits islands off in the middle of a step, func_0121D0A0 (loc_0121D378) makes only rings 3 and 4 longer.
+    - The PPU looks whether there is room before it adds an entry. The SPU does not (image 7, local store 0x11360 and 0x113B8; images 6 and 8 have the same code). With more than 128 islands and thread 11 kept from running, the SPU's next entry goes over the oldest one:
+      that island's results are never fetched, and the newest job is taken twice, the second time with its header and its result blocks long given back. After that garbage: calls through a null pointer, 9 fps, or a stand-still.
+    - Found with a trap in the takers of the queue on 4 logical processors, the third run of the hunt (ha_2): job 0x000E00B1 with the same header twice, 463 us apart. It came in about one of 20 to 25 short runs, also with the parts of 482 off.
+    - Shown with a second trap, which measures how full the rings are and holds thread 11 for 20 ms once when many jobs wait (16 logical processors, the test level, 74 s):
+
+      | | jobs waiting / places in ring 0 | what happened |
+      |---|---|---|
+      | without the fix (q1_off) | 141 / 128 | 13 times over, one header used after it was given back, 400 null calls, 9.8 fps at the end |
+      | with it (q2_on) | 142 / 1,024 | none, 60 fps, lowest 5 s 54.8 |
+
+      Without the fix it did not run over in two further runs on 4 logical processors: it takes a delay in the right step.
+    - Now ds_jobs_room (project/ds_lock_native.cpp) is called at loc_0121D378 and asks the game's own function for places for all islands and a quarter more, when ring 0 has fewer. Registers are as before afterwards. The log says `[jobs] N islands in one step: the queue of finished collide work is made longer, A to B (n)`.
+      150 objects breaking at once make about 200 to 400 islands, 50 make about 90.
+    - It may also be what damaged the data with three Havok threads (468) and what stopped the AYN Thor once (463, 464). That is a guess.
+    - **Not done:** the patches of the European, Asian and Japanese discs. Their SPU images have the same code, so they have the fault too.
+    - Test: tools/tests/test_lock_native.py, test_room: a ring filled the SPU's way loses a job without the call and none with it.

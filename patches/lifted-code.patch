@@ -5011,6 +5011,30 @@ diff -ruN a/recompiled/ppu_recomp_104.cpp b/recompiled/ppu_recomp_104.cpp
          ctx->gpr[9] = ppc_rldicl(ctx->gpr[14], 0, 32);
          ctx->gpr[7] = vm_read32(ctx->gpr[1] + 0xC4);
          ctx->gpr[0] = vm_read32(ctx->gpr[9] + 0x0);
+@@ -53975,6 +53979,7 @@
+         return;
+ }
+ 
++extern "C" void ds_jobs_room(ppu_context* ctx, void (*reserve)(ppu_context*), uint32_t queue, uint32_t islands);
+ void func_0121D0A0(ppu_context* ctx) {
+     PPU_MM_SNAP
+         uint64_t _cs_23 = ctx->gpr[23];
+@@ -53986,6 +53991,7 @@
+         uint64_t _cs_29 = ctx->gpr[29];
+         uint64_t _cs_30 = ctx->gpr[30];
+         uint64_t _cs_31 = ctx->gpr[31];
++        const uint32_t hkq = (uint32_t)ctx->gpr[3];   /* the job queue (NOTES 485) */
+         ctx->gpr[11] = ctx->gpr[5] + (int64_t)(0x10);
+         ctx->gpr[0] = ctx->lr;
+         vm_write64(ctx->gpr[1] + -0xC0, ctx->gpr[1]); ctx->gpr[1] += -0xC0;
+@@ -54187,6 +54193,7 @@
+         ctx->gpr[28] = ctx->gpr[3] | ctx->gpr[3];
+         ctx->gpr[11] = vm_read32(ctx->gpr[9] + 0x18);
+         ctx->gpr[31] = vm_read32(ctx->gpr[11] + 0x2C);
++        ds_jobs_room(ctx, func_011808E8, hkq, (uint32_t)ctx->gpr[31]);   /* NOTES 485: islands were split off, room for their jobs */
+         if ((!((ctx->cr >> 1) & 1))) goto loc_0121D21C;
+         ctx->gpr[0] = vm_read32(ctx->gpr[30] + 0x54);
+         { int64_t a = (int32_t)ctx->gpr[0]; int64_t b = (int32_t)ctx->gpr[31]; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
 diff -ruN a/recompiled/ppu_recomp_105.cpp b/recompiled/ppu_recomp_105.cpp
 --- a/recompiled/ppu_recomp_105.cpp	2026-10-31 08:09:14.329433600 -0700
 +++ b/recompiled/ppu_recomp_105.cpp	2026-10-31 08:09:20.511739800 -0700

@@ -11,6 +11,7 @@
  *                        2 only count what 1 would do
  *  DES_JOBS_ORDER=1      off by default: the PPU thread takes broadphase jobs before integrate jobs (the queue's own policy 1). It
  *                        only replaces policy 0; in its steps the game sets policy 2 (fix 459), so it does nothing there.
+ *  DES_JOBS_ROOM=0       the queue of finished collide work keeps the length it has at the start of a step, as in the game (NOTES 485)
  *
  * The lock (hkCriticalSection, 0x20 bytes): +0 CellSyncMutex, big endian: u16 freed, u16 order, free when they are equal; +4 how
  * often the owner holds it; +8 u64 owner thread or -1; +0x10 an lwmutex that lets one PPU thread at a time as far as the ticket
@@ -45,6 +46,7 @@ int64_t sys_timer_usleep(ppu_context* ctx);                             /* runti
 int  ds_lock_try(ppu_context* ctx);
 void ds_jobs_wake(ppu_context* ctx, void (*post)(ppu_context*), uint64_t queue, uint64_t control);
 void ds_jobs_order(ppu_context* ctx);
+void ds_jobs_room(ppu_context* ctx, void (*reserve)(ppu_context*), uint32_t queue, uint32_t islands);
 }
 
 namespace {
@@ -364,4 +366,34 @@ extern "C" void ds_jobs_wake(ppu_context* ctx, void (*post)(ppu_context*), uint6
 extern "C" void ds_jobs_order(ppu_context* ctx)
 {
     if (sw().order && !(uint32_t)ctx->gpr[4]) ctx->gpr[4] = 1;
+}
+
+/* In func_0121D0A0 (the queue's lock is held), after a broadphase job has split islands off: `islands` is their number now.
+ * Every island gives one job (type 0xE) to queue 0 when its collide tasks are done. The game makes that queue as long as the number
+ * of islands when a step starts, 128 at least, and in the middle of a step it lengthens only the queues of the collide jobs (3 and 4).
+ * The PPU looks before it adds an entry, the SPU does not. So with more than 128 islands split off in one step and the PPU thread
+ * kept from emptying the queue, the SPUs' next entry goes over the oldest one: that island's results are never fetched, and the new
+ * entry is taken twice, the second time with its header and result blocks long given back (NOTES 485).
+ * reserve = the game's own function for the start of a step (func_010CF180, by its stub): it makes the queues 0, 1, 3 and 4 longer
+ * and keeps what is in them. It takes the lock a second time as its owner. */
+extern "C" void ds_jobs_room(ppu_context* ctx, void (*reserve)(ppu_context*), uint32_t queue, uint32_t islands)
+{
+    static const bool on = [] { const char* e = getenv("DES_JOBS_ROOM"); return !e || atoi(e) != 0; }();
+    const uint32_t room = vm_read32(vm_read32(queue + 0x38u) + 0x18u), want = islands + islands / 4u + 16u;
+    if (!on || room >= want || islands > 0x4000u) return;
+    /* a call in a place where the program has none: everything it may change comes back */
+    uint64_t gpr[13]; uint8_t fpr[14 * sizeof ctx->fpr[0]], vr[20 * sizeof ctx->vr[0]];
+    memcpy(gpr, ctx->gpr, sizeof gpr); memcpy(fpr, ctx->fpr, sizeof fpr); memcpy(vr, ctx->vr, sizeof vr);
+    const uint64_t lr = ctx->lr, ctr = ctx->ctr;
+    const uint32_t cr = ctx->cr, xer = ctx->xer;
+    ctx->gpr[3] = queue;
+    ctx->gpr[4] = want;
+    ctx->lr = 0x0121D384u;                                /* as the call before this one */
+    reserve(ctx);
+    drain(ctx);
+    memcpy(ctx->gpr, gpr, sizeof gpr); memcpy(ctx->fpr, fpr, sizeof fpr); memcpy(ctx->vr, vr, sizeof vr);
+    ctx->lr = lr; ctx->ctr = ctr; ctx->cr = cr; ctx->xer = xer;
+    static std::atomic<unsigned> times{0};
+    const unsigned n = ++times;
+    if (n <= 5 || !(n % 100)) fprintf(stderr, "[jobs] %u islands in one step: the queue of finished collide work is made longer, %u to %u (%u)\n", islands, room, vm_read32(vm_read32(queue + 0x38u) + 0x18u), n);
 }
