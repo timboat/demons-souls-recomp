@@ -7783,4 +7783,13 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       The resampler: 26 million passes a disc, 0 mismatches. Europe and Japan 1.00 had one more run with DES_DISPQ_FAST=2 (65,158 and 64,004 runs with some 720,000 commands each) and the mixer's check (6.7 million passes): 0 differences. The decoder's check printed nothing: no mismatch, but no count either.
       DES_SKIP_NOTICE: Europe, Japan 1.00 and Japan 1.04 came to the title without a button press; Asia only compiled.
       The game picture was looked at in all of them. The job ring of 485 was made longer twice in every run (196 to 241 islands at most).
+    - **AYN Thor, boss loops of ten minutes (Phalanx, Tower Knight, with deaths and reloads, god mode off, 60 fps mode = 59 on its 118 Hz screen; 2026-12-26):** the untuned build, as players make it, holds what the tuned one (profile-guided, 485) does.
+
+      | build | mean fps | worst 5 % of the 5 s parts | lowest 5 s | frames on time |
+      |---|---|---|---|---|
+      | released 2026.12.17 (two runs, 12-25) | 51.0 and 50.5 | 46.4 and 45.4 | 44.0 | not recorded |
+      | this code, untuned | 58.6 | 56.3 | 55.4 | 99.12 % |
+      | 485, tuned | 58.5 | 55.4 | 55.2 | 99.12 % |
+
+      Untuned at 30 fps, five minutes: 29.4 of 29.5, lowest 28.5. No crash, null call or freeze. Large breaks and explosions were not measured with the untuned build.
     - **Not done:** frame rates of the other discs against the old code; arm64, Linux and macOS programs of the other discs (their files were compiled for arm64, nothing was linked or started); a real playthrough on any of them.
