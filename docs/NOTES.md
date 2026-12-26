@@ -7760,6 +7760,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       Without the fix it did not run over in two further runs on 4 logical processors: it takes a delay in the right step.
     - Now ds_jobs_room (project/ds_lock_native.cpp) is called at loc_0121D378 and asks the game's own function for places for all islands and a quarter more, when ring 0 has fewer. Registers are as before afterwards. The log says `[jobs] N islands in one step: the queue of finished collide work is made longer, A to B (n)`.
       150 objects breaking at once make about 200 to 400 islands, 50 make about 90.
+    - AYN Thor, build 485, 60 fps mode (59 on its 118 Hz screen), breaks of 28, 60 and 200 objects and an explosion: the ring was made longer once and twice (128 and 241 islands), lowest 5 s after the start 55.8 and 54.7, with DES_JOBS_ROOM=0 56.4. No null call and no freeze in any of the three.
     - It may also be what damaged the data with three Havok threads (468) and what stopped the AYN Thor once (463, 464). That is a guess.
     - **Not done:** the patches of the European, Asian and Japanese discs. Their SPU images have the same code, so they have the fault too.
     - Test: tools/tests/test_lock_native.py, test_room: a ring filled the SPU's way loses a job without the call and none with it.
