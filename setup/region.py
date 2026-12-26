@@ -4,10 +4,10 @@ European one (BLES-00932, the same build with regional edits, its addresses shif
 Everything the setup needs that differs between them is here. The release is read from the game's own
 PARAM.SFO (TITLE_ID) -- from the extracted game folder, or from the disc image before it is extracted -- so
 nobody has to choose it. The EU edits to the recompiled code, patches/lifted-code-eu.patch, are
-patches/lifted-code.patch carried over to the EU EBOOT's addresses by tools/port_patch_eu.py (a US->EU address
-map built from both EBOOTs by tools/us2eu_map.py). It is derived, not edited by hand: after any change to
-lifted-code.patch it must be regenerated (tools/port_patch_eu.py's docs), and
-`port_patch_eu.py --check patches/lifted-code.patch patches/lifted-code-eu.patch` says whether it is current.
+patches/lifted-code.patch carried over to the EU EBOOT's addresses: first by tools/port_patch_eu.py (a US->EU
+address map built from both EBOOTs by tools/us2eu_map.py), later changes by tools/carry_patch.py, as on the Asian
+and Japanese discs (patches/asia/README.md). After any change to lifted-code.patch the others need it too, and
+`port_patch_eu.py --check patches/lifted-code.patch patches/lifted-code-<disc>.patch` says whether one is current.
 The US values below are exactly the ones the setup always used, so a US setup sees no change.
 """
 import os

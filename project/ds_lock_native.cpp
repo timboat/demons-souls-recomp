@@ -20,13 +20,14 @@
  *
  * Which calls: all 113 calls of TryLock in the game are "try until it works" loops. A call is taken over only when the guest code
  * behind it is that loop, instruction by instruction (ds_lock_site). It needs no hook, so it works for every disc. The two DES_JOBS
- * switches need the hooks of patches/lifted-code.patch: US disc only. */
+ * switches need the hooks in the lifted code's patch; every disc has them (NOTES fix 486). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 #include <atomic>
 #include "ppu_recomp.h"
+#include "ds_disc.h"
 #include "ps3emu/ps3_ftrace.h"
 #ifdef _WIN32
 #include <windows.h>
@@ -353,7 +354,7 @@ extern "C" void ds_jobs_wake(ppu_context* ctx, void (*post)(ppu_context*), uint6
         vm_write32(asleep_ea, (uint32_t)(asleep - i));
         ctx->gpr[3] = sem;
         ctx->gpr[4] = 1;
-        ctx->lr = 0x010CF9FCu;                        /* as the call before this one */
+        ctx->lr = DS.wake_lr;                          /* as the call before this one */
         post(ctx);                                    /* func_010D4808 */
         drain(ctx);
     }
@@ -388,7 +389,7 @@ extern "C" void ds_jobs_room(ppu_context* ctx, void (*reserve)(ppu_context*), ui
     const uint32_t cr = ctx->cr, xer = ctx->xer;
     ctx->gpr[3] = queue;
     ctx->gpr[4] = want;
-    ctx->lr = 0x0121D384u;                                /* as the call before this one */
+    ctx->lr = DS.room_lr;                                  /* as the call before this one */
     reserve(ctx);
     drain(ctx);
     memcpy(ctx->gpr, gpr, sizeof gpr); memcpy(ctx->fpr, fpr, sizeof fpr); memcpy(ctx->vr, vr, sizeof vr);

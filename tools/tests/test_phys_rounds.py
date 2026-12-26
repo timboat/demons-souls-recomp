@@ -3,7 +3,7 @@
   python3 tools/tests/test_phys_rounds.py
 
 Made-up jobs only, no game runs. Needs a C++ compiler (clang++, clang-cl or g++, or $CXX), the runtime's folder (deps/ps3recomp, or
-$DES_TEST_DEPS) and port/recompiled (or $DES_TEST_PORT) with the hooks of fix 459 in it, else skipped. The program's own queue code runs with the
+$DES_TEST_DEPS) and port/recompiled (or $DS_RECOMP_DIR, any disc's) with the hooks of fix 459 in it, else skipped. The program's own queue code runs with the
 lifter's text and with what tools/lift_opt.py makes of it for Windows and for Android, at the lowest priority on four cores.
 """
 import os
@@ -18,34 +18,30 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
+from test_break_native import WHY, function, here, opening, program    # noqa: E402
 from test_lock_native import CXX, DEPS, IDLE, PORT    # noqa: E402
 
-LIFTED = {'093': ('010A6900', '010CE738', '010CE848', '010CF7A8', '010CFEE0', '010D0EB8', '010D3A78', '010D43E8', '010D4808'), '107': ('0129CB38', '0129CBD8')}
+LIFTED = ('010A6900', '010CE738', '010CE848', '010CF7A8', '010CFEE0', '010D0EB8', '010D3A78', '010D43E8', '010D4808', '0129CB38', '0129CBD8')
 ROUNDS = int(os.environ.get('DES_TEST_ROUNDS', '4000'))
 
 
-def lifted():
-    out = ''
-    for unit, names in LIFTED.items():
-        with open(os.path.join(PORT, 'ppu_recomp_%s.cpp' % unit), encoding='latin-1') as h:
-            text = h.read()
-        if not out:
-            out = text[:re.search(r'(?m)^(extern "C" .*\n)?void func_', text).start()]
-            out += ''.join(l + '\n' for l in dict.fromkeys(re.findall(r'(?m)^extern "C" \w+ ds_(?:jobs|phys)_.*;.*', text)))
-        for a in names:
-            i = text.index('\nvoid func_%s(ppu_context* ctx) {' % a)
-            out += text[i:text.index('\n}\n', i) + 3]
-    return out
+def lifted(names=LIFTED):
+    """The functions behind the opening lines of a unit and the declarations of the hooks in their units."""
+    found = [function(a) for a in names]
+    decl = [l for u in dict.fromkeys(t for _, t, _ in found) for l in re.findall(r'(?m)^extern "C" \w+ ds_(?:jobs|phys)_.*;', u)]
+    return opening(found[0][1]) + ''.join(l + '\n' for l in dict.fromkeys(decl)) + ''.join(t for t, _, _ in found)
+
+
+def queue_code():
+    """DES_PHYS_SPIN takes the calls that come from the job queue's functions: from 010CFEE0 to the semaphore's behind them."""
+    return int(here('0x010D43E0'), 16) + 8 == int(here('0x010D43E8'), 16)
 
 
 def hooked():
-    if not (CXX and DEPS and PORT):
-        return False
-    with open(os.path.join(PORT, 'ppu_recomp_093.cpp'), encoding='latin-1') as h:
-        return 'ds_phys_quiet' in h.read()
+    return bool(CXX and DEPS and PORT) and 'ds_phys_quiet' in function('010CF7A8')[0]
 
 
-@unittest.skipUnless(hooked(), 'needs a C++ compiler and a build folder with the hooks of fix 459')
+@unittest.skipUnless(hooked(), 'needs a C++ compiler and a build folder with the hooks of fix 459' if PORT else WHY)
 class Rounds(unittest.TestCase):
     PASSES = None
     FLAGS = []
@@ -60,6 +56,7 @@ class Rounds(unittest.TestCase):
         shutil.copy(os.path.join(PORT, 'ppu_recomp.h'), src)
         with open(os.path.join(src, 'ppu_recomp_900.cpp'), 'w', encoding='latin-1') as f:
             f.write(lifted())
+        assert queue_code(), 'jobs_end in project/ds_disc.h'
         if cls.PASSES:
             opt = os.path.join(t, 'opt')
             cls.check([sys.executable, os.path.join(ROOT, 'tools', 'lift_opt.py'), src, opt, '--passes', cls.PASSES, '-j', '1'])
@@ -69,10 +66,11 @@ class Rounds(unittest.TestCase):
         with open(unit, encoding='latin-1') as h:
             text = h.read()
         assert text.count('if (ds_phys_quiet(') == 3 and text.count(' ds_phys_spin((') == 1, 'the hooks'
-        spu = text[text.index('\nloc_010CF9D8:'):text.index('\nloc_010CFA04:')]
+        spu = text[text.index(here('\nloc_010CF9D8:')):text.index(here('\nloc_010CFA04:'))]
         assert 'ds_phys_quiet' not in spu, 'the wake of an SPU thread must stay: with policy 2 nobody else takes from queue 4'
-        inc = ['-I' + src] + ['-I' + os.path.join(DEPS, *p) for p in (('include',), ('runtime', 'ppu'), ('runtime', 'spu'), ('runtime', 'memory'), ('libs', 'sync'))]
-        files = [os.path.join(DEPS, 'libs', 'sync', 'cellSync.c'), os.path.join(HERE, 'test_phys_rounds.cpp'), os.path.join(ROOT, 'project', 'ds_phys_native.cpp'), unit]
+        program('test_lock_native.cpp', t)                 # the test program has this one in it
+        inc = ['-I' + src, '-I' + HERE] + ['-I' + os.path.join(DEPS, *p) for p in (('include',), ('runtime', 'ppu'), ('runtime', 'spu'), ('runtime', 'memory'), ('libs', 'sync'))]
+        files = [os.path.join(DEPS, 'libs', 'sync', 'cellSync.c'), program('test_phys_rounds.cpp', t), os.path.join(ROOT, 'project', 'ds_phys_native.cpp'), unit]
         obj = [os.path.join(t, '%d.o' % i) for i in range(4)]
         if 'clang-cl' in os.path.basename(CXX):
             cc, cxx, arg = [CXX, '/nologo', '-w', '-std:c11'], [CXX, '/nologo', '-w', '/EHsc', '-std:c++20', '-fno-strict-aliasing', '-fwrapv'], lambda o: ['/Fo' + o]

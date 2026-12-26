@@ -17,7 +17,7 @@ The log (LD_PRESENT_LOG + DES_PERF) has two kinds of lines, all on one microseco
                               | sndinfo bus=.. hz=.. ...  (the output device, when it is opened; fix 345)
                               | thr <process %> <thread>=<%> ...  (busiest threads, % of a core, 1/s; fix 58)
                               | debris <pieces> <level>  (loose pieces of broken objects the physics moves, when it
-                                changes; level = the game's own reduction, one per 200 pieces; US disc; fix 363)
+                                changes; level = the game's own reduction, one per 200 pieces; fix 363)
                               | copies <depth> <depth as colour> <own target>  (full-size copies the renderer made in
                                 the last second for soft particles and distortion; only when not all 0; fix 363)
 What it prints: the display cadence (how many monitor refreshes each frame stayed up), every

@@ -1,6 +1,7 @@
 /* The unit test of project/ds_break_native.cpp (NOTES fix 373), run by test_break_native.py. Two copies of a made-up guest memory: the
  * program's own lifted functions work on one, the native code on the other, and the results must be the same bytes.
- * No game runs and no game data is read; the lifted functions come from the build folder of whoever runs this.
+ * No game runs and no game data is read; the lifted functions come from the build folder of whoever runs this. Names and addresses of the
+ * program are the US ones here; for another disc's code test_break_native.py puts in that disc's before it builds this.
  *   argument 1 = native against lifted, 2 = the compare mode itself, 3 = only the queue (needs no lifted code) */
 #include "../../project/ds_break_native.cpp"
 #include <algorithm>
@@ -444,8 +445,11 @@ static ppu_context clone_world(int flag, int n)
 {
     fresh();
     const uint32_t t = 0x01500000, table = 0x01501000, self = 0x01502000, sys = 0x01503000, tm = 0x01504000;
-    vm_write32(TOC - 0x7BA4, t); vm_write32(t - 0x7F34, table);
-    wf(t - 0x7FC0, .5f); wf(t - 0x7F30, 4.f); wf(t - 0x7F28, .1f); wf(t - 0x7FB8, .2f);
+    vm_write32(TOC + ds_r2<-0x7BA4>(), t); vm_write32(t - kClone.steps, table);
+    wf(t - kClone.half, .5f); wf(t - kClone.four, 4.f); wf(t - kClone.tenth, .1f); wf(t - kClone.fifth, .2f);
+    if (DS_DISC == DS_ASIA || DS_DISC == DS_JAPAN) {                /* these programs read the four keys, the others have them in the code */
+        vm_write32(t - 0x7F34, 0x3FA0D97C); vm_write32(t - 0x7F28, 0x40400000); vm_write32(t - 0x7F18, 0x41490FDB); vm_write32(t - 0x7F08, 0x41F00000);
+    }
     std::vector<float> v(256);
     for (float& f : v) f = rnd(3) ? rndf(0, 60) : (float)rnd(40);
     if (!rnd(3)) for (int i = 0; i < 8; i++) v[(size_t)rnd(256)] = i & 1 ? 3.0f : 30.0f;                    /* the very keys */

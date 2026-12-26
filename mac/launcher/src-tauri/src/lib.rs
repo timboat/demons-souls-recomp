@@ -101,7 +101,7 @@ pub struct Settings {
     pub aspect: String,
     /// DES_UPSCALE (Windows, Linux): "" (smooth) or "nearest" (launcher.ini pic_upscale).
     pub scale_filter: String,
-    /// DES_SCREEN (Linux, US disc): the game draws the world for this shape ("4:3", "5:4", "16:10",
+    /// DES_SCREEN: the game draws the world for this shape ("4:3", "5:4", "16:10",
     /// "21:9", "window"); "" = the game's 16:9. It replaces `aspect`.
     pub screen_shape: String,
     /// DES_MODMENU=1 (Linux, US disc; not with boss rush or co-op): the in-game mod menu.
@@ -1060,8 +1060,8 @@ fn linux_aspect(s: &Settings, true_shape: bool) -> Option<String> {
     }
 }
 
-/// DES_SCREEN (the native Linux build only) and DES_MODMENU (Linux and the Mac); the caller checks the system: the game
-/// has the camera hunks and the menu's addresses for the US disc alone.
+/// DES_SCREEN (the native Linux build only) and DES_MODMENU (Linux and the Mac); the caller checks the system. The
+/// camera hunks are in every disc's patch (shape_ok); the menu has its addresses for the US disc alone.
 fn us_only_env(s: &Settings, features: &Features, us: bool, shape_ok: bool) -> Vec<(String, String)> {
     let mut v = Vec::new();
     if shape_ok && features.contains("DES_SCREEN") && matches!(s.screen_shape.as_str(), "4:3" | "5:4" | "16:10" | "21:9" | "window") {

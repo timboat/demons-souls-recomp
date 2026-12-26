@@ -37,6 +37,8 @@
 #include "sys_rwlock.h"
 #include "sys_semaphore.h"
 #include "sys_event.h"
+#define DS_DISC_TABLE_ONLY   /* finds the disc by r2 */
+#include "ds_disc.h"
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -643,16 +645,16 @@ void batch()
 {
     uint32_t obj = 0, jq = 0, ctl = 0, sem = 0, v = 0, a = 0, b = 0;
     put("--- the batch of animation tasks\n");
-    /* the two addresses below are the US disc's: only when a thread carries one of its TOCs (the other discs' differ) */
-    bool us = false;
-    for (const Guest& t : g_now) { const uint32_t r2 = (uint32_t)t.c.gpr[2]; if (t.used && (r2 == 0x019B5040u || r2 == 0x019D3BACu || r2 == 0x019C448Cu)) us = true; }
-    if (!us) put("  its place is known for the US disc only\n");
-    else if (!g32(0x01B3BFE8u, &obj) || !g32(obj + 0x2C, &jq)) put("  not there\n");
+    /* the disc, by the r2 of a thread: every program has its own three (Asia and Japan with 1.04 share theirs, and these two addresses) */
+    const DsDisc* disc = nullptr;
+    for (const Guest& t : g_now) { const uint32_t r2 = (uint32_t)t.c.gpr[2]; if (t.used) for (const DsDisc& d : DS_DISCS) if (r2 == d.toc || r2 == d.toc_fx || r2 == d.toc_3) disc = &d; }
+    if (!disc) put("  no thread of a known disc's program\n");
+    else if (!g32(disc->batch_man, &obj) || !g32(obj + 0x2C, &jq)) put("  not there\n");
     else {
         if (!hk_semaphore(jq + 0x280, "its jobs")) put("  its jobs: no semaphore at %08X\n", jq + 0x280);
         if (!g32(jq + 0xB0, &sem) || !hk_semaphore(sem, "its tasks")) put("  its tasks: no semaphore\n");
         if (g32(jq + 0x78, &ctl) && g32(ctl + 0x60, &a) && g32(ctl, &b)) put("  control %08X: jobs left %d, being worked on %d\n", ctl, (int)a, (int)b);
-        if (g32(0x01B42444u, &a) && g32(a, &v)) put("  count of jobs %d\n", (int)v);
+        if (g32(disc->batch_count, &a) && g32(a, &v)) put("  count of jobs %d\n", (int)v);
         if (g32(obj + 0x34, &a) && g32(a + 0x60, &b) && g32(b, &v)) put("  tasks %d\n", (int)v);
     }
     for (const Guest& t : g_now) {

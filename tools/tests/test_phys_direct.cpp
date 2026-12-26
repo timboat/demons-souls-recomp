@@ -66,7 +66,7 @@ static void put_context(ppu_context* c) { CHECK(c->gpr[3] == memory_of(c->thread
 void func_0117FAB8(ppu_context* c) { other_module(c, get_context); }
 void func_0117FBE8(ppu_context* c) { other_module(c, put_context); }
 #define NEVER(a) void func_##a(ppu_context*) { fprintf(stderr, "func_" #a " was called\n"); abort(); }
-NEVER(0117FC38) NEVER(0121E680) NEVER(01666594) NEVER(0128EE10) NEVER(011E49E0) NEVER(011E49F8) NEVER(011E53C0) NEVER(011E54E8) NEVER(011E5828) NEVER(011E5A98)
+NEVER(0117FC38) NEVER(011808E8) NEVER(0121E680) NEVER(01666594) NEVER(0128EE10) NEVER(011E49E0) NEVER(011E49F8) NEVER(011E53C0) NEVER(011E54E8) NEVER(011E5828) NEVER(011E5A98)
 NEVER(011E7D58) NEVER(011E8168) NEVER(011E8278) NEVER(011E8390) NEVER(011E8538) NEVER(011E8638) NEVER(011E8918)
 
 /* ------------------------------------------------------------------------------------------------ a pair */

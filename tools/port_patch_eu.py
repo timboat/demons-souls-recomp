@@ -24,7 +24,9 @@ FRAME_SKIP_HELPER / frame_skip() to match. Any other hunk that cannot be found f
 to <out>.rejects. The EU patch is then made in memory (ported hunks + the frame-skip edit applied to the EU
 lift, diffed per file) and starts with a line naming the sha256 of the lifted-code.patch it was made from.
 
-Regenerating patches/lifted-code-eu.patch after a change to patches/lifted-code.patch (Linux; both games):
+Later changes to patches/lifted-code.patch are carried over with tools/carry_patch.py (patches/asia/README.md, NOTES fix 486).
+
+Making patches/lifted-code-eu.patch from nothing (Linux; both games):
   1. a US setup whose port/recompiled has the current lifted-code.patch applied (the US checkout);
   2. a fresh, UNPATCHED EU lift: setup steps 1-4 on the EU disc, or tools' lift by hand (setup.py step_lift
      before step 5); its port/ is the <EU port dir> below and is only read;
@@ -205,9 +207,9 @@ def main():
     if len(sys.argv) == 4 and sys.argv[1] == '--check':
         us_sha = sha256_text(sys.argv[2])
         first = open(sys.argv[3], encoding='utf-8', errors='replace').readline().strip()
-        ok = first == (HEADER + us_sha).strip()
+        ok = us_sha in first            # the first line names the sha256 of the USA patch it has everything of
         print(f'{sys.argv[3]}: ' + ('made from the current lifted-code.patch' if ok else
-              'OUT OF DATE: lifted-code.patch changed since it was made -- regenerate it (see this tool\'s docs)'))
+              'OUT OF DATE: lifted-code.patch changed since it was made -- carry the change over (tools/carry_patch.py)'))
         sys.exit(0 if ok else 1)
     ap = argparse.ArgumentParser(description='Port lifted-code.patch to the EU lift (see the module docs).')
     ap.add_argument('patch', help='patches/lifted-code.patch')

@@ -4,7 +4,7 @@
     python3 tools/tests/test_lift_vsse.py          (about 20 s, one core)
 
 One statement of every form is written as the lifter writes it, sent through the pass and compared on random and special
-values, at -O1 with AVX2 and without SSSE3. With a port (DES_TEST_PORT=<port/recompiled>, or port/recompiled here) the
+values, at -O1 with AVX2 and without SSSE3. With a port (DS_RECOMP_DIR=<port/recompiled>, of any disc, or port/recompiled here) the
 lifted code is searched for vector statements the pass does not know, and one of each real form is compared too.
 """
 import glob
@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import lift_opt as L   # noqa: E402
 
 PPU = os.path.join(os.environ.get('PS3RECOMP_DIR') or os.path.join(ROOT, 'deps', 'ps3recomp'), 'runtime', 'ppu')
-PORT = os.environ.get('DES_TEST_PORT') or os.path.join(ROOT, 'port', 'recompiled')
+PORT = os.environ.get('DS_RECOMP_DIR') or os.environ.get('DES_TEST_PORT') or os.path.join(ROOT, 'port', 'recompiled')
 V = '&ctx->vr[%d]'
 
 

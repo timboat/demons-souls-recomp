@@ -45,7 +45,7 @@
 #                        with DES_SIZE=1024x768. window = the shape of the window, meant to follow it while you resize (not verified live yet). The 2D layer (HUD,
 #                        menus, text, icons) is un-squeezed by the draw engine (DES_SCREEN_HUD, fix 250); the pre-rendered movies are
 #                        shown letterboxed at their own 16:9 (in-engine cutscenes stay 4:3). Off = unset.
-#                        Needs the patched lift (the US release; other releases: ignored, with a line in the log).
+#                        Works with every disc.
 #   DES_SCREEN_FOV=vert|horplus   with DES_SCREEN: vert (default) keeps the vertical field of view, so a narrower picture
 #                        loses the sides of the 16:9 view; horplus keeps the 16:9 horizontal field and shows more above and below.
 #   DES_SCREEN_HUD=fix|squeeze   with DES_SCREEN: fix (default) draws the HUD / menu icons and text undistorted (small quads are scaled

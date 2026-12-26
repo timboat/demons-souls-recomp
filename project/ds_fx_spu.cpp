@@ -24,13 +24,18 @@
  * +0, which is what the SPU always stores. The doubles of the rotation round to nearest there, so also here.
  *
  * Needs FMA on x86 (all CPUs with AVX2 have it); without it, and with PPU_VMX_FAST=0, the lifted code stays. NEON on
- * arm64. Only the US disc has the hooks (patches/lifted-code.patch). */
+ * arm64.
+ *
+ * The images of the original Asian and Japanese discs (1.00) are an older source: there the functions are 08AA0 and 0A6C0, and 03C08
+ * (docs/NOTES.md fix 486). The cluster does the same there to the bit; the moves round four products, see move_ma. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 #include <atomic>
 #include "spu_context.h"
+#include "ppu_recomp.h"                               /* DS_DISC */
+#include "ds_disc.h"
 
 typedef void (*fx_lifted)(spu_context*);
 extern "C" {
@@ -529,6 +534,10 @@ FX_FN int cluster_run(spu_context* ctx, int space)
  * r3 emitter, r4 places, r5 and r7 must be 0 (it asserts), r6 bytes from place to place, r8 first, r9 last, r10 the time,
  * r11 the step, r13 a matrix, r14 and r15 the box: the largest and the smallest place
  * ==================================================================== */
+/* The images of the Asian and Japanese 1.00 discs come from an older source: where the US ones have a * b + c in one, these round
+ * the product first (step, force, speed, brake). */
+constexpr bool OLD = DS_DISC == DS_ASIA || DS_DISC == DS_JAPAN;
+FX_INL fv move_ma(fv a, fv b, fv c) { return OLD ? v_add(v_mul(a, b), c) : v_fma(a, b, c); }
 struct Move {
     Ls ls;
     uint32_t e, pos, stride, vel, birth, time, mat;
@@ -543,7 +552,7 @@ FX_FN uint32_t move_begin(Move& k, const spu_context* ctx, uint32_t brake_ea, co
     k.now = ls.f(k.time); k.dt = ctx->gpr[11]._f32[0]; k.step = v_set1(k.dt);
     if (!curve_read(k.push, ls, ls.w(k.e + 0x10), NUMBER, wr, nwr) || (brake_ea && !curve_read(k.brake, ls, brake_ea, NUMBER, wr, nwr))) return 1;
     const float fall = curve_number(k.push, k.now, bad);
-    const fv g = v_fma(v_set(0.0f, -1.0f, 0.0f, 0.0f), v_set1(fall), ls.q(k.e + 0x20));
+    const fv g = move_ma(v_set(0.0f, -1.0f, 0.0f, 0.0f), v_set1(fall), ls.q(k.e + 0x20));
     const fv m0 = ls.q(k.mat), m1 = ls.q(k.mat + 16), m2 = ls.q(k.mat + 32), m3 = ls.q(k.mat + 48);
     k.force = v_add(v_fma(v_sp<2>(g), m2, v_mul(v_sp<0>(g), m0)), v_fma(v_sp<3>(g), m3, v_mul(v_sp<1>(g), m1)));
     return bad;
@@ -557,10 +566,10 @@ FX_FN uint32_t move_group(Move& k, uint32_t i0, uint32_t num)
     uint32_t bad = 0;
     for (uint32_t j = 0; j < num; j++) {
         const fv v0 = ls.q(k.vel + 16 * (i0 + j));
-        const fv p = k.np[j] = v_fz(v_fma(v0, step, ls.q(k.pos + k.stride * (i0 + j))));
+        const fv p = k.np[j] = v_fz(move_ma(v0, step, ls.q(k.pos + k.stride * (i0 + j))));
         lo = v_sel_gt(p, lo, lo, p);
         hi = v_sel_gt(hi, p, hi, p);
-        fv v = v_fz(v_fma(force, step, v0));
+        fv v = v_fz(move_ma(force, step, v0));
         bad |= v_wild4(p) | v_wild4(v);
         if (k.birth) {
             const float gone = k.now - ls.f(k.birth + 4 * (i0 + j));
@@ -574,7 +583,7 @@ FX_FN uint32_t move_group(Move& k, uint32_t i0, uint32_t num)
                 const float r = ffrom(e_fi(fbits(len2), e_frsqest(fbits(len2))));
                 const float r1 = fma_(r, fnms_(len2 * 0.5f, r * r, 0.5f), r), len = len2 * r1;
                 if (fkey(fbits(len)) && fkey(fbits(slow)) <= fkey(fbits(len)))
-                    out = v_fz(v_fma(v_mul(v, v_set1(r1)), v_set1(ffrom(fbits(slow) ^ 0x80000000u)), v));
+                    out = v_fz(move_ma(v_mul(v, v_set1(r1)), v_set1(ffrom(fbits(slow) ^ 0x80000000u)), v));
             }
             bad |= v_wild4(out);
             v = out;

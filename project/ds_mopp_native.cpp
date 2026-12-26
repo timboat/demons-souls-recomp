@@ -4,8 +4,8 @@
  *  DES_PHYS_MOPP=<n>  0 the lifted code (default), 1 the native code, 2 compare: the program's own code does the work, the native code
  *                     works out the same on the side; every 5 s a line with the differences, the queries without a hit and both times
  *
- * The hook (patches/lifted-code.patch, US disc only) is one line in func_01286120 and gets what it needs as arguments, so this file
- * builds for the other discs too, where nothing calls it. It returns 1 when it has done the job and 0 when the lifted code has to do
+ * The hook (in every disc's patch, NOTES fix 486) is one line in func_01286120, the US name, and gets what it needs as arguments, so
+ * this file is the same for all discs. It returns 1 when it has done the job and 0 when the lifted code has to do
  * it. The walk itself only reads: the keys are collected first and then put on the program's list. So whatever the native code does
  * not know (a command without a meaning, a jump out of the tree) can go to the lifted code at any moment, from the start.
  *

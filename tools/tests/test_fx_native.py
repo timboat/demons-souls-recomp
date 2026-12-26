@@ -3,12 +3,13 @@
 
     python3 tools/tests/test_fx_native.py            (one to two minutes, one core)
 
-project/ds_fx_native.cpp: takes func_01458358, func_014553A8 and their twelve curve functions out of the lifted, patched tree
-(port/recompiled, or DS_RECOMP_DIR), builds them with fx_native_check.cpp and runs the cases: with the lifter's text, after
+project/ds_fx_native.cpp: takes the two billboard functions and their twelve curve functions out of the lifted, patched tree
+(port/recompiled, or DS_RECOMP_DIR), whichever disc it is of (project/ds_disc.h has the addresses), builds them with fx_native_check.cpp and runs the cases: with the lifter's text, after
 tools/lift_opt.py as the Windows build has it, with all its passes, and that once more with the NEON forms.
 project/ds_fx_spu.cpp: builds fx_spu_check.c with the lifted images 2, 3, 4 and 5 (port/spu) as the default and as the
 RZ-only build compile them, and compares; the NEON forms for images 3 and 5. The kernel itself never needs AVX2.
-The lifted text stays in a temporary folder. Skipped when there is no lifted tree, no patched runtime or no clang.
+The lifted text stays in a temporary folder. Skipped when there is no lifted tree, no patched runtime or no clang, and when the tree has none
+of the hooks: its disc's patch is not in it. A tree with some of them has lost a piece of the patch, and that fails.
 """
 import glob
 import os
@@ -21,13 +22,13 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import neon_forms                                             # noqa: E402
-from test_draw_native import ALL_PASSES, DEPS, RECOMP, ROOT, clang, read   # noqa: E402
+from test_draw_native import ALL_PASSES, DEPS, PATCHES, RECOMP, ROOT, Lifted, clang, disc_by_functions, read, scan, which_disc   # noqa: E402
 
-FUNCS = (('115', '014553A8'), ('115', '01458358'), ('112', '013B3FD8'), *(('113', a) for a in (
-    '013CDE80', '013D93D8', '013D9478', '013D95F0', '013D9670', '013DD6A0', '013DE2B0', '013DE4A8', '013DE620', '013DF580', '013DF6F0')))
-HOOK = 'ds_fx_billboards(ctx)) return;'
-HOOK_OWN = 'ds_fx_billboards_own(ctx)) return;'                # fix 395
+HOOKS = {'fx_addr': 'ds_fx_billboards', 'fx_own': 'ds_fx_billboards_own'}      # field of ds_disc.h -> its native form; the second: fix 395
+CURVES = ['curve%d%d' % (w, k) for w in range(3) for k in range(4)]
 CASES = os.environ.get('DS_FX_CASES', '20000')
+IMAGES = (2, 3, 4, 5)
+SPU_HOOK = re.compile(r'\(ds_fx_spu_\w+\(ctx, spu_\w+_spu_func_([0-9A-F]{8})')
 SPU_DIR = os.environ.get('DS_SPU_DIR') or os.path.join(ROOT, 'port', 'spu')
 
 
@@ -43,26 +44,14 @@ class Billboards(unittest.TestCase):
         cls.cxx = clang()
         if not cls.cxx:
             raise unittest.SkipTest('no clang++')
-        for u in ('ppu_recomp.h', *('ppu_recomp_%s.cpp' % u for u, _ in FUNCS)):
-            if not os.path.exists(os.path.join(RECOMP, u)):
-                raise unittest.SkipTest('no lifted tree with %s in %s' % (u, RECOMP))
-        if not os.path.exists(os.path.join(DEPS, 'runtime', 'ppu', 'ppu_vmx.h')):
-            raise unittest.SkipTest('no runtime in ' + DEPS)
-        units = {u: read(os.path.join(RECOMP, 'ppu_recomp_%s.cpp' % u)) for u in dict(FUNCS)}
-        if HOOK not in units['115'] or HOOK_OWN not in units['115']:
-            raise unittest.SkipTest('no hook: patches/lifted-code.patch is not in ' + RECOMP)
-        out = [units['115'][:units['115'].index('\nvoid func_') + 1]]          # the lifter's preamble
-        for u, a in FUNCS:
-            m = re.search(r'(?:^extern "C" int \w+\(ppu_context\* ctx\);[^\n]*\n)?^void func_%s\(ppu_context\* ctx\) \{\n.*?^\}\n' % a,
-                          units[u], re.M | re.S)
-            assert m, 'func_' + a
-            out.append(m.group(0) + '\n')
+        cls.lifted = t = Lifted(HOOKS)
+        name = {f: t.func(f) for f in (*HOOKS, *CURVES)}
+        text = {a: t.text(a, HOOKS.get(f)) for f, a in name.items()}
+        assert 'ctx->lr = 0x%08X; ps3_indirect_call(ctx);' % t.at['fx_lr'] in text[name['fx_addr']], t.name + ': fx_lr'
+        cls.names = ['-DFN_%s=func_%s' % ({'fx_addr': 'PLAIN', 'fx_own': 'OWN_MATRIX'}.get(f) or 'CURVE_' + f[5:], a) for f, a in name.items()]
         cls.tmp = tempfile.TemporaryDirectory()
         cls.src = os.path.join(cls.tmp.name, 'raw')
-        os.mkdir(cls.src)
-        for n, t in (('ppu_recomp_900.cpp', ''.join(out)), ('ppu_recomp.h', read(os.path.join(RECOMP, 'ppu_recomp.h')))):
-            with open(os.path.join(cls.src, n), 'w', encoding='utf-8', errors='surrogateescape', newline='\n') as f:
-                f.write(t)
+        t.write(cls.src, t.preamble(name['fx_addr']) + '\n'.join(text[a] for a in sorted(text)))
 
     @classmethod
     def tearDownClass(cls):
@@ -74,14 +63,15 @@ class Billboards(unittest.TestCase):
             d = os.path.join(self.tmp.name, name)
             subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'lift_opt.py'), self.src, d, '--passes', passes, '-j', '1'],
                            check=True, stdout=subprocess.DEVNULL)
-            self.assertIn(HOOK, read(os.path.join(d, 'ppu_recomp_900.cpp')))
+            for h in HOOKS.values():
+                self.assertIn(h + '(ctx)) return;', read(os.path.join(d, 'ppu_recomp_900.cpp')))
         exe = os.path.join(self.tmp.name, name + '.exe')
         ppu = os.path.join(DEPS, 'runtime', 'ppu')
         inc, tests = neon_forms.make(ppu, os.path.join(self.tmp.name, name + '_src')) if neon else (['-I', ppu], HERE)
-        flags = ['-std=c++20', '-O2', '-fno-strict-aliasing', '-fwrapv', '-ffp-contract=off', '-w', '-D_CRT_SECURE_NO_WARNINGS', *extra,
-                 '-I', d, *inc, '-I', os.path.join(DEPS, 'include')]
+        flags = ['-std=c++20', '-O2', '-fno-strict-aliasing', '-fwrapv', '-ffp-contract=off', '-w', '-D_CRT_SECURE_NO_WARNINGS', *extra, *self.names,
+                 '-I', d, *inc, '-I', os.path.join(DEPS, 'include'), '-I', os.path.join(ROOT, 'project')]      # the last one: ds_disc.h
         subprocess.run([self.cxx, *flags, os.path.join(d, 'ppu_recomp_900.cpp'), os.path.join(tests, 'fx_native_check.cpp'), '-o', exe], check=True)
-        r = run_exe(name, [exe, CASES])
+        r = run_exe('%s, %s' % (self.lifted.name, name), [exe, CASES])
         self.assertEqual(r.returncode, 0, r.stdout)
 
     def test_lifter_text(self):
@@ -107,6 +97,18 @@ class Spu(unittest.TestCase):
             raise unittest.SkipTest('no clang++')
         if not os.path.exists(os.path.join(cls.rt, 'spu_helpers.h')):
             raise unittest.SkipTest('no runtime in ' + DEPS)
+        header = os.path.join(RECOMP, 'ppu_recomp.h')               # it says whose program this is (project/ds_disc.h)
+        if not os.path.exists(header):
+            raise unittest.SkipTest('no lifted tree in ' + RECOMP)
+        n = which_disc(read(header))
+        text = {i: glob.glob(os.path.join(SPU_DIR, 'spu_%04d_at_*' % i, 'spu_recomp.c')) for i in IMAGES}
+        if not any(text.values()):
+            raise unittest.SkipTest('no lifted images in ' + SPU_DIR)
+        cls.entry = {i: SPU_HOOK.search(read(p[0])) for i, p in text.items() if p}
+        lost = [i for i in cls.entry if not cls.entry[i]]
+        if len(lost) == len(cls.entry):
+            raise unittest.SkipTest('no hook ds_fx_spu_... in %s: %s with them is not applied there' % (SPU_DIR, PATCHES[disc_by_functions(scan()[0], HOOKS, n)]))
+        assert not lost, 'no hook ds_fx_spu_... in image %s of %s, but in the others: a piece of %s is missing' % (' and '.join(map(str, lost)), SPU_DIR, PATCHES[n])
         cls.tmp = tempfile.TemporaryDirectory()
 
     @classmethod
@@ -116,16 +118,17 @@ class Spu(unittest.TestCase):
     def image(self, n, name, simd, neon=False):
         d = glob.glob(os.path.join(SPU_DIR, 'spu_%04d_at_*' % n))
         elf = glob.glob(os.path.join(SPU_DIR, 'images', 'spu_%04d_at_*.elf' % n))
-        if not d or not elf or 'ds_fx_spu_' not in read(os.path.join(d[0], 'spu_recomp.c')):
-            self.skipTest('no lifted image %d with the hook in %s' % (n, SPU_DIR))
+        if n not in self.entry or not elf:
+            self.skipTest('no lifted image %d with its .elf in %s' % (n, SPU_DIR))
+        entry = self.entry[n][1]
         o = os.path.join(self.tmp.name, '%s_%d' % (name, n))
         flags = ['-O2', '-w', '-D_CRT_SECURE_NO_WARNINGS', '-ffp-contract=off', '-fno-strict-aliasing', '-fwrapv',
                  '-DSPU_USE_DISPATCH_MT', '-I', self.rt, '-I', os.path.join(DEPS, 'include'), '-I', DEPS]
         cc = [self.cxx, '-x', 'c', '-std=c11']
-        subprocess.run([*cc, *flags, *simd, '-DIMAGE=%d' % n, '-I', d[0], '-c', os.path.join(HERE, 'fx_spu_check.c'), '-o', o + '_a.o'], check=True)
+        subprocess.run([*cc, *flags, *simd, '-DIMAGE=%d' % n, '-DENTRY=0x' + entry, '-I', d[0], '-c', os.path.join(HERE, 'fx_spu_check.c'), '-o', o + '_a.o'], check=True)
         subprocess.run([*cc, '-w', '-c', os.path.join(HERE, 'fx_spu_stubs.c'), '-o', o + '_b.o'], check=True)
         k = ['-DDS_FX_NEON_TEST', '-mfma', '-I', os.path.join(HERE, 'neon_shim')] if neon else []   # as the game builds it: no SIMD flag
-        subprocess.run([self.cxx, '-std=c++20', *flags, *k, '-c', os.path.join(ROOT, 'project', 'ds_fx_spu.cpp'), '-o', o + '_c.o'], check=True)
+        subprocess.run([self.cxx, '-std=c++20', *flags, *k, '-I', RECOMP, '-I', os.path.join(DEPS, 'runtime', 'ppu'), '-c', os.path.join(ROOT, 'project', 'ds_fx_spu.cpp'), '-o', o + '_c.o'], check=True)
         subprocess.run([self.cxx, o + '_a.o', o + '_b.o', o + '_c.o', '-o', o + '.exe'], check=True)
         for mode, args in (('1', [CASES, 'time']), ('2', ['2000'])):
             r = run_exe('%s, image %d' % (name, n), [o + '.exe', elf[0], *args], dict(os.environ, DES_FX_SPU=mode))
@@ -135,7 +138,7 @@ class Spu(unittest.TestCase):
     X86 = unittest.skipUnless(neon_forms.X86, 'an x86 test')
 
     def test_images(self):
-        for n in (2, 3, 4, 5):
+        for n in IMAGES:
             self.image(n, 'default', ['-mavx2'] if neon_forms.X86 else [])
 
     @X86

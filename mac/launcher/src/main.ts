@@ -1076,8 +1076,8 @@ function renderPlayMode() {
   renderLinuxExtras();
 }
 
-/** True aspect ratio and the mod menu (Linux): the game knows only the US disc's addresses, so both
- *  rows go away for another release; the menu is off with boss rush and co-op; a true shape replaces
+/** True aspect ratio and the mod menu (Linux): the menu knows only the US disc's addresses, so its
+ *  row goes away for another release; it is off with boss rush and co-op; a true shape replaces
  *  Picture shape. A row the build lacks stays disabled (renderFeatures). */
 function renderLinuxExtras() {
   const id = status?.game.titleId;

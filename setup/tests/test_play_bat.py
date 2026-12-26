@@ -66,7 +66,8 @@ class PlayBat(unittest.TestCase):
 
     def test_current_build_plays(self):
         os.makedirs(os.path.join(self.d, 'port', 'build_opt', 'built'))
-        for n in ('ps3recomp-local.patch', 'lifted-code.patch', 'lifted-code-eu.patch'):
+        for n in ('ps3recomp-local.patch', 'lifted-code.patch', 'lifted-code-eu.patch',
+                  'lifted-code-asia.patch', 'lifted-code-japan.patch', 'lifted-code-asia104.patch', 'lifted-code-japan104.patch'):
             for sub in ('patches', os.path.join('port', 'build_opt', 'built')):
                 with open(os.path.join(self.d, sub, n), 'w') as f:
                     f.write(n)

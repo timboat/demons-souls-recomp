@@ -25,13 +25,14 @@
  * producer position is stored once, at the end, behind one full fence (the lifted form does both for every command), and
  * before any wait and at a wrap, so that the renderer never waits for something this thread holds back.
  *
- * US disc only: the hooks are in patches/lifted-code.patch, and another TOC than the US one leaves the lifted code alone. */
+ * The hooks are in every disc's patch, the addresses in ds_disc.h (NOTES fix 486); another TOC than the disc's leaves the lifted code alone. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 #include <atomic>
 #include "ppu_recomp.h"
+#include "ds_disc.h"
 #include "ppu_vmx.h"
 
 extern "C" {
@@ -114,8 +115,8 @@ template<bool NJ> DN_INL Mat dn_flush3(Mat m) { return Mat{ { dn_flush<NJ>(m.r[0
 /* ---- switches ---- */
 enum { PALETTE = 0, BONES = 1, CONSTS = 2, BOX = 3, SINE = 4, COPY = 5, PARTS = 6 };
 const char* const PART_NAME[PARTS] = { "palette", "bones", "constants", "box", "sine", "copy" };
-const uint32_t PART_FN[PARTS] = { 0x0006DF60u, 0x000EF3A8u, 0x00CFEC70u, 0x00A43718u, 0x0094FB58u, 0x01666594u };
-const uint32_t US_TOC = 0x019B5040u;                  /* the TOC all of them run with (their descriptors in the EBOOT) */
+const uint32_t PART_FN[PARTS] = { DS.palette, DS.bones, DS.consts, DS.box, DS.sine, DS.copy };
+const uint32_t GAME_TOC = DS.toc;                     /* the TOC all of them run with (their descriptors in the EBOOT) */
 
 std::atomic<int> g_mode{ -1 };                        /* -1 not read yet, 0 off, 1 on, 2 compare */
 int g_parts = 63;
@@ -144,9 +145,9 @@ inline int mode_of(ppu_context* ctx, int part)
     if (__builtin_expect(m == 0, 1)) return 0;
     if (m < 0) m = mode_init();
     if (!m || t_lifted || !(g_parts >> part & 1)) return 0;
-    if (__builtin_expect((uint32_t)ctx->gpr[2] != US_TOC, 0)) {
+    if (__builtin_expect((uint32_t)ctx->gpr[2] != GAME_TOC, 0)) {
         static std::atomic<int> said{ 0 };
-        if (!said.exchange(1)) fprintf(stderr, "[draw] %s: TOC 0x%08X is not the US disc's, the lifted code stays\n",
+        if (!said.exchange(1)) fprintf(stderr, "[draw] %s: TOC 0x%08X is not the game's, the lifted code stays\n",
                                        PART_NAME[part], (uint32_t)ctx->gpr[2]);
         return 0;
     }
@@ -257,9 +258,9 @@ Palette palette_args(ppu_context* ctx)
     a.remap = a.remap_n = 0;
     if (ctx->gpr[7]) { a.remap_n = vm_read32((uint32_t)ctx->gpr[7] + 4); a.remap = vm_read32((uint32_t)ctx->gpr[7] + 8); }
     a.matrix = (uint32_t)ctx->gpr[9];
-    a.k = vm_read32(vm_read32(r2 - 0x7EE0) - 0x7F94);
+    a.k = vm_read32(vm_read32(r2 + ds_r2<-0x7EE0>()) - 0x7F94);
     a.add = 0;
-    if ((uint8_t)ctx->gpr[8] && vm_read8(vm_read32(vm_read32(vm_read32(r2 - 0x7F78) - 0x8000)) + 0x6F0))    /* func_00023958 */
+    if ((uint8_t)ctx->gpr[8] && vm_read8(vm_read32(vm_read32(vm_read32(r2 + ds_r2<-0x7F78>()) - 0x8000)) + 0x6F0))    /* func_00023958 */
         a.add = vm_read32(self + 0x1C) + 0x1C0;
     const uint32_t c = vm_read32(self + 0x2C), b = c ? vm_read32(c + 0x10) : 0;
     a.shadow = c + 0x60;
@@ -306,6 +307,9 @@ void palette_go(const Palette& a, bool remapped, uint32_t vscr)
 /* ======================================================================
  * func_000EF3A8(draw entity)
  * ==================================================================== */
+/* The constant 0 0 0 1 behind the table of its source file: two words later on Asia and Japan 1.00, the one difference in meaning
+ * between their func_000F27D0 / func_000F2A98 and the US one. */
+constexpr uint32_t BONES_K = DS_DISC == DS_ASIA || DS_DISC == DS_JAPAN ? 0x7F98 : 0x7FA0;
 template<bool NJ> DN_FN void bones_run(uint32_t n, uint32_t bones, uint32_t bind, uint32_t out, uint32_t k_ea)
 {
     uint8_t* const vb = vm_base;
@@ -343,7 +347,7 @@ __attribute__((noinline, cold)) bool ring_wait(Ring& r)       /* the game's own 
     ctx->gpr[1] = r1 - 0x80;                                             /* a frame, so that it saves its LR in ours */
     vm_write64(ctx->gpr[1], r1);
     ctx->gpr[3] = 30;
-    ctx->ctr = 0x00B5D8D8u; ctx->lr = 0x00CFED94u;
+    ctx->ctr = DS.usleep; ctx->lr = DS.usleep_lr;
     ps3_indirect_call(ctx);
     drain(ctx);
     ctx->gpr[1] = r1; ctx->gpr[2] = r2; ctx->lr = lr;
@@ -460,7 +464,7 @@ Upload upload_args(ppu_context* ctx, Ring& r, Journal* j)
     Upload u;
     u.obj = (uint32_t)ctx->gpr[3];
     u.bits_ea = vm_read32(vm_read32(u.obj) + 0x14) + 0xAC4;
-    const uint32_t v = vm_read32(u.obj + 0x8), p = vm_read32(u.obj + 0xC), t = vm_read32((uint32_t)ctx->gpr[2] - 0x6600);
+    const uint32_t v = vm_read32(u.obj + 0x8), p = vm_read32(u.obj + 0xC), t = vm_read32((uint32_t)ctx->gpr[2] + ds_r2<-0x6600>());
     u.vertex = v && vm_read32(v + 0x10);
     u.pixel = p && vm_read32(p + 0x10);
     r.ctx = ctx; r.j = j;
@@ -487,6 +491,13 @@ bool upload_run(const Upload& u, Ring& r)
  * func_00A43718(six planes, box) and the sine and cosine (fix 380). They read memory and return one value; what the
  * lifted code leaves below the stack pointer is nobody's. VSCR[NJ] set (the game never does) = the lifted code.
  * ==================================================================== */
+/* Asia and Japan 1.00: the same steps on the same numbers, but the constants stand elsewhere in their tables: the box's one word
+ * later, the sine's two, with half a turn in the place of the whole one (the US code has that number in its instructions). */
+constexpr bool OLD_TABLES = DS_DISC == DS_ASIA || DS_DISC == DS_JAPAN;
+constexpr uint32_t BOX_MASK = OLD_TABLES ? 0x7FEC : 0x7FF0, BOX_W = OLD_TABLES ? 0x7FE8 : 0x7FEC;
+constexpr uint32_t SINE_HALF = 0x7FD4;                                /* only with OLD_TABLES */
+constexpr uint32_t SINE_TURN = OLD_TABLES ? 0x7FCC : 0x7FD4, SINE_BACK = OLD_TABLES ? 0x7FC4 : 0x7FCC;
+constexpr uint32_t SINE_SIN = OLD_TABLES ? 0x7FBC : 0x7FC4, SINE_COS = OLD_TABLES ? 0x7FB0 : 0x7FB8;
 DN_INL dnf4 dn_f4(const uint8_t* vb, uint32_t ea) { const dnv v = vmxq_ld(vb + (ea & ~15u)); dnf4 f; memcpy(&f, &v, 16); return f; }
 
 /* Planes at +0x00 .. +0x50 of planes; the box's low corner at +0, the high one at +0x10. For every plane the corner that
@@ -522,8 +533,8 @@ DN_FN uint32_t box_run(const uint8_t* vb, uint32_t planes, uint32_t box, uint32_
 }
 inline uint32_t box_args(ppu_context* ctx)
 {
-    const uint32_t k = vm_read32((uint32_t)ctx->gpr[2] - 0x6C38);
-    return box_run(vm_base, (uint32_t)ctx->gpr[3], (uint32_t)ctx->gpr[4], vm_read32(k - 0x7FF0), vm_read32(k - 0x7FEC));
+    const uint32_t k = vm_read32((uint32_t)ctx->gpr[2] + ds_r2<-0x6C38>());
+    return box_run(vm_base, (uint32_t)ctx->gpr[3], (uint32_t)ctx->gpr[4], vm_read32(k - BOX_MASK), vm_read32(k - BOX_W));
 }
 
 DN_INL float dn_word(uint32_t ea) { const uint32_t w = vm_read32(ea); float f; memcpy(&f, &w, 4); return f; }
@@ -532,12 +543,12 @@ DN_INL float dn_word(uint32_t ea) { const uint32_t w = vm_read32(ea); float f; m
 DN_FN bool sine_run(const uint8_t* vb, uint32_t k, float x, bool cosine, float* out)
 {
     if (!(__builtin_fabsf(x) < 1e6f)) return false;                      /* also a NaN: the lifted code knows what to do */
-    float half; { uint32_t b; memcpy(&b, &x, 4); b = (b & 0x80000000u) | 0x40490FDBu; memcpy(&half, &b, 4); }
-    const float turns = (x + half) / dn_word(k - 0x7FD4);
-    const float w = (float)fma((double)(float)(int32_t)turns, (double)dn_word(k - 0x7FCC), (double)x), w2 = w * w;
+    float half; { uint32_t b; memcpy(&b, &x, 4); b = (b & 0x80000000u) | (OLD_TABLES ? vm_read32(k - SINE_HALF) : 0x40490FDBu); memcpy(&half, &b, 4); }
+    const float turns = (x + half) / dn_word(k - SINE_TURN);
+    const float w = (float)fma((double)(float)(int32_t)turns, (double)dn_word(k - SINE_BACK), (double)x), w2 = w * w;
     dnf4 a = dnf4{ dn_word(k - 0x8000), w, w2, w * w2 };
     a = a * a;
-    const uint32_t t = k - (cosine ? 0x7FB8u : 0x7FC4u);                 /* the addresses of the three groups of constants */
+    const uint32_t t = k - (cosine ? SINE_COS : SINE_SIN);             /* the addresses of the three groups of constants */
     const float step = cosine ? w2 : w;
     const dnf4 s = dnf4{ step, step, step, step };
     if (!cosine) a = a * s;
@@ -570,12 +581,13 @@ inline int sine_entry(ppu_context* ctx, bool cosine)
 {
     const int m = mode_of(ctx, SINE);
     if (!m || ctx->vscr & VMX_NJ) return 0;
+    if (OLD_TABLES && (double)(float)ctx->fpr[1] != ctx->fpr[1]) return 0;   /* their code does not round f1 to a float first; a caller's always is one */
     float r;
-    if (!sine_run(vm_base, vm_read32((uint32_t)ctx->gpr[2] - 0x6E38), (float)ctx->fpr[1], cosine, &r)) return 0;
+    if (!sine_run(vm_base, vm_read32((uint32_t)ctx->gpr[2] + ds_r2<-0x6E38>()), (float)ctx->fpr[1], cosine, &r)) return 0;
     const double d = r;
     if (m == 1) { ctx->fpr[1] = d; return 1; }
     uint64_t b; memcpy(&b, &d, 8);
-    return pure_compare(ctx, SINE, cosine ? 0x0094FCA8u : 0x0094FB58u, b, cosine ? "cosine" : "sine");
+    return pure_compare(ctx, SINE, cosine ? DS.cosine : DS.sine, b, cosine ? "cosine" : "sine");
 }
 
 /* May [ea, ea+n) be written with plain host stores? As plain() in ds_break_native.cpp: the mapping, no memory diagnostic
@@ -657,7 +669,7 @@ int ds_model_bones(ppu_context* ctx)
     const uint64_t flags = vm_read64(obj + 0x90);
     if (!(flags >> 63)) return 1;                                        /* no new pose since the last time */
     const int32_t n = (int32_t)vm_read32(obj + 0x3C);
-    const uint32_t bones = vm_read32(obj + 0x40), out = vm_read32(obj + 0x50), k = vm_read32(vm_read32(r2 - 0x7D58) - 0x7FA0);
+    const uint32_t bones = vm_read32(obj + 0x40), out = vm_read32(obj + 0x50), k = vm_read32(vm_read32(r2 + ds_r2<-0x7D58>()) - BONES_K);
     const uint32_t bind = n > 0 ? vm_read32(vm_read32(obj + 0x2C) + 0x90) : 0;
     Journal* j = 0;
     if (m == 2) {

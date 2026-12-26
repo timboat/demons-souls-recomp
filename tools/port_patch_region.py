@@ -232,9 +232,9 @@ def main():
     if len(sys.argv) == 4 and sys.argv[1] == '--check':
         us_sha = sha256_text(sys.argv[2])
         first = open(sys.argv[3], encoding='utf-8', errors='replace').readline().strip()
-        ok = first == (HEADER + us_sha).strip()
+        ok = us_sha in first            # the first line names the sha256 of the USA patch it has everything of
         print(f'{sys.argv[3]}: ' + ('made from the current lifted-code.patch' if ok else
-              'OUT OF DATE: lifted-code.patch changed since it was made -- regenerate it (see this tool\'s docs)'))
+              'OUT OF DATE: lifted-code.patch changed since it was made -- carry the change over (tools/carry_patch.py)'))
         sys.exit(0 if ok else 1)
     ap = argparse.ArgumentParser(description='Port lifted-code.patch to the EU lift (see the module docs).')
     ap.add_argument('patch', help='patches/lifted-code.patch')

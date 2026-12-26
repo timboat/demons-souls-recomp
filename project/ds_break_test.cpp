@@ -27,13 +27,13 @@
  * And always there: ds_test_level_sfx_area, ds_test_level_bundle and ds_test_level_poses, for the lifted code (fixes 366, 373,
  * docs/TEST_LEVEL.md).
  *
- * Object manager = *(*(*(TOC[-0x788C]) - 0x7E64)): +0x188 number of objects, +0x18C their pointers, +0x26C pieces
+ * Object manager = *(*(*(TOC[-0x788C]) - 0x7E64)) in the US program (kObjects): +0x188 number of objects, +0x18C their pointers, +0x26C pieces
  * moving in the last step, +0x270 level, +0x274 list of broken objects still updated (+0x10 next, +0x14 object).
  * Object: +0x2E hit points (s16), +0x30 flags (bit 50 broken; a hit counts only with bit 53 set and bit 52 clear,
  * 0x0024B174), +0x34 its level (s8), +0x60 a 3x4 matrix (the position is the last column), +0x94 the physics of its
  * pieces.
- * All of it runs on the game thread at the top of a step (br_step), where the mod menu creates characters too. US disc
- * only: the addresses are the US ones, and any other TOC turns this off. With DES_PERF=1 this runs in every recorded
+ * All of it runs on the game thread at the top of a step (br_step), where the mod menu creates characters too. The
+ * addresses are those of the disc (ds_disc.h), and any other TOC turns this off. With DES_PERF=1 this runs in every recorded
  * session, so it reads only through the one TOC whose entries are known to lead to the object manager. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,6 +43,7 @@
 #include <vector>
 #include <algorithm>
 #include "ppu_recomp.h"
+#include "ds_disc.h"
 
 extern "C" {
 extern PPU_THREAD_LOCAL ppu_context* g_active_ctx;
@@ -81,26 +82,31 @@ void call2(ppu_context* ctx, uint32_t fn, uint32_t r3, int r4)
     ppu_context save = *ctx;
     ctx->gpr[1] = (save.gpr[1] - 0x400) & ~0xFull;
     ctx->gpr[3] = r3; ctx->gpr[4] = (uint64_t)(int64_t)r4;
-    ctx->ctr = fn; ctx->lr = 0x0001B8D0;
+    ctx->ctr = fn; ctx->lr = DS.step_lr;
     ps3_indirect_call(ctx);
     drain(ctx);
     *ctx = save;
 }
 
+/* Where the program keeps the pointers to its object manager and its characters: bytes below the table at TOC[-0x788C]. Asia and Japan
+ * 1.00 have them elsewhere; the fields behind them, and those of an object, are the same in all six programs (NOTES fix 486). */
+constexpr bool kFirst = DS_DISC == DS_ASIA || DS_DISC == DS_JAPAN;
+constexpr uint32_t kObjects = kFirst ? 0x7E30 : 0x7E64, kChars = kFirst ? 0x7FF8 : 0x7FFC;
+
 uint32_t object_manager(ppu_context* ctx)
 {
-    const uint32_t t = ptr((uint32_t)ctx->gpr[2] - 0x788C), p = t ? ptr(t - 0x7E64) : 0;
+    const uint32_t t = ptr((uint32_t)ctx->gpr[2] + ds_r2<-0x788C>()), p = t ? ptr(t - kObjects) : 0;
     return p ? ptr(p) : 0;
 }
 /* the stage manager has no load running (as the mod menu's Teleport page asks) */
 bool stage_idle(ppu_context* ctx)
 {
-    const uint32_t p0 = ptr((uint32_t)ctx->gpr[2] - 0x7B44), p1 = p0 ? ptr(p0 - 0x7FFC) : 0, m = p1 ? ptr(p1) : 0;
+    const uint32_t p0 = ptr((uint32_t)ctx->gpr[2] + ds_r2<-0x7B44>()), p1 = p0 ? ptr(p0 - 0x7FFC) : 0, m = p1 ? ptr(p1) : 0;
     return m && vm_read8(m + 4) == 0 && vm_read32(m + 8) == 0xFFFFFFFFu;
 }
 uint32_t local_player(ppu_context* ctx)
 {
-    const uint32_t t = ptr((uint32_t)ctx->gpr[2] - 0x788C), p = t ? ptr(t - 0x7FFC) : 0, cm = p ? ptr(p) : 0;
+    const uint32_t t = ptr((uint32_t)ctx->gpr[2] + ds_r2<-0x788C>()), p = t ? ptr(t - kChars) : 0, cm = p ? ptr(p) : 0;
     return cm ? ptr(cm + 0x1BC) : 0;
 }
 bool player_pos(ppu_context* ctx, uint32_t chr, float xyz[3])     /* its virtual GetPos, as des_chr_where does */
@@ -112,7 +118,7 @@ bool player_pos(ppu_context* ctx, uint32_t chr, float xyz[3])     /* its virtual
     const uint32_t out = (uint32_t)ctx->gpr[1] + 0x200;            /* between the callee's frames and ours */
     for (int i = 0; i < 4; i++) vm_write32(out + 4 * i, 0);
     ctx->gpr[3] = out; ctx->gpr[4] = chr;
-    ctx->ctr = vm_read32(d); ctx->gpr[2] = vm_read32(d + 4); ctx->lr = 0x0001B8D0;
+    ctx->ctr = vm_read32(d); ctx->gpr[2] = vm_read32(d + 4); ctx->lr = DS.step_lr;
     ps3_indirect_call(ctx);
     drain(ctx);
     for (int i = 0; i < 3; i++) xyz[i] = rdf(out + 4 * i);
@@ -160,7 +166,7 @@ bool run_event(ppu_context* ctx, uint32_t mgr, const Event& ev)
     ps3_perf_note("break %d of %d radius %.1f", want, (int)c.size(), ev.radius);   /* before the work: it lands in this frame */
     int done = 0, pieces = 0;
     for (int i = 0; i < want; i++) {
-        call2(ctx, 0x00248AC8, c[i].obj, 0);
+        call2(ctx, DS.obj_break, c[i].obj, 0);
         if (vm_read64(c[i].obj + 0x30) & (1ull << 50)) { done++; pieces += pieces_of(c[i].obj); }
     }
     if (want) {
@@ -181,7 +187,7 @@ bool run_boom(ppu_context* ctx, const Boom& b)
         ctx->gpr[1] = (save.gpr[1] - 0x400) & ~0xFull;
         ctx->gpr[3] = 0; ctx->gpr[4] = (uint32_t)b.owner; ctx->gpr[5] = (uint32_t)id; ctx->gpr[6] = (uint32_t)b.behaviour;
         ctx->gpr[7] = ctx->gpr[8] = ctx->gpr[9] = 0;
-        ctx->ctr = 0x00446260; ctx->lr = 0x0001B8D0;
+        ctx->ctr = DS.obj_boom; ctx->lr = DS.step_lr;
         ps3_indirect_call(ctx);
         drain(ctx);
         if ((uint32_t)ctx->gpr[3] == 1) done++;                    /* 0 = no such owner or object */
@@ -226,11 +232,11 @@ void init(ppu_context* ctx)
     std::stable_sort(g_events.begin(), g_events.end(), [](const Event& a, const Event& b) { return a.at_us < b.at_us; });
     if (!g_perf && !g_lod && g_events.empty() && g_booms.empty()) return;
     const uint32_t r2 = (uint32_t)ctx->gpr[2];
-    /* The US program has two more TOCs (0x019D3BAC, 0x019C448C), but the entries read here exist in this one only. The
+    /* The program has two more TOCs (US 0x019D3BAC, 0x019C448C), but the entries read here exist in this one only. The
      * step function (0x0001B8D0) runs with it. */
-    if (r2 != 0x019B5040u) {
+    if (r2 != DS.toc) {
         if (g_lod || !g_events.empty() || !g_booms.empty())
-            fprintf(stderr, "[break] DES_DEBRIS_LOD / DES_BREAK_AT / DES_BOOM_AT ignored: not the US disc's step function (TOC 0x%08X)\n", r2);
+            fprintf(stderr, "[break] DES_DEBRIS_LOD / DES_BREAK_AT / DES_BOOM_AT ignored: not the game's step function (TOC 0x%08X)\n", r2);
         return;
     }
     if (g_perf && (e = getenv("DES_BREAK_TRACE")) && *e && (g_trace = fopen(e, "wb"))) setvbuf(g_trace, nullptr, _IOFBF, 1 << 20);
@@ -241,11 +247,11 @@ void init(ppu_context* ctx)
 }
 
 /* The queue holds more than broken objects: every entry is called through its class (func_001E80F8: word 2 of its table). Only the class
- * at 0x01859D90 has the fields below; read in another one, they are any number (fix 432: a crash in Latria while recording). */
+ * at 0x01859D90 (US; DS.pieces is its function) has the fields below; read in another one, they are any number (fix 432: a crash in Latria while recording). */
 bool is_pieces(uint32_t o)
 {
     const uint32_t table = ptr(o), entry = table ? ptr(table + 8) : 0;
-    return entry && vm_read32(entry) == 0x001DFD58u;
+    return entry && vm_read32(entry) == DS.pieces;
 }
 
 /* The queue at the start of a physics step (func_001E80F8, r3): +0xC / +0x10 its entries, each an object's pieces:
@@ -335,7 +341,7 @@ void step(ppu_context* ctx)
                 const uint32_t o = ptr(it + 0x14);
                 /* the function's own tests, first, so a step with nothing to do makes no call */
                 if (o && ptr(o + 0x94) && (vm_read64(o + 0x30) & (1ull << 50)) && (int8_t)vm_read8(o + 0x34) < want)
-                    call2(ctx, 0x00247448, o, want);
+                    call2(ctx, DS.obj_lod, o, want);
             }
     }
     if (g_next < g_events.size() && ps3_qpc_us() >= g_events[g_next].at_us && run_event(ctx, mgr, g_events[g_next])) g_next++;

@@ -11,8 +11,7 @@ USA frame-skip function), while the disc builds are older (Dec 2008 / Jan 2009).
   in 143 small functions; all data and the TOC are at the same addresses, code moves by -0x78 after the first
   change).
 
-Everything the USA patch does is in them -- including co-op, menu pointing, the native SPURS dispatcher (fix 112) and
-the native synth2 resampler (fix 143), which are off on the disc releases -- but only what a test run shows works
+Everything the USA patch does is in them -- including co-op and menu pointing, which are off on the disc releases -- but only what a test run shows works
 can be called supported.
 
 ## Values
@@ -80,3 +79,19 @@ game/.disc_files). It is one package for both discs: on the Japanese disc its En
 are left out (that disc has no such folders). The update's map scripts are SDATA (.sdat) only; the installer also
 writes them decrypted over the disc's plain .luabnd.dcx copies, which boss rush builds from (a disc .sdat decrypts
 to exactly its plain copy, so the pair stays in step).
+
+## What the USA patch gained since: tools/carry_patch.py (NOTES fix 486)
+
+The recipe above made the first version. Later additions to `patches/lifted-code.patch` are carried over function by function:
+
+1. Fresh lifts of the USA disc and of this one (setup steps 1-4), each also with its patch of today, and a USA lift with the
+   `lifted-code.patch` that this disc's patch is made from (the first line of the patch names its sha256; `git log -- patches/lifted-code.patch`).
+2. `tools/carry_patch.py asia104 --elfs <folder with us.elf and asia104.elf> --functions <USA out/EBOOT.functions.json> --us-old <USA lift, that
+   older patch> --us-new <USA lift, today's patch> --patched <this disc's lift with its patch> --out <new folder>`
+3. `tools/mkpatch_lift.py <fresh lift of this disc> <new folder> patches/lifted-code-asia104.patch "<first line, with today's sha256>"`
+4. `tools/disc_check.py <folder with the programs>` checks the addresses in `project/ds_disc.h`.
+5. A build and a run with the comparisons on: `DES_BREAK_NATIVE=2 DES_DRAW_NATIVE=2 DES_PHYS_NATIVE=2 DES_PHYS_MOPP=2 DES_FX_NATIVE=2
+   DES_FX_SPU=2 DES_DISPQ_BATCH=1 DES_DISPQ_FAST=2 SYNTH2_RESAMPLE_CHECK=1 SYNTH2_MIX_CHECK=1 SYNTH2_DECODE_CHECK=1 SYNTH2_RAMP_CHECK=1`;
+   no line may count a difference.
+
+For Japan 1.04 the same with `japan104`.

@@ -20,9 +20,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import test_phys_rounds as rounds                        # noqa: E402
+from test_break_native import WHY, function, here, program, returns    # noqa: E402
 from test_lock_native import CXX, DEPS, IDLE, PORT       # noqa: E402
 
-LIFTED = {'103': ('011DD1D8', '011DD538', '011E3DE8', '011E7EC0'), '104': ('0121CBE0', '0121CCF8', '0121CEC8', '0121D0A0')}
+LIFTED = ('011DD1D8', '011DD538', '011E3DE8', '011E7EC0', '0121CBE0', '0121CCF8', '0121CEC8', '0121D0A0')
+TABLES = {'011DD1D8': (0x011DD2B8, 'LOOP_JUMPS'), '0121D0A0': (0x0121D1D4, 'CUT_JUMPS')}     # the jump tables the test program puts into the memory
 NATIVE = os.path.join(ROOT, 'project', 'ds_phys_native.cpp')
 ROUNDS = int(os.environ.get('DES_TEST_ROUNDS', '1500'))
 FAULTS = {                                                # in the native part: what is taken out or changed
@@ -44,30 +46,28 @@ FAULTS = {                                                # in the native part: 
     'the free blocks are not counted down': ('vm_write32(memory + 0x94, vm_read32(memory + 0x94) - 1u);', ''),
     'the free blocks are not counted up': ('vm_write32(memory + 0x94, kept + 1u);', ''),
     'r1 is not put back': ('ctx->gpr[1] = sp; ctx->gpr[2] = toc;\n    d.done', 'ctx->gpr[2] = toc;\n    d.done'),
-    'r2 is not put back after the memory call': ('run(ctx, get, 0x011DD520);\n        ctx->gpr[2] = toc;', 'run(ctx, get, 0x011DD520);'),
+    'r2 is not put back after the memory call': ('run(ctx, get, DS.direct_get_lr);\n        ctx->gpr[2] = toc;', 'run(ctx, get, DS.direct_get_lr);'),
 }
 
 
 def lifted():
-    text = rounds.lifted()
-    for unit, names in LIFTED.items():
-        with open(os.path.join(PORT, 'ppu_recomp_%s.cpp' % unit), encoding='latin-1') as h:
-            t = h.read()
-        text += ''.join(l + '\n' for l in dict.fromkeys(re.findall(r'(?m)^extern "C" \w+ ds_phys_.*;', t)))
-        for a in names:
-            i = t.index('\nvoid func_%s(ppu_context* ctx) {' % a)
-            text += t[i:t.index('\n}\n', i) + 3]
-    return text
+    returns('011DD1D8', '011DD288', '011DD4C8', '011DD4DC', '011DD520')
+    with open(os.path.join(HERE, 'test_phys_direct.cpp'), encoding='ascii') as h:
+        test = h.read()
+    for a, (at, name) in TABLES.items():
+        text, at = function(a)[0], int(here('0x%08X' % at), 16)
+        words = [int(w, 16) for w in re.findall(r'\.word 0x([0-9A-F]{8})', text)]
+        cases = {int(c, 16) for c in re.findall(r'case 0x([0-9A-F]{8})u', text)}
+        mine = [int(w, 16) for w in re.search(name + r'\[16\] = \{ (.*?) \}', test)[1].split(', ')]
+        assert words == mine and {at + w & 0xFFFFFFFF for w in words} == cases, 'jump table of ' + a
+    return rounds.lifted(rounds.LIFTED + LIFTED)
 
 
 def hooked():
-    if not rounds.hooked():
-        return False
-    with open(os.path.join(PORT, 'ppu_recomp_103.cpp'), encoding='latin-1') as h:
-        return 'ds_phys_direct' in h.read()
+    return rounds.hooked() and 'ds_phys_direct' in function('011DD538')[0]
 
 
-@unittest.skipUnless(hooked(), 'needs a C++ compiler and a build folder with the hooks of fix 460')
+@unittest.skipUnless(hooked(), 'needs a C++ compiler and a build folder with the hooks of fix 460' if PORT else WHY)
 class Direct(unittest.TestCase):
     PASSES = None
     FLAGS = []
@@ -90,8 +90,10 @@ class Direct(unittest.TestCase):
         with open(unit, encoding='latin-1') as h:
             text = h.read()
         assert text.count('if (ds_phys_direct(') == text.count('if (ds_phys_direct_task(') == text.count('if (ds_phys_direct_alone(') == 1, 'the hooks'
-        cls.inc = ['-I' + src] + ['-I' + os.path.join(DEPS, *p) for p in (('include',), ('runtime', 'ppu'), ('runtime', 'spu'), ('runtime', 'memory'), ('libs', 'sync'))]
-        cls.obj = [cls.compile(os.path.join(DEPS, 'libs', 'sync', 'cellSync.c'), 'sync', c=True), cls.compile(os.path.join(HERE, 'test_phys_direct.cpp'), 'test'),
+        for n in ('test_lock_native.cpp', 'test_phys_rounds.cpp'):         # the test program has these in it
+            program(n, t)
+        cls.inc = ['-I' + src, '-I' + HERE, '-I' + os.path.join(ROOT, 'project')] + ['-I' + os.path.join(DEPS, *p) for p in (('include',), ('runtime', 'ppu'), ('runtime', 'spu'), ('runtime', 'memory'), ('libs', 'sync'))]
+        cls.obj = [cls.compile(os.path.join(DEPS, 'libs', 'sync', 'cellSync.c'), 'sync', c=True), cls.compile(program('test_phys_direct.cpp', t), 'test'),
                    cls.compile(unit, 'unit', level='-O1')]
         cls.exe = cls.link(cls.compile(NATIVE, 'native'), 'test_direct')
 

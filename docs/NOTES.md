@@ -6067,7 +6067,7 @@ Don't run ps3recomp tools with `-P`/`-I`: they import sibling modules from their
    - **Not tested:** the EU lift on a real second language (the run is English text; the disc has En, Fr, De, Es, It), a long session, 16:10 / 21:9 shapes on EU, the Linux build,
      the EU launcher flow (install from the Tauri launcher), the old EU patch's other staleness (see above).
    - **What the EU patch still lacks (fix 221: there since fix 479; 2026-12-22, both patches compared line by line with the addresses blanked):** fix 221's arm64 code of synth2 (three hunks in SPU program 0010: speed on
-     Android and Apple chips only; the Asia and Japan patches lack it too), fix 340's DES_SKIP_NOTICE and fix 366's test level (both US only so far). Nothing else. Regenerating needs an unpatched EU lift
+     Android and Apple chips only; the Asia and Japan patches lack it too), fix 340's DES_SKIP_NOTICE and fix 366's test level (both US only until fix 486). Nothing else. Regenerating needs an unpatched EU lift
      (the EU disc, setup steps 1-4) and the address map: see tools/port_patch_eu.py.
 
 260. **Randomiser runs: a world and saves per playthrough (tools/make_random.py; 2026-12-16):**
@@ -6436,11 +6436,11 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       a real mouse, the game, macOS, Linux.
 
 340. **Auto-save notice can be skipped; Shift / Ctrl beside the menu tabs are beige; button icons with menu art mods such as Royal HUD (branch notice-icons, 2026-12-21; read and unit-tested, not run in the game).**
-    - **DES_SKIP_NOTICE=1 (off by default; US lift only).** The notice (menu FMG entry 78, id 45000) is opened by state 2 of the title step (func_0018C8C8; state at +0x8, handler table at
+    - **DES_SKIP_NOTICE=1 (off by default; all discs since fix 486).** The notice (menu FMG entry 78, id 45000) is opened by state 2 of the title step (func_0018C8C8; state at +0x8, handler table at
       0x018D1AE4 = state 0). State 3 (func_0018CAC8) sets a byte, waits for the box (menu job 0x11) to be answered, resets the answer (func_007216D0(-1, -1)) and goes on; state 4 only counts;
       state 5 (func_0018C7E0) waits for the save data check by itself. PORT PATCH in state 2: the box is not opened, state 3's byte and answer reset are done, and the state goes to 4. The logos and
       the opening movie are as before. DES_SKIP_INTRO=1 already covers the notice (it presses CROSS on it) and works on every disc.
-    - Not in the Europe, Asia, Japan and 1.04 patches: their unpatched lifts were not on this machine, and the hunk needs the function's text (to find it: the only `| 0xAFC8` in the US lift).
+    - (In all patches since fix 486.) Was not in the Europe, Asia, Japan and 1.04 patches: their unpatched lifts were not on this machine, and the hunk needs the function's text (to find it: the only `| 0xAFC8` in the US lift).
       The setting does nothing there. No launcher checkbox (the launcher was being changed on another branch): Extra settings, or the environment.
     - **Icon colour.** "Ctrl" / "Shift" next to the menu tabs (the engraved L2 / R2 cells of Menu00, fix 91) were drawn in a blue-grey; menu.drb draws those sprites white, so that was the colour seen.
       Now the same beige as the other icons with a dark edge. LT / RT of the Xbox set use the same cells and change too. kbm_icons.py VERSION 3, XBOX_VERSION 2: made again by the launcher or BUILD.bat.
@@ -6577,7 +6577,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
        - Frame rate and PS3_CLOCK_SCALE: the mixer runs on real time only. 9 recordings of this PC (50-240 fps, 10 to 470 s): game time minus real
          time is within 0.05% outside freezes. The game step is capped at 1/30 s, so under 30 steps a second the picture runs slow, not the sound.
        - Europe's 50 Hz: nothing in the sound path reads the video mode. The synth2 speed-ups (fixes 59, 143, 152) are the same code in the Europe and USA
-         patches on x86-64. Asia and Japan 1.00 have no native resampler (patches/asia/README.md), and only USA had the arm64 versions (fix 221) until fix 479 brought them to all five.
+         patches on x86-64. Asia and Japan 1.00 had no native resampler until fix 486, and only USA had the arm64 versions (fix 221) until fix 479 brought them to all five.
      - What can still make sound late, now measured: (a) synth2 behind: up to 32 commands wait in its queue = 170 ms; it catches up only with CPU to
        spare, and 120 fps leaves less; (b) blocks the game's mixer misses (its queue holds 2 events): music and cutscene voices lose 5.33 ms each time;
        (c) a frozen game step over 100 ms is not paid back (fix 72), so a cutscene's sound is ahead by that much until it ends, as on a PS3;
@@ -7678,7 +7678,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
 479. **Sound mixer (SPU image 10, synth2): a third less work (2026-12-25).** port/spu/spu_0010_*/spu_recomp.c, made by the scripts in nb_results/speed-1225b/synth2/tools.
     - arm64: the resampler does up to four samples at a time (SYNTH2_RESAMPLE=2 = the old loop), the mixer four passes (SYNTH2_MIX=1), the ADPCM decoder has its registers in locals (SYNTH2_DECODE=0 off). All platforms: fills of one word a pass are one block fill (SYNTH2_FILL=0 off).
     - Checks in the game: SYNTH2_RESAMPLE_CHECK, SYNTH2_MIX_CHECK, SYNTH2_DECODE_CHECK = 1. On the Thor (Stonefang with breaks and explosion): 24.5 million resampler passes, 6.2 million mixer passes, 81,920 blocks, 0 mismatches. On the PC 19.5 million passes, 0.
-    - **All discs:** SPU image 10 of Europe, Asia 1.04 and Japan 1.04 is byte for byte the US one: the whole part, with fix 221's arm64 code they lacked. Asia and Japan 1.00: other registers in the resampler, so all but that; the code is 0x20 higher.
+    - **All discs:** SPU image 10 of Europe, Asia 1.04 and Japan 1.04 is byte for byte the US one: the whole part, with fix 221's arm64 code they lacked. Asia and Japan 1.00: other registers in the resampler, so all but that (that too since fix 486); the code is 0x20 higher.
       The offline tests ran on the Asia and the US/EU file (arm64 in an emulator, x86-64), 0 mismatches. Not played on a device with those discs.
 480. **Tried, not taken: a cache for indirect calls, a table for the thread pointer, a NEON loop over the coherency slots (2026-12-25).** Same profile, two runs each on the Thor at 60 fps (thor/sixty/ab480.sh). HighGraphic, million cycles a second, without and with:
     walk 958, 961 and 902, 953; break of 200 761, 759 and 768, 749; explosion 704, 733 and 716, 692. Uneven frames 1.66, 1.44 % and 1.67, 1.46 %. Fewer instructions, the same time: no more than two runs of one build differ.
@@ -7707,7 +7707,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     install on a PC had almost nothing of it.
     - `project/ds_pc_defaults.cpp` sets, before main(): DES_BREAK_NATIVE, DES_DRAW_NATIVE, DES_PHYS_NATIVE, DES_FX_SPU, DES_FX_NATIVE, DES_LOCK_TICKET, DES_JOBS_WAKE, DES_DISPQ_FAST, GCM_DRAIN_TICKS, DES_LATE_FRAME. A variable that is set stays
       as it is, so NAME=0 turns one part back. DES_DISPQ_BATCH was on already (PLAY.bat). DES_BREAK_SPREAD is not among them: it gave little and changes when pieces start to move (389).
-    - Only the USA disc: its lifted code alone has the hooks. CMakeLists.txt looks for one of them in ppu_recomp_060.cpp and sets DS_US_HOOKS; without it nothing is set. Under Wine and Proton nothing is set either (never played there), DES_SPEED=1 turns it on.
+    - Only the USA disc until fix 486, all discs since. CMakeLists.txt looks for one of the hooks in ppu_recomp_060.cpp and sets DS_SPEED_HOOKS (then DS_US_HOOKS); without it nothing is set. Under Wine and Proton nothing is set either (never played there), DES_SPEED=1 turns it on.
     - setup/build.py on a Windows host: DES_SPU_RZ=1, DES_SPU_REGIONS=1 with DES_SPU_REGIONS_BLOCKS=40 (these three with AVX2 only), DES_PPU_HAVOK_O2, DES_PPU_BREAK_O2, DES_PPU_DRAW_O2, and the passes drain,mem,so,cs,cr,vscr,vsse,nan. NAME=0 turns one off
       (DES_LIFT_OPT_PASSES names the passes). An update compiles the whole game again, once.
     - The other discs get the build options. Their SPU images 6 to 8 are byte for byte the USA ones (Asia and Japan, 1.00 and 1.04; for 1.04 of Asia all twelve), and spu_regions.py finds the same loops. Europe's were not looked at.
@@ -7763,5 +7763,24 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Twenty runs of 74 s with the fix on 4 logical processors, where the freeze had come in about one of 20 to 25: no overrun, no wrong header, no null call, no freeze. In 6 of the 20 more than 128 jobs waited at once (up to 201), more than the ring's 128 places at the start. Lowest 5 s of the big break 27 to 34 fps, as without the fix (28.4 and 28.8).
     - AYN Thor, build 485, 60 fps mode (59 on its 118 Hz screen), breaks of 28, 60 and 200 objects and an explosion: the ring was made longer once and twice (128 and 241 islands), lowest 5 s after the start 55.8 and 54.7, with DES_JOBS_ROOM=0 56.4. No null call and no freeze in any of the three.
     - It may also be what damaged the data with three Havok threads (468) and what stopped the AYN Thor once (463, 464). That is a guess.
-    - **Not done:** the patches of the European, Asian and Japanese discs. Their SPU images have the same code, so they have the fault too.
+    - The European, Asian and Japanese discs have the fault too; their patches got the fix with 486.
     - Test: tools/tests/test_lock_native.py, test_room: a ring filled the SPU's way loses a job without the call and none with it.
+486. **All discs: the speed work of 366 to 481 and the freeze fix 485 on Europe, Asia and Japan as well (2026-12-26).** Until now the hooks were in the USA patch only. Now all five other patches have them: Europe, Asia and Japan with update 1.04, and the discs' own 1.00 programs of Asia and Japan. "US disc only" in the entries from 366 to 481 is history.
+    - **Addresses:** the native parts took the USA program's addresses as numbers. They are in project/ds_disc.h now, one row a program; the lifted code's ppu_recomp.h says whose it is (DS_DISC, put in by the patch; without it: USA). All are constants: the USA program's machine code of the native parts is the same as before (compared). Only ds_freeze.cpp finds the disc while it runs.
+      Not in the table, because only the 1.00 programs have them elsewhere: a few places behind a module's constants (kClone, kObjects, kChars, BONES_K, box and sine tables, FX_NUMBERS), beside the code that reads them.
+    - **tools/carry_patch.py** carries new hooks from the USA patch to another disc's: only into a function whose text is the USA one line for line but for addresses. What does not fit is listed with NO. Europe and both 1.04 programs: 44 of 44 functions and files. The 1.00 programs: 29; the other 15 are other code there and were done by hand.
+      It also refuses offsets from r2 as hooks write them (`gpr[2] - 0x788C`, the fault of 212), addresses in other notations, a function that has a twin when nothing tells the two apart, and a hook whose declaration stands in another unit. The last one happened: ds_phys_quiet on 1.00, where unit 094 begins earlier; found by the compiler. How to use it: patches/asia/README.md.
+    - **tools/disc_check.py** compares every address of ds_disc.h with the programs: 138 checks each for Europe and 1.04, 117 for 1.00, all right. Planted wrong addresses are found.
+    - **By hand on 1.00** (Asia and Japan have the same code there, at other addresses): clone set-up, bone palette, pose bones, shader constants, box, sine and cosine, HighGraphics' two billboard functions with their twelve curves, sounds of the test level, SPU images 1 (dispatcher: 112, 150, 381, 397) and 2 to 5 (particles, 377), and the synth2 resampler of image 10 (143, 152, 221, 479), which these discs never had.
+      The particle move of 1.00 rounds four steps differently (push, place, speed, brake: it multiplies first, then adds); ds_fx_spu.cpp has both ways. Each part was first run against the disc's own lifted function on random and on edge cases, bit for bit.
+    - **The resampler on Windows, 1.00 only:** with the short SPU float forms the loop of fix 143 alone is slower than the lifted code (made-up sound, a step of 0.92: 47.7 against 34.1 ns a sample), the native loop of 152 is quicker (21.5) below a step of 1.25 and slower above. So there the native loop runs below 1.25 and the lifted code above. The other discs still have fix 143's loop alone on Windows. **Open:** the same change for them.
+    - Also carried: the start block of area 7 (320, missing on Asia and Japan), DES_SKIP_NOTICE (340, was USA only).
+    - Units at -O2: the lists go by USA unit numbers. Europe and 1.04 fit. On 1.00 3 to 4 % of that code stands in other units; CMakeLists.txt adds those for DS_DISC 2 and 3. The gain was not measured.
+    - PLAY.bat and setup/runstate.py now look at all seven patches when they ask whether a build is old; before, a change to an Asian or Japanese patch alone went unnoticed. android/setup.sh brings the patches up to date before it builds, as the PC and Mac builds do; before, ANDROID.bat after an update built new code against the old lifted code. Tried with a copy of the step alone, not with a real update.
+    - Still absent on 1.00: co-op, menu pointing. Update 1.04 has both.
+    - **Tests:** twelve test files of tools/tests run on the code of all six programs (DS_RECOMP_DIR): 72 of 72 pass, none skipped. They now also fail when one hook is missing, when a native form never does the work, and when a return address stands behind no call of its function (whether it is the right call: tools/disc_check.py).
+    - **In the game (Windows, 60 fps, a saved character, Stonefang, 50 objects and an explosion, 165 s each):** one run with the comparisons on, one as a player has it. Europe, Asia 1.00 and 1.04, Japan 1.00 and 1.04: every process ended normally, 16 to 17 million compared calls a disc in 15 native parts, 0 differences.
+      The resampler: 26 million passes a disc, 0 mismatches. Europe and Japan 1.00 had one more run with DES_DISPQ_FAST=2 (65,158 and 64,004 runs with some 720,000 commands each) and the mixer's check (6.7 million passes): 0 differences. The decoder's check printed nothing: no mismatch, but no count either.
+      DES_SKIP_NOTICE: Europe, Japan 1.00 and Japan 1.04 came to the title without a button press; Asia only compiled.
+      The game picture was looked at in all of them. The job ring of 485 was made longer twice in every run (196 to 241 islands at most).
+    - **Not done:** frame rates of the other discs against the old code; arm64, Linux and macOS programs of the other discs (their files were compiled for arm64, nothing was linked or started); a real playthrough on any of them.

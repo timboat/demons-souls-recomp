@@ -1,7 +1,7 @@
 /* Demon's Souls: the work of Havok's PPU thread with many loose pieces, written natively (docs/NOTES.md fix 376). Off by default
- * until measured. Each part is called from one line in a lifted function (patches/lifted-code.patch, US disc only): a hook returns 1
- * when it has done the job and 0 when the lifted code has to do it. The hooks get what they need as arguments, so this file builds
- * for the other discs too, where nothing calls them.
+ * until measured. Each part is called from one line in a lifted function (in every disc's patch, NOTES fix 486): a hook returns 1
+ * when it has done the job and 0 when the lifted code has to do it. The hooks get what they need as arguments; the names below are
+ * those of the US program.
  *
  *  DES_PHYS_NATIVE=<n>  both below at once: 0 the lifted code (default), 1 the native code, 2 compare: the program's own code does the
  *                       work, the native code works out the same on the side, and every difference is counted, with both times
@@ -27,6 +27,7 @@
 #include <atomic>
 #include <vector>
 #include "ppu_recomp.h"
+#include "ds_disc.h"
 #if defined(PHYS_TEST_PLAIN)                                      /* PHYS_TEST_*: only the unit test sets them, to run every form */
 #elif (defined(__SSE2__) || defined(_M_X64)) && !defined(PHYS_TEST_NEON)
 #include <emmintrin.h>
@@ -155,7 +156,7 @@ List list_at(uint32_t ea)
  * sets its r2 from ours like this (fix 373). The size in memory has to be right by then. */
 void grow(ppu_context* ctx, List& l, int elem)
 {
-    guest(ctx, 0x01099730, (uint32_t)ctx->gpr[2] - 0x20000u + 0x1494u, l.ea, (uint64_t)elem);
+    guest(ctx, DS.list_grow, (uint32_t)ctx->gpr[2] - 0x20000u + 0x1494u, l.ea, (uint64_t)elem);
     l = list_at(l.ea);
 }
 
@@ -666,13 +667,13 @@ extern "C" int ds_phys_direct(ppu_context* ctx, uint32_t sim, uint32_t job, Lift
         vm_write32(memory + 0x90, vm_read32(block));
     } else {
         ctx->gpr[3] = memory; ctx->gpr[4] = 0xD;
-        run(ctx, get, 0x011DD520);
+        run(ctx, get, DS.direct_get_lr);
         ctx->gpr[2] = toc;
         block = (uint32_t)ctx->gpr[3];
         if (!block) { ctx->gpr[1] = sp; ctx->gpr[0] = r0; ctx->gpr[4] = r4; return 0; }      /* the lifted code goes on with these */
     }
     ctx->gpr[3] = block; ctx->gpr[4] = vm_read32(sim + 0xC); ctx->gpr[5] = sim; ctx->gpr[6] = 2;
-    run(ctx, context, 0x011DD288);
+    run(ctx, context, DS.direct_context_lr);
 
     const uint32_t queue = sim + 0x180u;
     for (;; index++, left -= per) {
@@ -683,7 +684,7 @@ extern "C" int ds_phys_direct(ppu_context* ctx, uint32_t sim, uint32_t job, Lift
         vm_write16(task + 0x14, (uint16_t)(left > per ? per : left));
         ctx->gpr[3] = block; ctx->gpr[4] = queue; ctx->gpr[5] = task;
         d.job = task;
-        run(ctx, handler, 0x011DD4C8);
+        run(ctx, handler, DS.direct_handler_lr);
         d.job = 0;
         ctx->gpr[1] = sp - 0x130; ctx->gpr[2] = toc;
         if (left <= per) break;
@@ -697,7 +698,7 @@ extern "C" int ds_phys_direct(ppu_context* ctx, uint32_t sim, uint32_t job, Lift
         vm_write32(memory + 0x90, block);
     } else {
         ctx->gpr[3] = memory; ctx->gpr[4] = 0xD; ctx->gpr[5] = block;
-        run(ctx, put, 0x011DD4DC);
+        run(ctx, put, DS.direct_put_lr);
     }
     ctx->gpr[1] = sp; ctx->gpr[2] = toc;
     d.done = true;
@@ -761,7 +762,7 @@ extern "C" void ds_phys_spin(uint32_t sem, uint32_t lr)
 {
     static const uint32_t most = [] { const char* e = getenv("DES_PHYS_SPIN"); const int v = e ? atoi(e) : 0; return v < 0 ? 0u : v > 2000 ? 2000u : (uint32_t)v; }();
     if (__builtin_expect(!most, 1)) return;
-    if (lr < 0x010CFEE0u || lr >= 0x010D43E0u) return;
+    if (lr < DS.jobs_first || lr >= DS.jobs_end) return;
     static std::atomic<unsigned> came{0}, slept{0};
     static std::atomic<unsigned long long> said{0};
     const uint32_t word = vm_read32(sem + 4);
@@ -830,7 +831,7 @@ extern "C" int ds_phys_sort(ppu_context* ctx, uint32_t data, int n, uint32_t cmp
         return 1;
     }
     const unsigned long long t1 = ps3_qpc_us();
-    guest(ctx, 0x011DDB58, (uint32_t)ctx->gpr[2], data, 0, (uint64_t)(n - 1), cmp);
+    guest(ctx, DS.pair_sort, (uint32_t)ctx->gpr[2], data, 0, (uint64_t)(n - 1), cmp);
     const unsigned long long t2 = ps3_qpc_us();
     int differ = 0;
     for (int i = 0; i < n; i++) differ += vm_read32(data + 8 * (uint32_t)i) != v[(size_t)i].a || vm_read32(data + 8 * (uint32_t)i + 4) != v[(size_t)i].b;
@@ -889,7 +890,7 @@ uint32_t block_list(uint32_t entry, uint32_t dispatcher)
     const uint32_t slot = dispatcher + 0x16D0u + 64u * agent + 0xCu;
     if (!ahead_ok(slot, 4)) return 0;
     const uint32_t process = ahead_be32(slot);                       /* a function descriptor */
-    if (!ahead_ok(process, 4) || ahead_be32(process) != 0x012230C0u) return 0;
+    if (!ahead_ok(process, 4) || ahead_be32(process) != DS.box_agent) return 0;
     return entry + (kind == 4 ? 0x30u : 0x20u);
 }
 

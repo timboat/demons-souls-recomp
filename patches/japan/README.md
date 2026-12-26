@@ -30,8 +30,9 @@ Reviewed by hand (the only hunks in functions that are not identical between Asi
 - the Easy / god mode step hook's return address 0x00019948 (Asia 0x00019718): the enclosing function only moved
   (+0x230), its code is otherwise the same.
 
-As on Asia, off on Japan: co-op, menu pointing, the native SPURS dispatcher (fix 112; start with
-DES_DISPQ_NATIVE=0), the native synth2 resampler (fix 143). The disc has only Japanese text (MSG/ and FONT/
+As on Asia, off on Japan: co-op, menu pointing. The disc has only Japanese text (MSG/ and FONT/
 themselves, no English folder): boss rush adds its prompts in English, in the same slots (the first one,
 10010700, holds an online-only notice on this disc and is replaced), and leaves the Nexial Binding's texts as
 they are.
+
+What the USA patch gained since then is carried over with `tools/carry_patch.py japan ...`: see patches/asia/README.md, last section.

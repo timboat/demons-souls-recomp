@@ -4,10 +4,10 @@
  * A variable that is set stays as it is: NAME=0 turns one part back, DES_SPEED=0 these ten
  * (not the build options that came with them: docs/NOTES.md, 482). Only Windows: Android has its own list
  * (android/android_main.cpp), Linux and macOS have not been played with them. That goes for this program under Wine or Proton too:
- * nothing is set there unless DES_SPEED=1. And only the US disc: the other discs' code has no hooks for them (CMakeLists.txt looks).
+ * nothing is set there unless DES_SPEED=1. All discs since NOTES fix 486; lifted code from before that has no hooks (CMakeLists.txt looks).
  *
  * It runs before main(): every reader of these variables asks at its first use, in the game's own threads. */
-#if defined(_WIN32) && defined(DS_US_HOOKS)
+#if defined(_WIN32) && defined(DS_SPEED_HOOKS)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

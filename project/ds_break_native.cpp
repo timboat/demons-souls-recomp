@@ -1,7 +1,7 @@
 /* Demon's Souls: the costly parts of breaking many objects at once, written natively (docs/NOTES.md fix 373). All off by
- * default until measured. Each is called from one line at the top of a lifted function (patches/lifted-code.patch, US disc only):
+ * default until measured. Each is called from one line at the top of a lifted function (in every disc's patch, NOTES fix 486):
  * a hook returns 1 when it has done the whole job of that function and 0 when the lifted code has to do it. It gets that function
- * as `self`, so this file builds for the other discs too, where the functions have other names and nothing calls the hooks.
+ * as `self`, whatever its name is on that disc. The names below are those of the US program.
  *
  *  DES_BREAK_NATIVE=<n>     all three below at once: 0 the lifted code (default), 1 the native code, 2 compare: the lifted code
  *                           does the work, the native code works out the same on the side, and every difference is counted
@@ -24,6 +24,7 @@
 #include <atomic>
 #include <vector>
 #include "ppu_recomp.h"
+#include "ds_disc.h"
 #include "ppu_vmx.h"
 #if defined(__SSE2__) || defined(_M_X64)
 #include <emmintrin.h>
@@ -306,14 +307,14 @@ void reserve(ppu_context* ctx, List& l, int need, int elem)
 {
     if (need <= l.cap) return;
     const int want = need < 2 * l.cap ? 2 * l.cap : need;
-    guest(ctx, 0x01099810, list_toc(ctx), l.ea, (uint64_t)(int64_t)want, (uint64_t)elem);
+    guest(ctx, DS.list_reserve, list_toc(ctx), l.ea, (uint64_t)(int64_t)want, (uint64_t)elem);
     l = list_at(l.ea);
 }
 /* one more element at the end, growing with the program's own function; returns its address */
 uint32_t push(ppu_context* ctx, uint32_t ea, int elem)
 {
     List l = list_at(ea);
-    if (l.size == l.cap) { guest(ctx, 0x01099730, list_toc(ctx), ea, (uint64_t)elem); l = list_at(ea); }
+    if (l.size == l.cap) { guest(ctx, DS.list_grow, list_toc(ctx), ea, (uint64_t)elem); l = list_at(ea); }
     vm_write32(ea + 4, (uint32_t)l.size + 1);
     return l.data + (uint32_t)l.size * (uint32_t)elem;
 }
@@ -475,11 +476,11 @@ bool may_collide(uint32_t f, uint32_t a, uint32_t b)
     if (!oa || !ob || vm_read32(oa + 8) != vm_read32(ob + 8)) return true;
     return !(fa >> 24) || !(fb >> 24) || fa >> 24 != fb >> 24;
 }
-const uint32_t kFilterVtable = 0x01858CF0 + 0x34, kFilterSlot = 0x001CAD70;
+const uint32_t kFilterVtable = DS.filter_table + 0x34, kFilterSlot = DS.filter_ask;
 
 /* Havok's hkpConstrainedSystemFilter, func_0131A590: two bodies joined by a constraint (other than a contact) do not collide. It walks
  * the constraints of the body that has fewer. 1 = may collide; -1 = a constraint joins the two, its kind is a virtual call away. */
-const uint32_t kJoinVtable = 0x018B8C98, kJoinSlot = 0x0131A590;
+const uint32_t kJoinVtable = DS.join_table, kJoinSlot = DS.join_ask;
 int joined(uint32_t a, uint32_t b)
 {
     const auto entity = [](uint32_t c) { return vm_read8(c + 0x18) == 1 ? c + (uint32_t)(int32_t)(int8_t)vm_read8(c + 0x10) : 0u; };
@@ -498,7 +499,7 @@ int joined(uint32_t a, uint32_t b)
 
 /* The filter of a world: the game's own, or a list (hkpCollisionFilterList, func_0102F480) of it and the one above. The list asks from
  * the last to the first until one says no; none of them changes anything. */
-const uint32_t kListVtable = 0x01886C88 + 0x30, kListSlot = 0x0102F478;
+const uint32_t kListVtable = DS.list_table + 0x30, kListSlot = DS.list_ask;
 struct Filters { int n; uint32_t f[4]; bool join[4]; };
 uint32_t slot_of(uint32_t vtable, uint32_t at) { return vm_read32(vm_read32(vtable + at)); }
 bool known(uint32_t filter, Filters& r)
@@ -558,25 +559,31 @@ uint8_t time_step(uint32_t table, int32_t key)
 
 struct Setup { uint32_t w58, w184, w188; uint8_t b18C, b18D; };
 
+/* The constants of the clone's set-up, bytes below the module's table: the time steps, 0.5, 4, 0.1, 0.2. The programs of Asia and Japan
+ * 1.00 (func_001EBEB8, func_001EB878) also read the four keys from there; they are the four numbers below in both (NOTES fix 486). */
+struct CloneAt { uint32_t steps, half, four, tenth, fifth; };
+constexpr CloneAt kClone = DS_DISC == DS_ASIA || DS_DISC == DS_JAPAN ? CloneAt{ 0x7F2C, 0x7FA8, 0x7F20, 0x7F10, 0x7FA0 }
+                                                                     : CloneAt{ 0x7F34, 0x7FC0, 0x7F30, 0x7F28, 0x7FB8 };
+
 /* calls put(address, size, value) for every write of func_001E19F8; false when the system has phantoms or, with the flag, constraints */
 template <class P> bool clone_setup(ppu_context* ctx, P&& put)
 {
     const uint32_t self = (uint32_t)ctx->gpr[3], fixed = (uint32_t)ctx->gpr[4], loose = (uint32_t)ctx->gpr[5];
     const bool flag = (ctx->gpr[6] & 0xFF) != 0;
-    const uint32_t sys = vm_read32(self + 0x14), tmpl = vm_read32(self + 0x10), t = vm_read32((uint32_t)ctx->gpr[2] - 0x7BA4);
+    const uint32_t sys = vm_read32(self + 0x14), tmpl = vm_read32(self + 0x10), t = vm_read32((uint32_t)ctx->gpr[2] + ds_r2<-0x7BA4>());
     if ((int32_t)vm_read32(sys + 0x30) > 0 || (flag && (int32_t)vm_read32(sys + 0x18) > 0)) return false;
     const int n = (int32_t)vm_read32(sys + 0xC);
     if (n <= 0) return true;
-    const uint32_t table = vm_read32(t - 0x7F34);
+    const uint32_t table = vm_read32(t - kClone.steps);
     Setup s = {};
     if (flag) {
-        s.w184 = s.w188 = vm_read32(t - 0x7FC0);                                             /* 0.5 */
+        s.w184 = s.w188 = vm_read32(t - kClone.half);                                        /* 0.5 */
         s.b18D = time_step(table, 0x3FA0D97C); s.b18C = time_step(table, 0x40400000);
     } else {
-        s.w188 = vm_read32(t - 0x7F28); s.w184 = vm_read32(t - 0x7FB8);                      /* 0.1, 0.2 */
+        s.w188 = vm_read32(t - kClone.tenth); s.w184 = vm_read32(t - kClone.fifth);          /* 0.1, 0.2 */
         s.b18D = time_step(table, 0x41490FDB); s.b18C = time_step(table, 0x41F00000);
     }
-    const float four = f32(vm_read32(t - 0x7F30));
+    const float four = f32(vm_read32(t - kClone.four));
     const uint32_t bodies = vm_read32(sys + 8), first = vm_read32(tmpl + 8);
     for (int i = 0; i < n; i++) {
         const uint32_t b = vm_read32(bodies + 4 * (uint32_t)i), from = vm_read32(first + 4 * (uint32_t)i);
@@ -601,7 +608,7 @@ Waiting waiting(uint32_t inst)
     if (!(flags & 0x8000u)) return r;
     r.other = (flags & 0x3800u) != 0;
     if (!(flags & 0x4000u) || !sys) return r;
-    if (vm_read32(vm_read32(vm_read32(inst) + 8)) != 0x001DFD58u) { r.other = 1; return r; }   /* another class: other fields (fix 432) */
+    if (vm_read32(vm_read32(vm_read32(inst) + 8)) != DS.pieces) { r.other = 1; return r; }   /* another class: other fields (fix 432) */
     const int n = (int32_t)vm_read32(sys + 0xC);
     const uint32_t bodies = vm_read32(sys + 8), state = vm_read32(inst + 0x18);
     for (int i = 0; i < n && i < 4096; i++) {
@@ -612,10 +619,10 @@ Waiting waiting(uint32_t inst)
     return r;
 }
 
-/* The budget of one step: the game's step in seconds is the float at 0x018C8DB4 (NOTES fix 28; the hook is in the US disc's code only). */
+/* The budget of one step: the game's step in seconds is a float of the program (NOTES fix 28). */
 int step_budget(int per60)
 {
-    const uint32_t w = vm_read32(0x018C8DB4);
+    const uint32_t w = vm_read32(DS.step);
     float s; memcpy(&s, &w, 4);
     if (!(s > 0.0f)) s = 1.0f / 60;
     const int n = (int)(per60 * 60.0f * (s < 1.0f / 240 ? 1.0f / 240 : s > 1.0f / 30 ? 1.0f / 30 : s) + 0.5f);
@@ -739,7 +746,7 @@ extern "C" int ds_brk_pairs(ppu_context* ctx)
         const int slot = 8 * (int8_t)vm_read8(ha + 4) + (int8_t)vm_read8(hb + 4);
         const uint32_t listener = vm_read32(table + (uint32_t)(4 * slot)), opd = vm_read32(vm_read32(listener) + 8);
         ctx->gpr[3] = listener; ctx->gpr[4] = p; ctx->gpr[5] = ca; ctx->gpr[6] = cb;
-        ctx->ctr = vm_read32(opd); ctx->gpr[2] = vm_read32(opd + 4); ctx->lr = 0x015C1DF0;
+        ctx->ctr = vm_read32(opd); ctx->gpr[2] = vm_read32(opd + 4); ctx->lr = DS.pair_lr;
         ps3_indirect_call(ctx);
         while (g_trampoline_fn) { void (*tf)(void*) = g_trampoline_fn; g_trampoline_fn = 0; tf(ctx); }
         ctx->gpr[2] = r2;
@@ -785,7 +792,7 @@ extern "C" int ds_brk_queue(ppu_context* ctx, Lifted self)
     lifted(ctx, self, w.inside_queue);
     for (uint32_t inst : held) {                                 /* back into the emptied queue, before anything else gets in */
         vm_write32(inst + 4, vm_read32(inst + 4) & ~0x8000u);
-        guest(ctx, 0x001E79E0, toc, queue, inst);
+        guest(ctx, DS.queue_add, toc, queue, inst);
     }
     return 1;
 }

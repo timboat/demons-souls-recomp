@@ -1,14 +1,25 @@
 // Check of project/ds_fx_native.cpp (NOTES fixes 377, 395) against the two lifted functions it stands in for, on made-up data and
 // without the game. test_fx_native.py takes the lifted functions out of port/recompiled, builds and runs this.
+// For any disc: the header of the lifted code defines DS_DISC, the addresses come from project/ds_disc.h, and the names of the lifted
+// functions, which follow from them, as FN_... on the command line. The memory is made up; the numbers lie where that disc's code
+// looks for them, and everything beside them is filled with one that belongs nowhere:
+// 42 itself among the numbers, a pointer to it beside the pointers.
 //
 // Every case is an emitter with up to 60 particles, now and then 250: curves of all twelve known classes and of one unknown class, plain
 // and sorted order, the vector unit's NJ bit on and off, and now and then odd numbers (zeros of both signs, denormals,
 // infinities, NaNs), times before the first one, division by 0. It starts from the same memory three times: the lifted
 // code, the native code, the compare mode. Afterwards the memory and the registers a caller may rely on must be equal.
+// A native form that never runs would have no differences either: counted are the emitters it leaves to the lifted code, and for each of the
+// twelve classes the calls of its lifted function, which the native form needs only now and then.
 //
 // Usage: fx_native_check [cases, default 20000] [seed]. "OK ..." and 0, or the first differences and 1.
+#include <math.h>
 #include <chrono>
+#define ds_fx_billboards native_fx_billboards              // the lifted code gets the check's own ds_..., see asked()
+#define ds_fx_billboards_own native_fx_billboards_own
 #include "../../project/ds_fx_native.cpp"
+#undef ds_fx_billboards
+#undef ds_fx_billboards_own
 
 uint8_t* vm_base;
 int ppu_vmx_fma = 1;
@@ -38,11 +49,13 @@ static void wr(uint32_t a, uint32_t v) { v = __builtin_bswap32(v); __atomic_stor
 
 // ---- where things are ----
 enum : uint32_t {
-    TOC = 0x019D3BAC, K = 0x0191A288, K2 = 0x01900000, K3 = 0x01908000, YOUNG = 0x01C5A570,
+    TOC = DS.toc_fx, K = 0x0191A288, K2 = 0x01900000, K3 = 0x01908000, YOUNG = 0x01C5A570,
     CLASSES = 0x018BD000, STACK = 0x00200000, STACK_N = 0x10000,
     WIN = 0x00300000, WIN_N = 0x60000,
     SELF = WIN + 0x100, MA = WIN + 0x400, MB = WIN + 0x480, CURVES = WIN + 0x1000, LISTS = WIN + 0xC000, VERTEX = WIN + 0x20000, SORT = WIN + 0x500,
 };
+// Asia and Japan 1.00: the numbers stand elsewhere behind their pointers. Written down here once more, not taken from the native code
+constexpr bool EARLY = DS_DISC == DS_ASIA || DS_DISC == DS_JAPAN;
 // ---- random ----
 static uint64_t rng_s = 0x2545F4914F6CDD1Dull;
 static uint64_t rnd() { rng_s ^= rng_s << 13; rng_s ^= rng_s >> 7; rng_s ^= rng_s << 17; return rng_s; }
@@ -77,11 +90,18 @@ static void func_unknown(ppu_context* ctx, bool colour)    // a class the native
     ctx->ctr = 0x5A5A; ctx->cr = (ctx->cr & 0x00FFF000u) | 0x5A000A5A;
 }
 static long unknown_calls;
+static uint64_t curve_calls[3][4];
+static uint64_t did_it[2], left_it[2];                     // [with a matrix]; 0 from the native form: the lifted body runs
+static int asked(bool own, int did) { (did ? did_it : left_it)[own]++; return did; }
+extern "C" int ds_fx_billboards(ppu_context* c) { return asked(false, native_fx_billboards(c)); }
+extern "C" int ds_fx_billboards_own(ppu_context* c) { return asked(true, native_fx_billboards_own(c)); }
 extern "C" void ps3_indirect_call(ppu_context* ctx)
 {
     switch ((uint32_t)ctx->ctr) {
-#define F(a) case 0x##a: func_##a(ctx); break;
-    F(01458358) F(014553A8) F(013CDE80) F(013B3FD8) F(013DF580) F(013DF6F0) F(013D93D8) F(013DD6A0) F(013D9478) F(013DE2B0) F(013D95F0) F(013D9670) F(013DE4A8) F(013DE620)
+    case DS.fx_addr: FN_PLAIN(ctx); break;
+    case DS.fx_own: FN_OWN_MATRIX(ctx); break;
+#define F(w, k) case DS.curve[w][k]: curve_calls[w][k]++; FN_CURVE_##w##k(ctx); break;
+    F(0, 0) F(0, 1) F(0, 2) F(0, 3) F(1, 0) F(1, 1) F(1, 2) F(1, 3) F(2, 0) F(2, 1) F(2, 2) F(2, 3)
     case UNKNOWN_FN: unknown_calls++; func_unknown(ctx, false); break;
     case UNKNOWN_FN + 8: unknown_calls++; func_unknown(ctx, true); break;
     default: printf("a call of 0x%08X\n", (uint32_t)ctx->ctr); exit(1);
@@ -89,15 +109,22 @@ extern "C" void ps3_indirect_call(ppu_context* ctx)
 }
 static void tables()
 {
+    const uint32_t NONE = K + 0x140 - (K & 15);           // what nobody may read: 42, and before the four pointers one to 42 42 42 42
+    for (uint32_t i = 0; i < 4; i++) wr(NONE + 4 * i, 0x42280000);
+    for (uint32_t i = 0x7E40; i > 0x7D90; i -= 4) wr(K - i, 0x42280000);
+    for (uint32_t i = 0x7F90; i > 0x7EC0; i -= 4) { wr(K2 - i, 0x42280000); wr(K3 - i, 0x42280000); }
+    wr(K - 0x7E14 + (EARLY ? 0x2C : 0), NONE);
     static const struct { uint32_t off, v; } T[] = { { 0x7E30, 0x3F800000 }, { 0x7E28, 0x447FC000 }, { 0x7E20, 0x43FF8000 }, { 0x7E18, 0x437F0000 }, { 0x7E00, 0xC0490FDB },
         { 0x7DF8, 0x40C90FDB }, { 0x7DF0, 0x40490FDB }, { 0x7DE0, 0x3F000000 }, { 0x7DD8, 0xBF000000 }, { 0x7DD0, 0 }, { 0x7DE8, 0x3FE00000 }, { 0x7DE4, 0 },
         { 0x7E10, K + 0x100 }, { 0x7E04, YOUNG }, { 0x7E0C, K + 0x110 - (K & 15) }, { 0x7E08, K + 0x120 - (K & 15) } };
-    for (auto& t : T) wr(K - t.off, t.v);
+    // 0x2C nearer there, and 0x24 behind the double at 0x7DE8, which that code does not have
+    for (auto& t : T) if (!EARLY || t.off > 0x7DE8) wr(K - t.off + (EARLY ? 0x2C : 0), t.v); else if (t.off <= 0x7DE0) wr(K - t.off + 0x24, t.v);
     static const float C[4] = { 1.0f, -0.49538f, 0.0388f, -0.00092f }, S[4] = { 1.0f, -0.16652f, 0.00821f, -0.00016f };   // of the game's kind
     for (uint32_t i = 0; i < 4; i++) { wr(K + 0x110 - (K & 15) + 4 * i, bits(C[i])); wr(K + 0x120 - (K & 15) + 4 * i, bits(S[i])); }
     wr(K + 0x100, 0x3F000000); wr(YOUNG, 0);
     wr(TOC + 0x2434, K); wr(TOC + 0x23E8, K2); wr(TOC + 0x23BC, K3);
-    wr(K2 - 0x7F18, 0); wr(K2 - 0x7F20, 0x3F000000); wr(K2 - 0x7F28, 0x447A0000); wr(K2 - 0x7F48, 0x3F800000); wr(K3 - 0x7F78, 0x3F800000);
+    const uint32_t A = EARLY ? 0x2C : 0;
+    wr(K2 - 0x7F18 + A, 0); wr(K2 - 0x7F20 + A, 0x3F000000); wr(K2 - 0x7F28 + A, 0x447A0000); wr(K2 - (EARLY ? 0x7F24 : 0x7F48), 0x3F800000); wr(K3 - (EARLY ? 0x7F0C : 0x7F78), 0x3F800000);
     for (int w = 0; w < 3; w++) for (int k = 0; k < 5; k++) {
         const uint32_t c = class_of(w, k);
         wr(c + 0x20, c + 0x100); wr(c + 0x100, k < 4 ? CURVE_FN[w][k] : w == COLOUR ? UNKNOWN_FN + 8 : UNKNOWN_FN); wr(c + 0x104, TOC);
@@ -170,8 +197,17 @@ static ppu_context make(bool simple, uint32_t count)
     return c;
 }
 
+// The least number of n cases a form must do whose share of them is `real`: that, less five times what chance makes of it. A share of 1 has none
+static uint64_t least(uint64_t n, double real) { const double m = real * (double)n - 5.0 * sqrt((double)n * real * (1.0 - real)); return m > 0 ? (uint64_t)ceil(m) : 0; }
+// The real shares, measured over seeds: emitters left to the lifted code [with a matrix][with odd numbers]; and calls of a class's lifted
+// function in the native form for one in the lifted form (a time before the first one, more than 32 values), in all twelve the same but for
+// chance, which is in the emitters and not in the single calls: 0.8 / sqrt(cases), taken five times.
+static const double LEFT[2][2] = { { 0.013, 0.36 }, { 0.014, 0.40 } };
+static double CURVE_MOST(long cases) { return 0.061 + 5 * 0.8 / sqrt((double)cases); }
+static const char* const CURVE_NAME[3] = { "number", "whole number", "colour" };
+
 static long bad;
-static void call(bool own, ppu_context* c) { if (own) func_014553A8(c); else func_01458358(c); drain(c); }
+static void call(bool own, ppu_context* c) { if (own) FN_OWN_MATRIX(c); else FN_PLAIN(c); drain(c); }
 int main(int argc, char** argv)
 {
     const long cases = argc > 1 ? atol(argv[1]) : 20000;
@@ -181,19 +217,29 @@ int main(int argc, char** argv)
     tables();
     long particles = 0, owns = 0;
     static const char* const NAME[3] = { "lifted", "native", "compare mode" };
-    uint64_t left[2] = { 0, 0 };
+    uint64_t left[2] = { 0, 0 }, of[2][2] = {}, alone[2][2] = {}, compared[2][2] = {};      // [with a matrix][odd numbers]
+    uint64_t by_lifted[3][4] = {}, by_native[3][4] = {};                                     // calls of the curves for the emitters the native form did
     for (long k = 0; k < cases; k++) {
         const ppu_context in = make(false, 0);
         const bool own = one_in(2);
-        owns += own;
+        const bool odd = wild_now != 0;
+        owns += own; of[own][odd]++;
+        uint64_t in_lifted[3][4];
         particles += in.gpr[9] ? (rd(SORT + 0x128) - rd(SORT + 0x124)) / 8 : (long)(in.gpr[8] - in.gpr[7] + 1);
         memcpy(s0, vm_base + WIN, WIN_N);
         for (int mode = 0; mode < 3; mode++) {
             if (mode) memcpy(vm_base + WIN, s0, WIN_N);
             g_mode = mode;
-            const uint64_t l0 = g_left, d0 = g_differ;
+            const uint64_t l0 = g_left, d0 = g_differ, n0 = g_calls, did = did_it[own], gave = left_it[own];
+            uint64_t c0[3][4]; memcpy(c0, curve_calls, sizeof c0);
             ppu_context c = in;
             call(own, &c);
+            if (mode == 0) for (int i = 0; i < 12; i++) in_lifted[i / 4][i % 4] = curve_calls[i / 4][i % 4] - c0[i / 4][i % 4];
+            if (mode == 1 && did_it[own] == did + 1 && left_it[own] == gave) {
+                alone[own][odd]++;
+                for (int i = 0; i < 12; i++) { by_lifted[i / 4][i % 4] += in_lifted[i / 4][i % 4]; by_native[i / 4][i % 4] += curve_calls[i / 4][i % 4] - c0[i / 4][i % 4]; }
+            }
+            if (mode == 2) compared[own][odd] += g_calls == n0 + 1 && g_left == l0;
             memcpy(mode ? s2 : s1, vm_base + WIN, WIN_N);
             if (mode && memcmp(s1, s2, WIN_N)) {
                 uint32_t o = 0; while (s1[o] == s2[o]) o++;
@@ -209,6 +255,19 @@ int main(int argc, char** argv)
         }
         memcpy(vm_base + WIN, s1, WIN_N);
     }
+    // a native form that never runs has no differences either
+    if (g_calls != (uint64_t)cases) { printf("DIFF: the native form was asked in %llu of %ld cases\n", (unsigned long long)g_calls, cases); bad++; }
+    for (int own = 0; own < 2; own++) for (int odd = 0; odd < 2; odd++) for (int mode = 1; mode < 3; mode++) {
+        const uint64_t n = of[own][odd], d = (mode == 1 ? alone : compared)[own][odd], min = least(n, 1 - LEFT[own][odd]);
+        if (d < min) { printf("DIFF: billboards%s, %s numbers: %s only %llu of %llu emitters, at least %llu are right; the lifted code did the others\n", own ? " with a matrix" : "", odd ? "odd" : "ordinary", mode == 1 ? "switched on, the native form did" : "the compare mode compared", (unsigned long long)d, (unsigned long long)n, (unsigned long long)min); bad++; }
+    }
+    for (int i = 0; i < 12; i++) {
+        const uint64_t n = by_native[i / 4][i % 4], l = by_lifted[i / 4][i % 4];
+        if ((double)n <= CURVE_MOST(cases) * (double)l && (l || cases < 1000)) continue;
+        printf("DIFF: curve %s %d (func_%08X): the native form called the lifted one %llu times, the lifted form %llu times, at most %.1f%% of that are right\n", CURVE_NAME[i / 4], i % 4, DS.curve[i / 4][i % 4], (unsigned long long)n, (unsigned long long)l, 100 * CURVE_MOST(cases)); bad++;
+    }
+    printf("curves called by the native form / by the lifted one:"); for (int i = 0; i < 12; i++) printf(" %s %llu/%llu", i % 4 ? "" : CURVE_NAME[i / 4], (unsigned long long)by_native[i / 4][i % 4], (unsigned long long)by_lifted[i / 4][i % 4]); printf("\n");
+    printf("emitters the native form did / compared / all, ordinary and odd:"); for (int o = 0; o < 4; o++) printf(" %s%llu/%llu/%llu", o == 2 ? "with a matrix " : "", (unsigned long long)alone[o / 2][o % 2], (unsigned long long)compared[o / 2][o % 2], (unsigned long long)of[o / 2][o % 2]); printf("\n");
     double t[2][2] = { { 0, 0 }, { 0, 0 } };               // time: 200 ordinary particles, the best of 30
     const uint32_t N = 200;
     for (int e = 0; e < 16; e++) {

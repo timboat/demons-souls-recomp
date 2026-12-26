@@ -2,7 +2,7 @@
 
   python3 tools/tests/test_phys_ahead.py
 
-Made-up islands only, no game runs. Needs a C++ compiler and port/recompiled (or $DES_TEST_PORT) with the hooks of fix 477. The program's own
+Made-up islands only, no game runs. Needs a C++ compiler and port/recompiled (or $DS_RECOMP_DIR, any disc's) with the hooks of fix 477. The program's own
 loops run without the hooks at all, and with them at 0, 1 and 2: memory, results and the order of the pairs have to be the same, no address
 outside the guest may be read, and with 1 what a pair or a body reads has to have been asked for before its turn. The lifter's text and
 lift_opt's for Windows and Android. Lowest priority, one program at a time.
@@ -20,10 +20,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 sys.path.append(os.environ.get('DES_TEST_LIB', HERE))
+from test_break_native import WHY, function, here, opening, program    # noqa: E402
 from test_lock_native import CXX, DEPS, IDLE, PORT       # noqa: E402
 
-LIFTED = {'103': '011E3DE8', '104': '01216780', '105': '0122EFE8'}
-HOOKS = {'103': 7, '104': 1, '105': 2, '107': 2}           # calls in the units
+LIFTED = ('011E3DE8', '01216780', '0122EFE8')
+HOOKS = {'011E3DE8': 3, '011E5A98': 4, '01216780': 1, '0122B770': 2, '012905B8': 1, '012991C0': 1}           # calls in the functions
 NATIVE = os.path.join(ROOT, 'project', 'ds_phys_native.cpp')
 FAULTS = {                                                # in the native part: what is taken out or changed
     'one block too few': ('i < n && i < 2; i++', 'i < n && i < 1; i++'),
@@ -35,32 +36,28 @@ FAULTS = {                                                # in the native part: 
 TASKS = int(os.environ.get('DES_TEST_ROUNDS', '4000'))
 
 
-def text_of(unit):
-    with open(os.path.join(PORT, 'ppu_recomp_%s.cpp' % unit), encoding='latin-1') as h:
-        return h.read()
-
-
 def hooked():
-    return bool(CXX and DEPS and PORT) and 'ds_phys_ahead_pair' in text_of('103')
+    return bool(CXX and DEPS and PORT) and 'ds_phys_ahead_pair' in function('011E3DE8')[0]
 
 
 def lifted(plain):
     out = ''
-    for unit, name in LIFTED.items():
-        t = text_of(unit)
+    for name in LIFTED:
+        t, whole, _ = function(name)
         if not out:
-            out = t[:re.search(r'(?m)^(extern "C" .*\n)?void func_', t).start()]
+            out = opening(whole)
             out += 'extern "C" int ds_phys_direct_task(uint32_t job);\n'
-        i = t.index('\nvoid func_%s(ppu_context* ctx) {' % name)
-        out += ''.join(l + '\n' for l in t[:i].split('\n')[-4:] if l.startswith('extern "C"')) + t[i:t.index('\n}\n', i) + 3]
+        out += ''.join(l + '\n' for l in whole[:whole.index(t)].split('\n')[-4:] if l.startswith('extern "C"')) + t
     if plain:
         out = ''.join(l for l in out.splitlines(True) if 'ds_phys_hint(' not in l and 'ds_phys_ahead_' not in l)
         out = re.sub(r'if \(ds_phys_direct_task\([^;]*;[^;]*; \}', '', out)
     # the test counts the pairs of a task: its own function calls the program's for each one
-    return re.sub(r'(ctx->lr = 0x011E403C; )func_0122EFE8\(ctx\)', r'\1func_pair(ctx)', out)
+    out, n = re.subn(here(r'(ctx->lr = 0x011E403C; )func_0122EFE8\(ctx\)'), r'\1func_pair(ctx)', out)
+    assert n == 1, 'the call for a pair'
+    return out
 
 
-@unittest.skipUnless(hooked(), 'needs a C++ compiler and a build folder with the hooks of fix 477')
+@unittest.skipUnless(hooked(), 'needs a C++ compiler and a build folder with the hooks of fix 477' if PORT else WHY)
 class Ahead(unittest.TestCase):
     PASSES = None
 
@@ -80,12 +77,12 @@ class Ahead(unittest.TestCase):
                 cls.check([sys.executable, os.path.join(ROOT, 'tools', 'lift_opt.py'), src, opt, '--passes', cls.PASSES, '-j', '1'])
                 if 'noalias' in cls.PASSES:                                        # the hooks must not cost the function its __restrict
                     with open(os.path.join(opt, 'ppu_recomp_900.cpp'), encoding='latin-1') as h:
-                        assert 'void func_01216780(ppu_context* __restrict ctx)' in h.read(), 'noalias'
+                        assert here('void func_01216780(ppu_context* __restrict ctx)') in h.read(), 'noalias'
                 src, define = opt, define + ['-DLIFT_OPT']
-            inc = ['-I' + src] + ['-I' + os.path.join(DEPS, *p) for p in (('include',), ('runtime', 'ppu'), ('runtime', 'spu'), ('runtime', 'memory'), ('libs', 'sync'))]
+            inc = ['-I' + src, '-I' + HERE, '-I' + os.path.join(ROOT, 'project')] + ['-I' + os.path.join(DEPS, *p) for p in (('include',), ('runtime', 'ppu'), ('runtime', 'spu'), ('runtime', 'memory'), ('libs', 'sync'))]
             cls.args[kind] = define, inc
             cls.unit[kind] = cls.compile(os.path.join(src, 'ppu_recomp_900.cpp'), kind + '-unit', '-O1', define, inc)
-            cls.exe[kind] = cls.link(cls.compile(os.path.join(HERE, 'test_phys_ahead.cpp'), kind, '-O2', define, inc), cls.unit[kind], kind)
+            cls.exe[kind] = cls.link(cls.compile(program('test_phys_ahead.cpp', cls.tmp.name), kind, '-O2', define, inc), cls.unit[kind], kind)
 
     @classmethod
     def compile(cls, path, name, level, define, inc):
@@ -141,7 +138,7 @@ class Ahead(unittest.TestCase):
 
     def test_faults(self):
         """Every fault put into the native part has to be noticed."""
-        with open(os.path.join(HERE, 'test_phys_ahead.cpp'), encoding='ascii') as h:
+        with open(program('test_phys_ahead.cpp', self.tmp.name), encoding='ascii') as h:
             test = h.read()
         with open(NATIVE, encoding='utf-8') as h:
             text = h.read()
@@ -160,9 +157,9 @@ class Ahead(unittest.TestCase):
             print('fault "%s": %s' % (name, found or 'NOT FOUND'))
             self.assertTrue(found, name)
 
-    def test_units(self):
-        for unit, n in HOOKS.items():
-            self.assertEqual(len(re.findall(r'(?m)^ +ds_phys_(?:hint|ahead_\w+)\(', text_of(unit))), n, unit)
+    def test_functions(self):
+        for name, n in HOOKS.items():
+            self.assertEqual(len(re.findall(r'(?m)^ +ds_phys_(?:hint|ahead_\w+)\(', function(name)[0])), n, name)
 
 
 class AheadLiftOpt(Ahead):

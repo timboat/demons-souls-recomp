@@ -35,7 +35,7 @@ sys.path.insert(0, TOOLS)
 
 import lift_opt as L  # noqa: E402
 
-RECOMP = os.environ.get('LIFT_OPT_RECOMP') or os.path.join(ROOT, 'port', 'recompiled')
+RECOMP = os.environ.get('LIFT_OPT_RECOMP') or os.environ.get('DS_RECOMP_DIR') or os.path.join(ROOT, 'port', 'recompiled')
 I = '        '
 
 # ---------------------------------------------------------------------------------------------------

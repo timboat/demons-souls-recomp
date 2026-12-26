@@ -1,14 +1,35 @@
 // Check of project/ds_draw_native.cpp (NOTES fix 372) against the lifted functions it stands in for, on made-up data
 // and without the game. test_draw_native.py takes the lifted functions out of port/recompiled, builds and runs this.
+// For any disc: the header of the lifted code defines DS_DISC, the addresses come from project/ds_disc.h, and the names of the lifted
+// functions, which follow from them, as FN_... on the command line. The memory is made up; the tables lie where that disc's code
+// looks for them, and everything beside them is filled with a number that belongs nowhere:
+// 42 itself among the entries that are numbers, a pointer to it among the pointers.
 //
 // Every case starts from the same memory three times: the lifted code, the native code, and the compare mode. After each
 // the memory, the registers a caller may rely on and, for the ring, the stream of commands the reader gets are compared.
+// A native form that never runs would have no differences either: the lifted code's calls of the native forms go through the check, which
+// counts for each of the seven how often it left the case to the lifted code with the switch on, and how often the compare mode compared.
 // The reader of the ring moves only inside the game's usleep(30), so a wait for something held back would never end.
 //
 // Usage: draw_native_check [cases, default 20000] [seed]. "OK ..." and 0, or the first differences and 1.
+#include <math.h>
 #include <chrono>
 #include <thread>
+#define ds_palette_set native_palette_set                // the lifted code gets the check's own ds_..., see asked()
+#define ds_model_bones native_model_bones
+#define ds_const_upload native_const_upload
+#define ds_box_visible native_box_visible
+#define ds_draw_sin native_draw_sin
+#define ds_draw_cos native_draw_cos
+#define ds_draw_copy native_draw_copy
 #include "../../project/ds_draw_native.cpp"
+#undef ds_palette_set
+#undef ds_model_bones
+#undef ds_const_upload
+#undef ds_box_visible
+#undef ds_draw_sin
+#undef ds_draw_cos
+#undef ds_draw_copy
 
 uint8_t* vm_base;
 int ppu_vmx_fma = 1;
@@ -39,7 +60,7 @@ static void wr(uint32_t a, uint32_t v) { v = __builtin_bswap32(v); __atomic_stor
 
 // ---- where things are ----
 enum : uint32_t {
-    TOC = 0x019B5040, CTL = 0x01B51000, PRODUCER = CTL + 0x80, LAST = 0x01B50FC4,
+    TOC = DS.toc, CTL = 0x01B51000, PRODUCER = CTL + 0x80, LAST = 0x01B50FC4,
     WIN = 0x00100000, WIN_N = 0x20000,                   // everything the functions work on
     CPAGE = 0x01B50F00, CPAGE_N = 0x200,                 // the ring's control words
     STACK = 0x00200000, STACK_N = 0x10000,               // the lifted code's frames: not compared
@@ -47,6 +68,8 @@ enum : uint32_t {
     OPTION = 0x00310000,                                 // func_00023958's object
     RING = WIN + 0x10000,
 };
+// Asia and Japan 1.00: some constants stand elsewhere behind their table. Written down here once more, not taken from the native code
+constexpr bool EARLY = DS_DISC == DS_ASIA || DS_DISC == DS_JAPAN;
 
 // ---- random ----
 static uint64_t rng_s = 0x2545F4914F6CDD1Dull;
@@ -84,7 +107,7 @@ static bool reader_step()
     wr(CTL, c + n);
     return true;
 }
-void func_00B5D8D8(ppu_context* ctx)                      // usleep
+void FN_USLEEP(ppu_context* ctx)                          // usleep
 {
     if (ctx->gpr[3] != 30) { printf("usleep(%llu)\n", (unsigned long long)ctx->gpr[3]); exit(1); }
     (vm_write64)(ctx->gpr[1] + 0x10, ctx->lr);           // as a real callee does, in its caller's frame
@@ -95,27 +118,58 @@ void func_00B5D8D8(ppu_context* ctx)                      // usleep
     if (idle_sleeps > 1000) { printf("stuck: waiting for room while the reader has nothing to read\n"); exit(1); }
     ctx->gpr[3] = 0; ctx->gpr[0] = ctx->gpr[4] = ctx->gpr[9] = ctx->gpr[11] = 0xDEAD0000DEADull; ctx->cr = (ctx->cr & 0x00FFF000u) | 0x5A000A5A;
 }
-void func_00011720(ppu_context* ctx)                      // the stub that ends in the game's memcpy
+void FN_MEMCPY(ppu_context* ctx)                          // the stub that ends in the game's memcpy
 {
     (vm_write64)(ctx->gpr[1] + 0x28, ctx->gpr[2]);
     memcpy(vm_base + (uint32_t)ctx->gpr[3], vm_base + (uint32_t)ctx->gpr[4], ctx->gpr[5]);
-    ctx->gpr[2] += 0x1EB6C;
+    ctx->gpr[2] += DS.toc_fx - DS.toc;
 }
-void func_00023958(ppu_context* ctx) { ctx->gpr[3] = vm_read8(vm_read32(vm_read32(vm_read32(ctx->gpr[2] - 0x7F78) - 0x8000)) + 0x6F0); }
 
 extern "C" void ps3_indirect_call(ppu_context* ctx)
 {
     switch ((uint32_t)ctx->ctr) {
-    case 0x0006DF60: func_0006DF60(ctx); break;
-    case 0x000EF3A8: func_000EF3A8(ctx); break;
-    case 0x00CFEC70: func_00CFEC70(ctx); break;
-    case 0x00B5D8D8: func_00B5D8D8(ctx); break;
-    case 0x00A43718: func_00A43718(ctx); break;
-    case 0x0094FB58: func_0094FB58(ctx); break;
-    case 0x0094FCA8: func_0094FCA8(ctx); break;
-    case 0x01666594: func_01666594(ctx); break;
+    case DS.palette: FN_PALETTE(ctx); break;
+    case DS.bones: FN_BONES(ctx); break;
+    case DS.consts: FN_CONSTS(ctx); break;
+    case DS.usleep: FN_USLEEP(ctx); break;
+    case DS.box: FN_BOX(ctx); break;
+    case DS.sine: FN_SINE(ctx); break;
+    case DS.cosine: FN_COSINE(ctx); break;
+    case DS.copy: FN_COPY(ctx); break;
     default: printf("a call of 0x%08X\n", (uint32_t)ctx->ctr); exit(1);
     }
+}
+
+// ---- does the native form run? Sine and cosine are one part of the native code, but two forms ----
+enum { COSINE = PARTS, UNITS };
+static const char* const UNIT_NAME[UNITS] = { "palette", "bones", "constants", "box", "sine", "copy", "cosine" };
+static uint64_t did_it[UNITS], left_it[UNITS];             // 0 from the native form: the lifted body runs
+static int asked(int unit, int did) { (did ? did_it : left_it)[unit]++; return did; }
+extern "C" {
+int ds_palette_set(ppu_context* c) { return asked(PALETTE, native_palette_set(c)); }
+int ds_model_bones(ppu_context* c) { return asked(BONES, native_model_bones(c)); }
+int ds_const_upload(ppu_context* c) { return asked(CONSTS, native_const_upload(c)); }
+int ds_box_visible(ppu_context* c) { return asked(BOX, native_box_visible(c)); }
+int ds_draw_sin(ppu_context* c) { return asked(SINE, native_draw_sin(c)); }
+int ds_draw_cos(ppu_context* c) { return asked(COSINE, native_draw_cos(c)); }
+int ds_draw_copy(ppu_context* c) { return asked(COPY, native_draw_copy(c)); }
+}
+// The cases that are the native form's, how many of them it did alone, and how many the compare mode compared. Not its cases: a pose that is
+// not new (nothing to do), the vector unit's NJ bit for box, sine and cosine, a million and more or no number for the sine and cosine (on
+// Asia and Japan 1.00 also what is no float), less than 48 bytes for the copy.
+static struct { uint64_t own, alone, compared; } run_of[UNITS];
+// What is left of its cases, measured over seeds: the constants wait for room in the ring (nothing to compare then), the copy has areas
+// that overlap and lines an SPU has reserved. Everything else is done always.
+static const double ALONE[UNITS] = { 1, 1, 1, 1, 1, 0.833, 1 }, COMPARED[UNITS] = { 1, 1, 0.806, 1, 1, 0.833, 1 };
+// The least number of n cases a form must do whose share of them is `real`: that, less five times what chance makes of it. A share of 1 has none
+static uint64_t least(uint64_t n, double real) { const double m = real * (double)n - 5.0 * sqrt((double)n * real * (1.0 - real)); return m > 0 ? (uint64_t)ceil(m) : 0; }
+static bool its_own(int part, const ppu_context& in)
+{
+    const double x = in.fpr[1];
+    if (part == BONES) return rd((uint32_t)in.gpr[3] + 0x90) >> 31;
+    if (part == BOX) return !(in.vscr & VMX_NJ);
+    if (part == SINE) return !(in.vscr & VMX_NJ) && fabs(x) < 1e6 && (!EARLY || (double)(float)x == x);
+    return part != COPY || in.gpr[5] >= 48;
 }
 
 // ---- one case, three ways ----
@@ -134,8 +188,8 @@ static bool cosine;
 static long boxes[3];
 static void fn(int part, ppu_context* c)
 {
-    if (part == PALETTE) func_0006DF60(c); else if (part == BONES) func_000EF3A8(c); else if (part == CONSTS) func_00CFEC70(c);
-    else if (part == BOX) func_00A43718(c); else if (part == COPY) func_01666594(c); else if (cosine) func_0094FCA8(c); else func_0094FB58(c);
+    if (part == PALETTE) FN_PALETTE(c); else if (part == BONES) FN_BONES(c); else if (part == CONSTS) FN_CONSTS(c);
+    else if (part == BOX) FN_BOX(c); else if (part == COPY) FN_COPY(c); else if (cosine) FN_COSINE(c); else FN_SINE(c);
     drain(c);
 }
 
@@ -144,6 +198,9 @@ static void one(int part, long k, const ppu_context& in)
     static Snap s0, s1, s2;
     static ppu_context c1, c2;
     const char* what = PART_NAME[part];
+    const int unit = part == SINE && cosine ? COSINE : part;
+    const bool own = its_own(part, in);
+    run_of[unit].own += own;
     const uint64_t seed = rnd() | 1;
     uint64_t want_stream = 0;
     take(s0);
@@ -152,10 +209,12 @@ static void one(int part, long k, const ppu_context& in)
         const char* name = mode == 0 ? "lifted" : mode == 1 ? "native" : "compare mode";
         if (mode) put(s0);
         g_mode = mode; sim_s = seed; stream = 0xCBF29CE484222325ull; idle_sleeps = 0;
-        const uint64_t skipped = g_count[part].skipped;
+        const uint64_t skipped = g_count[part].skipped, calls = g_count[part].calls, did = did_it[unit], left = left_it[unit];
         ppu_context& c = mode ? c2 : c1;
         c = in;
         fn(part, &c);
+        if (own && mode == 1) run_of[unit].alone += did_it[unit] == did + 1 && left_it[unit] == left;
+        if (own && mode == 2) run_of[unit].compared += g_count[part].calls == calls + 1;
         if (part == CONSTS) {                                             // everything must have been handed over
             while (reader_step()) { }
             if (!mode) want_stream = stream;
@@ -336,6 +395,7 @@ static void case_sine(long k)
     else x = ((float)(int32_t)rnd() / 2147483648.0f) * (one_in(4) ? 1000.0f : 7.0f);
     if (one_in(64)) x *= 1e6f;
     c.fpr[1] = (double)x;
+    if (EARLY && one_in(32)) c.fpr[1] *= 1.0 + 1e-9 * (double)(1 + rn(90));   // no float: no caller does that, but this code does not round it first
     cosine = one_in(2);
     one(SINE, k, c);
 }
@@ -389,7 +449,7 @@ static bool with_reader(uint32_t rounds)
             if (p < r && r <= e) { std::this_thread::yield(); continue; }
             break;
         }
-        if (!wrong) func_00CFEC70(&c);
+        if (!wrong) FN_CONSTS(&c);
     }
     reader.join();
     return !wrong;
@@ -469,20 +529,28 @@ int main(int argc, char** argv)
     vm_base = (uint8_t*)calloc(1, ppu_vm_size + 0x1000);
     vm_base = (uint8_t*)(((uintptr_t)vm_base + 0xFFF) & ~(uintptr_t)0xFFF);
     g_next_line = ~0ull;                                                   // no 10 s lines
+    // an entry nobody may read: in a table of pointers one to 42 42 42 42, among the numbers of the sine 42 itself
+    const uint32_t NONE = TAB + 0x9400, NO_TABLE = TAB + 0x58000;
+    for (uint32_t i = 0; i < 4; i++) wr(NONE + 4 * i, 0x42280000u);
+    for (uint32_t t : { 0u, 0x100u, 0x10000u, 0x18000u, 0x20000u, 0x28000u, 0x50000u }) for (uint32_t i = 0; i < 0x100; i += 4) wr(TAB + t + i, NONE);
+    for (uint32_t i = 0x8000; i > 0x6000; i -= 4) wr(TOC - i, NO_TABLE);
     // the TOC's tables
-    wr(TOC - 0x7EE0, TAB + 0x8000); wr(TAB + 0x8000 - 0x7F94, TAB + 0x9000);
-    wr(TOC - 0x7D58, TAB + 0x8100); wr(TAB + 0x8100 - 0x7FA0, TAB + 0x9000); wr(TAB + 0x900C, 0x3F800000u);
-    wr(TOC - 0x7F78, TAB + 0x18000); wr(TAB + 0x10000, TAB + 0x9100); wr(TAB + 0x9100, OPTION);
+    wr(TOC + ds_r2<-0x7EE0>(), TAB + 0x8000); wr(TAB + 0x8000 - 0x7F94, TAB + 0x9000);
+    wr(TOC + ds_r2<-0x7D58>(), TAB + 0x8100); wr(TAB + 0x8100 - (EARLY ? 0x7F98 : 0x7FA0), TAB + 0x9000); wr(TAB + 0x900C, 0x3F800000u);
+    wr(TOC + ds_r2<-0x7F78>(), TAB + 0x18000); wr(TAB + 0x10000, TAB + 0x9100); wr(TAB + 0x9100, OPTION);
     wr(TOC - 0x6600, TAB + 0x20000); wr(TAB + 0x20000 - 0x7FD0, CTL); wr(TAB + 0x20000 - 0x7FCC, LAST);
     // the box's constants: which lanes are the corner's, and its w; the sine's as the game has them (sin and cos series)
-    wr(TOC - 0x6C38, TAB + 0x28000); wr(TAB + 0x28000 - 0x7FF0, TAB + 0x9200); wr(TAB + 0x28000 - 0x7FEC, TAB + 0x9210);
+    wr(TOC - 0x6C38, TAB + 0x28000); wr(TAB + 0x28000 - (EARLY ? 0x7FEC : 0x7FF0), TAB + 0x9200); wr(TAB + 0x28000 - (EARLY ? 0x7FE8 : 0x7FEC), TAB + 0x9210);
     for (int i = 0; i < 4; i++) { wr(TAB + 0x9200 + 4 * i, i < 3 ? 0xFFFFFFFFu : 0); wr(TAB + 0x9210 + 4 * i, i < 3 ? 0 : 0x3F800000u); }
     {
         const uint32_t K = TAB + 0x30000; auto pf = [](uint32_t a, float f) { uint32_t u; memcpy(&u, &f, 4); wr(a, u); };
-        wr(TOC - 0x6E38, K); pf(K - 0x8000, 1.0f); pf(K - 0x7FD4, 6.28318548f); pf(K - 0x7FCC, -6.28318548f);
+        const uint32_t late = EARLY ? 8 : 0;
+        for (uint32_t i = 0x8000 - 4; i > 0x7FC4 - late; i -= 4) wr(K - i, 0x42280000u);
+        wr(TOC - 0x6E38, K); pf(K - 0x8000, 1.0f); pf(K - 0x7FD4 + late, 6.28318548f); pf(K - 0x7FCC + late, -6.28318548f);
+        if (EARLY) pf(K - 0x7FD4, 3.14159274f);                            // half a turn; elsewhere it is in the instructions
         static const uint32_t AT[6] = { 0x7FC4, 0x7FC0, 0x7FBC, 0x7FB8, 0x7FB4, 0x7FB0 };
         for (int v = 0; v < 6; v++) {
-            wr(K - AT[v], TAB + 0x9300 + 16 * v);
+            wr(K - AT[v] + late, TAB + 0x9300 + 16 * v);
             for (int i = 0; i < 4; i++) { double f = 1; const int n = 2 * (4 * (v % 3) + i) + (v < 3); for (int q = 2; q <= n; q++) f *= q; pf(TAB + 0x9300 + 16 * v + 4 * i, (float)((i & 1 ? -1 : 1) / f)); }
         }
     }
@@ -520,12 +588,21 @@ int main(int argc, char** argv)
         if (jr_compare(*j, PALETTE, &c)) { printf("DIFF: the compare did not see a wrong bit\n"); bad++; }
         g_shown = shown;
     }
+    // a native form that never runs has no differences either
+    for (int u = 0; u < UNITS && !bad; u++) {
+        const auto& r = run_of[u];
+        const uint64_t a = least(r.own, ALONE[u]), b = least(r.own, COMPARED[u]);
+        if (r.alone < a) { printf("DIFF: %s: switched on, the native form did only %llu of its %llu cases, at least %llu are right; the lifted code ran in the others\n", UNIT_NAME[u], (unsigned long long)r.alone, (unsigned long long)r.own, (unsigned long long)a); bad++; }
+        if (r.compared < b) { printf("DIFF: %s: the compare mode compared only %llu of its %llu cases, at least %llu are right\n", UNIT_NAME[u], (unsigned long long)r.compared, (unsigned long long)r.own, (unsigned long long)b); bad++; }
+    }
     if (bad) { printf("%ld differences\n", bad); return 1; }
     if (!with_reader(200000)) { printf("DIFF: the reader thread got a wrong command\n"); return 1; }
     printf("OK %ld cases each; words changed by the lifted code: palette %.1f, bones %.1f, constants %.1f a case; %ld waits, %ld commands, "
            "%llu checked stores; %ld constant cases not compared in mode 2 (no room without waiting)\n", cases,
            ch[0] / 4.0 / cases, ch[1] / 4.0 / cases, ch[2] / 4.0 / cases, sleeps, commands, (unsigned long long)slow_stores, not_compared);
     printf("boxes: %ld outside, %ld cut, %ld inside\n", boxes[0], boxes[1], boxes[2]);
+    printf("compared with the native form:"); for (int p = 0; p < PARTS; p++) printf(" %s %llu", PART_NAME[p], (unsigned long long)g_count[p].calls); printf("\n");
+    printf("native alone / compared / its cases:"); for (int u = 0; u < UNITS; u++) printf(" %s %llu/%llu/%llu", UNIT_NAME[u], (unsigned long long)run_of[u].alone, (unsigned long long)run_of[u].compared, (unsigned long long)run_of[u].own); printf("\n");
     times();
     return 0;
 }

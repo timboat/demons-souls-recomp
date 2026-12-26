@@ -268,6 +268,21 @@ else
   ds_step deps done
 fi
 
+# After an update of this folder the lifted code and the runtime can still have the patches of before: bring them up to date, as the
+# builds for the PC and the Mac do.
+step "Patches"
+if [ "$DES_HOST_OS" = darwin ]; then sync_cmd="mac/setup_steps.py sync"; else sync_cmd="setup/build.py --sync-only"; fi
+DS_STEP=    # no step of ours: a failure here must not mark a finished one
+sync_out=$(mktemp)
+if ! ( cd "$DES_ROOT" && "$PY" -u $sync_cmd ) 2>&1 | tee "$sync_out"; then
+  # The Python part has sent the launcher its own error (disk full, no network, ...): one error only
+  if grep -q '^@@DS .*"ev": *"error"' "$sync_out"; then rm -f "$sync_out"; exit 1; fi
+  rm -f "$sync_out"
+  failc android_not_ready "the patches of this version could not be applied (see the lines above): run
+       $DES_LIFT_HINT, then this again."
+fi
+rm -f "$sync_out"
+
 step "The game's code for Android (the long step: finished files are not built again)"
 # Compile jobs: a compiler process peaks near 2 GB, so about one job per 2.5 GB of memory, at most one per core.
 if [ -z "${JOBS:-}" ]; then

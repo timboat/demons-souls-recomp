@@ -17,13 +17,15 @@
  * for more than MOST particles, memory a plain store may not touch, and lists that overlap.
  *
  * The SPU's form of the same loop is in ds_fx_spu.cpp; its rounding is another, so the two share no code.
- * US disc only: the hook is in patches/lifted-code.patch, and another TOC than the US one leaves the lifted code alone. */
+ * The addresses are those of the disc (ds_disc.h). Asia and Japan 1.00 have the two functions with other registers and their
+ * numbers in another place (FX_NUMBERS), and nothing else that counts. Another TOC than the disc's leaves the lifted code alone. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 #include <atomic>
 #include "ppu_recomp.h"
+#include "ds_disc.h"
 #include "ppu_vmx.h"
 
 extern "C" {
@@ -141,11 +143,7 @@ struct Curve {
     union { float f[MAX]; uint32_t u[MAX]; };
     float g[MAX];                                      /* WHOLE: the integer as a float */
 };
-const uint32_t CURVE_FN[3][4] = {                      /* steps, lines, steps modulo, lines modulo */
-    { 0x013CDE80u, 0x013B3FD8u, 0x013DF580u, 0x013DF6F0u },
-    { 0x013D93D8u, 0x013DD6A0u, 0x013D9478u, 0x013DE2B0u },
-    { 0x013D95F0u, 0x013D9670u, 0x013DE4A8u, 0x013DE620u },
-};
+constexpr auto& CURVE_FN = DS.curve;                   /* steps, lines, steps modulo, lines modulo */
 FN_ANY int32_t to_ms(float t) { return to_i32(t >= 0.0f ? madd(t, 1000.0f, 0.5f) : madd(t, 1000.0f, -0.5f)); }
 
 FN_FN void curve_read(Curve& c, uint32_t obj, int what)
@@ -196,7 +194,7 @@ FN_FN void curve_call(ppu_context* ctx, uint32_t obj, int what, float x, Out& o)
     vm_write32(sp + 0x80, bits(x));
     if (what == COLOUR) { ctx->gpr[3] = sp + 0x90; ctx->gpr[4] = obj; ctx->gpr[5] = 0; ctx->gpr[6] = sp + 0x80; }
     else { ctx->gpr[3] = obj; ctx->gpr[4] = 0; ctx->gpr[5] = sp + 0x80; }
-    ctx->ctr = vm_read32(opd); ctx->gpr[2] = vm_read32(opd + 4); ctx->lr = 0x01458938u;
+    ctx->ctr = vm_read32(opd); ctx->gpr[2] = vm_read32(opd + 4); ctx->lr = DS.fx_lr;
     ps3_indirect_call(ctx);
     drain(ctx);
     o.f = (float)ctx->fpr[1]; o.u = (uint32_t)ctx->gpr[3];
@@ -267,7 +265,10 @@ struct Work {                                          /* one per thread */
 enum { ANGLES = 0x10000 };
 FN_ANY uint32_t particle(const Job& j, uint32_t i) { return j.list ? rd(j.list - 8 * (i + 1)) : j.first + i; }
 
-const uint32_t US_TOC = 0x019D3BACu, FN_ADDR = 0x01458358u, FN_OWN = 0x014553A8u;    /* the second of the game's three TOCs, in these functions' descriptors */
+const uint32_t FX_TOC = DS.toc_fx, FN_ADDR = DS.fx_addr, FN_OWN = DS.fx_own;    /* the second of the game's three TOCs, in these functions' descriptors */
+/* The numbers of the two functions lie at a fixed distance below the word r2 + 0x2434 points to; on Asia and Japan 1.00 0x2C nearer,
+ * in the same order. */
+constexpr uint32_t FX_NUMBERS = DS_DISC == DS_ASIA || DS_DISC == DS_JAPAN ? 0x2C : 0;
 FN_ANY uint32_t pack_axis(float x, float y, float z)   /* x and y in 11 bits, z in 10 */
 {
     return (uint32_t)to_i32(x * 1023.0f) + ((uint32_t)to_i32(y * 1023.0f) << 11) + ((uint32_t)to_i32(z * 511.0f) << 22);
@@ -325,7 +326,7 @@ FN_INL void vertex(uint8_t* to, fnv xyz, const uint32_t mid[4], uint32_t u, uint
 /* 1 = done; 0 = the lifted code has to do it, and nothing has changed but the vertices */
 template <bool OWN> FN_FN int job_run(ppu_context* ctx, const Job& j, Work& w)
 {
-    const uint32_t self = j.self, k = rd((uint32_t)ctx->gpr[2] + 0x2434u), vscr = ctx->vscr;
+    const uint32_t self = j.self, k = rd((uint32_t)ctx->gpr[2] + 0x2434u) + FX_NUMBERS, vscr = ctx->vscr;
     const uint32_t now_w = rd(self + 0x70);
     if (!j.n) { vm_write32(self + 0x130, now_w); return 1; }
     const float now = ffrom(now_w), dt = now - rdf(self + 0x130), sw = rdf(self + 0x74), sh = rdf(self + 0x78);
@@ -487,9 +488,9 @@ void compare(ppu_context* ctx, const Job& j, Work& w)
 
 int billboards(ppu_context* ctx, int m, bool own)
 {
-    if (__builtin_expect((uint32_t)ctx->gpr[2] != US_TOC, 0)) {
+    if (__builtin_expect((uint32_t)ctx->gpr[2] != FX_TOC, 0)) {
         static std::atomic<int> said{ 0 };
-        if (!said.exchange(1)) fprintf(stderr, "[fx] TOC 0x%08X is not the US disc's, the lifted code stays\n", (uint32_t)ctx->gpr[2]);
+        if (!said.exchange(1)) fprintf(stderr, "[fx] TOC 0x%08X is not the game's, the lifted code stays\n", (uint32_t)ctx->gpr[2]);
         return 0;
     }
     static PPU_THREAD_LOCAL Work* w;

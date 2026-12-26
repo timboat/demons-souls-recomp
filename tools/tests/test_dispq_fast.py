@@ -38,6 +38,9 @@ class Dispatcher(unittest.TestCase):
             with open(os.path.join(t, 'never.c'), 'w') as f:
                 f.write(NEVER)
             inc = ['-I', rt, '-I', os.path.join(DEPS, 'include'), '-I', DEPS, '-I', d[0]]
+            if 'spu_func_00004808(' not in read(os.path.join(d[0], 'spu_recomp.c')):          # the 1.00 discs of Asia and Japan
+                inc.append('-DIMAGE_OLD')
+            inc.append('-DIMG=' + os.path.basename(d[0]))
             simd = [] if 'arm64' in sys.version.lower() else ['-msse4.1']
             subprocess.run([*cc, *simd, *inc, '-DSPU_USE_DISPATCH_MT', '-c', os.path.join(HERE, 'dispq_fast_check.c'), '-o', os.path.join(t, 'check.o')], check=True)
             subprocess.run([*cc, '-c', os.path.join(t, 'never.c'), '-o', os.path.join(t, 'never.o')], check=True)
@@ -49,6 +52,16 @@ class Dispatcher(unittest.TestCase):
                     r = subprocess.run([exe, os.environ.get('DS_DISPQ_COMMANDS', '400000'), seed], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300,
                                        env=dict(os.environ, DES_DISPQ_BATCH=batch, DES_DISPQ_FAST=fast))
                     sys.stderr.write('batch %s fast %s: %s' % (batch, fast, r.stdout))
+                    self.assertEqual(r.returncode, 0, r.stdout)
+                    h = re.search(r'hash (.*)', r.stdout)[1]
+                    want = want or h
+                    self.assertEqual(h, want)
+            for seed in ('5', '6'):                                   # the lifted functions alone, the chain; every register and the local store
+                want = None
+                for native in '01':
+                    r = subprocess.run([exe, os.environ.get('DS_DISPQ_COMMANDS', '400000'), seed, 'driveall'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300,
+                                       env=dict(os.environ, DES_DISPQ_NATIVE=native, DES_DISPQ_BATCH='0', DES_DISPQ_FAST='0'))
+                    sys.stderr.write('native %s: %s' % (native, r.stdout))
                     self.assertEqual(r.returncode, 0, r.stdout)
                     h = re.search(r'hash (.*)', r.stdout)[1]
                     want = want or h

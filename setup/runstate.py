@@ -14,7 +14,8 @@ import json, os, sys, time
 
 EXE_NAME = 'DemonsSoulsRecomp.exe'
 # PLAY.bat's :stale compares exactly these (setup/build.py copies all of build.PATCHES into built/)
-PLAY_STALE_PATCHES = ('ps3recomp-local.patch', 'lifted-code.patch', 'lifted-code-eu.patch')
+PLAY_STALE_PATCHES = ('ps3recomp-local.patch', 'lifted-code.patch', 'lifted-code-eu.patch',
+                      'lifted-code-asia.patch', 'lifted-code-japan.patch', 'lifted-code-asia104.patch', 'lifted-code-japan104.patch')
 INSTALL_STEPS = ('venv', 'game', 'decrypt', 'toolkit', 'lift', 'patch', 'compiler', 'build', 'launcher', 'cleanup')
 
 

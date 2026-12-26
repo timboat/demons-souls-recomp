@@ -4,10 +4,9 @@
 
 Needs a C++ compiler (clang++, clang-cl or g++, or $CXX) and the runtime's folder (deps/ps3recomp, or $DES_TEST_DEPS). The lock itself
 is tested with that alone. The job queue part takes the program's own addJob and finishAddJobAndGetNextJob, with our hooks in
-them, from port/recompiled or from the folder in DES_TEST_PORT, with the lifter's own text and with what
+them, from port/recompiled or from the folder in DS_RECOMP_DIR (any disc's), with the lifter's own text and with what
 tools/lift_opt.py makes of it for Windows and for Android; without a build folder it is skipped. It runs at the lowest priority on two cores.
 """
-import glob
 import os
 import re
 import shutil
@@ -20,32 +19,31 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-from test_break_native import compiler, port    # noqa: E402
+from test_break_native import CXX, DISC, PORT, WHY, function, here, opening, patch, program, returns    # noqa: E402
 
 LIFTED = ('010CE738', '010CF7A8', '010CFEE0', '010D4808')
-PATCH = os.path.join(ROOT, 'patches', 'lifted-code.patch')
 IDLE = {'creationflags': 0x40} if sys.platform == 'win32' else {'preexec_fn': lambda: os.nice(19)}
-CXX, PORT = compiler(), port()
 DEPS = os.environ.get('DES_TEST_DEPS') or next((d for d in (os.path.join(ROOT, 'deps', 'ps3recomp'), os.path.join(PORT or ROOT, '..', '..', 'deps', 'ps3recomp'))
                                                 if os.path.isdir(d)), None)
 
 
-def hooks(text):
-    """The hooks of patches/lifted-code.patch put into a unit that does not have them yet: the lines it adds, behind the line before."""
+def hooks(text, name):
+    """The hooks of the disc's patch put into a unit that does not have them yet: the lines it adds, behind the line before."""
     if 'ds_jobs_wake' in text:
         return text
-    with open(PATCH, encoding='utf-8') as h:
-        part = h.read().split('diff -ruN a/recompiled/ppu_recomp_093.cpp', 1)[1].split('\ndiff -ruN', 1)[0].split('\n')
-    before = None
+    if 'ds_jobs_wake' not in patch():
+        raise unittest.SkipTest('neither the lifted code nor the patch of this disc has the hooks of fix 375')
+    part = patch().split('diff -ruN a/recompiled/' + name, 1)[1].split('\ndiff -ruN', 1)[0].split('\n')
+    before, first = None, here('\nvoid func_010CE738(')
     for l in part:
         if l.startswith('+') and 'ds_jobs_' in l and l[1:].startswith('        '):
             key = '\n%s\n' % before
             if 'ds_jobs_order' in l:
-                key = '\nvoid func_010CE738(ppu_context* ctx) {' + key
+                key = first + 'ppu_context* ctx) {' + key
             assert text.count(key) == 1, before
             text = text.replace(key, key + l[1:] + '\n')
         elif l.startswith('+') and 'ds_jobs_' in l:
-            text = text.replace('\nvoid func_010CE738(', '\n' + l[1:] + '\nvoid func_010CE738(', 1)
+            text = text.replace(first, '\n' + l[1:] + first, 1)
         elif l[:1] in ' +':
             before = l[1:]
     assert text.count('ds_jobs_') == 5
@@ -53,25 +51,16 @@ def hooks(text):
 
 
 def lifted():
-    with open(os.path.join(PORT, 'ppu_recomp_093.cpp'), encoding='latin-1') as h:
-        text = hooks(h.read())
-    head = text[:re.search(r'(?m)^(extern "C" .*\n)?void func_', text).start()]
+    returns('010CF7A8', '010CF9FC')
+    returns('0121D0A0', '0121D384')
+    _, text, name = function(LIFTED[0])
+    text = hooks(text, name)
     decl = ''.join(l + '\n' for l in dict.fromkeys(re.findall(r'(?m)^extern "C" (?:void ds_jobs|int ds_phys)_.*;', text)))
     out = ''
-    for a in LIFTED:
-        i = text.find('\nvoid func_%s(ppu_context* ctx) {' % a)
-        if i < 0:                                   # the semaphore is in the next unit on some lifts
-            for f in sorted(glob.glob(os.path.join(PORT, 'ppu_recomp_09*.cpp'))):
-                with open(f, encoding='latin-1') as h:
-                    other = h.read()
-                i = other.find('\nvoid func_%s(ppu_context* ctx) {' % a)
-                if i >= 0:
-                    out += other[i:other.index('\n}\n', i) + 3]
-                    break
-            assert i >= 0, a
-        else:
-            out += text[i:text.index('\n}\n', i) + 3]
-    return head + decl + out
+    for a in LIFTED:                                # the last ones are in the next unit on some discs
+        i = text.find(here('\nvoid func_%s(ppu_context* ctx) {' % a))
+        out += text[i:text.index('\n}\n', i) + 3] if i >= 0 else function(a)[0]
+    return opening(text) + decl + out
 
 
 class Base(unittest.TestCase):
@@ -82,7 +71,7 @@ class Base(unittest.TestCase):
     def build(cls, unit_text):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.exe = os.path.join(cls.tmp.name, 'test_lock.exe')
-        src, define = os.path.join(HERE, 'lock_shim'), []
+        src, define = os.path.join(HERE, 'lock_shim'), ['-DDS_DISC=%d' % DISC]      # whose addresses ds_lock_native.cpp has
         unit = None
         if unit_text:
             src, define = os.path.join(cls.tmp.name, 'src'), ['-DLIFTED']
@@ -99,8 +88,8 @@ class Base(unittest.TestCase):
                 src = opt
                 define.append('-DLIFT_OPT')
             unit = os.path.join(src, 'ppu_recomp_900.cpp')
-        inc = ['-I' + src] + ['-I' + os.path.join(DEPS, *p) for p in (('include',), ('runtime', 'ppu'), ('runtime', 'spu'), ('runtime', 'memory'), ('libs', 'sync'))]
-        sync, test = os.path.join(DEPS, 'libs', 'sync', 'cellSync.c'), os.path.join(HERE, 'test_lock_native.cpp')
+        inc = ['-I' + src, '-I' + HERE, '-I' + os.path.join(ROOT, 'project')] + ['-I' + os.path.join(DEPS, *p) for p in (('include',), ('runtime', 'ppu'), ('runtime', 'spu'), ('runtime', 'memory'), ('libs', 'sync'))]
+        sync, test = os.path.join(DEPS, 'libs', 'sync', 'cellSync.c'), program('test_lock_native.cpp', cls.tmp.name)
         obj = [os.path.join(cls.tmp.name, n) for n in ('sync.o', 'test.o', 'unit.o')][:3 if unit else 2]
         if 'clang-cl' in os.path.basename(CXX):
             cc, cxx, out = [CXX, '/nologo', '-w', '-std:c11', '-O2'] + inc, [CXX, '/nologo', '-w', '/EHsc', '-std:c++20', '-fno-strict-aliasing', '-fwrapv'] + inc + define, '/Fo'
@@ -143,7 +132,7 @@ class TicketLock(Base):
         self.assertIn('is made longer', self.go(3))
 
 
-@unittest.skipUnless(CXX and DEPS and PORT, 'needs a C++ compiler and a build folder (DES_TEST_PORT=<port/recompiled>)')
+@unittest.skipUnless(CXX and DEPS and PORT, WHY)
 class JobQueue(Base):
     @classmethod
     def setUpClass(cls):

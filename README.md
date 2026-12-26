@@ -47,11 +47,13 @@ keeps its own saves.
   Japan disc is always Japanese. The [Arabic translation](#arabic-translation) can be chosen on every disc.
 - **Europe** is tested through Proton (setup, the tutorial at 30 and 60 fps, the French text). Native macOS: the install
   and a new game into the tutorial (2026-12-05, the version before this one). Not tested yet:
-  boss rush, the PC Remaster mod, and the native Linux and Android builds.
+  boss rush, the PC Remaster mod, and the native Linux and Android builds. This version on Windows: one saved character in
+  Stonefang Tunnel, with breaking objects and an explosion (2026-12-26).
 - **Asia and Japan** are earlier builds of the game, with their own patches (`patches/asia/`, `patches/japan/`).
   Tested through Proton: setup, the tutorial at 30 and 60 fps, the languages, the start of boss rush. Co-op
   works with update 1.04 (below), not on the disc's 1.00. Native macOS, both discs with update 1.04: the install and a new game
-  into the tutorial (2026-12-05, the version before this one). Not tested yet: the native Linux and Android builds. On Japan, boss rush's prompts are in
+  into the tutorial (2026-12-05, the version before this one). Not tested yet: the native Linux and Android builds. This version on Windows, both discs,
+  1.00 and 1.04: the same short test as Europe. On Japan, boss rush's prompts are in
   English, and Cross confirms as on the other discs.
 - **Update 1.04 (Asia and Japan):** these two discs have an official update, 1.04, that their players use. SETUP
   installs it over the disc's files and builds the updated game: it finds the update's `.pkg` next to the disc
@@ -217,8 +219,8 @@ shortcut). Without the launcher, set the switches before running `PLAY.bat`.
 | *Upscale filter* (More picture options) | `DES_UPSCALE=nearest` | how the picture is enlarged to the window: nothing set = smooth, nearest = hard square pixels |
 | *Game* | `DES_GAME=game_remaster\|game_mod`, `DES_BOSS_RUSH=1`, `DES_RANDOM=items\|enemies\|both` | the PC Remaster mod, your imported models, [boss rush](#boss-rush) or the [randomiser](#randomiser) |
 | *Skip the intro* | `DES_SKIP_INTRO=1` | starts at PRESS START; story movies still play |
-| *(Extra settings only)* | `DES_SKIP_NOTICE=1` | the auto-save notice at start is not shown, the logos and the opening movie still are (USA disc only; *Skip the intro* skips the notice on every disc) |
-| *(Extra settings only)* | `DES_SPEED=0` | turns off most of the quicker code for breaking objects, explosions and particles (Windows, USA disc; on by default). Try it if something moves or looks wrong there, and please report it, also when it makes no difference: some of it is chosen when the game is built ([build options](#troubleshooting)) |
+| *(Extra settings only)* | `DES_SKIP_NOTICE=1` | the auto-save notice at start is not shown, the logos and the opening movie still are (*Skip the intro* skips the notice too) |
+| *(Extra settings only)* | `DES_SPEED=0` | turns off most of the quicker code for breaking objects, explosions and particles (Windows, all discs; on by default). Try it if something moves or looks wrong there, and please report it, also when it makes no difference: some of it is chosen when the game is built ([build options](#troubleshooting)) |
 | *QoL Fixes: Easy mode* | `DES_EASY=1` | hits take half your HP (F7 in game; `DES_EASY_DAMAGE=1-99` sets the percent) |
 | *QoL Fixes: Mana regen* | `DES_MANA_REGEN=1` | 3 MP a second while alive (`DES_MANA_REGEN_RATE` = MP a minute) |
 | *QoL Fixes: OmniRoll* | `DES_OMNIROLL=1` | locked on, you roll where the stick points instead of in 4 directions ([mods](#mods)) |
@@ -248,7 +250,7 @@ game window does not have the focus.
 | Esc or F1 | release the mouse | Alt+Enter / F11 | fullscreen |
 | F7 | Easy mode | F9 | god mode |
 
-- **Menus:** the mouse is a pointer: hover selects, left click confirms or switches a category tab, right click goes back, the wheel scrolls.
+- **Menus:** the mouse is a pointer (not on the Asian and Japanese discs without update 1.04): hover selects, left click confirms or switches a category tab, right click goes back, the wheel scrolls.
 - **Button icons** follow what you used last: keys, or Xbox buttons for a controller (`LD_TEX_KBM`, `LD_TEX_PAD`
   to fix one).
 - **Keys go by position**, so AZERTY uses ZQSD (`PAD_KEYS_BY_LETTER=1` = by letter). Change any key under
@@ -369,7 +371,7 @@ word differently stay as they are. What to look at, on the European disc for exa
 
 Packs and models are the game's art; share them only where that is allowed.
 
-## Experimental: mod menu and true aspect ratio (USA disc; the mod menu on Linux, macOS, Windows and Android)
+## Experimental: mod menu (USA disc; Linux, macOS, Windows and Android) and true aspect ratio (all discs)
 
 Set as environment variables for `linux/native/play.sh` (the mod menu also for `mac/play.sh`, or the Mod menu switch
 of the Mac's launcher app; on Windows the **Mod menu** box in the launcher, or `DES_MODMENU=1` in Extra settings; on Android the **Mod menu** row of the app's first screen):

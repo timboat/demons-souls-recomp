@@ -96,7 +96,7 @@ class Trace:
         for s in sp:
             t0, t1, k, who, a, b, c, cpu, ht = s
             if k == SPU_WAIT:
-                if b == 0x5120: self.disp = ht; self.wait[ht].append((t0, t1, 'command queue empty', 'spu', c))
+                if b in (0x5120, 0x5288): self.disp = ht; self.wait[ht].append((t0, t1, 'command queue empty', 'spu', c))
                 elif b in SEMA_PC: self.wait[ht].append((t0, t1, 'job queue empty', 'spu', c))
                 else: self.wait[ht].append((t0, t1, 'SPU channel %d at %05X' % (a, b), None, 0))
             elif k == SPU_LOCK: self.wait[ht].append((t0, t1, 'job queue ticket lock', None, 0))

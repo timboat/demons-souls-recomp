@@ -5,6 +5,7 @@
  * emitter in three with up to some hundred particles, so that many groups of 32 follow each other. The whole local store
  * (without the function's dead stack), r3 and the registers a function must keep have to be the same afterwards.
  * test_fx_native.py builds and runs it. usage: fx_spu_check <the image's .elf> [seeds=2000] [time]; SEED0=<n>: other emitters
+ * ENTRY = the function under test (test_fx_native.py reads it off the hook); without it the US disc's.
  * The .elf is the player's own (port/spu/images): the code needs its tables and constants. Exit code 1 = a difference. */
 #include <stdint.h>
 /* the hook at the top of the lifted functions comes here first, so that the lifted side is the lifted code */
@@ -83,7 +84,7 @@ static uint32_t fl(float a, float b)
 }
 static uint8_t* L;                             /* the local store being filled */
 static void w32(uint32_t a, uint32_t v) { a &= SPU_LS_MASK; L[a] = (uint8_t)(v >> 24); L[a + 1] = (uint8_t)(v >> 16); L[a + 2] = (uint8_t)(v >> 8); L[a + 3] = (uint8_t)v; }
-static uint32_t s_top;
+static uint32_t s_top, s_data = 0x18000;       /* s_data: behind the image, from there on is made up */
 static uint32_t room(uint32_t n, uint32_t align) { s_top = (s_top + align - 1) & ~(align - 1); const uint32_t a = s_top; s_top += n; return a; }
 
 /* {kind, times, values, number}: kind 0 step, 1 linear, 2 step and 3 linear with the time taken modulo the last one.
@@ -113,7 +114,7 @@ static void base(spu_context* c, uint64_t seed, int plain_data)
     s_rng = seed * 0x9E3779B97F4A7C15ull + 88172645463325252ull;
     memset(c, 0, sizeof *c); c->ls = c->ls_store; memcpy(c->ls_store, s_ls0, SPU_LS_SIZE);
     c->status = SPU_STATUS_RUNNING; c->image_id = IMAGE; c->steps = 1;
-    L = c->ls_store; s_top = 0x18000; s_grid = 0; s_odd = !plain_data && !rnd(4); s_grid = !plain_data && !s_odd && !rnd(3);
+    L = c->ls_store; s_top = s_data; s_grid = 0; s_odd = !plain_data && !rnd(4); s_grid = !plain_data && !s_odd && !rnd(3);
     for (int r = 2; r < 128; r++) for (int l = 0; l < 4; l++) c->gpr[r]._u32[l] = rnd(0xFFFFFFFFu);
 }
 static void reg(spu_context* c, int r, uint32_t v) { for (int l = 0; l < 4; l++) c->gpr[r]._u32[l] = l ? rnd(100000) : v; }
@@ -121,7 +122,9 @@ static void vec(uint32_t a, float lo, float hi) { for (int k = 0; k < 4; k++) w3
 
 #if IMAGE == 4 || IMAGE == 5
 /* the entry of the loop's function: r3 emitter, r4 vertices, r5 and r6 two matrices, r7 first, r8 last, r9 sorted */
+#ifndef ENTRY
 #define ENTRY (IMAGE == 5 ? 0x8E48 : 0x7DF8)
+#endif
 static int make(spu_context* c, uint64_t seed, int plain_data)
 {
     base(c, seed, plain_data);
@@ -166,7 +169,9 @@ static int make(spu_context* c, uint64_t seed, int plain_data)
 #else
 /* r3 emitter, r4 positions, r5 and r7 0, r6 their stride, r8 first, r9 end, r10 the time, r11 the step, r13 a matrix,
  * r14 and r15 the box (r15 the lower corner) */
+#ifndef ENTRY
 #define ENTRY 0x3328
+#endif
 static int make(spu_context* c, uint64_t seed, int plain_data)
 {
     base(c, seed, plain_data);
@@ -246,7 +251,10 @@ int main(int argc, char** argv)
     if (len < 52 || memcmp(elf, "\177ELF", 4)) { fprintf(stderr, "not an ELF\n"); return 2; }
     for (int i = 0, n = elf[44] << 8 | elf[45]; i < n; i++) {
         const uint8_t* h = elf + BE32(elf + 28) + 32 * i;
-        if (BE32(h) == 1) memcpy(s_ls0 + (BE32(h + 8) & SPU_LS_MASK), elf + BE32(h + 4), BE32(h + 16));
+        if (BE32(h) != 1) continue;
+        const uint32_t at = BE32(h + 8) & SPU_LS_MASK, size = BE32(h + 16);
+        memcpy(s_ls0 + at, elf + BE32(h + 4), size);
+        if (at + size > s_data) s_data = (at + size + 0xFFF) & ~0xFFFu;
     }
     for (const spu_func_entry* e = spu_function_table; e->func; ++e) s_fn[e->addr >> 2] = e->func;
     mode();
