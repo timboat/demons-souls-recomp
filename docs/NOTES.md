@@ -7760,6 +7760,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
       Without the fix it did not run over in two further runs on 4 logical processors: it takes a delay in the right step.
     - Now ds_jobs_room (project/ds_lock_native.cpp) is called at loc_0121D378 and asks the game's own function for places for all islands and a quarter more, when ring 0 has fewer. Registers are as before afterwards. The log says `[jobs] N islands in one step: the queue of finished collide work is made longer, A to B (n)`.
       150 objects breaking at once make about 200 to 400 islands, 50 make about 90.
+    - Twenty runs of 74 s with the fix on 4 logical processors, where the freeze had come in about one of 20 to 25: no overrun, no wrong header, no null call, no freeze. In 6 of the 20 more than 128 jobs waited at once (up to 201), more than the ring's 128 places at the start. Lowest 5 s of the big break 27 to 34 fps, as without the fix (28.4 and 28.8).
     - AYN Thor, build 485, 60 fps mode (59 on its 118 Hz screen), breaks of 28, 60 and 200 objects and an explosion: the ring was made longer once and twice (128 and 241 islands), lowest 5 s after the start 55.8 and 54.7, with DES_JOBS_ROOM=0 56.4. No null call and no freeze in any of the three.
     - It may also be what damaged the data with three Havok threads (468) and what stopped the AYN Thor once (463, 464). That is a guess.
     - **Not done:** the patches of the European, Asian and Japanese discs. Their SPU images have the same code, so they have the fault too.
