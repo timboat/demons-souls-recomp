@@ -45,7 +45,11 @@ elif [ -n "${DES_PGO:-}" ]; then
   flags="$flags -fprofile-use=$DES_PGO -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin"
 fi
 o2=; [ -n "${DES_PPU_O2_UNITS:-}" ] && o2="-DDS_PPU_O2_UNITS=$DES_PPU_O2_UNITS"
-cmake -S "$DES_ROOT/project" -B "$DES_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Fast \
+# pkg-config sees only the arm64 prefix: on a Mac with Homebrew's spirv-cross (mac/rebuild.sh deps) the SDK's
+# CMakeLists found the host's spirv-cross-c.pc and the link failed on -lspirv-cross-c. The -U below drop a
+# cached host hit (a folder configured before this), so the search runs again.
+export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig:$PREFIX/share/pkgconfig" PKG_CONFIG_PATH=
+cmake -U 'SPVC*' -U 'pkgcfg_lib_SPVC*' -U '__pkg_config_*SPVC*' -S "$DES_ROOT/project" -B "$DES_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Fast \
       -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
       -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=29 \
       -DCMAKE_PREFIX_PATH="$PREFIX" -DCMAKE_FIND_ROOT_PATH="$PREFIX" \

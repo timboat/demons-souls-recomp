@@ -123,13 +123,54 @@ void rss_kb(long* hwm, long* rss) {
     fclose(f);
 }
 
+// The device's heat for the log, beside the memory line: the thermal status (AThermal, API 30: 0 none,
+// 1 light, 2 moderate, 3 severe ... -- the system throttles from 2 or 3 on), the headroom (API 31: 1.0 =
+// at the throttling point; now and forecast in 10 s; NaN when not supported or asked too often), and
+// the battery temperature (tenths of a degree, from the power supply class when it is readable).
+// Looked up at run time: the APK's minimum is API 29. No effect on the game; a test run reads them.
+struct Thermal {
+    void* mgr = nullptr;
+    int (*status)(void*) = nullptr;
+    float (*headroom)(void*, int) = nullptr;
+};
+Thermal thermal_open() {
+    Thermal t;
+    void* lib = dlopen("libandroid.so", RTLD_NOW);
+    if (!lib) return t;
+    typedef void* (*acquire_t)();
+    const auto acquire = (acquire_t)dlsym(lib, "AThermal_acquireManager");
+    t.status = (int (*)(void*))dlsym(lib, "AThermal_getCurrentThermalStatus");
+    t.headroom = (float (*)(void*, int))dlsym(lib, "AThermal_getThermalHeadroom");
+    t.mgr = acquire ? acquire() : nullptr;
+    return t;
+}
+int battery_decidegrees() {
+    FILE* f = fopen("/sys/class/power_supply/battery/temp", "r");
+    if (!f) return -1000;
+    int v = -1000;
+    if (fscanf(f, "%d", &v) != 1) v = -1000;
+    fclose(f);
+    return v;
+}
+
 void* rss_thread(void*) {
+    Thermal th = thermal_open();
     for (;;) {
         sleep(10);
         long hwm, rss;
         rss_kb(&hwm, &rss);
-        fprintf(stderr, "[mem] VmHWM %ld MB, VmRSS %ld MB\n", hwm / 1024, rss / 1024);
-        LOGI("[mem] VmHWM %ld MB, VmRSS %ld MB", hwm / 1024, rss / 1024);
+        char heat[96] = "";
+        if (th.mgr) {
+            const int st = th.status ? th.status(th.mgr) : -1;
+            const float now = th.headroom ? th.headroom(th.mgr, 0) : -1.0f;
+            const float in10 = th.headroom ? th.headroom(th.mgr, 10) : -1.0f;
+            snprintf(heat, sizeof heat, "; thermal status %d, headroom %.2f (in 10 s %.2f)", st, now, in10);
+        }
+        const int bt = battery_decidegrees();
+        char batt[32] = "";
+        if (bt > -1000) snprintf(batt, sizeof batt, ", battery %.1f C", bt / 10.0);
+        fprintf(stderr, "[mem] VmHWM %ld MB, VmRSS %ld MB%s%s\n", hwm / 1024, rss / 1024, heat, batt);
+        LOGI("[mem] VmHWM %ld MB, VmRSS %ld MB%s%s", hwm / 1024, rss / 1024, heat, batt);
     }
     return nullptr;
 }
@@ -209,6 +250,37 @@ void* pin_thread(void*) {
 // than it needs. Every 100 ms: the mean frame time since the last report; every 5 s the thread list is
 // read again (the game makes threads as it goes) and the session made anew when it changed.
 // DES_PERF_HINT=0 (des.ini) turns it off; the target is one frame of DES_FPS.
+//
+// DES_ADPF_ACTUAL (des.ini): what is reported as a frame's work. "wall" (the default) is the mean time
+// between presents. With the frame rate held that is always the target, however little work the frame
+// took, so the session never lets the clocks come down: a held 30 fps costs as much power as a frame
+// that only just makes it. "cpu" reports, while frames are on time, the CPU time the busiest thread of
+// the process used per frame, so the clocks come down to what the work needs; a frame late by more
+// than 5% still reports its wall time, which raises them again. (inFAMOUS 1's Android port reports CPU
+// time alone; Demon's Souls' frame is a chain of threads taking turns, so one thread's CPU time is less
+// than the frame's path through them, and wall time has to stay the guard that holds the frame rate.)
+
+// CPU time of a thread of this process, in ns; -1 if it is gone. MAKE_THREAD_CPUCLOCK(tid,
+// CPUCLOCK_SCHED) from the kernel's posix-timers.h: Linux gives any thread of the process its own clock.
+int64_t thread_cpu_ns(int32_t tid) {
+    const clockid_t cid = (clockid_t)((~(unsigned)tid << 3) | 6u);
+    struct timespec ts;
+    if (clock_gettime(cid, &ts) != 0) return -1;
+    return (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec;
+}
+
+// The work reported for one frame: wall_ns (the mean time between presents) when frames are late by
+// more than 5% of the target, else busiest_cpu_ns (CPU time of the busiest thread per frame) times
+// 1.25 -- the session then aims the clocks at 80% of the frame, a margin so they do not come down
+// until frames start to miss (advice from the inFAMOUS / Resistance ports) -- never above wall_ns and
+// never below 0.1 ms. A busiest_cpu_ns <= 0 (no sample yet) keeps wall_ns.
+int64_t adpf_actual_ns(int64_t wall_ns, int64_t busiest_cpu_ns, int64_t target_ns) {
+    if (busiest_cpu_ns <= 0 || wall_ns * 100 > target_ns * 105) return wall_ns;
+    int64_t a = busiest_cpu_ns + busiest_cpu_ns / 4;
+    if (a > wall_ns) a = wall_ns;
+    return a < 100000 ? 100000 : a;
+}
+
 void* hint_thread(void*) {
     const char* off = getenv("DES_PERF_HINT");
     if (off && *off == '0') return nullptr;
@@ -229,26 +301,38 @@ void* hint_thread(void*) {
     if (fps && !strcmp(fps, "unlimited")) hz = 120;
     if (hz < 20 || hz > 240) hz = 30;
     const int64_t target_ns = 1000000000ll / hz;
+    const char* actual_mode = getenv("DES_ADPF_ACTUAL");
+    const bool cpu_mode = actual_mode && !strcmp(actual_mode, "cpu");
+    fprintf(stderr, "[android] performance hints: frame work reported as %s\n",
+            cpu_mode ? "the busiest thread's CPU time while on time, wall time when late (DES_ADPF_ACTUAL=cpu)"
+                     : "the time between presents");
     void* session = nullptr;
     size_t n_threads = 0;
+    static int32_t tids[512];
+    static int64_t cpu_last[512];   // each thread's CPU time at the previous report (cpu mode)
+    size_t n_tids = 0;
     unsigned frames0 = ppu_boot_frames_presented(), ticks = 0;
     struct timespec t0;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     for (;;) {
         if (ticks++ % 50 == 0) {
-            int32_t tids[512];
+            int32_t now_tids[512];
             size_t n = 0;
             if (DIR* d = opendir("/proc/self/task")) {
                 while (dirent* e = readdir(d))
-                    if (e->d_name[0] != '.' && n < 512) tids[n++] = atoi(e->d_name);
+                    if (e->d_name[0] != '.' && n < 512) now_tids[n++] = atoi(e->d_name);
                 closedir(d);
             }
             if (n && n != n_threads) {
                 if (session) close_session(session);
-                session = create(mgr, tids, n, target_ns);
+                session = create(mgr, now_tids, n, target_ns);
                 fprintf(stderr, "[android] performance hints: %s, %zu threads, target %.1f ms\n",
                         session ? "session" : "no session", n, target_ns / 1e6);
                 n_threads = session ? n : 0;
+            }
+            if (cpu_mode && n) {   // a new list starts every thread's count again
+                for (size_t i = 0; i < n; i++) { tids[i] = now_tids[i]; cpu_last[i] = thread_cpu_ns(now_tids[i]); }
+                n_tids = n;
             }
         }
         usleep(100000);
@@ -256,7 +340,17 @@ void* hint_thread(void*) {
         struct timespec t;
         clock_gettime(CLOCK_MONOTONIC, &t);
         const int64_t dt = (t.tv_sec - t0.tv_sec) * 1000000000ll + (t.tv_nsec - t0.tv_nsec);
-        if (session && frames != frames0 && dt > 0) report(session, dt / (int64_t)(frames - frames0));
+        int64_t busiest = 0;   // the most CPU time one thread used since the previous report
+        for (size_t i = 0; cpu_mode && i < n_tids; i++) {
+            const int64_t c = thread_cpu_ns(tids[i]);
+            if (c < 0) continue;
+            if (cpu_last[i] >= 0 && c - cpu_last[i] > busiest) busiest = c - cpu_last[i];
+            cpu_last[i] = c;
+        }
+        if (session && frames != frames0 && dt > 0) {
+            const int64_t n = (int64_t)(frames - frames0);
+            report(session, cpu_mode ? adpf_actual_ns(dt / n, busiest / n, target_ns) : dt / n);
+        }
         frames0 = frames;
         t0 = t;
     }
@@ -365,10 +459,18 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
     def("VK_DRAW_BATCH", "1");
     def("PS3RECOMP_VK_FULLSCREEN", "1");
     def("RSX_VK_ASYNC_SHADERS", "1");
+    // New textures past ~2 ms a frame are decoded by worker threads, their draws waiting a frame or two,
+    // instead of the frame stalling 100-490 ms on a new area's few hundred (PS3RECOMP_ENG_TEX_ASYNC in
+    // rsx_draw_engine.c). PS3RECOMP_ENG_TEX_ASYNC=0 in des.ini decodes them all inline, as before.
+    def("PS3RECOMP_ENG_TEX_ASYNC", "1");
     def("PS3RECOMP_SPIRV_CACHE", (F + "/cache/spirv").c_str());
     // The SPU command dispatcher (NOTES fixes 145, 150).
     def("DES_DISPQ_BATCH", "1");
     def("SPU_DISPQ_WAIT", "1");
+    // SPU code at round toward zero / flush-to-zero, as the SPU rounds: the single-precision helpers take
+    // one native op per vector instead of the exact emulation (the toolkit's SPU_FLOAT_RZ, bit-identical in
+    // its 446 M-lane test). SPU_FLOAT_RZ=0 in des.ini is the exact emulation.
+    def("SPU_FLOAT_RZ", "1");
     // The cheap report lines (play.sh).
     def("AUDIO_RATE", "1");
     def("DES_STEP_STATS", "1");

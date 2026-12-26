@@ -255,7 +255,8 @@ def tail_left(text):
 # per-function passes
 # ---------------------------------------------------------------------------------------------
 
-FDEF_RE = re.compile(r'^void (?:__attribute__\(\(weak\)\) )?(func_[0-9A-Fa-f]+)\(ppu_context\* ctx\) \{$')
+# weak either side of void: weaken_lifted.py-style tools write "__attribute__((weak)) void" (the PES 2013 port)
+FDEF_RE = re.compile(r'^(?:__attribute__\(\(weak\)\) )?void (?:__attribute__\(\(weak\)\) )?(func_[0-9A-Fa-f]+)\(ppu_context\* ctx\) \{$')
 
 # --- cs: dead callee-saved register spills ---------------------------------------------------
 CS_DECL_RE = re.compile(r'^\s+uint64_t _cs_(\d+) = ctx->gpr\[\1\];$')

@@ -161,6 +161,11 @@ export GCM_NO_TITLE_RECYCLE=1 PS3_NP_STRICT_OFFLINE=1 SPU_INTERP_UNLIFTED=1 SPUR
 # Windows because it was only measured there). On an M2 Pro: the same 60 fps with about half a core
 # less (NOTES fix 301). SPU_DISPQ_WAIT=0 is the old spin.
 export SPU_DISPQ_WAIT="${SPU_DISPQ_WAIT:-1}"
+# SPU code runs with the arm64 FPU at round toward zero and flush-to-zero, as the SPU rounds, so the
+# single-precision helpers use one native op per vector instead of the exact emulation (the toolkit's
+# SPU_FLOAT_RZ, bit-identical in its 446 M-lane test; Havok and the animation jobs are SPU float work).
+# SPU_FLOAT_RZ=0 is the exact emulation.
+export SPU_FLOAT_RZ="${SPU_FLOAT_RZ:-1}"
 # cellSpursJoinTaskset waits for a shut-down taskset's jobs. Windows / Linux give up after 3 s (NOTES fix 159); the Mac
 # keeps fix 305's wait without a limit, which is what was tested here. PS3RECOMP_JOIN_WAIT_MS=3000 gives the Mac the limit.
 export PS3RECOMP_JOIN_WAIT_MS="${PS3RECOMP_JOIN_WAIT_MS:-0}"
