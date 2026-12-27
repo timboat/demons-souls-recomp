@@ -1,6 +1,7 @@
 # Release downloads: one ZIP per platform (Windows with the launcher already in it, macOS, Linux), and the
 # Windows launcher on its own as DemonsSoulsLauncher-Windows.exe (setup/update.py's launcher step puts it into git
-# clones). They hold no game code: the game is still built on each player's PC from their own disc.
+# clones). The Linux ZIP has the same launcher as an AppImage (launcher-linux.yml), also on its own as
+# DemonsSoulsLauncher-Linux.AppImage. They hold no game code: the game is still built on each player's PC from their own disc.
 # DemonsSoulsLauncher.exe is the Tauri launcher (mac/launcher), built here so the exe carries no paths or names from
 # anyone's PC. Runs when a release is published, or by hand for an existing tag.
 name: Release downloads
@@ -91,8 +92,13 @@ jobs:
           path: mac/launcher/out/DemonsSoulsLauncher.exe
           if-no-files-found: error
 
+  launcher-linux:
+    uses: ./.github/workflows/launcher-linux.yml
+    with:
+      tag: ${{ github.event.release.tag_name || inputs.tag }}
+
   assets:
-    needs: launcher-windows
+    needs: [launcher-windows, launcher-linux]
     runs-on: windows-2022
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
@@ -105,6 +111,10 @@ jobs:
         with:
           name: launcher-windows
           path: tauri
+      - uses: actions/download-artifact@v4
+        with:
+          name: launcher-linux
+          path: tauri-linux
 
       - name: One ZIP per platform (Windows with the launcher in it, macOS, Linux)
         shell: pwsh
@@ -116,7 +126,7 @@ jobs:
           #   DemonsSoulsRecomp-<tag>-Windows.zip   no linux/ or mac/; DemonsSoulsLauncher.exe added
           #   DemonsSoulsRecomp_<tag>-macOS.zip     no linux/ and no .bat files
           #   DemonsSoulsRecomp_<tag>-Linux.zip     no mac/ (except mac/setup_steps.py, which linux/native/build.sh
-          #                                         runs) and no .bat files
+          #                                         runs) and no .bat files; DemonsSoulsLauncher.AppImage added
           # The launcher's "Check for updates" (setup/update.py) takes a "DemonsSoulsRecomp-*.zip"; older copies take
           # the FIRST such name, so only the Windows ZIP may start that way (hence the "_" in the other two).
           # Every file is dated a day back: ZIP times have no time zone, and this runner's UTC times unpacked hours
@@ -128,6 +138,8 @@ jobs:
           files = [(i.filename[len('src/'):], i, src.read(i)) for i in src.infolist() if not i.is_dir()]
           launcher = open('tauri/DemonsSoulsLauncher.exe', 'rb').read()
           assert b'WebView2' in launcher   # setup/runstate.py is_tauri_launcher's test
+          appimage = open('tauri-linux/DemonsSoulsLauncher-x86_64.AppImage', 'rb').read()
+          assert appimage[:4] == b'\x7fELF' and appimage[8:11] == b'AI\x02'   # a type 2 AppImage
           PAD_MAP = 'linux/native/input.toml'   # android/push_game.sh pushes it from every download
           # The Windows ZIP has linux/ too: the updater of v2026.12.17 and older takes that ZIP on Linux as well
           # (docs/NOTES.md 489).
@@ -145,6 +157,8 @@ jobs:
               out = [(rel, i.external_attr, data) for rel, i, data in files if keep(rel)]
               if plat == 'Windows':
                   out.append(('DemonsSoulsLauncher.exe', 0, launcher))
+              if plat == 'Linux':
+                  out.append(('DemonsSoulsLauncher.AppImage', 0o100755 << 16, appimage))
               out.append(('VERSION', 0, (tag + '\n').encode()))   # the launcher shows it; updates compare it
               with zipfile.ZipFile(name, 'w', zipfile.ZIP_DEFLATED) as z:
                   for rel, attr, data in out:
@@ -157,7 +171,7 @@ jobs:
                       z.writestr(i, data)
                   names = z.namelist()
                   for n in z.infolist():
-                      if n.filename.endswith(('/install.sh', '/play.sh', '/native/launcher.py')):
+                      if n.filename.endswith(('/install.sh', '/play.sh', '/native/launcher.py', '.AppImage')):
                           assert n.create_system == 3 and n.external_attr >> 16 == 0o100755, (n.filename, n.external_attr)
               bad = [n for n in names if n.lower().endswith(('.elf', '.self', '.sprx', '.sdat', '.pam', '.dcx', '.iso', '.dkey'))]
               assert not bad, bad
@@ -166,7 +180,7 @@ jobs:
                                   'setup/update.py', 'setup/run.py', 'setup/deps.json'],
                       'macOS':   ['mac/install.sh', 'mac/play.sh', 'setup/setup.py'],
                       'Linux':   ['linux/native/install.sh', 'linux/native/play.sh', 'linux/play.sh', 'linux/setup.sh',
-                                  'mac/setup_steps.py', 'setup/setup.py']}[plat]
+                                  'mac/setup_steps.py', 'setup/setup.py', 'DemonsSoulsLauncher.AppImage']}[plat]
               must += ['android/push_game.sh', PAD_MAP]
               crlf = [r for r, _, data in out if data.startswith(b'#!') and b'\r\n' in data.split(b'\n', 1)[0] + b'\n']
               assert not crlf, (plat, 'scripts with CRLF line ends', crlf)
@@ -188,7 +202,8 @@ jobs:
           # the launcher on its own, for git clones (setup/update.py's launcher step, digest-checked); its name must
           # not start with DemonsSoulsRecomp- (older update.py copies take the first such asset)
           Copy-Item tauri/DemonsSoulsLauncher.exe DemonsSoulsLauncher-Windows.exe
-          gh release upload $env:TAG "DemonsSoulsRecomp-$env:TAG-Windows.zip" "DemonsSoulsRecomp_$env:TAG-macOS.zip" "DemonsSoulsRecomp_$env:TAG-Linux.zip" DemonsSoulsLauncher-Windows.exe --clobber
+          Copy-Item tauri-linux/DemonsSoulsLauncher-x86_64.AppImage DemonsSoulsLauncher-Linux.AppImage
+          gh release upload $env:TAG "DemonsSoulsRecomp-$env:TAG-Windows.zip" "DemonsSoulsRecomp_$env:TAG-macOS.zip" "DemonsSoulsRecomp_$env:TAG-Linux.zip" DemonsSoulsLauncher-Windows.exe DemonsSoulsLauncher-Linux.AppImage --clobber
           if ($LASTEXITCODE) { exit 1 }
 
   # Building on an Android handheld (docs/ANDROID.md): the script a player runs in Termux, and the "shell" APK,

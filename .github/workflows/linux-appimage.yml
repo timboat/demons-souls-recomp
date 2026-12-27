@@ -36,6 +36,10 @@ jobs:
         run: python3 setup/selftest_patches.py
       - name: tools/lift_opt.py unit tests (the lifter-output rewrite the Windows, Linux and Android builds use)
         run: python3 tools/tests/test_lift_opt.py
+      - name: Setup and updates on Linux (file modes, the launcher's AppImage)
+        run: |
+          python3 setup/tests/test_linux_launcher.py
+          python3 setup/tests/test_kit_copy.py
 
   appimage:
     permissions:

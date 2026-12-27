@@ -6,15 +6,18 @@ BUILD.bat, which rebuilds what changed. A git clone updates with git pull instea
   update.py --check            prints latest=<tag>, current=<tag or unknown>, note=<line>... ; exit 1 on error
   update.py --install          downloads the newest release and copies it over this folder
   update.py --install --zip F --tag T   the same from a ZIP on disk (tests)
+  update.py --launcher [--newest]       Linux, from linux/native/build.sh: the launcher window's program if this folder
+                               has none (--newest: also a newer one); never an error
 
 The launcher's own path is setup/run.py update --check / --install (the progress protocol, never a build: the
 rebuild runs as a new process with the new build.py). Its last step, update_launcher(), puts the newest release's
-DemonsSoulsLauncher-Windows.exe in this folder (git clones never get the release ZIP; DES_KEEP_LAUNCHER=1: never).
+DemonsSoulsLauncher-Windows.exe in this folder (git clones never get the release ZIP; DES_KEEP_LAUNCHER=1: never), on
+Linux beside a native build DemonsSoulsLauncher-Linux.AppImage.
 
 Only the kit's own files are written: game\\, port\\, deps\\, .venv\\, saves, logs and settings are not in the ZIP
 and are never touched. VERSION (written last) says which release this folder now has.
 """
-import hashlib, json, os, re, sys, time, urllib.request, zipfile
+import hashlib, json, os, platform, re, sys, time, urllib.request, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kit_copy                                                  # noqa: E402
 import netcert                                                   # noqa: E402
@@ -28,6 +31,8 @@ API = f'https://api.github.com/repos/{REPO}/releases/latest'
 VERSION = os.path.join(ROOT, 'VERSION')
 LAUNCHER_ASSET = 'DemonsSoulsLauncher-Windows.exe'   # the Tauri launcher, built by CI (release.yml)
 LAUNCHER = 'DemonsSoulsLauncher.exe'
+LINUX_ASSET = 'DemonsSoulsLauncher-Linux.AppImage'   # the same window for Linux (launcher-linux.yml), x86-64 only
+LINUX_LAUNCHER = 'DemonsSoulsLauncher.AppImage'      # linux/native/launcher.py starts it when it is there
 CLASSIC = 'DemonsSoulsLauncher-classic.exe'          # the Win32 launcher of releases before NOTES fix 347
 # never written, even if a ZIP had them: what SETUP makes on this PC and what the player keeps
 KEEP = {'game', 'game_remaster', 'game_mod', 'game_bossrush', 'game_coop', 'updates', 'bossrush', 'port', 'deps', '.venv', '.git', 'hdd0',
@@ -243,6 +248,9 @@ def sha256_file(path):
 
 def _still(root):
     """What the player has when the launcher was not downloaded."""
+    if os.name != 'nt':
+        return ('keeping this one' if os.path.isfile(os.path.join(root, LINUX_LAUNCHER)) else
+                'linux/native/launcher.py opens its own simpler window')
     if os.path.isfile(os.path.join(root, LAUNCHER)):
         return 'keeping this one'
     return 'this folder has no launcher yet. PLAY.bat starts the game, and the next BUILD.bat tries again'
@@ -309,34 +317,63 @@ def ensure_launcher(root=None):
         say(f'  launcher: not updated ({e}); {_still(root)}')
 
 
+def launcher_here(root):
+    """(file in this folder, release asset, None) of this system's launcher window, or (None, None, why there is none)."""
+    if os.name == 'nt':
+        return LAUNCHER, LAUNCHER_ASSET, None
+    if not sys.platform.startswith('linux') or platform.machine().lower() not in ('x86_64', 'amd64'):
+        return None, None, 'the launcher download is for Windows and Linux PCs'
+    if not os.path.isdir(os.path.join(root, 'port', 'build_linux')):   # the Proton kit has no use for it
+        return None, None, 'the launcher window for Linux works with the native build only'
+    return LINUX_LAUNCHER, LINUX_ASSET, None
+
+
+def linux_launcher(newest=False, root=None):
+    """linux/native/build.sh, after a good build: a git clone has no launcher window, and git pull brings no newer one.
+    newest: the build belongs to an update. Whatever goes wrong here, the game is built and launcher.py works."""
+    root = root or ROOT
+    try:
+        if newest or not os.path.isfile(os.path.join(root, LINUX_LAUNCHER)):
+            why = update_launcher(root=root)
+            if why and why != 'offline':
+                say(f'  launcher: {why}')
+    except Exception as e:   # noqa: BLE001
+        say(f'  launcher: not updated ({e}); {_still(root)}')
+    return 0
+
+
 def update_launcher(rel=None, root=None):
     """The protocol's 'launcher' step (after an install's build, and after update --install): the newest release's
     DemonsSoulsLauncher-Windows.exe (checked against its digest) as this folder's DemonsSoulsLauncher.exe, through
     put() (it copes with the running launcher). Release ZIPs carry it already; this is for git clones, which have no
-    launcher otherwise. A classic launcher beside it goes (remove_classic). Offline, or no such asset: skipped with a
+    launcher otherwise. A classic launcher beside it goes (remove_classic). Linux: launcher_here's names. Offline, or no such asset: skipped with a
     message, never an error. Returns None when it is current or was written, else why it was skipped."""
     root = root or ROOT
-    if os.name != 'nt':
-        return 'the launcher download is for Windows'
+    name, asset, why = launcher_here(root)
+    if why:
+        return why
     if os.environ.get('DES_KEEP_LAUNCHER', '').strip() == '1':
         return 'DES_KEEP_LAUNCHER=1'
     try:
         rel = rel or release()
-        a = next((a for a in rel.get('assets', []) if a.get('name') == LAUNCHER_ASSET), None)
+        a = next((a for a in rel.get('assets', []) if a.get('name') == asset), None)
     except Exception as e:   # noqa: BLE001 -- offline is fine here
         progress.msg(f'Could not check for a newer launcher ({e}); {_still(root)}.', 'warn')
         say(f'  launcher: not checked ({e}); {_still(root)}')
         return 'offline'
     if not a or not digest(a):
-        say(f'  launcher: the newest release has no {LAUNCHER_ASSET}; {_still(root)}')
-        return f'the newest release has no {LAUNCHER_ASSET}'
-    dest = os.path.join(root, LAUNCHER)
+        say(f'  launcher: the newest release has no {asset}; {_still(root)}')
+        return f'the newest release has no {asset}'
+    dest = os.path.join(root, name)
     if sha256_file(dest) == digest(a):
         say('  launcher: up to date')
-        remove_classic(root)
+        if os.name == 'nt':
+            remove_classic(root)
+        elif not os.access(dest, os.X_OK):
+            os.chmod(dest, 0o755)
         return None
     import dl
-    tmp = os.path.join(root, 'deps', LAUNCHER_ASSET)
+    tmp = os.path.join(root, 'deps', asset)
     try:
         dl.fetch(a['browser_download_url'], tmp, digest(a), 'DemonsSoulsLauncher', 'launcher', size=a.get('size'),
                  timeout=120)
@@ -353,10 +390,11 @@ def update_launcher(rel=None, root=None):
             os.remove(tmp)
         except OSError:
             pass
-    put(dest, data)
-    progress.check_written(dest, LAUNCHER)
-    say(f'  launcher: {LAUNCHER} is now the one of {rel.get("tag_name", "the newest release")}')
-    remove_classic(root)
+    put(dest, data, 0o755)
+    progress.check_written(dest, name)
+    say(f'  launcher: {name} is now the one of {rel.get("tag_name", "the newest release")}')
+    if os.name == 'nt':
+        remove_classic(root)
     return None
 
 
@@ -369,6 +407,8 @@ if __name__ == '__main__':
         except Exception:
             pass
     a = sys.argv[1:]
+    if '--launcher' in a:
+        sys.exit(linux_launcher('--newest' in a))
     if '--check' in a:
         sys.exit(check())
     if '--install' in a:

@@ -40,6 +40,9 @@
 /DemonsSoulsLauncher-classic.exe
 /DemonsSoulsLauncher.exe.old
 /DemonsSoulsLauncher.app/
+# the same window for Linux, from the release
+/DemonsSoulsLauncher.AppImage
+/DemonsSoulsLauncher.AppImage.new
 /launcher.ini
 /update_pending.txt
 *.iso

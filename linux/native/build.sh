@@ -257,6 +257,7 @@ for s in $steps; do
       # What this build was made from: play.sh and the launcher compare it and say when an update is not built yet
       mkdir -p "$DES_BUILD/built"
       cp "$DES_ROOT"/patches/ps3recomp-local.patch "$DES_ROOT"/patches/lifted-code*.patch "$DES_BUILD/built/"
+      updated=; if [ -f "$DES_ROOT/port/.update_pending" ]; then updated=1; fi
       rm -f "$DES_ROOT/port/.update_pending"
     fi
     # The keyboard / mouse button icons, from this copy of the game (NOTES fixes 91, 134). Never stops the
@@ -268,6 +269,9 @@ for s in $steps; do
       "$VPY" "$DES_ROOT/tools/make_item_catalog.py" --game "$DES_ROOT/game" \
         --gamedata "${PS3_GAMEDATA_ROOT:-$DES_ROOT/gamedata}" ||
         echo "  mod menu item list not made; its Items page stays empty, the game is not affected"
+      # the launcher window's program (DemonsSoulsLauncher.AppImage), from the newest release: a git clone has none, and
+      # git pull brings no newer one. Never stops the build: launcher.py has its own window.
+      "$VPY" "$DES_ROOT/setup/update.py" --launcher ${updated:+--newest} || true
       # what only the setup needed goes; the compiler, the venv, deps/ps3recomp and port/ stay for updates
       "$VPY" "$DES_ROOT/setup/cleanup.py" || true
     fi ;;
