@@ -646,6 +646,16 @@ def md_runs(text):
     return [(part, i % 2 == 1) for i, part in enumerate(text.split('**')) if part]
 
 
+def open_page(win, root, first, scroll=None):
+    """A window opened from the launcher takes the focus at once, on its item `first`, so a controller works it: up /
+    down scroll `scroll` where the window is mainly text (left / right move between its buttons), B closes it."""
+    win.transient(root)
+    win.page_scroll = scroll
+    win.bind('<Escape>', lambda e: win.destroy())
+    first.focus_set()
+    return win
+
+
 def show_credits(root):
     """The Credits window (GitHub #67): docs/CREDITS.md, read when it opens, with buttons to the guides."""
     import tkinter as tk
@@ -690,9 +700,9 @@ def show_credits(root):
     for label, url in (('Project page', REPO_URL), ('README', REPO_URL + '#readme'), ('Guides', REPO_URL + '/tree/main/docs'),
                        ('Development log', REPO_URL + '/blob/main/docs/NOTES.md'), ('Issues', REPO_URL + '/issues')):
         ttk.Button(btns, text=label, command=lambda u=url: webbrowser.open(u)).pack(side='left', padx=(0, 6))
-    ttk.Button(btns, text='Close', command=win.destroy).pack(side='right')
-    win.bind('<Escape>', lambda e: win.destroy())
-    return win
+    b_close = ttk.Button(btns, text='Close', command=win.destroy)
+    b_close.pack(side='right')
+    return open_page(win, root, b_close, box)
 
 
 def trophy_list(root=ROOT):
@@ -760,10 +770,11 @@ def show_trophies(root_win):
         bar.pack(side='top', fill='x', padx=14, pady=(0, 8))
     btns = ttk.Frame(win, padding=(12, 8))
     btns.pack(side='bottom', fill='x')
-    ttk.Button(btns, text='Close', command=win.destroy).pack(side='right')
+    b_close = ttk.Button(btns, text='Close', command=win.destroy)
+    b_close.pack(side='right')
     if note:
         ttk.Label(win, text=note, wraplength=620, padding=14).pack(side='top', fill='x')
-        return win
+        return open_page(win, root_win, b_close)
     box = tk.Text(win, wrap='word', padx=10, pady=6, relief='flat', cursor='arrow', font=base)
     bar2 = ttk.Scrollbar(win, orient='vertical', command=box.yview)
     box.configure(yscrollcommand=bar2.set)
@@ -796,8 +807,7 @@ def show_trophies(root_win):
         box.insert('end', '   ' + when + '\n', () if t['at'] else ('muted',))
         box.insert('end', ('Keep playing to find out.' if secret else t['detail']) + '\n', ('muted', 'desc'))
     box.configure(state='disabled')
-    win.bind('<Escape>', lambda e: win.destroy())
-    return win
+    return open_page(win, root_win, b_close, box)
 
 
 def show_saves(root_win, can_change, say):
@@ -889,13 +899,14 @@ def show_saves(root_win, can_change, say):
 
     btns = ttk.Frame(win, padding=(12, 0, 12, 12))
     btns.pack(side='bottom', fill='x')
-    for text, cmd in (('Make a backup', backup), ('Restore selected', restore), ('Export .zip...', export),
+    b_backup = ttk.Button(btns, text='Make a backup', command=backup)
+    b_backup.pack(side='left', padx=(0, 6))
+    for text, cmd in (('Restore selected', restore), ('Export .zip...', export),
                       ('Import .zip...', import_)):
         ttk.Button(btns, text=text, command=cmd).pack(side='left', padx=(0, 6))
     ttk.Button(btns, text='Close', command=win.destroy).pack(side='right')
-    win.bind('<Escape>', lambda e: win.destroy())
     fill()
-    return win
+    return open_page(win, root_win, b_backup)
 
 
 def show_updates(root_win, start_install, can_change):
@@ -920,14 +931,15 @@ def show_updates(root_win, start_install, can_change):
     b_check.pack(side='left')
     b_install = ttk.Button(btns, text='Install and rebuild', state='disabled')
     b_install.pack(side='left', padx=6)
-    ttk.Button(btns, text='Close', command=win.destroy).pack(side='right')
+    b_close = ttk.Button(btns, text='Close', command=win.destroy)
+    b_close.pack(side='right')
     if os.environ.get('APPIMAGE'):
         # the AppImage copies its own bundled scripts over the data folder at every start: an update installed here
         # would be undone, so a new version is a new AppImage download
         b_check.configure(state='disabled')
         info.set('This is the AppImage: to update, download the newest AppImage from the releases page '
                  '(github.com/timboat/demons-souls-recomp/releases). Your saves and the built game are kept.')
-        return
+        return open_page(win, root_win, b_close)
 
     def show(text, body=''):
         info.set(text)
@@ -939,6 +951,7 @@ def show_updates(root_win, start_install, can_change):
     def check():
         b_check.configure(state='disabled')
         b_install.configure(state='disabled')
+        b_close.focus_set()     # a disabled item cannot keep the focus
         show('Asking for the newest version...')
 
         def work():
@@ -961,6 +974,7 @@ def show_updates(root_win, start_install, can_change):
             what += ' It has changes of its own, so an update may stop at a conflict.'
         show(what + (' An update is available.' if i['available'] else ' It is up to date.'), i['notes'])
         b_install.configure(state='normal' if i['available'] else 'disabled')
+        (b_install if i['available'] else b_close).focus_set()
 
     def install():
         i = st['info']
@@ -972,8 +986,7 @@ def show_updates(root_win, start_install, can_change):
             start_install(i['kind'])
     b_check.configure(command=check)
     b_install.configure(command=install)
-    win.bind('<Escape>', lambda e: win.destroy())
-    return win
+    return open_page(win, root_win, b_check, notes)
 
 
 def show_mods(root_win):
@@ -995,9 +1008,9 @@ def show_mods(root_win):
         box.insert('end', '%s   (%.1f MB)' % (m['name'], m['size'] / 1048576.0))
     if not mods:
         box.insert('end', 'No mod archives in mods/ yet.')
-    ttk.Button(win, text='Close', command=win.destroy).pack(side='bottom', anchor='e', padx=12, pady=12)
-    win.bind('<Escape>', lambda e: win.destroy())
-    return win
+    b_close = ttk.Button(win, text='Close', command=win.destroy)
+    b_close.pack(side='bottom', anchor='e', padx=12, pady=12)
+    return open_page(win, root_win, b_close, box)
 
 
 class Gamepads:
@@ -1046,7 +1059,8 @@ class Gamepads:
             os.close(fd)
             return None
         try:
-            vendor = open('/sys/class/input/%s/device/id/vendor' % os.path.basename(path)).read().strip()
+            with open('/sys/class/input/%s/device/id/vendor' % os.path.basename(path)) as f:
+                vendor = f.read().strip()
         except OSError:
             vendor = ''
         return {'fd': fd, 'buttons': buttons, 'axes': dict(enumerate(am[:na])), 'val': {}, 'dpad': set(),
@@ -1479,6 +1493,7 @@ def main_window(steam=False):
         box.bind('<<ComboboxSelected>>',
                  lambda _e, lv=lv, key=key, back=dict(choices): v[key].set(back.get(lv.get(), 'off')))
         row += 1
+    opts.columnconfigure(0, pad=12)     # the longest label does not touch its box
     opts.columnconfigure(1, weight=1)
 
     # --- QoL fixes: options that change how the original game plays (off by default) ------------------------
@@ -1737,7 +1752,8 @@ def main_window(steam=False):
                 subprocess.call(['pkill', '-TERM', '-f', '^' + EXE + ' '])
 
     def open_path(p):
-        os.makedirs(p, exist_ok=True)
+        if not os.path.isfile(p):       # input.toml is a file; a folder may not be there yet
+            os.makedirs(p, exist_ok=True)
         subprocess.Popen(['xdg-open', p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def add_menu_entry():
@@ -1776,12 +1792,12 @@ def main_window(steam=False):
         run('steam', [sys.executable or 'python3', os.path.join(HERE, 'steam.py'), 'add', '--restart-steam'],
             dict(os.environ), on_done=done)
 
-    menu.add_command(label='Saves: backups, restore, .zip...',
+    menu.add_command(label='Saves (backups, restore, .zip)...',
                      command=lambda: show_saves(root, lambda: not busy(), log))
     menu.add_command(label='Saves folder', command=lambda: open_path(os.path.join(ROOT, 'gamedata')))
-    menu.add_command(label='Mods in mods/ (list)...', command=lambda: show_mods(root))
+    menu.add_command(label='Installed mods...', command=lambda: show_mods(root))
     menu.add_command(label='Logs folder', command=lambda: open_path(LOGS))
-    menu.add_command(label='Mods folder (put mod archives here; see mods/README.txt)',
+    menu.add_command(label='Mods folder (put mod archives here)',
                      command=lambda: open_path(os.path.join(ROOT, 'mods')))
     menu.add_command(label='Keyboard and mouse keys (input.toml)',
                      command=lambda: open_path(os.path.join(HERE, 'input.toml')))
@@ -1845,6 +1861,18 @@ def main_window(steam=False):
                 T('event', 'generate', path, '<<ComboboxSelected>>')
         else:
             move_focus(path, step > 0)      # buttons in a row, and the yes / no of a question
+
+    def list_move(path, step):
+        """Up / down in a list of saves or backups: the next row; False past its first or last one."""
+        tree = root.nametowidget(path)
+        rows, sel = tree.get_children(), tree.selection()
+        i = rows.index(sel[0]) + step if sel and sel[0] in rows else (0 if step > 0 else len(rows) - 1)
+        if not 0 <= i < len(rows):
+            return False
+        tree.selection_set(rows[i])
+        tree.focus(rows[i])
+        tree.see(rows[i])
+        return True
 
     def open_more():
         more.update_idletasks()
@@ -1916,10 +1944,16 @@ def main_window(steam=False):
     def target():
         """The item an action is for: the keyboard focus, or (from Steam) the one Tk keeps for the window."""
         path = str(T('focus'))
-        if path or not steam:
+        if not steam:
             return path     # nothing focused outside Steam: another program has the keyboard, and the pad
         grab = str(T('grab', 'current'))
-        return str(T('focus', '-lastfor', grab if grab and grab != '.' else '.'))
+        if path and grab:
+            return path
+        pages = [w for w in root.winfo_children() if w.winfo_class() == 'Toplevel' and w.winfo_viewable()]
+        top = grab if grab and grab != '.' else str(pages[-1]) if pages else '.'     # the page opened last is on top
+        if path and str(T('winfo', 'toplevel', path)) == top:
+            return path
+        return str(T('focus', '-lastfor', top))
 
     def nav(act, src='pad'):
         """One controller (or arrow key) action on the item that has the focus."""
@@ -1939,11 +1973,20 @@ def main_window(steam=False):
             if not dialog:
                 do_play()
         elif act in ('up', 'down'):
-            move_focus(path, act == 'down')
+            step = 1 if act == 'down' else -1
+            page_win = root.nametowidget(str(T('winfo', 'toplevel', path))) if dialog and not T('grab', 'current') else None
+            text = getattr(page_win, 'page_scroll', None)
+            if text is not None:
+                text.yview_scroll(3 * step, 'units')
+            elif cls != 'Treeview' or not list_move(path, step):
+                move_focus(path, step > 0)
         elif act in ('left', 'right'):
             change(path, 1 if act == 'right' else -1)
         elif act == 'b':
-            if dialog:
+            if dialog and not T('grab', 'current'):
+                root.nametowidget(str(T('winfo', 'toplevel', path))).destroy()      # a page (open_page)
+            elif dialog:
+                T('focus', '-force', path)      # Tk drops a key for a window without the keyboard focus
                 T('event', 'generate', path, '<Escape>')
         elif act == 'a':
             if path == str(more):
@@ -1988,7 +2031,7 @@ def main_window(steam=False):
         return handler
     # Up / Down move between items everywhere (a read-only combobox would open its list on Down); Left / Right
     # change the choice where there is one, and stay the cursor keys in the name field; Return presses.
-    for cls in ('TButton', 'TCheckbutton', 'TRadiobutton', 'TCombobox', 'TMenubutton', 'TEntry', 'Button'):
+    for cls in ('TButton', 'TCheckbutton', 'TRadiobutton', 'TCombobox', 'TMenubutton', 'TEntry', 'Treeview', 'Button'):
         root.bind_class(cls, '<Up>', key('up'))
         root.bind_class(cls, '<Down>', key('down'))
     for cls in ('TButton', 'TCheckbutton', 'TRadiobutton', 'TCombobox', 'TMenubutton', 'Button'):
