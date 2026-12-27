@@ -230,7 +230,7 @@ shortcut). Without the launcher, set the switches before running `PLAY.bat`.
 | *Game* | `DES_GAME=game_remaster\|game_mod`, `DES_BOSS_RUSH=1`, `DES_RANDOM=items\|enemies\|both` | the PC Remaster mod, your imported models, [boss rush](#boss-rush) or the [randomiser](#randomiser) |
 | *Skip the intro* | `DES_SKIP_INTRO=1` | starts at PRESS START; story movies still play |
 | *(Extra settings only)* | `DES_SKIP_NOTICE=1` | the auto-save notice at start is not shown, the logos and the opening movie still are (*Skip the intro* skips the notice too) |
-| *(Extra settings only)* | `DES_SPEED=0` | turns off most of the quicker code for breaking objects, explosions and particles (Windows, all discs; on by default). Try it if something moves or looks wrong there, and please report it, also when it makes no difference: some of it is chosen when the game is built ([build options](#troubleshooting)) |
+| *(Extra settings only)* | `DES_SPEED=0` | turns off most of the quicker code for breaking objects, explosions and particles (Windows and native Linux, all discs; on by default). Try it if something moves or looks wrong there, and please report it, also when it makes no difference: some of it is chosen when the game is built ([build options](#troubleshooting)) |
 | *QoL Fixes: Easy mode* | `DES_EASY=1` | hits take half your HP (F7 in game; `DES_EASY_DAMAGE=1-99` sets the percent) |
 | *QoL Fixes: Mana regen* | `DES_MANA_REGEN=1` | 3 MP a second while alive (`DES_MANA_REGEN_RATE` = MP a minute) |
 | *QoL Fixes: OmniRoll* | `DES_OMNIROLL=1` | locked on, you roll where the stick points instead of in 4 directions ([mods](#mods)) |

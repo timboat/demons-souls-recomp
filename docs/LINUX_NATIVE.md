@@ -188,6 +188,7 @@ so it closes for a moment and opens again. The first change keeps a copy of the 
 (`shortcuts.vdf.before-demons-souls`).
 
 `linux/native/play.sh` settings (environment): `DES_FPS=60|30|unlimited` (default 60),
+`DES_SPEED=0` (turns off the quicker code for breaking objects, physics, particles and drawing; on by default),
 `DES_FULLSCREEN=0|1` (default 1 on a Deck), `DES_MOVIES=0|1`, `DES_NAME`, `DES_GAME=game_remaster`,
 `DES_BOSS_RUSH=1` and `DES_BR_SOULS`, `DES_SKIP_INTRO=1`, `DES_SKIP_NOTICE=1` (only the auto-save notice), `DES_GOD=1`, `DES_EASY=1` (attacks that hit you take half
 as much HP), `DES_OMNIROLL=1` (locked-on rolls follow the stick: the OmniRoll mod, built in), `DES_MANA_REGEN=1` (MP comes back over time), `DES_LOG=1`,
