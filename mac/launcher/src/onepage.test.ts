@@ -223,8 +223,11 @@ describe("the classic launcher's Windows-only choices (launcher.ini)", () => {
 
 describe("Windows (the build has no SDL, Metal or texture packs)", () => {
   it("hides those rows there and offers its own cards", () => {
-    for (const id of ["vsync", "display", "show-fps", "game-window-icon", "mods-section", "input-mode", "mouse-on", "stall-sample", "controls-test", "report-card"])
+    for (const id of ["mods-section", "input-mode", "mouse-on", "stall-sample", "controls-test", "report-card"])
       expect(byId(id)!.closest("[data-os]")?.getAttribute("data-os"), id).toBe("macos linux");
+    // the Linux build has none of these either
+    for (const id of ["vsync", "display", "show-fps", "game-window-icon", "upscale-mode"].filter((i) => byId(i)))
+      expect(byId(id)!.closest("[data-os]")?.getAttribute("data-os"), id).toBe("macos");
     for (const id of ["textures-open-win", "repair-win", "report-win", "win-keys", "win-keys-reset"])
       expect(byId(id)!.closest("[data-os]")?.getAttribute("data-os"), id).toBe("windows");
   });
@@ -243,5 +246,23 @@ describe("Windows (the build has no SDL, Metal or texture packs)", () => {
     setLang("en");
     setOs("macos");
     expect(bad).toEqual([]);
+  });
+});
+
+describe("Linux", () => {
+  it("says nothing about the Mac in the words it shows", () => {
+    setOs("linux");
+    const bad: string[] = [];
+    const shown = Array.from(doc.querySelectorAll<HTMLElement>("[data-i18n]")).filter((e) => !e.closest("[data-os]") || /linux/.test(e.closest("[data-os]")!.getAttribute("data-os")!));
+    for (const l of ["en", "pt-BR"] as const) {
+      setLang(l);
+      for (const e of shown) {
+        const s = t(e.dataset.i18n as Key);
+        if (/\bMac\b|macOS|mac\/|Cmd\b|MetalFX|\bMetal\b|Finder|\bDock\b/.test(s) && !/credits|^unsupported\./.test(e.dataset.i18n!)) bad.push(`${l} ${e.dataset.i18n}: ${s}`);
+      }
+    }
+    setLang("en");
+    setOs("macos");
+    expect(bad.join("\n")).toBe("");
   });
 });
