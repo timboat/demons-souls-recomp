@@ -706,3 +706,27 @@ fn linux_only_options() {
     // the game's own thread name, which pgrep -x sees
     assert_eq!(platform::game_process(), "ppu main");
 }
+
+/// By hand, on a kit that is built: the rebuild as Updates starts it, from inside the AppImage's environment
+/// (its AppRun's variables set, APPDIR too, DES_ROOT = the kit). build.sh must see none of it and succeed.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore]
+fn a_rebuild_from_the_appimage() {
+    let appdir = std::env::var("APPDIR").expect("APPDIR");
+    let root = PathBuf::from(std::env::var("DES_ROOT").expect("DES_ROOT"));
+    assert!(std::env::vars().any(|(k, v)| k == "LD_LIBRARY_PATH" && v.contains(&appdir)), "not the AppImage's environment");
+    let mut cmd = rebuild_command(&root, &["build".to_string()], None);
+    let child = cmd.current_dir(&root).env("PATH", tool_path()).env_remove("DES_ROOT").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    thread::sleep(std::time::Duration::from_millis(700));
+    let proc = PathBuf::from(format!("/proc/{}", child.id()));
+    let what = String::from_utf8_lossy(&fs::read(proc.join("cmdline")).unwrap()).replace('\0', " ");
+    let env = String::from_utf8_lossy(&fs::read(proc.join("environ")).unwrap()).into_owned();
+    println!("{what}");
+    assert!(what.contains("build.sh"));
+    let left: Vec<&str> = env.split('\0').filter(|v| v.contains(&appdir) || v.starts_with("LD_LIBRARY_PATH=") || v.starts_with("GTK_THEME=")).collect();
+    let out = child.wait_with_output().unwrap();
+    println!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(left.is_empty(), "{left:?}");
+    assert!(out.status.success());
+}

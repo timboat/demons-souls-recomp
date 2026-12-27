@@ -10,7 +10,7 @@ use crate::proto::{Item, Kind, Reader};
 use crate::win;
 use std::io::Read;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -120,7 +120,7 @@ fn pump(mut r: impl Read, sink: Arc<dyn Sink>, done: Arc<AtomicBool>, order: Arc
 pub fn start(spec: &Spec, sink: Arc<dyn Sink>) -> std::io::Result<Handle> {
     // a request left by an earlier run must not stop this one (the backend deletes it too)
     let _ = std::fs::remove_file(&spec.cancel_file);
-    let mut cmd = Command::new(&spec.program);
+    let mut cmd = crate::platform::command(&spec.program);
     cmd.args(&spec.args).current_dir(&spec.cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     for k in &spec.env_remove {
         cmd.env_remove(k);
@@ -317,7 +317,7 @@ mod tests {
 
     /// tests/fake_backend.py through the runner (when a python is on PATH).
     fn fake(dir: &std::path::Path, extra: &[&str]) -> Option<Spec> {
-        let ok = Command::new("python").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+        let ok = std::process::Command::new("python").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
         if !ok {
             eprintln!("no python: skipped");
             return None;

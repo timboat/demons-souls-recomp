@@ -144,7 +144,7 @@ pub fn free_bytes(p: &Path) -> Option<u64> {
     while !at.exists() {
         at = at.parent()?.to_path_buf();
     }
-    let out = std::process::Command::new("df").arg("-k").arg(&at).output().ok()?;
+    let out = crate::platform::command("df").arg("-k").arg(&at).output().ok()?;
     let t = String::from_utf8(out.stdout).ok()?;
     let kb: u64 = t.lines().nth(1)?.split_whitespace().nth(3)?.parse().ok()?;
     Some(kb * 1024)

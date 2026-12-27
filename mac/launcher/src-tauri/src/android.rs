@@ -5,7 +5,7 @@
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 /// The tested NDK (android/env.sh's DES_NDK_V): where its presence says the tools are there.
@@ -94,7 +94,7 @@ pub fn apk_built(root: &Path) -> bool {
 
 /// Run adb with a time limit (a stuck daemon must not hang the page): its stdout, or None.
 fn adb_out(adb: &Path, args: &[&str], limit: Duration) -> Option<String> {
-    let mut cmd = Command::new(adb);
+    let mut cmd = crate::platform::command(adb);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     crate::no_console(&mut cmd);
     let mut child = cmd.spawn().ok()?;
