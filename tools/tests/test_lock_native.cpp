@@ -8,6 +8,9 @@
 #include <mutex>
 #include <thread>
 #include <vector>
+#ifndef _WIN32
+#include <unistd.h>   // _exit
+#endif
 
 typedef std::chrono::steady_clock Clock;
 static double seconds(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
@@ -138,6 +141,9 @@ struct Spu {
     }
 };
 extern "C" void spu_coh_notify_write(uint32_t a) { for (Spu* s : g_spu) if (s && s->held && s->ea == (a & ~127u)) s->held = false; }
+#ifndef _WIN32   /* Windows: ppu_memory.h aliases it to the one above at link time */
+extern "C" void spu_coh_notify_write_ppu(uint32_t a) { spu_coh_notify_write(a); }
+#endif
 
 /* ------------------------------------------------------------------------------------------------ a PPU thread at a critical section */
 static const uint32_t CS = 0x00100000u, LOOP = 0x00200014u, OTHER = 0x00200104u, LOOP2 = 0x00200204u, GIVEUP = 0x00200314u;
