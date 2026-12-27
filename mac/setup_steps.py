@@ -135,7 +135,8 @@ def step_game(src, key):
         fail('no PS3_GAME/USRDIR/EBOOT.BIN after extraction: is this Demon\'s Souls?')
     ok, why = setup.disc_cleanup.check_extracted(setup.GAME, expected)   # before the marker (see setup.step_game)
     if not ok:
-        fail(f'the game files are incomplete: {why}. Run the install again (the extraction starts over).')
+        fail(f'the game files are incomplete: {why}. Check that the disc image (or the dumped folder) is complete, then run '
+             'the install again (the extraction starts over).')
     try:
         setup.disc_cleanup.write_phase_a(ROOT, kind=kind, image=src, region_key=setup.REGION,
                                          title_id=setup.R['title_id'], expected_sizes=expected,

@@ -585,7 +585,8 @@ def step_game(args, cfg):
         fail('no PS3_GAME/USRDIR/EBOOT.BIN after extraction', 'image_unreadable')
     ok, why = disc_cleanup.check_extracted(GAME, expected)   # before the marker: an incomplete tree is never kept
     if not ok:
-        fail(f'the game files are incomplete: {why}. Run the setup again (the extraction starts over).',
+        fail(f'the game files are incomplete: {why}. Check that the disc image (or the dumped folder) is complete, then run '
+             'the setup again (the extraction starts over).',
              'image_unreadable')
     try:   # what was installed from which file (the one-line .extracted below stays as the Mac launcher reads it)
         disc_cleanup.write_phase_a(ROOT, kind=kind, image=image, region_key=REGION, title_id=R['title_id'],

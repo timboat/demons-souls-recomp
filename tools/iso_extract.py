@@ -24,7 +24,13 @@ def open_image(path):
         if not isos:
             sys.exit(f'{path}: no .iso inside the zip')
         return z.open(max(isos, key=lambda i: i.file_size))
-    return open(path, 'rb')
+    f = open(path, 'rb')
+    if f.read(4) == b'PK\3\4':   # a .zip whose end, with its list of files, is not there
+        f.close()
+        sys.exit(f'{os.path.basename(path)} is incomplete or damaged: it is a .zip without its end. The copy or the '
+                 'download stopped early. Copy the file again and run this again.')
+    f.seek(0)
+    return f
 
 
 class HashingReader:
@@ -148,10 +154,35 @@ def read_meta(f):
     return s0 + f.read((h - 1) * SECT), h
 
 
+def complete_files(path, meta):
+    """iso9660_files(meta), for an image that reaches as far as the files it lists; exits when the image is cut off (a
+    copy or a dump that stopped early). Without this the extraction ran to its end and wrote thousands of empty files."""
+    z = zip_info(path)
+    have = z[1] if z else os.path.getsize(path)
+    try:
+        files = iso9660_files(meta)
+    except (struct.error, IndexError):   # cut off inside the folder lists
+        files = {}
+    pvd = meta[16 * SECT:17 * SECT]
+    if '/PS3_GAME/USRDIR/EBOOT.BIN' in files:
+        need = max(lba * SECT + size for k, (lba, size) in files.items() if size and not k.startswith('/PS3_UPDATE/'))
+    elif pvd[1:6] == b'CD001' and len(pvd) == SECT:   # the folder lists are not all there: the size the volume says
+        need = struct.unpack('<I', pvd[80:84])[0] * SECT
+    else:
+        need = 0
+    if have < need:
+        gb = lambda n: f'{n / 1e9:.2f} GB'
+        sys.exit(f'{os.path.basename(path)} is incomplete. The disc image is {gb(have)}, but its files need at least '
+                 f'{gb(need)}: the copy or the dump stopped early. Copy the image again from the original (or dump the '
+                 'disc again), then run this again.')
+    return files
+
+
 def title_id(path):
-    """The disc's TITLE_ID (PS3_GAME/PARAM.SFO), read from the plain metadata region; None if not there."""
+    """The disc's TITLE_ID (PS3_GAME/PARAM.SFO), read from the plain metadata region; None if not there. Exits when
+    the image is cut off (complete_files)."""
     meta, h = read_meta(open_image(path))
-    e = iso9660_files(meta).get('/PS3_GAME/PARAM.SFO')
+    e = complete_files(path, meta).get('/PS3_GAME/PARAM.SFO')
     if not e or e[0] >= h:
         return None
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'setup'))
@@ -160,10 +191,11 @@ def title_id(path):
 
 
 def probe(path):
-    """(needs_key, check) -- check(key) is True when that key decrypts EBOOT.BIN to a SELF."""
+    """(needs_key, check) -- check(key) is True when that key decrypts EBOOT.BIN to a SELF. Exits when the image is cut
+    off (complete_files)."""
     f = open_image(path)
     meta, HEAD = read_meta(f)
-    files = iso9660_files(meta)
+    files = complete_files(path, meta)
     if '/PS3_GAME/USRDIR/EBOOT.BIN' not in files:
         sys.exit(f'{path}: no PS3_GAME/USRDIR/EBOOT.BIN -- not a PS3 game disc image?')
     lba = files['/PS3_GAME/USRDIR/EBOOT.BIN'][0]
