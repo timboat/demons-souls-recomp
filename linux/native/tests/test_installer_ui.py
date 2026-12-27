@@ -1,7 +1,12 @@
 """The installer window (linux/native/installer.py) on a Steam Deck's 1280x800, driven in a copy of the port that has a
 stand-in build.sh: a failed install, a finished one with the offer to delete the disc image, the discs it names."""
-import os, shutil, subprocess, sys, tempfile, time, tkinter, unittest
+import os, shutil, subprocess, sys, tempfile, time, unittest
 from unittest import mock
+
+try:
+    import tkinter
+except ImportError:     # no Tk (the build container)
+    tkinter = None
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
@@ -37,7 +42,7 @@ def walk(w):
         yield from walk(c)
 
 
-@unittest.skipUnless(os.environ.get('DISPLAY'), 'needs a display')
+@unittest.skipUnless(tkinter and os.environ.get('DISPLAY'), 'needs Tk and a display')
 class Installer(unittest.TestCase):
     def setUp(self):
         self.t = tempfile.mkdtemp()
