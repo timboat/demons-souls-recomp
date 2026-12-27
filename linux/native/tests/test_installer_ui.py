@@ -8,7 +8,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 SHOTS = os.environ.get('DES_TEST_SHOTS')    # a shell command that takes a picture, $1 = its name
 
 BUILD = r'''#!/bin/bash
-[ "$1" = deps ] && exit 0
+here=$(dirname "$0")
+if [ "$1" = deps ]; then
+  [ -n "$FAKE_SLOW" ] && sleep 30
+  [ -z "$FAKE_BOX" ] || [ -f "$here/boxed" ] || { echo "ERROR: missing: clang"; exit 1; }
+  exit 0
+fi
 echo "==> venv"; echo "==> game"
 if [ -n "$FAKE_FAIL" ]; then
   for i in $(seq 40); do echo "line $i of the log"; done
@@ -59,6 +64,36 @@ class Installer(unittest.TestCase):
 
     def test_a_finished_install_keeps_every_button_on_the_screen(self):
         self.drive('finished')
+
+    def test_a_half_made_container_is_completed(self):
+        with open(os.path.join(self.t, 'distrobox'), 'w') as f:
+            f.write('#!/bin/bash\necho "$@" >> %s/calls\n[ "$1" = list ] && echo "id | des-build | Up | arch" || '
+                    'touch %s/linux/native/boxed\n' % (self.t, self.t))
+        os.chmod(f.name, 0o755)
+        self.drive('finished', FAKE_BOX='1', PATH=self.t + ':' + os.environ['PATH'])
+        with open(os.path.join(self.t, 'calls')) as f:
+            calls = f.read()
+        self.assertIn('enter des-build -- sudo sh -c', calls)
+        self.assertIn('pacman -Syu --noconfirm --needed clang', calls)
+        self.assertNotIn('create', calls)
+
+    def test_cancel_in_the_first_step_is_not_a_failure(self):
+        self.drive('cancel', FAKE_SLOW='1')
+
+    def test_the_packages(self):
+        sys.path.insert(0, os.path.join(ROOT, 'linux', 'native'))
+        import installer
+        with mock.patch.object(installer.shutil, 'which', lambda c: '/usr/bin/' + c):
+            for code, name in ((0, 'ffmpeg-devel'), (1, 'ffmpeg-free-devel')):
+                with mock.patch.object(installer.subprocess, 'run', lambda *a, **k: mock.Mock(returncode=code)):
+                    self.assertIn(name, installer.packages('fedora'))
+                    self.assertFalse([p for p in installer.without_ffmpeg(installer.packages('fedora')) if 'ffmpeg' in p])
+        for clang, ostree, want in ((None, True, True), ('/usr/bin/clang', True, False), (None, False, False)):
+            with mock.patch.object(installer.shutil, 'which', lambda c: clang), \
+                    mock.patch.object(installer, 'distro_family', lambda: 'fedora'), \
+                    mock.patch.object(installer, 'is_deck', lambda: False), \
+                    mock.patch.object(installer.os.path, 'exists', lambda p: ostree):
+                self.assertEqual(installer.needs_box(), want)
 
     def test_the_discs(self):
         self.drive('discs')
@@ -116,6 +151,12 @@ def run(root_dir, what):
         [w for w in walk(root) if w.winfo_class() == 'TEntry'][0].insert(0, os.path.join(root_dir, 'disc.iso'))
         widget('Install').invoke() if str(widget('Install').winfo_class()) == 'TButton' else \
             [w for w in walk(root) if w.winfo_class() == 'TButton' and w.cget('text') == 'Install'][0].invoke()
+        if what == 'cancel':
+            b = [w for w in walk(root) if w.winfo_class() == 'TButton' and w.cget('text') == 'Cancel'][0]
+            wait(lambda: b.instate(['!disabled']))
+            b.invoke()
+            wait(lambda: message('Cancelled. Press Install to continue'))
+            return root.destroy()
         if what == 'failed':
             wait(lambda: message('The install stopped') and widget('Hide details') is not None)
             shot('failed')
@@ -140,6 +181,7 @@ def run(root_dir, what):
     from tkinter import messagebox
     with mock.patch.object(tkinter.Misc, 'winfo_screenheight', lambda self: size[1]), \
             mock.patch.object(tkinter.Misc, 'mainloop', drive), mock.patch.object(installer, 'is_deck', lambda: True), \
+            mock.patch.object(installer, 'needs_box', lambda: bool(os.environ.get('FAKE_BOX'))), \
             mock.patch.object(messagebox, 'askyesno', lambda *a, **k: True):
         # threads hand their lines over with after(): outside mainloop Tk only takes them while the window is updated
         real = tkinter.Misc.after

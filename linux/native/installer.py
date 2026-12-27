@@ -7,8 +7,8 @@ The rest is automatic:
      the compiler and the libraries the game links (clang, lld, SDL2, glslang, SPIRV-Tools, the Vulkan
      headers, FFmpeg) are the distribution's: when they are missing they are installed through its package
      manager after a question and one password prompt (pkexec) -- the one exception to "nothing installed"
-     (docs/NOTES.md fix 242; the AppImage needs none of them). On SteamOS a "des-build" distrobox container is
-     made for the compile instead, since SteamOS itself has no compiler
+     (docs/NOTES.md fix 242; the AppImage needs none of them). On SteamOS, Bazzite and the like a "des-build"
+     distrobox container is made for the compile instead, since those have no compiler of their own
   2. linux/native/build.sh with every step -- game files from your image, the EBOOT decrypted, the
      toolkit, the recompiled code, the compile -- its "==> step" lines and ninja's [n/N] drive the
      progress
@@ -78,7 +78,7 @@ PACKAGES = {
     'arch': ['pacman', '-S', '--needed', '--noconfirm', 'clang', 'lld', 'sdl2', 'glslang',
              'spirv-tools', 'vulkan-headers', 'vulkan-icd-loader', 'ffmpeg', 'git'],
     'debian': ['apt-get', 'install', '-y', 'clang', 'lld', 'libsdl2-dev', 'glslang-dev',
-               'glslang-tools', 'spirv-tools', 'libvulkan-dev', 'libavcodec-dev', 'libavutil-dev', 'git'],
+               'glslang-tools', 'spirv-tools', 'libvulkan-dev', 'libavcodec-dev', 'libavutil-dev', 'git', 'curl'],
     'fedora': ['dnf', 'install', '-y', 'clang', 'lld', 'SDL2-devel', 'glslang-devel',
                'spirv-tools-devel', 'vulkan-loader-devel', 'vulkan-headers', 'ffmpeg-free-devel', 'git'],
 }
@@ -130,6 +130,36 @@ def is_deck():
         return False
 
 
+def needs_box():
+    """The compile needs a container: SteamOS, or a system whose own files cannot be added to (SteamOS under another name
+    on a Deck; Bazzite, Silverblue, Kinoite) and that has no compiler."""
+    return distro_family() == 'steamos' or ((is_deck() or os.path.exists('/run/ostree-booted')) and
+                                            not shutil.which('clang'))
+
+
+def packages(family):
+    """The command that installs the build tools, or None. Fedora with RPM Fusion's FFmpeg: its own headers, the free
+    ones conflict with it and dnf then installs nothing at all."""
+    pk = PACKAGES.get(family)
+    if family == 'fedora' and shutil.which('rpm') and subprocess.run(
+            ['rpm', '-q', 'ffmpeg-libs'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+        pk = ['ffmpeg-devel' if p == 'ffmpeg-free-devel' else p for p in pk]
+    return pk
+
+
+def without_ffmpeg(pk):
+    """The same command without FFmpeg's headers: the game then builds without its movies."""
+    return [p for p in pk if p not in ('ffmpeg', 'ffmpeg-devel', 'ffmpeg-free-devel', 'libavcodec-dev', 'libavutil-dev')]
+
+
+def box_tools_cmd():
+    """The shell line that puts the build tools into the container. A stopped pacman leaves its lock behind: it goes, unless
+    a pacman runs (the container sees the whole system's processes)."""
+    inside = ('grep -qx pacman /proc/[0-9]*/comm 2>/dev/null || rm -f /var/lib/pacman/db.lck; '
+              'pacman -Syu --noconfirm --needed ' + ' '.join(BOX_PACKAGES))
+    return 'distrobox enter %s -- sudo sh -c %s' % (BOX, shlex.quote(inside))
+
+
 def box_exists():
     if not shutil.which('distrobox'):
         return False
@@ -149,7 +179,13 @@ def main():
     try:
         import tkinter as tk
         from tkinter import ttk, filedialog, messagebox
+        os.environ.pop('DES_TK_PYTHON', None)
     except ImportError:
+        py = os.path.join(DEFAULT_ROOT, 'deps', 'python', 'bin', 'python3')     # as in launcher.py
+        if IN_CHECKOUT and os.access(py, os.X_OK) and os.path.realpath(py) != os.path.realpath(sys.executable or '') and \
+                not os.environ.get('DES_TK_PYTHON'):
+            os.environ['DES_TK_PYTHON'] = '1'
+            os.execv(py, [py, os.path.abspath(__file__)] + sys.argv[1:])
         print('The installer needs Python with Tk (tkinter). Run linux/native/install.sh: it downloads a portable '
               'Python that has it into deps/python (nothing is installed system-wide).')
         return 1
@@ -301,11 +337,14 @@ def main():
     c_upd.grid(row=9, column=0, columnspan=3, sticky='w', pady=(10, 0))
     form.columnconfigure(0, weight=1)
 
+    def game_there(rd):     # all of it: .extracted is written when the extraction is complete
+        return os.path.isfile(os.path.join(rd, 'game', '.extracted')) and \
+            os.path.isfile(os.path.join(rd, 'game', 'PS3_GAME', 'USRDIR', 'EBOOT.BIN'))
+
     def need_gb():
         rd = os.path.abspath(os.path.expanduser(dest.get().strip() or DEFAULT_ROOT))
-        have_game = os.path.isfile(os.path.join(rd, 'game', 'PS3_GAME', 'USRDIR', 'EBOOT.BIN'))
-        n = max(2, NEED_GB - (8 if have_game else 0))   # game/ is there: the image's 8 GB are not needed
-        return n + (BOX_EXTRA_GB if (family == 'steamos' or (is_deck() and not shutil.which('clang'))) and not box_exists() else 0)
+        n = max(2, NEED_GB - (8 if game_there(rd) else 0))   # game/ is there: the image's 8 GB are not needed
+        return n + (BOX_EXTRA_GB if needs_box() and not box_exists() else 0)
 
     def update_space(*_):
         d = dest.get().strip() or DEFAULT_ROOT
@@ -420,6 +459,8 @@ def main():
 
         def finish(code):
             st['proc'] = None
+            if st['cancelled']:
+                return fail('Cancelled. Press Install to continue where it stopped.')
             on_done(code)
         threading.Thread(target=reader, daemon=True).start()
 
@@ -450,6 +491,7 @@ def main():
 
     def start():
         st['cancelled'] = False
+        st['box_tried'] = False
         st['error'] = ''
         st['done_steps'] = set()
         for s, _ in STEPS:
@@ -457,7 +499,7 @@ def main():
         after.pack_forget()
         img = os.path.expanduser(iso.get().strip())
         rd = root_dir()
-        have_game = os.path.isfile(os.path.join(rd, 'game', 'PS3_GAME', 'USRDIR', 'EBOOT.BIN'))
+        have_game = game_there(rd)
         if not have_game and not (img and os.path.exists(img)):
             messagebox.showinfo('Demon\'s Souls', 'Choose your disc image (or a dumped disc folder) first.')
             return
@@ -521,25 +563,35 @@ def main():
             lambda code: build() if code == 0 else need_tools(None))
 
     def need_tools(why):
-        if family == 'steamos' or (is_deck() and not shutil.which('clang')):
-            if box_exists():
+        if needs_box():
+            if why:     # git, on the system itself
+                return fail(why + ' Install it and press Install again.')
+            if not shutil.which('distrobox'):
+                return fail('This system has no compiler of its own, and distrobox, which this installer uses to get one, is '
+                            'not here. Install distrobox and press Install again, or use the AppImage from the releases '
+                            'page: it brings its own tools.')
+            new = not box_exists()
+            if not new and st['box_tried']:
                 return fail('The build container "%s" is missing tools (see the details). Press Install to try '
                             'again after fixing it, or remove it (distrobox rm %s) and let Install make it '
                             'anew.' % (BOX, BOX))
-            if not shutil.which('distrobox'):
-                return fail('SteamOS has no compiler, and distrobox (which this installer uses for one) is not here.')
-            if not messagebox.askyesno('Demon\'s Souls', 'SteamOS has no compiler of its own, so the game is compiled '
-                                       'in a container ("%s", Arch Linux, about 2 GB downloaded once). Make it '
-                                       'now?' % BOX):
-                return fail('Stopped: the build container is needed on SteamOS.')
-            msg.set('Making the build container (a few minutes)...')
-            cmd = ('distrobox create -Y -n %s -i docker.io/library/archlinux:latest && '
-                   'distrobox enter %s -- sudo pacman -Syu --noconfirm --needed %s'
-                   % (BOX, BOX, ' '.join(BOX_PACKAGES)))
+            if not messagebox.askyesno('Demon\'s Souls', (
+                    'This system has no compiler of its own, so the game is compiled in a container ("%s", Arch Linux, '
+                    'about 2 GB downloaded once). Make it now?' if new else
+                    'The build container "%s" is there but not complete: some tools are missing. Install them into it '
+                    'now (up to 2 GB downloaded)?') % BOX):
+                return fail('Stopped: the build container is needed on this system.')
+            st['box_tried'] = True
+            msg.set('Making the build container (a few minutes)...' if new else 'Completing the build container...')
+            cmd = box_tools_cmd()
+            if new:
+                nvidia = '--nvidia ' if os.path.exists('/proc/driver/nvidia') else ''
+                cmd = 'distrobox create -Y %s-n %s -i docker.io/library/archlinux:latest && %s' % (nvidia, BOX, cmd)
             return run(['bash', '-c', cmd], None, dict(os.environ), None,
                        lambda code: tools() if code == 0 else
-                       fail('The build container could not be made (exit code %d; the details say why).' % code))
-        pk = PACKAGES.get(family)
+                       fail('The build container could not be %s (exit code %d; the details say why).'
+                            % ('made' if new else 'completed', code)))
+        pk = packages(family)
         if not pk:
             return fail((why + ' ' if why else '') + 'Install the build tools your distribution names for: clang, lld, '
                         'SDL2, glslang, SPIRV-Tools, the Vulkan headers, FFmpeg (libavcodec), git. Then press Install '
@@ -551,12 +603,20 @@ def main():
                                    'Install them now? Your password is asked for, then this runs:\n\n' + line):
             return fail('Stopped: the build tools are needed. In a terminal: sudo ' + line)
         msg.set('Installing the build tools...')
-        argv = ['pkexec'] + pk
-        if family == 'debian':
-            argv = ['pkexec', 'sh', '-c', 'apt-get update && ' + line]
-        run(argv, None, dict(os.environ, DEBIAN_FRONTEND='noninteractive'), None,
-            lambda code: get_sources() if code == 0 else
-            fail('Installing the build tools failed (exit code %d). In a terminal: sudo %s' % (code, line)))
+        def install(pk, last):
+            argv = ['pkexec'] + pk
+            if family == 'debian':      # one broken extra source fails the update, not the install
+                argv = ['pkexec', 'sh', '-c', 'apt-get update; ' + ' '.join(pk)]
+
+            def done(code):
+                if code == 0:
+                    return get_sources()
+                if family == 'fedora' and not last and code not in (126, 127):      # those: no password given
+                    msg.set('That did not work. Trying once more without FFmpeg: the game then skips its movies...')
+                    return install(without_ffmpeg(pk), True)
+                fail('Installing the build tools failed (exit code %d). In a terminal: sudo %s' % (code, line))
+            run(argv, None, dict(os.environ, DEBIAN_FRONTEND='noninteractive'), None, done)
+        install(pk, False)
 
     # 2. everything else: linux/native/build.sh
     def build():
@@ -603,8 +663,6 @@ def main():
                 msg.set('Making the icon and the Steam artwork...')
                 return run([sys.executable or 'python3', os.path.join(rd, 'linux', 'native', 'steam.py'), 'art'],
                            rd, dict(os.environ), None, lambda _code: finished())
-            if st['cancelled']:
-                return fail('Cancelled. Press Install to continue where it stopped.')
             text = st.get('error', '')
             text = (text[0].upper() + text[1:]).rstrip('.') + '.' if text else ''
             fail('The install stopped%s. %sPress Install to try again; it continues where it stopped.' % (
@@ -707,8 +765,8 @@ def main():
 
         def done(code):
             set_busy(False)
-            msg.set('In your Steam library as "Demon\'s Souls", with artwork from your disc. In game mode it starts '
-                    'straight into the game.' if code == 0 else
+            msg.set('In your Steam library as "Demon\'s Souls", with artwork from your disc. In game mode it opens '
+                    'the launcher: press A on Play, or Start.' if code == 0 else
                     'Adding it to Steam failed (exit code %d; the details say why).' % code)
             if code and not shown['log']:
                 toggle_log()
