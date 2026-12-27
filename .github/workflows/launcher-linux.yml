@@ -1,0 +1,121 @@
+# The launcher window (mac/launcher, Tauri) for Linux: tests, an AppImage that brings its own WebKitGTK (SteamOS has
+# no way to install one that lasts), and a start in a virtual screen. No game code or data goes in. Nothing is attached
+# to a release here: release.yml can call this workflow (workflow_call) once the launcher ships for Linux.
+# ubuntu-22.04 on purpose: a program built on a newer system asks for a glibc that older ones do not have.
+name: Launcher for Linux
+
+on:
+  push:
+    paths: [mac/launcher/**, .github/workflows/launcher-linux.yml]
+  pull_request:
+    paths: [mac/launcher/**, .github/workflows/launcher-linux.yml]
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag for the version the window shows (empty = "dev")
+        type: string
+        default: ''
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  launcher-linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      TAG: ${{ inputs.tag }}
+      CARGO_TERM_COLOR: never
+    defaults:
+      run:
+        shell: bash
+        working-directory: mac/launcher
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mac/launcher/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev libwebkit2gtk-4.1-dev \
+            libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf xdg-utils desktop-file-utils file \
+            xvfb xauth x11-utils imagemagick
+
+      - name: Stamp the release tag into the launcher's version (a local build says "dev")
+        if: inputs.tag != ''
+        run: |
+          python3 - <<'EOF'
+          import os, re
+          tag = os.environ['TAG']
+          v = '.'.join(str(int(re.sub(r'\D', '', p) or 0)) for p in re.split(r'[.-]', tag.removeprefix('v'))[:3])
+          for f, a, b in (('src-tauri/Cargo.toml', '\nversion = "0.1.0"', f'\nversion = "{v}"'),
+                          ('src-tauri/tauri.conf.json', '"version": "0.1.0"', f'"version": "{v}"')):
+              s = open(f, encoding='utf-8').read()
+              assert s.count(a) == 1, f
+              open(f, 'w', encoding='utf-8').write(s.replace(a, b))
+          open(os.environ['GITHUB_ENV'], 'a').write(f'DS_LAUNCHER_VERSION={tag}\n')
+          print(v, tag)
+          EOF
+
+      - name: Tests (TypeScript, vitest, check_bundle.py, the fake backend)
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npx vitest run
+          python3 -m unittest discover -s tests -p "test_*.py"
+      - name: Tests (cargo test)
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build the AppImage
+        run: |
+          npx tauri build --bundles appimage
+          mkdir -p out
+          cp src-tauri/target/release/bundle/appimage/*.AppImage out/DemonsSoulsLauncher-x86_64.AppImage
+          chmod +x out/*.AppImage
+          ls -l out
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+
+      - name: Check it (no game files, how new a glibc it needs)
+        run: |
+          python3 scripts/check_bundle.py --max-mb 120 out/DemonsSoulsLauncher-x86_64.AppImage
+          bin=src-tauri/target/release/demons-souls-launcher
+          need=$(objdump -T "$bin" | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -n 1)
+          echo "needs $need"
+          [ "$(printf '%s\nGLIBC_2.35\n' "$need" | sort -V | tail -n 1)" = GLIBC_2.35 ]
+
+      - name: Start it in a virtual screen (it must open its window and stay up)
+        run: |
+          cat > /tmp/start.sh <<'EOF'
+          export HOME=$(mktemp -d) APPIMAGE_EXTRACT_AND_RUN=1
+          unset DES_ROOT
+          out/DemonsSoulsLauncher-x86_64.AppImage > out/start.log 2>&1 &
+          pid=$!
+          for i in $(seq 60); do
+            sleep 1
+            if xwininfo -root -tree 2>/dev/null | grep -q "Demon's Souls"; then seen=1; break; fi
+          done
+          sleep 8
+          import -window root out/window.png || true
+          kill -0 $pid && alive=1
+          kill $pid 2>/dev/null
+          cat out/start.log
+          echo "window: ${seen:-0}, still up: ${alive:-0}, colours in the picture: $(identify -format %k out/window.png)"
+          [ "${seen:-0}${alive:-0}" = 11 ] && [ "$(identify -format %k out/window.png)" -gt 50 ]
+          EOF
+          xvfb-run -a -s "-screen 0 1280x800x24" bash /tmp/start.sh
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: launcher-linux
+          path: mac/launcher/out/
+          if-no-files-found: warn
+          retention-days: 14
