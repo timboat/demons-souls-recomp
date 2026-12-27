@@ -102,6 +102,8 @@ jobs:
           "$PWD/DemonsSoulsRecomp-Setup-sources.tar"
       - name: Self-test on the runner
         run: APPIMAGE_EXTRACT_AND_RUN=1 ./DemonsSoulsRecomp-Setup-x86_64.AppImage selftest
+      - name: A second start finds its tools and build folder again
+        run: bash linux/appimage/test_second_start.sh DemonsSoulsRecomp-Setup-x86_64.AppImage
       # No Python, no git, no compiler: what a fresh Steam Deck or a minimal distro looks like
       - name: Self-test in bare Debian 12
         run: >-

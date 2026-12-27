@@ -1271,6 +1271,10 @@ def parse_args(a):
     if u in ('yes', 'no'):
         args.pop('update')
         args['with_update' if u == 'yes' else 'no_update'] = True
+    start = os.environ.get('DS_START_DIR')   # linux/setup.sh and the AppImage change the folder before this runs
+    for k in ('image', 'key', 'rpcs3', 'update') if start else ():
+        if args.get(k) and not os.path.exists(args[k]) and os.path.exists(os.path.join(start, args[k])):
+            args[k] = os.path.join(start, args[k])
     return args
 
 

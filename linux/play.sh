@@ -30,6 +30,15 @@ winpath() { printf 'Z:%s' "$1" | sed 's|/|\\|g'; }
 
 EXE="${DS_EXE:-$D/port/build_opt/DemonsSoulsRecomp.exe}"   # DS_EXE=<path>: run another build (A/B tests)
 [ -f "$EXE" ] || die "DemonsSoulsRecomp.exe is not built yet. Run linux/setup.sh (or the AppImage) first."
+if [ -z "${DS_EXE:-}" ] && [ -d "$D/port/build_opt/built" ]; then   # as PLAY.bat's :stale; setup/build.py writes built/
+  for p in "$D"/port/build_opt/built/*.patch; do
+    if [ -f "$p" ] && ! cmp -s "$p" "$D/patches/${p##*/}"; then
+      echo "This update is not built yet: you are playing the version from before it. To build it, start the AppImage"
+      echo "without \"play\" (or run linux/setup.sh)."
+      break
+    fi
+  done
+fi
 
 # --- which Proton ------------------------------------------------------------------------------
 PFX="${DS_PREFIX:-$D/wineprefix}"   # DS_PREFIX=<dir>: another Wine prefix (e.g. to try a different Proton)
@@ -180,6 +189,8 @@ if [ "${DES_MODS:-}" != 0 ] && [ "$DES_GAME" = game ] && [ -d "$D/mods" ]; then
     *) echo "Mods: game_mods could not be made (the messages above say why). Playing without mods this time." >&2 ;;
   esac
 fi
+[ "$DES_GAME" != game_remaster ] || [ -f "$D/$DES_GAME/PS3_GAME/USRDIR/EBOOT.elf" ] ||
+  die "The PC Remaster mod is not installed in this folder yet (README.md, Mods)."
 [ -f "$D/$DES_GAME/PS3_GAME/USRDIR/EBOOT.elf" ] || die "No $DES_GAME/PS3_GAME/USRDIR/EBOOT.elf. Run linux/setup.sh first."
 export PS3_HDD0_ROOT="$(winpath "$D/hdd0")"
 export PS3_HDD1_ROOT="$(winpath "$D/hdd1")"

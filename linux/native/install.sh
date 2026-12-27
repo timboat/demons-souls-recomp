@@ -11,6 +11,6 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PY=${PY:-$(command -v python3 || true)}
 if [ -z "$PY" ] || ! "$PY" -c 'import tkinter' 2>/dev/null; then
   echo "The installer window needs Python with Tk (tkinter), which this system's Python lacks."
-  PY=$("$here/get_python.sh") || { echo "Could not get a portable Python (see above). Check the internet connection and run this again."; exit 1; }
+  PY=$(bash "$here/get_python.sh") || { echo "Could not get a portable Python (the reason is above)."; exit 1; }
 fi
 exec "$PY" "$here/installer.py" "$@"

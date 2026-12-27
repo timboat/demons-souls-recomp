@@ -17,9 +17,12 @@ whatever SETUP.bat would ask, this either decides the same way or stops with a m
   python mac/setup_steps.py lift        setup.step_lift(): port/recompiled, port/spu + lifted-code.patch
   python mac/setup_steps.py sync        update existing patches before an incremental build
 """
+import errno
 import os
 import subprocess
 import sys
+import zipfile
+import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # what setup.py's messages tell you to run again (SETUP.bat on Windows)
@@ -123,9 +126,17 @@ def step_game(src, key):
         print('  extracting all game files (about 8 GB, a few minutes)...', flush=True)
         zinfo = iso_extract.zip_info(src)
         kind = 'zip' if zinfo else 'iso'
-        stream = iso_extract.extract(src, setup.GAME, ['--all'], k,
-                                     on_file=lambda done, total, name: setup.progress.progress('game', done, total, 'files'),
-                                     hash_stream=os.environ.get('DS_NO_STREAM_HASH') != '1')
+        try:
+            stream = iso_extract.extract(src, setup.GAME, ['--all'], k,
+                                         on_file=lambda done, total, name: setup.progress.progress('game', done, total, 'files'),
+                                         hash_stream=os.environ.get('DS_NO_STREAM_HASH') != '1')
+        except OSError as e:
+            if e.errno == errno.ENOSPC:
+                fail('the disk is full: the game files need about 8 GB, and the build more after that. Make room, then run the '
+                     'install again (the extraction starts over).')
+            fail(f'the game files could not be extracted: {e}')
+        except (zipfile.BadZipFile, zlib.error, EOFError) as e:
+            fail(f'{src} is damaged ({e}). Copy the image again from the original, then run the install again.')
         expected = stream['sizes']
         print('  restoring the real file names from the disc\'s UDF file system...', flush=True)
         r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'udf_rename.py'), src, setup.GAME])

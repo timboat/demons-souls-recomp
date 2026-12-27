@@ -129,10 +129,12 @@ jobs:
           launcher = open('tauri/DemonsSoulsLauncher.exe', 'rb').read()
           assert b'WebView2' in launcher   # setup/runstate.py is_tauri_launcher's test
           PAD_MAP = 'linux/native/input.toml'   # android/push_game.sh pushes it from every download
+          # The Windows ZIP has linux/ too: the updater of v2026.12.17 and older takes that ZIP on Linux as well
+          # (docs/NOTES.md 489).
           def is_bat(p): return '/' not in p and p.lower().endswith('.bat')
           plats = {
               'Windows': ('DemonsSoulsRecomp-%s-Windows.zip' % tag,
-                          lambda p: p == PAD_MAP or not p.startswith(('linux/', 'mac/'))),
+                          lambda p: p in (PAD_MAP, 'mac/setup_steps.py') or not p.startswith('mac/')),
               'macOS':   ('DemonsSoulsRecomp_%s-macOS.zip' % tag,
                           lambda p: (p == PAD_MAP or not p.startswith('linux/')) and not is_bat(p)),
               'Linux':   ('DemonsSoulsRecomp_%s-Linux.zip' % tag,
@@ -147,10 +149,16 @@ jobs:
               with zipfile.ZipFile(name, 'w', zipfile.ZIP_DEFLATED) as z:
                   for rel, attr, data in out:
                       i = zipfile.ZipInfo(top + rel, date_time=when)
-                      i.external_attr = attr                      # keeps the Linux / Mac scripts executable
+                      # Unix modes, so that the Linux / Mac scripts unpack executable. Python on Windows marks
+                      # its entries as FAT ones, and unpackers then ignore the mode (docs/NOTES.md 489).
+                      i.create_system = 3
+                      i.external_attr = attr or 0o100644 << 16
                       i.compress_type = zipfile.ZIP_DEFLATED
                       z.writestr(i, data)
                   names = z.namelist()
+                  for n in z.infolist():
+                      if n.filename.endswith(('/install.sh', '/play.sh', '/native/launcher.py')):
+                          assert n.create_system == 3 and n.external_attr >> 16 == 0o100755, (n.filename, n.external_attr)
               bad = [n for n in names if n.lower().endswith(('.elf', '.self', '.sprx', '.sdat', '.pam', '.dcx', '.iso', '.dkey'))]
               assert not bad, bad
               rel = [n[len(top):] for n in names]
@@ -165,8 +173,8 @@ jobs:
               missing = [m for m in must + ['patches/ps3recomp-local.patch', 'patches/lifted-code.patch', 'VERSION']
                          if m not in rel]
               assert not missing, (plat, missing)
-              wrong = {'Windows': ('linux/', 'mac/'), 'macOS': ('linux/',), 'Linux': ('mac/launcher',)}[plat]
-              assert not [r for r in rel if r.startswith(wrong) and r != PAD_MAP], plat
+              wrong = {'Windows': ('mac/',), 'macOS': ('linux/',), 'Linux': ('mac/launcher',)}[plat]
+              assert not [r for r in rel if r.startswith(wrong) and r not in (PAD_MAP, 'mac/setup_steps.py')], plat
               print('%-8s %-45s %5d files, dated %s' % (plat, name, len(names), when))
           '@ | Set-Content platform_zips.py
           python platform_zips.py

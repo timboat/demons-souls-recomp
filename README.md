@@ -73,7 +73,7 @@ keeps its own saves.
 | | Windows | Linux / Steam Deck | macOS |
 |---|---|---|---|
 | **computer** | Windows 10/11 x64, a Direct3D 12 GPU, a CPU with AVX2 is recommended (Intel Haswell 2013 / AMD Ryzen or newer); older CPUs still build, without it. The optional x86-64-v3 build needs AVX2, BMI1/2, FMA, F16C, LZCNT, MOVBE | x86-64 with a Vulkan driver, or a Steam Deck | Apple silicon |
-| **free space** | about 14 GB | about 14 GB (25 GB for the Proton build) | about 14 GB |
+| **free space** | about 14 GB | about 14 GB (Steam Deck: about 22 GB, with the build container; the Proton build: 25 GB) | about 14 GB |
 | **tools** | none: SETUP fetches portable ones | the compiler + libraries from your package manager | Xcode tools + Homebrew libraries |
 
 - **Your disc image** (any of the [four discs](#supported-discs)): a `.iso`, a Redump `.zip`, or a dumped folder
@@ -146,9 +146,10 @@ but is no longer updated), so point a shortcut to it at `DemonsSoulsLauncher.exe
 The game as a Linux program drawn with Vulkan, no Proton. On the Steam Deck five of the seven archstones hold
 60 fps; the heaviest spots run at 48–56 ([frame rates](docs/LINUX_NATIVE.md#steam-deck-frame-rates)).
 
-1. `git clone https://github.com/timboat/demons-souls-recomp` (the release's Linux ZIP works too, but the
-   launcher's Update button needs the clone). On a Steam Deck, do the setup in desktop mode.
-2. Run `demons-souls-recomp/linux/native/install.sh` as your regular user. Its window asks for your disc image and disc key, then
+1. Open a terminal (Steam Deck: in desktop mode, Konsole) and type
+   `git clone https://github.com/timboat/demons-souls-recomp && cd demons-souls-recomp`. Or unpack the release's
+   Linux ZIP and `cd` into its folder.
+2. In that folder run `linux/native/install.sh` as your regular user. Its window asks for your disc image and disc key, then
    **Install** does the rest: a missing compiler or library comes from your package manager after one password
    prompt (Arch, Debian / Ubuntu, Fedora; on SteamOS a build container); Python with Tk, CMake and Ninja come
    portable into the folder. Then the build. Run it again after a failure. When it is done and the installer has
@@ -169,7 +170,8 @@ The Windows build under Steam's compatibility layer. Use it if the native build 
    (`chmod +x`, or right-click → Properties → Permissions).
 2. Run it. It asks for your disc image and key and builds into `~/DemonsSoulsRecomp` (`DS_HOME=` for another
    folder, e.g. an SD card): 10–30 minutes on a desktop, 1–2 hours on a Steam Deck.
-3. It offers to start the game. To play or update later, run the AppImage again (or `linux/play.sh`).
+3. It offers to start the game. To play later, run the AppImage again (or `linux/play.sh` in the game's folder).
+   To update, download the newest AppImage and run that one: your game files and saves stay.
 
 Steam game mode and troubleshooting: [docs/LINUX.md](docs/LINUX.md).
 
@@ -204,6 +206,11 @@ With no computer, the game can also be built on the device itself (Termux, Andro
 less tested than the computer route). Guide: [docs/ANDROID.md](docs/ANDROID.md).
 
 ## Play
+
+**Native Linux:** start *Demon's Souls (native)* from the applications menu; its launcher has its own window. It runs at
+30, 60 or unlimited fps, and keys are changed in `linux/native/input.toml`. Texture packs, G-Sync, HDR and the
+keyboard / Xbox button icons are not in that build yet ([what is missing](docs/LINUX_NATIVE.md)). The rest of this
+section describes the Windows launcher.
 
 Start **`DemonsSoulsLauncher.exe`** and press **PLAY**. The launcher holds every option and saves them in
 `launcher.ini`; *Extra variables* (under Troubleshooting) takes any `NAME=value` switch, and `--play` starts the game straight away (for a
@@ -251,7 +258,8 @@ game window does not have the focus.
 | F7 | Easy mode | F9 | god mode |
 
 - **Menus:** the mouse is a pointer (not on the Asian and Japanese discs without update 1.04): hover selects, left click confirms or switches a category tab, right click goes back, the wheel scrolls.
-- **Button icons** follow what you used last: keys, or Xbox buttons for a controller (`LD_TEX_KBM`, `LD_TEX_PAD`
+- F7, F8 and F9 work in the Windows build (also through Proton). Native Linux: the launcher's Easy mode and God mode boxes.
+- **Button icons** (not in the native Linux build) follow what you used last: keys, or Xbox buttons for a controller (`LD_TEX_KBM`, `LD_TEX_PAD`
   to fix one).
 - **Keys go by position**, so AZERTY uses ZQSD (`PAD_KEYS_BY_LETTER=1` = by letter). Change any key under
   **Controls** in the launcher; the prompts and the title's *PRESS ENTER KEY* follow.
@@ -363,7 +371,7 @@ word differently stay as they are. What to look at, on the European disc for exa
   from hard links (no extra space); pick it under *Game*.
 - **OmniRoll** ("Omnidirectional Roll" by hamzafallahi, mod 192) is built in: tick it in the launcher. The
   backstep, stamina, i-frames and roll speed are the game's own.
-- **Texture packs:** tick *Dump textures* and play; files land in `textures\dump\` as `<KEY>_<w>x<h>_<format>.png`.
+- **Texture packs** (not in the native Linux build): tick *Dump textures* and play; files land in `textures\dump\` as `<KEY>_<w>x<h>_<format>.png`.
   Put an edited file whose name starts with the same KEY in `textures\replace\` (`.dds` loads faster than PNG).
   See `textures\README.txt`.
 - **Models:** `tools\flver_tool.py export <file>` writes glTF for Blender; `import` writes `game_mod\` (play it

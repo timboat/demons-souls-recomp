@@ -19,7 +19,8 @@ Vulkan renderer and no Proton (faster on the Steam Deck): see [LINUX_NATIVE.md](
 ## What you need
 
 - A Linux PC (x86-64) with a Vulkan GPU driver, or a Steam Deck (in desktop mode for the setup).
-- Your Demon's Souls disc image (USA **BLUS-30443** or Europe **BLES-00932**): `.iso`, Redump `.zip`, or a
+- Your Demon's Souls disc image (USA **BLUS-30443**, Europe **BLES-00932**, Asia **BCAS-20071** or Japan
+  **BCJS-30022**; see [Supported discs](../README.md#supported-discs)): `.iso`, Redump `.zip`, or a
   dumped disc folder, plus its disc key if it is encrypted (as Redump images are). The European game's
   language follows `PS3_LANG` (`en`, `fr`, `de`, `es`, `it`), e.g. `PS3_LANG=fr linux/play.sh`; without it, the
   system's language, or English when the disc does not have that one.
@@ -35,7 +36,7 @@ Vulkan renderer and no Proton (faster on the Steam Deck): see [LINUX_NATIVE.md](
 
 1. Download `DemonsSoulsRecomp-Setup-x86_64.AppImage` from the latest release, and make it executable
    (right-click → Properties → Permissions → "Is executable", or `chmod +x`).
-2. Run it. A terminal window opens and first asks where to set the game up (about 15 GB; press Enter
+2. Run it. A terminal window opens and first asks where to set the game up (about 25 GB; press Enter
    for `~/DemonsSoulsRecomp`, or type another folder, e.g. on an SD card); it remembers the answer. Then it
    asks for your disc image (a file picker, or drag the file into the window), and for the disc key if
    needed. To change the folder later: `./DemonsSoulsRecomp-Setup-x86_64.AppImage folder` (your files are
@@ -46,8 +47,11 @@ Vulkan renderer and no Proton (faster on the Steam Deck): see [LINUX_NATIVE.md](
    RPCS3's source), fetch ps3recomp and apply this repo's patches, recompile the game code, apply the port's
    edits, build `DemonsSoulsRecomp.exe`. On the way it asks before each download.
 4. Then it offers to start the game. The first start sets up Proton (a few hundred MB download).
-5. To play later, run the AppImage again (it checks for updates to the patches and only rebuilds what
-   changed), or `linux/play.sh` in the game's folder.
+5. To play later, run the AppImage again, or `linux/play.sh` in the game's folder.
+6. To update, download the newest AppImage from the
+   [releases](https://github.com/timboat/demons-souls-recomp/releases/latest) and run it. Your game files and
+   saves stay, and it rebuilds what changed. An AppImage does not look for a newer one by itself. After
+   v2026.12.17 the first update compiles everything once more.
 
 Settings are the same environment variables as on Windows: `DES_FPS=30|50|60|unlimited|31-240`
 (a Steam Deck defaults to 30), `DES_MOVIES=0` (skip movies), `DES_NAME=<name>`, `DES_RECORD=0`,
@@ -56,7 +60,7 @@ Settings are the same environment variables as on Windows: `DES_FPS=30|50|60|unl
 For example: `DES_FPS=60 ./DemonsSoulsRecomp-Setup-x86_64.AppImage play`.
 
 Controllers: Steam Input / Proton present controllers as an Xbox pad, which the port uses. Keyboard and
-mouse work as on Windows (see `PLAY.bat` for the keys).
+mouse work as on Windows (see [Controls](../README.md#controls)).
 
 ### From a git checkout instead of the AppImage
 
@@ -64,6 +68,8 @@ You need Python 3.10+, git, and clang + lld 17 or newer (Debian/Ubuntu: `sudo ap
 git clang lld llvm`). Then `sh linux/setup.sh /path/to/image.iso` and `sh linux/play.sh`.
 
 ### Steam Deck game mode
+
+Start the game once in desktop mode first: that start asks for Proton and downloads it, which game mode cannot do.
 
 After the setup, add `~/DemonsSoulsRecomp/linux/play.sh` to Steam as a non-Steam game (Steam → Games →
 Add a Non-Steam Game → Browse; set "Start in" to `~/DemonsSoulsRecomp`). Do not force a Proton version

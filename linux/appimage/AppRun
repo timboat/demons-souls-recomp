@@ -77,8 +77,8 @@ fs_warning() {   # the Proton prefix (wineprefix/ in the data folder) needs a Li
   esac
 }
 ask_home() {   # $1: the folder offered; prints the chosen one (the question goes to the terminal)
-  echo "Where should the game be set up? It needs about 15 GB free: the game files, the recompiled" >&2
-  echo "code and the build. Press Enter for the folder shown, or type another path." >&2
+  echo "Where should the game be set up? It needs about 25 GB free: the game files, the recompiled" >&2
+  echo "code, the tools and the build. Press Enter for the folder shown, or type another path." >&2
   printf 'Folder [%s]: ' "$1" >&2
   read -r ans || ans=
   case "$ans" in "~"|"~/"*) ans=$HOME${ans#"~"} ;; esac
@@ -115,9 +115,22 @@ if [ -z "${DS_HOME:-}" ]; then
 fi
 mkdir -p "$DS_HOME" || { echo "Cannot create $DS_HOME (run the AppImage with: folder, to pick another)"; pause; exit 1; }
 fs_warning "$DS_HOME"
-# This kit's scripts and patches -> the data folder (your files there are left alone)
-cp -rf "$HERE/usr/share/demons-souls-recomp/." "$DS_HOME/" || { pause; exit 1; }
+# This kit's scripts and patches -> the data folder: only what differs, so ninja compiles only what changed. Your
+# files there are left alone, a changed linux/native/input.toml too (setup/kit_copy.py).
+KIT_COPY=$HERE/usr/share/demons-souls-recomp/setup/kit_copy.py
+"$DS_PYTHON" -I "$KIT_COPY" files "$HERE/usr/share/demons-souls-recomp" "$DS_HOME" || { pause; exit 1; }
 chmod +x "$DS_HOME"/linux/*.sh 2>/dev/null
+# The build's tools at a path that stays: the AppImage is mounted somewhere else at every start, and CMake remembers
+# full paths (docs/NOTES.md 489). Without room for the copy: the mounted ones, and a full build at every start.
+if [ "$cmd" != play ]; then
+  if KIT=$("$DS_PYTHON" -I "$KIT_COPY" tools "$HERE" "$DS_HOME/deps/kit") && [ -x "$KIT/usr/lib/llvm/bin/clang-cl" ]; then
+    PYHOME=$(ls -d "$KIT"/opt/python3.* 2>/dev/null | head -n 1)
+    export DS_PYTHON="$PYHOME/bin/$(basename "$PYHOME")" DS_LLVM_DIR="$KIT/usr/lib/llvm/bin"
+  else
+    echo "Going on with the tools inside the AppImage: the next start then compiles everything again."
+  fi
+fi
+export DS_START_DIR="${DS_START_DIR:-$PWD}"   # a relative path to the disc image or key is meant from here (setup.py)
 cd "$DS_HOME" || exit 1
 export DS_SETUP_NAME="the AppImage" DS_PLAY_HINT="Start the AppImage again (or with: play) to play."
 echo "Demon's Souls PC port kit -- data folder: $DS_HOME"

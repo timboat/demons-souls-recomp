@@ -119,6 +119,11 @@ tar -xzf "$CACHE/$XT" -C "$WORK/xwin" --strip-components=1
 cp "$WORK/xwin/xwin" "$APPDIR/usr/lib/xwin/"
 cp "$WORK/xwin"/LICENSE-* "$APPDIR/usr/share/licenses/xwin/"
 
+# Which tools this kit has: AppRun copies them into the data folder once per id (setup/kit_copy.py). It changes only
+# with their versions, because a new path of the compiler means a full build for the player.
+{ echo "$LLVM_VERSION $(basename "$url") $XWIN_VERSION"; cat "$REPO/setup/requirements.txt"; } | sha256sum |
+  cut -c1-12 > "$APPDIR/usr/lib/kit-id"
+
 say "git (used only where the system has none)"
 G=$APPDIR/usr/lib/git
 mkdir -p "$G/bin" "$G/libexec/git-core" "$G/share" "$APPDIR/usr/share/licenses/git"

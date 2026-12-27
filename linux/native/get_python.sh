@@ -23,12 +23,20 @@ if [ -x "$py" ] && "$py" -c 'import tkinter, venv' 2>/dev/null; then
 fi
 name="cpython-$VER+$REL-$arch-unknown-linux-gnu-install_only.tar.gz"
 url="https://github.com/astral-sh/python-build-standalone/releases/download/$REL/${name/+/%2B}"
-command -v curl >/dev/null || { echo "curl is needed to download the portable Python" >&2; exit 1; }
+# curl, else wget, else the system's own Python (a fresh Ubuntu desktop has wget and Python, but no curl)
+get() {
+  if command -v curl >/dev/null; then curl -fL --retry 3 -o "$2" "$1" >&2
+  elif command -v wget >/dev/null; then wget -O "$2" "$1" >&2
+  elif command -v python3 >/dev/null; then
+    python3 -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' "$1" "$2" >&2
+  else echo "curl or wget is needed for the download: install one of them and run this again" >&2; return 1; fi
+}
 echo "downloading a portable Python $VER (about 65 MB) into $dest; nothing is installed system-wide" >&2
 mkdir -p "$ROOT/deps"
 part=$dest.part
 rm -rf "$part"; mkdir -p "$part"
-curl -fL --retry 3 -o "$part/py.tar.gz" "$url" >&2 || { rm -rf "$part"; echo "the download failed ($url)" >&2; exit 1; }
+get "$url" "$part/py.tar.gz" ||
+  { rm -rf "$part"; echo "the download failed ($url). Check the internet connection and run this again." >&2; exit 1; }
 echo "$sha  $part/py.tar.gz" | sha256sum -c --status - ||
   { rm -rf "$part"; echo "the portable Python does not match its checksum ($url)" >&2; exit 1; }
 tar xzf "$part/py.tar.gz" -C "$part" && rm -f "$part/py.tar.gz"

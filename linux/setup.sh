@@ -9,6 +9,7 @@
 # Safe to run again: finished steps are skipped.
 set -eu
 D=$(cd "$(dirname "$0")/.." && pwd)
+export DS_START_DIR="${DS_START_DIR:-$PWD}"   # a relative path to the disc image or key is meant from here (setup.py)
 cd "$D"
 
 PY=${PYTHON:-python3}

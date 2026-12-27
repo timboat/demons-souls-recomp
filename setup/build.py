@@ -842,6 +842,28 @@ def ensure_compiler():
     return 'portable' if xwin_sdk() else None
 
 
+def lost_tool(cache):
+    """The ninja or compiler folder a CMakeCache.txt names that is no longer there: that build folder can only be
+    configured afresh. (The AppImage's mount path of an earlier start, NOTES 489; a moved folder.)"""
+    try:
+        with open(cache, encoding='utf-8', errors='replace') as f:
+            text = f.read()
+    except OSError:
+        return None
+    for name in ('CMAKE_MAKE_PROGRAM', 'DS_LLVM_BIN'):
+        m = re.search(r'(?m)^' + name + r':[A-Z]+=(.+?)\s*$', text)
+        if m and os.path.isabs(m.group(1)) and not os.path.exists(m.group(1)):
+            return m.group(1)
+    return None
+
+
+def configure_afresh(bdir):
+    for f in ('CMakeCache.txt', 'build.ninja'):
+        if os.path.isfile(os.path.join(bdir, f)):
+            os.remove(os.path.join(bdir, f))
+    shutil.rmtree(os.path.join(bdir, 'CMakeFiles'), ignore_errors=True)
+
+
 def build_xwin(jobs=None, targets=(), runtime_only=False, plan_only=False):
     """runtime_only: just ps3recomp's runtime library (deps/ps3recomp on its own, port/build_runtime),
     no game code -- a quick check of the toolchain that needs no disc (the Linux CI job runs it)."""
@@ -878,14 +900,15 @@ def build_xwin(jobs=None, targets=(), runtime_only=False, plan_only=False):
         if os.path.isfile(PORTABLE_MARK) and not runtime_only:
             # built with Visual Studio before, and the portable compiler chosen now: configure afresh
             say(f'  {bdir} was built with Visual Studio before: building it again with the portable compiler')
-            for f in ('CMakeCache.txt', 'build.ninja'):
-                if os.path.isfile(os.path.join(bdir, f)):
-                    os.remove(os.path.join(bdir, f))
-            shutil.rmtree(os.path.join(bdir, 'CMakeFiles'), ignore_errors=True)
+            configure_afresh(bdir)
         else:
             say(f'  {bdir} was configured with another toolchain (Visual Studio?). Delete that folder')
             say('  (or set DS_XWIN=0) and build again.')
             return 1
+    lost = lost_tool(cache)
+    if lost:
+        say(f'  the last build used tools that are gone ({lost}): everything compiles once more')
+        configure_afresh(bdir)
     avx2 = want_avx2()
     flag = '-DDS_AVX2=' + ('ON' if avx2 else 'OFF')
     if not avx2 and not runtime_only:

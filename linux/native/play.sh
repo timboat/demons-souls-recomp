@@ -148,7 +148,20 @@ if [ "${DES_MODS:-}" != 0 ] && [ "$DES_GAME" = game ] && [ -d "$D/mods" ]; then
   esac
 fi
 EBOOT="$D/$DES_GAME/PS3_GAME/USRDIR/EBOOT.elf"
+[ "$DES_GAME" != game_remaster ] || [ -f "$EBOOT" ] ||
+  die "the PC Remaster mod is not installed in this folder yet (README.md, Mods)."
 [ -f "$EBOOT" ] || die "no $DES_GAME/PS3_GAME/USRDIR/EBOOT.elf. Run linux/native/build.sh first."
+
+if [ -d "$BUILD/built" ] && [ -z "${DES_STALE_SAID:-}" ]; then   # what the last build was made from (build.sh); as PLAY.bat's :stale
+  export DES_STALE_SAID=1   # not again inside the build container
+  for p in "$BUILD"/built/*.patch; do
+    if [ -f "$p" ] && ! cmp -s "$p" "$D/patches/${p##*/}"; then
+      echo "This update is not built yet: you are playing the version from before it. Press Rebuild in the launcher, or"
+      echo "run linux/native/build.sh."
+      break
+    fi
+  done
+fi
 
 export PS3_TITLE="Demon's Souls (ps3recomp)"
 [ "$DES_GAME" = game_remaster ] && PS3_TITLE="Demon's Souls (ps3recomp) - PC Remaster mod"
@@ -212,6 +225,7 @@ esac
 # The internal resolution (libs/video/rsx_res_scale.h). The distrobox forwarder below passes DES_* names and not LD_*
 # ones, so LD_RES_SCALE (which wins over DES_RES_SCALE in the game) is carried across as DES_RES_SCALE.
 [ -n "${LD_RES_SCALE:-}" ] && DES_RES_SCALE=$LD_RES_SCALE
+[ -n "${LD_RES_SCALE_SHADOW:-}" ] && export DES_RES_SHADOWS=$LD_RES_SCALE_SHADOW   # README's name for it (sharper shadows)
 if [ -n "${DES_RES_SCALE:-}" ]; then
   export DES_RES_SCALE
   echo "Internal resolution: DES_RES_SCALE=$DES_RES_SCALE (the game's log says the size it renders at)."

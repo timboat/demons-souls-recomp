@@ -1,6 +1,8 @@
 Texture packs (docs/NOTES.md fix 60)
 ============================
 
+Not in the native Linux build: use the Windows build there (the AppImage, or linux/play.sh) for texture packs.
+
 dump\     The launcher's "Dump textures" saves every texture the game draws here, once, as it
           looks in game:  <KEY>_<width>x<height>_<format>.png   (index.csv lists them all).
           KEY is 16 characters (0-9, A-F) computed from the texture's contents, so the same

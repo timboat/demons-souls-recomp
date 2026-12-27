@@ -16,6 +16,7 @@ and are never touched. VERSION (written last) says which release this folder now
 """
 import hashlib, json, os, re, sys, time, urllib.request, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import kit_copy                                                  # noqa: E402
 import netcert                                                   # noqa: E402
 import progress                                                  # noqa: E402
 import runstate                                                  # noqa: E402
@@ -56,9 +57,14 @@ def release():
 
 def latest(rel=None):
     rel = rel or release()
-    # Releases have one download per platform: DemonsSoulsRecomp-<tag>-Windows.zip is this one (the Mac and Linux
-    # ZIPs are named DemonsSoulsRecomp_<tag>-macOS / -Linux so that older copies of this file, which take the first
-    # "DemonsSoulsRecomp-*.zip", never pick them). Before that there was one ZIP, DemonsSoulsRecomp-<tag>.zip.
+    # Releases have one download per platform: DemonsSoulsRecomp-<tag>-Windows.zip, and DemonsSoulsRecomp_<tag>-macOS /
+    # -Linux (with "_", so that older copies of this file, which take the first "DemonsSoulsRecomp-*.zip" on every
+    # system, never pick them). Before that there was one ZIP, DemonsSoulsRecomp-<tag>.zip.
+    end = {'linux': '-Linux.zip', 'darwin': '-macOS.zip'}.get(sys.platform)
+    own = next((a for a in rel['assets'] if end and a['name'].startswith('DemonsSoulsRecomp_') and
+                a['name'].endswith(end)), None)
+    if own:
+        return rel['tag_name'], own, rel.get('body') or ''
     ours = [a for a in rel['assets'] if a['name'].startswith('DemonsSoulsRecomp-') and a['name'].endswith('.zip')]
     a = next((a for a in ours if a['name'].endswith('-Windows.zip')), None) or next(iter(ours))
     return rel['tag_name'], a, rel.get('body') or ''
@@ -144,18 +150,26 @@ def same_bytes(path, data):
         return False
 
 
-def put(path, data):
+def put(path, data, mode=0):
     """Write a file through a temporary name; the launcher's own exe may still be running for a moment after it
     started this update: wait for it, and as a last resort rename the running exe aside (Windows allows that).
     A file that already holds these bytes is left alone (its timestamp too): the build compares timestamps, so
     rewriting every file of a release would recompile the whole program even when only a few files changed.
+    mode: the ZIP's permission bits (Linux and macOS: the scripts stay executable); 0 = the old file's.
     Returns True when the file was written."""
     if same_bytes(path, data):
+        if mode & 0o111 and os.name != 'nt' and not os.access(path, os.X_OK):
+            os.chmod(path, mode)
         return False
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + '.new'
     with open(tmp, 'wb') as f:
         f.write(data)
+    if os.name != 'nt':
+        if not mode and os.path.exists(path):
+            mode = os.stat(path).st_mode & 0o777
+        if mode:
+            os.chmod(tmp, mode)
     for _ in range(40):
         try:
             os.replace(tmp, path)
@@ -202,7 +216,11 @@ def apply(zip_path, tag):
             if (i.is_dir() or len(parts) < 2 or not parts[0].startswith('DemonsSoulsRecomp-') or not parts[-1] or
                     any(p in ('', '.', '..') or ':' in p for p in parts[1:]) or parts[1].lower() in KEEP):
                 continue
-            if put(os.path.join(ROOT, *parts[1:]), z.read(i)):
+            data = z.read(i)
+            if kit_copy.player_file(ROOT, '/'.join(parts[1:]), data):   # an input.toml the player changed
+                same += 1
+                continue
+            if put(os.path.join(ROOT, *parts[1:]), data, (i.external_attr >> 16) & 0o777 if i.create_system == 3 else 0):
                 n += 1
             else:
                 same += 1

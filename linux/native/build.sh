@@ -79,6 +79,21 @@ if ! in_container; then
   fi
 fi
 
+# An update by the updater of v2026.12.17 or older leaves new scripts without the right to run (docs/NOTES.md 489).
+chmod +x "$here"/*.sh "$here"/launcher.py "$here"/installer.py "$DES_ROOT"/linux/*.sh 2>/dev/null || true
+
+# The folder with FFmpeg's headers (the movies), or nothing. Fedora has them in /usr/include/ffmpeg.
+ffmpeg_dir() {
+  local d
+  for d in /usr/include /usr/local/include /usr/include/ffmpeg /usr/include/*-linux-gnu; do
+    [ -f "$d/libavcodec/avcodec.h" ] && { echo "$d"; return 0; }
+  done
+  return 0
+}
+
+# sha256 of every source ninja compares by date (patches/ are compared by content already, setup/patch_sync.py)
+source_sums() { (cd "$DES_ROOT" && find project tools/lift_opt.py -type f -exec sha256sum {} + | sort -k 2); }
+
 for s in $steps; do
   case $s in
   deps)
@@ -98,10 +113,11 @@ for s in $steps; do
         fail "missing:$missing. Arch: sudo pacman -S clang lld sdl2 glslang spirv-tools vulkan-headers ffmpeg git
   Debian / Ubuntu: sudo apt install clang lld libsdl2-dev glslang-dev glslang-tools spirv-tools libvulkan-dev libavcodec-dev git
   Fedora: sudo dnf install clang lld SDL2-devel glslang-devel spirv-tools-devel vulkan-loader-devel ffmpeg-free-devel git
+  (with RPM Fusion's FFmpeg: ffmpeg-devel instead of ffmpeg-free-devel)
   (CMake, Ninja and Python come portable into this folder.) On SteamOS: make the build container once
   (docs/LINUX_NATIVE.md) and run this again."
       fi
-      [ -e /usr/include/libavcodec/avcodec.h ] || ls /usr/include/*/libavcodec/avcodec.h >/dev/null 2>&1 ||
+      [ -n "$(ffmpeg_dir)" ] ||
         echo "  no FFmpeg headers (libavcodec): the game runs, but its movies are skipped"
       echo "  $(clang --version | head -n 1)${PY:+, $($PY --version 2>&1)} (CMake and Ninja: the venv step)"
     fi ;;
@@ -109,9 +125,11 @@ for s in $steps; do
     say "venv (the Python environment)"
     # no Python 3.10+, or one without venv (Debian's python3-venv): the portable one, nothing installed
     if [ -z "$PY" ] || ! "$PY" -c 'import sys, venv, ensurepip; assert sys.version_info >= (3, 10)' >/dev/null 2>&1; then
-      PY=$("$here/get_python.sh" "$DES_ROOT") || fail "no Python 3.10 or newer with venv, and the portable one could not be downloaded"
+      PY=$(bash "$here/get_python.sh" "$DES_ROOT") || fail "no Python 3.10 or newer with venv, and the portable one could not be downloaded"
     fi
     req=$(sha256sum setup/requirements.txt | cut -c1-16)
+    # (a moved folder: cmake and ninja in the environment still start with the old path of Python)
+    if [ -x "$DES_VENV/bin/cmake" ] && ! "$DES_VENV/bin/cmake" --version >/dev/null 2>&1; then rm -rf "$DES_VENV"; fi
     if [ "$(cat "$DES_VENV/.des-ready" 2>/dev/null)" != "$req" ] ||
        ! "$VPY" -c 'import sys, Crypto, cryptography; assert sys.version_info >= (3, 10)' >/dev/null 2>&1; then
       # (a system Python update -- SteamOS 3.13 -> 3.14 -- leaves the old environment without pip: make it anew)
@@ -192,21 +210,54 @@ for s in $steps; do
         v3=1; for f in avx2 bmi1 bmi2 f16c fma abm movbe; do grep -qw "$f" /proc/cpuinfo || v3=0; done
         [ "$v3" = 1 ] && flags="$flags -march=x86-64-v3 -ffp-contract=off"
       fi
+      # CMake refuses a build folder that was made at another place (the game's folder was moved or renamed)
+      was=$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$DES_BUILD/CMakeCache.txt" 2>/dev/null || true)
+      if [ -n "$was" ] && [ "$was" != "$DES_ROOT/project" ]; then
+        echo "  this folder was moved ($was before): everything compiles once more"
+        rm -rf "$DES_BUILD/CMakeCache.txt" "$DES_BUILD/CMakeFiles"
+      fi
+      # ninja goes by dates, and a release ZIP dates its files a day back: a source whose contents are not those of
+      # the last build gets today's date. No record of that build in a ZIP copy: all of them, once
+      if [ -f "$DES_BUILD/.sources" ]; then
+        source_sums | { grep -vxFf "$DES_BUILD/.sources" || true; } | cut -c67- | while IFS= read -r f; do touch "$f"; done
+      elif [ -f "$DES_ROOT/VERSION" ]; then
+        source_sums | cut -c67- | while IFS= read -r f; do touch "$f"; done
+      fi
+      ff=$(ffmpeg_dir)
       cmake -S "$DES_ROOT/project" -B "$DES_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Fast \
             -DCMAKE_C_COMPILER="$(command -v clang)" -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
             -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_EXE_LINKER_FLAGS="$lflags" \
             -DDS_LIFT_OPT=$([ "${DES_LIFT_OPT:-1}" = 0 ] && echo OFF || echo ON) \
             -DDS_AVX2=$avx -DDS_BOOT_HARNESS=ON -DPS3RECOMP_BUILD_TESTS=OFF \
-            -DPS3RECOMP_FFMPEG_RUNTIME=ON -DPS3RECOMP_RSX_VULKAN=ON \
+            -DPS3RECOMP_FFMPEG_RUNTIME=$([ -n "$ff" ] && echo ON || echo OFF) ${ff:+-DPS3RECOMP_FFMPEG_INCLUDE_DIR="$ff"} \
+            -DPS3RECOMP_RSX_VULKAN=ON \
             -DPS3RECOMP_DIR="$DES_ROOT/deps/ps3recomp" -DRECOMP_DIR="$DES_ROOT/port/recompiled" \
             -DSPU_DIR="$DES_ROOT/port/spu" ||
         fail "cmake could not configure the build (see the lines above)"
-      jobs=; [ -n "${JOBS:-}" ] && [ "$JOBS" != 0 ] && jobs="-j $JOBS"
+      # ninja's own choice is the CPU's threads + 2. With little memory for that: one job per 1.5 GB, at least 2
+      # (the Steam Deck's 16 GB keep its 10 jobs)
+      jobs=; n=$(( $(nproc) + 2 ))
+      if [ -n "${JOBS:-}" ] && [ "$JOBS" != 0 ]; then jobs="-j $JOBS"
+      else
+        fit=$(awk '/^MemTotal:/ {print int($2 / 1024 / 1024 / 1.5 + 0.5)}' /proc/meminfo 2>/dev/null || true)
+        [ -n "$fit" ] && [ "$fit" -lt 2 ] && fit=2
+        if [ -n "$fit" ] && [ "$fit" -lt "$n" ]; then
+          jobs="-j $fit"; echo "  $fit compile jobs at a time, because of this PC's memory (JOBS=<n> sets another number)"
+        fi
+      fi
       # shellcheck disable=SC2086
-      ninja -C "$DES_BUILD" $jobs DemonsSoulsRecomp || fail "the build failed (see the lines above)"
+      ninja -C "$DES_BUILD" $jobs DemonsSoulsRecomp ||
+        fail "the build failed (see the lines above). If a compiler was killed, the memory was full: run it again with JOBS=2"
       [ -x "$DES_BUILD/DemonsSoulsRecomp" ] || fail "the build ended without $DES_BUILD/DemonsSoulsRecomp"
+      source_sums >"$DES_BUILD/.sources"
       in_container || rm -f "$DES_BUILD/.distrobox"
       echo "  built: $DES_BUILD/DemonsSoulsRecomp"
+    fi
+    if [ -z "${DES_NESTED:-}" ]; then
+      # What this build was made from: play.sh and the launcher compare it and say when an update is not built yet
+      mkdir -p "$DES_BUILD/built"
+      cp "$DES_ROOT"/patches/ps3recomp-local.patch "$DES_ROOT"/patches/lifted-code*.patch "$DES_BUILD/built/"
+      rm -f "$DES_ROOT/port/.update_pending"
     fi
     # The keyboard / mouse button icons, from this copy of the game (NOTES fixes 91, 134). Never stops the
     # build: without them the game shows the PS3 buttons.

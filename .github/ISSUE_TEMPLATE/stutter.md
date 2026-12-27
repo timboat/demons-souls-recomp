@@ -7,6 +7,8 @@ labels: performance
 
 **Attach the zip from `REPORT.bat` here** (drag it into this box). It has the recording with your
 F8 marks, a summary, your PC's specs and the end of the log.
+On Linux there is no `REPORT.bat`: attach `logs/last_run_err.txt` and `logs/last_run_out.txt` (through Proton also
+`logs/last_run_proton.txt`), copied before you play again.
 
 **Where were you?** (area / boss / what you were doing, e.g. "Boletarian Palace, crossing the
 bridge after the first gate, turning the camera")
