@@ -160,6 +160,9 @@ The game as a Linux program drawn with Vulkan, no Proton. On the Steam Deck five
    directly.
 
 Details: [docs/LINUX_NATIVE.md](docs/LINUX_NATIVE.md).
+   **On a Steam Deck, start the game from Steam** (game mode, or the library in desktop mode) after *Add to Steam*.
+   Started from the launcher or a terminal in desktop mode, the Deck's own controls act as a mouse and keyboard,
+   because Steam uses its desktop layout there.
 
 ### Linux / Steam Deck: through Proton
 
