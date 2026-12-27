@@ -21,7 +21,7 @@
 use crate::vdf::{self, List, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 pub const APP_NAME: &str = "Demon's Souls";
 pub const FILE: &str = "shortcuts.vdf";
@@ -29,7 +29,10 @@ pub const BACKUP: &str = "shortcuts.vdf.demonssouls-backup";
 
 /// Steam's folder (macOS; the game only runs there for now).
 pub fn root(home: &Path) -> PathBuf {
-    home.join("Library/Application Support/Steam")
+    #[cfg(target_os = "linux")]
+    return crate::linux::steam_root(home);
+    #[cfg(not(target_os = "linux"))]
+    return home.join("Library/Application Support/Steam");
 }
 
 /// A Steam account on this computer: `userdata/<id>/config`.
@@ -58,9 +61,9 @@ pub fn users(root: &Path) -> Vec<User> {
 
 /// Whether the Steam client is running (`steam_osx` on macOS).
 pub fn running() -> bool {
-    cfg!(target_os = "macos")
-        && Command::new("pgrep")
-            .args(["-x", "steam_osx"])
+    !cfg!(windows)
+        && crate::platform::command("pgrep")
+            .args(["-x", if cfg!(target_os = "macos") { "steam_osx" } else { "steam" }])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
@@ -69,7 +72,11 @@ pub fn running() -> bool {
 
 /// Ask Steam to quit (as Steam > Quit would; it saves its files first).
 pub fn quit() -> Result<(), String> {
-    let ok = Command::new("/usr/bin/osascript")
+    #[cfg(target_os = "linux")]
+    return crate::platform::command("steam").arg("-shutdown").stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| format!("steam: {e}"));
+    #[cfg(not(target_os = "linux"))]
+    {
+    let ok = crate::platform::command("/usr/bin/osascript")
         .args(["-e", "tell application \"Steam\" to quit"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -80,6 +87,7 @@ pub fn quit() -> Result<(), String> {
         Ok(())
     } else {
         Err("Steam did not answer".into())
+    }
     }
 }
 

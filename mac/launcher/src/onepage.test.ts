@@ -206,10 +206,10 @@ describe("the classic launcher's Windows-only choices (launcher.ini)", () => {
     expect(byId("mod-menu")!.closest("[data-os]")?.getAttribute("data-os")).toBe("linux macos windows");
     for (const id of ["screen-shape-row", "mod-menu-row"]) expect(byId(id)!.getAttribute("data-feature"), id).toMatch(/^DES_(SCREEN|MODMENU)$/);
   });
-  it("include the 1.25x and 4x resolutions, Windows only, and 360p / 480p off the Mac", () => {
+  it("include the 1.25x and 4x resolutions and 360p / 480p off the Mac", () => {
     const opts = Array.from(doc.querySelectorAll<HTMLOptionElement>("#res-scale option"));
     expect(opts.map((o) => o.value)).toEqual(["0.5", "0.6667", "", "1.25", "1.5", "2", "3", "4"]);
-    for (const o of opts) expect(o.dataset.os, o.value).toBe(o.value.startsWith("0.") ? "windows linux" : o.value === "1.25" || o.value === "4" ? "windows" : undefined);
+    for (const o of opts) expect(o.dataset.os, o.value).toBe(o.value.startsWith("0.") || o.value === "1.25" || o.value === "4" ? "windows linux" : undefined);
   });
   it("have words in both languages", () => {
     const keys = Array.from(doc.querySelectorAll<HTMLElement>("#sec-options [data-os=windows] [data-i18n], #more-window [data-os=windows] [data-i18n], #more-picture [data-os=windows] [data-i18n], #custom-fps-row [data-i18n]")).map((e) => e.dataset.i18n!);

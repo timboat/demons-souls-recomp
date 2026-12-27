@@ -47,7 +47,10 @@ pub fn game_file() -> &'static str {
 
 /// The process name to look for (pgrep -x / tasklist).
 pub fn game_process() -> &'static str {
-    game_file()
+    match OS {
+        Os::Linux => "ppu main", // the game names its first thread so, and pgrep -x goes by that
+        _ => game_file(),
+    }
 }
 
 /// The window host that must be built next to the game (macOS only).
@@ -114,6 +117,10 @@ pub fn home() -> PathBuf {
 
 /// The launcher's own folder (launcher.json, the controls file, backups, reports, cloned sources).
 pub fn data_root() -> PathBuf {
+    // Linux: another folder for a second set of settings (a test copy)
+    if let Some(d) = std::env::var_os("DES_LAUNCHER_DATA").filter(|d| OS == Os::Linux && !d.is_empty()) {
+        return PathBuf::from(d);
+    }
     match OS {
         Os::Mac => home().join("Library/Application Support/demons-souls-recomp"),
         Os::Windows => std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| home().join("AppData/Roaming")).join("demons-souls-recomp"),
@@ -134,6 +141,24 @@ pub fn script_argv(root: &Path, rel: &str, args: &[&str]) -> Vec<String> {
     v
 }
 
+/// Command::new for a program outside the launcher: from an AppImage, without the AppImage's own
+/// library, GTK and Python paths (linux.rs clean_env).
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut cmd = std::process::Command::new(program);
+    #[cfg(target_os = "linux")]
+    if let Ok(appdir) = std::env::var("APPDIR") {
+        let vars = std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)));
+        for (k, v) in crate::linux::clean_env(vars, &appdir) {
+            match v {
+                Some(v) => cmd.env(k, v),
+                None => cmd.env_remove(k),
+            };
+        }
+    }
+    cmd
+}
+
 /// The Command for an argv from `script_argv` / `launch_argv`. On Windows `cmd /d /c <bat> args`
 /// becomes `cmd /d /s /c ""<bat>" args"` (raw): with plain argument quoting, cmd strips the quotes
 /// around a .bat path and then splits it at `(`, `)` or `&` (a folder such as
@@ -146,7 +171,7 @@ pub fn command_of(argv: &[String]) -> std::process::Command {
         cmd.raw_arg(cmd_line(&argv[3], &argv[4..]));
         return cmd;
     }
-    let mut cmd = std::process::Command::new(&argv[0]);
+    let mut cmd = command(&argv[0]);
     cmd.args(&argv[1..]);
     cmd
 }

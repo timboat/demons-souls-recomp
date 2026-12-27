@@ -120,6 +120,13 @@ const en = {
   "settings.hdrDim": "On (dimmer)",
   "sec.pcOptions": "This PC",
   "more.windowDescWin": "Shadows, CPU cores, GPU power, frame-time recording, keys by letter, texture dumps, the game window's icon and Steam",
+  "ask.yes": "Yes",
+  "ask.no": "No",
+  "settings.asyncShaders": "Prepare new graphics in the background",
+  "settings.asyncShadersHint": "On: something new may pop in a moment late. Off: the game waits for it, a brief stutter (DES_ASYNC_SHADERS).",
+  "settings.gpuClock": "GPU clock (Steam Deck)",
+  "settings.gpuClockHint": "Held while you play and given back afterwards (DES_GPU_CLOCK). 800 MHz leaves the CPU enough of the Deck's power; a higher resolution needs more.",
+  "settings.gpuClockAuto": "Automatic",
   "settings.shadowScale": "Sharper shadows (with a higher resolution)",
   "settings.shadowScaleHint": "Also renders the 2048x2048 shadow map at the higher resolution (more GPU work; LD_RES_SCALE_SHADOW).",
   "settings.pinCores": "Pin to the fastest CPU cores",
@@ -1015,6 +1022,13 @@ const ptBR: Partial<Record<Key, string>> = {
   "settings.hdrDim": "Ligado (mais escuro)",
   "sec.pcOptions": "Este PC",
   "more.windowDescWin": "Sombras, núcleos da CPU, energia da GPU, gravação de tempos de quadro, teclas pela letra, dump de texturas, o ícone da janela do jogo e a Steam",
+  "ask.yes": "Sim",
+  "ask.no": "Não",
+  "settings.asyncShaders": "Preparar gráficos novos em segundo plano",
+  "settings.asyncShadersHint": "Ligado: algo novo pode aparecer um instante depois. Desligado: o jogo espera, com uma breve travada (DES_ASYNC_SHADERS).",
+  "settings.gpuClock": "Clock da GPU (Steam Deck)",
+  "settings.gpuClockHint": "Mantido enquanto você joga e devolvido depois (DES_GPU_CLOCK). 800 MHz deixa energia suficiente para a CPU; uma resolução maior precisa de mais.",
+  "settings.gpuClockAuto": "Automático",
   "settings.shadowScale": "Sombras mais nítidas (com resolução maior)",
   "settings.shadowScaleHint": "Também renderiza o mapa de sombras de 2048x2048 na resolução maior (mais trabalho para a GPU; LD_RES_SCALE_SHADOW).",
   "settings.pinCores": "Fixar nos núcleos mais rápidos",
@@ -1830,6 +1844,8 @@ export function currentOs(): string {
 const OS_WORDS: Record<string, { en: [RegExp, string][]; pt: [RegExp, string][] }> = {
   linux: {
     en: [
+      [/translated Metal shaders are on disk \(PS3RECOMP_MSL_CACHE, mac\/play\.sh's cache\/msl\)/g, "translated shaders are on disk (PS3RECOMP_SPIRV_CACHE)"],
+      [/ in the Dock and the app switcher/g, " in the task bar"],
       [/Finder/g, "the file manager"],
       [/port\/build_mac/g, "port/build_linux"],
       [/Window, macOS fullscreen or borderless \(PS3_WINDOW_MODE\)/g, "Window or borderless full screen (DES_FULLSCREEN)"],
@@ -1847,6 +1863,7 @@ const OS_WORDS: Record<string, { en: [RegExp, string][]; pt: [RegExp, string][] 
       [/ \(macOS\)/g, ""],
     ],
     pt: [
+      [/shaders Metal traduzidos ficam em disco \(PS3RECOMP_MSL_CACHE, o cache\/msl do mac\/play\.sh\)/g, "shaders traduzidos ficam em disco (PS3RECOMP_SPIRV_CACHE)"],
       [/Finder/g, "gerenciador de arquivos"],
       [/mac\/play\.sh/g, "linux/native/play.sh"],
       [/mac\/rebuild\.sh/g, "linux/native/build.sh"],
@@ -1916,8 +1933,11 @@ export const WIN_TEXT: Partial<Record<Key, [string, string]>> = {
   "settings.verboseLogHint": ["The runtime's per-event lines in the log (DES_LOG=1). Thousands of lines a second change the game's timing (frame drops, hitches).", "As linhas por evento do runtime no log (DES_LOG=1). Milhares de linhas por segundo mudam o ritmo do jogo (quedas e engasgos)."],
 };
 
+/** Texts of WIN_TEXT that are as true on Linux. */
+const LINUX_AS_WINDOWS: Key[] = ["settings.gameLangHint", "settings.resScaleHint"];
+
 export function t(key: Key, vars: Record<string, string | number> = {}): string {
-  const win = os === "windows" ? WIN_TEXT[key]?.[current === "pt-BR" ? 1 : 0] : undefined;
+  const win = os === "windows" || (os === "linux" && LINUX_AS_WINDOWS.includes(key)) ? WIN_TEXT[key]?.[current === "pt-BR" ? 1 : 0] : undefined;
   const s = win ?? forOs((current === "pt-BR" ? ptBR[key] : undefined) ?? en[key] ?? key);
   return s.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ""));
 }

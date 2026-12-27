@@ -176,11 +176,11 @@
                 <option value="0.5" data-os="windows linux">360p</option>
                 <option value="0.6667" data-os="windows linux">480p</option>
                 <option value="" data-i18n="settings.resScaleNative">720p (native)</option>
-                <option value="1.25" data-os="windows">900p (1,25×)</option>
+                <option value="1.25" data-os="windows linux">900p (1,25×)</option>
                 <option value="1.5">1080p (1,5×)</option>
                 <option value="2">1440p (2×)</option>
                 <option value="3">4K (3×)</option>
-                <option value="4" data-os="windows">5K (4×)</option>
+                <option value="4" data-os="windows linux">5K (4×)</option>
               </select>
             </div>
             <div class="opt" data-feature="PS3_WINDOW_MODE">
@@ -481,6 +481,26 @@
               </label>
               <div id="finder-icon-row" class="row sub-row hidden"><button id="finder-icon"></button><span id="finder-icon-msg" class="small muted"></span></div>
               <!-- Windows: the classic launcher's Advanced (launcher.ini) -->
+              <section class="section" data-os="linux" id="linux-advanced">
+                <h2 data-i18n="sec.pcOptions">This PC</h2>
+                <label class="opt">
+                  <span class="opt-text"><span class="opt-label" data-i18n="settings.shadowScale"></span><span class="hint" data-i18n="settings.shadowScaleHint"></span></span>
+                  <span class="switch"><input id="shadow-scale-linux" type="checkbox" /><i></i></span>
+                </label>
+                <label class="opt">
+                  <span class="opt-text"><span class="opt-label" data-i18n="settings.asyncShaders"></span><span class="hint" data-i18n="settings.asyncShadersHint"></span></span>
+                  <span class="switch"><input id="async-shaders" type="checkbox" /><i></i></span>
+                </label>
+                <div class="opt" id="gpu-clock-row">
+                  <span class="opt-text"><label class="opt-label" for="gpu-clock" data-i18n="settings.gpuClock"></label><span class="hint" data-i18n="settings.gpuClockHint"></span></span>
+                  <select id="gpu-clock">
+                    <option value="800">800 MHz</option>
+                    <option value="1100">1100 MHz</option>
+                    <option value="1600">1600 MHz</option>
+                    <option value="auto" data-i18n="settings.gpuClockAuto"></option>
+                  </select>
+                </div>
+              </section>
               <section class="section" data-os="windows" id="win-advanced">
                 <h2 data-i18n="sec.pcOptions">This PC</h2>
                 <div class="win-opts">

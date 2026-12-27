@@ -2099,9 +2099,34 @@ def main_window(steam=False):
     return 0
 
 
+def new_launcher(args, app=None):
+    """Open the launcher the Windows and Mac versions have (mac/launcher), DemonsSoulsLauncher.AppImage in the port
+    folder, and wait for it. None = this window is to open instead: there is none, --classic or
+    DES_CLASSIC_LAUNCHER=1 asks for this one, or it could not start (it ended with an error within 10 s)."""
+    app = app or os.path.join(ROOT, 'DemonsSoulsLauncher.AppImage')
+    if '--classic' in args or os.environ.get('DES_CLASSIC_LAUNCHER') == '1' or not os.access(app, os.X_OK):
+        return None
+    env = dict(os.environ, DES_ROOT=ROOT)
+    if not os.path.exists('/dev/fuse'):
+        env['APPIMAGE_EXTRACT_AND_RUN'] = '1'       # it cannot be mounted here: unpacked for the run
+    start = time.monotonic()
+    try:
+        rc = subprocess.call([app] + args, env=env, cwd=ROOT)
+    except OSError as e:
+        print('%s: %s; opening the classic window' % (app, e), file=sys.stderr)
+        return None
+    if rc and time.monotonic() - start < 10:
+        print('%s ended with code %d; opening the classic window' % (app, rc), file=sys.stderr)
+        return None
+    return rc
+
+
 def main():
     if '--play' in sys.argv[1:]:
         return play_now(load_conf())
+    rc = new_launcher(sys.argv[1:])
+    if rc is not None:
+        return rc
     return main_window(steam='--steam' in sys.argv[1:])
 
 

@@ -15,12 +15,12 @@
 
 use serde::Serialize;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 pub const REPO: Option<&str> = None;
 
 fn git(root: &Path, args: &[&str]) -> Option<String> {
-    let out = crate::no_console(&mut Command::new("git"))
+    let out = crate::no_console(&mut crate::platform::command("git"))
         .arg("-C")
         .arg(root)
         .args(args)
@@ -75,7 +75,7 @@ pub fn sources(root: &Path, fetch: bool) -> Sources {
     }
     if fetch {
         let remote = s.upstream.split('/').next().unwrap_or("origin").to_string();
-        match crate::no_console(&mut Command::new("git"))
+        match crate::no_console(&mut crate::platform::command("git"))
             .arg("-C")
             .arg(root)
             .args(["fetch", "--quiet", &remote])
@@ -129,7 +129,7 @@ pub fn check_app(current: &str) -> AppUpdate {
     };
     let url = format!("https://api.github.com/repos/{repo}/releases/latest");
     let curl = if cfg!(windows) { "curl.exe" } else { "/usr/bin/curl" };
-    let out = crate::no_console(&mut Command::new(curl))
+    let out = crate::no_console(&mut crate::platform::command(curl))
         .args(["-fsSL", "--max-time", "15", "-H", "Accept: application/vnd.github+json", "-A", "demons-souls-launcher", &url])
         .stdin(Stdio::null())
         .stderr(Stdio::piped())

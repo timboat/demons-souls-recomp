@@ -17,6 +17,10 @@ fn env_of(s: &Settings, input: &InputEnv, features: &Features) -> BTreeMap<Strin
     if platform::OS == platform::Os::Linux && e.get("DES_ASPECT").is_some_and(|v| v == "letterbox") {
         e.remove("DES_ASPECT");
     }
+    // and the window: play.sh's own default is full screen on a Steam Deck
+    if platform::OS == platform::Os::Linux && e.get("DES_FULLSCREEN").is_some_and(|v| v == "0") {
+        e.remove("DES_FULLSCREEN");
+    }
     e
 }
 
@@ -160,7 +164,6 @@ fn launch_env_maps_the_settings() {
         ("DES_NAME", "Ostrava"),
         ("DES_SKIP_INTRO", "1"),
         ("DES_LOG", "1"),
-        ("PS3_LANG", "pt-BR"),
         ("PS3_AA", "smaa"),
         ("PS3_SHARPEN", "0.35"),
         ("PS3_ANISO", "16"),
@@ -180,6 +183,8 @@ fn launch_env_maps_the_settings() {
     ] {
         assert_eq!(e.get(k).map(String::as_str), Some(want), "{k}");
     }
+    // Linux and Windows go through translations.py's list (language_env)
+    assert_eq!(e.get("PS3_LANG").map(String::as_str), (platform::OS != platform::Os::Linux).then_some("pt-BR"));
     // DES_SIZE: the Mac window host's --size, the game's own window on Linux (Windows: from launcher.ini)
     assert_eq!(e.get("DES_SIZE").is_some(), platform::OS != platform::Os::Windows);
     // the movies are off, so their libraries are not passed; the extra variables come last
@@ -390,7 +395,14 @@ fn saves_live_under_gamedata() {
     assert_eq!(l.port_savedata, PathBuf::from("/port/gamedata/dev_hdd0/home/00000001/savedata"));
     let st = Settings { port_dir: "/port".into(), extra_env: "PS3_GAMEDATA_ROOT=/g".into(), ..Default::default() };
     assert_eq!(locations(&st).unwrap().port_savedata, PathBuf::from("/g/dev_hdd0/home/00000001/savedata"));
-    assert_eq!(msl_cache_dir(&Settings { port_dir: "/port".into(), ..Default::default() }), Some(PathBuf::from("/port/cache/msl")));
+    let cache = msl_cache_dir(&Settings { port_dir: "/port".into(), ..Default::default() }).unwrap();
+    if platform::OS == platform::Os::Linux {
+        assert!(cache.ends_with("demons-souls-recomp/spirv"), "play.sh's own: {}", cache.display());
+        let moved = Settings { extra_env: "PS3RECOMP_SPIRV_CACHE=/x/spirv".into(), ..Default::default() };
+        assert_eq!(msl_cache_dir(&moved), Some(PathBuf::from("/x/spirv")));
+    } else {
+        assert_eq!(cache, PathBuf::from("/port/cache/msl"));
+    }
 }
 
 #[test]
@@ -467,6 +479,7 @@ fn window_picture_and_mods_reach_the_environment() {
     let mut e: BTreeMap<String, String> = launch_env(&Settings::default(), Some(&port), &InputEnv::default(), &all_features()).into_iter().collect();
     if platform::OS == platform::Os::Linux {
         assert_eq!(e.remove("DES_ASPECT").as_deref(), Some("letterbox"));
+        assert_eq!(e.remove("DES_FULLSCREEN").as_deref(), Some("0"));
     }
     assert_eq!(e.keys().map(String::as_str).collect::<Vec<_>>(), ["PS3_WINDOW_ICON"]);
     assert!(env_of(&Settings::default(), &InputEnv::default(), &all_features()).is_empty());
@@ -674,4 +687,22 @@ fn a_new_randomiser_run_has_no_saves_to_write_into() {
     assert_eq!(save_root(&s, &port, Some(4)).1, port.join("random/runs/4").join("gamedata"));
     assert!(unplayed_run(&s, &port, Some(4)));
     let _ = fs::remove_dir_all(&port);
+}
+
+/// What native Linux adds to the shared options (play.sh and the game read them).
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_only_options() {
+    let st = Settings { fps: "unlimited".into(), shadow_scale: true, async_shaders: false, gpu_clock: "auto".into(), window_mode: "borderless".into(), ..Default::default() };
+    let e = env_of(&st, &InputEnv::default(), &all_features());
+    for (k, v) in [("DES_FPS", "unlimited"), ("LD_RES_SCALE_SHADOW", "1"), ("DES_ASYNC_SHADERS", "0"), ("DES_GPU_CLOCK", "auto"), ("DES_FULLSCREEN", "1")] {
+        assert_eq!(e.get(k).map(String::as_str), Some(v), "{k}");
+    }
+    let bad = Settings { gpu_clock: "9999; x".into(), ..Default::default() };
+    assert!(env_of(&bad, &InputEnv::default(), &all_features()).is_empty());
+    let mut s = Settings { fps: "unlimited".into(), ..Default::default() };
+    for_this_os(&mut s, platform::Os::Linux);
+    assert_eq!(s.fps, "unlimited");
+    // the game's own thread name, which pgrep -x sees
+    assert_eq!(platform::game_process(), "ppu main");
 }

@@ -4,7 +4,8 @@
 // saves of one kind collapse into a group whose cards are built when opened.
 // Every destructive action asks first and backs up.
 import { invoke } from "@tauri-apps/api/core";
-import { ask, open, save } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { ask } from "./ask";
 import { Key, lang, t } from "./i18n";
 import { human } from "./ui";
 

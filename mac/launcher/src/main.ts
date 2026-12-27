@@ -1,7 +1,9 @@
 import { sizeOptionText } from "./shape";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { ask, open } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
+import { ask } from "./ask";
+import { initPadNav } from "./padnav";
 import { booted, loadSettings, markOs } from "./boot";
 import { CONSOLE_LANGS, Key, Lang, currentOs, lang, setLang, t, translateDom } from "./i18n";
 import { initControls, renderControls, showControls } from "./controls";
@@ -104,6 +106,9 @@ export interface Settings {
   noRebuild: boolean;
   gpuWarm: boolean;
   texDump: boolean;
+  /** Linux: new shaders in the background; the Steam Deck's GPU clock (MHz or "auto"). */
+  asyncShaders: boolean;
+  gpuClock: string;
 }
 interface Builds {
   root: string;
@@ -145,6 +150,8 @@ interface Status {
   rebuildRunning: boolean;
   dataRoot: string;
   hostSupported: boolean;
+  /** A Steam Deck (its GPU clock row). */
+  deck?: boolean;
   os: string;
   osName: string;
   appBundle: string | null;
@@ -414,7 +421,8 @@ const FPS_RATES: Record<string, Key> = { "60": "settings.fps60", "30": "settings
 const FPS_RATES_WIN: Record<string, Key> = {
   auto: "settings.fpsAuto", "30": "settings.fps30", "50": "settings.fps50", "60": "settings.fps60", unlimited: "settings.fpsUnlimited", custom: "settings.fpsCustom",
 };
-const fpsRates = () => (currentOs() === "windows" ? FPS_RATES_WIN : FPS_RATES);
+const FPS_RATES_LINUX: Record<string, Key> = { ...FPS_RATES, unlimited: "settings.fpsUnlimited" };
+const fpsRates = () => (currentOs() === "windows" ? FPS_RATES_WIN : currentOs() === "linux" ? FPS_RATES_LINUX : FPS_RATES);
 /** The rate as the header says it. */
 function fpsLabel(): string {
   if (settings.fps === "custom") return `${settings.customFps || 72} fps`;
@@ -437,7 +445,7 @@ function fillWinLangs(gl: HTMLSelectElement) {
   gl.value = cur || "en";
 }
 async function refreshWinLangs() {
-  if (currentOs() !== "windows") return;
+  if (currentOs() === "macos") return;
   const got = await invoke<{ choices?: typeof winLangs } | null>("win_languages").catch(() => null);
   winLangs = got?.choices ?? [];
   fillFixedSelects();
@@ -459,7 +467,7 @@ function fillFixedSelects() {
   });
   const gl = $<HTMLSelectElement>("game-lang");
   gl.innerHTML = "";
-  if (currentOs() === "windows") return fillWinLangs(gl);
+  if (currentOs() !== "macos") return fillWinLangs(gl);
   const def = document.createElement("option");
   def.value = "";
   def.textContent = t("settings.langDefault");
@@ -654,6 +662,9 @@ function bindSettings() {
     ["record", "record"], ["no-rebuild", "noRebuild"], ["gpu-warm", "gpuWarm"], ["tex-dump", "texDump"],
   ] as const) bindCheck(id, key);
   bindSelect("hdr", "hdr");
+  bindCheck("shadow-scale-linux", "shadowScale");
+  bindCheck("async-shaders", "asyncShaders");
+  bindSelect("gpu-clock", "gpuClock");
   const customFps = $<HTMLInputElement>("custom-fps");
   const customSync = () => {
     customFps.value = String(settings.customFps || 72);
@@ -857,6 +868,8 @@ const DEFAULTS: Partial<Settings> = {
   hdr: "",
   pinCores: true,
   shadowScale: false,
+  asyncShaders: true,
+  gpuClock: "800",
   keysByLetter: false,
   record: true,
   noRebuild: false,
@@ -1180,6 +1193,7 @@ function renderHome() {
   $("run-state-text").textContent = t(gameRunning ? "home.running" : "home.otherRunning");
   show($("make-shortcut"), !!status.appBundle && status.os === "macos" && !!b?.ok);
   show($("home-unsupported"), !status.hostSupported);
+  show($("gpu-clock-row"), !!status.deck);
   renderSteam();
   renderStatusList();
   renderReport();
@@ -1245,7 +1259,7 @@ async function startGame(diagnostic: boolean) {
   starting = true;
   try {
     // Windows: the chosen translation goes into the game folder first (Arabic: a few minutes)
-    if (currentOs() === "windows") {
+    if (currentOs() !== "macos") {
       homeMsg(t("home.preparing"));
       await invoke("prepare_language");
     }
@@ -1372,7 +1386,7 @@ async function refreshSteam() {
 }
 
 function renderSteam() {
-  const ok = !!steam?.available && steam.installed && status?.os === "macos" && !!status?.builds?.ok;
+  const ok = !!steam?.available && steam.installed && status?.os !== "windows" && !!status?.builds?.ok;
   const add = $<HTMLButtonElement>("steam-add");
   const remove = $<HTMLButtonElement>("steam-remove");
   show(add, ok && steam!.added < steam!.users);
@@ -2345,6 +2359,7 @@ async function main() {
       if (!gameRunning && !(setupSupported() && (await playChecked().catch(() => false)))) await startGame(false);
     }
   });
+  if (status?.os === "linux") initPadNav((name) => void goTo(name));
   listen<string>("start-view", (e) => void goTo(e.payload ?? ""));
   void refreshInstallFacts();
   refreshReport();

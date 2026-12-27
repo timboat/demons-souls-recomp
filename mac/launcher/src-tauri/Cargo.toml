@@ -38,6 +38,10 @@ sha2 = "0.10"
 # scanning, corporate proxies) is used, never a bundled root list (gui_design.md R5)
 ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# the controller in the launcher's own window (gamepad.rs): ioctl numbers' calls
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 # the setup child's job object (KILL_ON_JOB_CLOSE + priority), keep-awake, free space, the registry
 # (WebView2, LongPathsEnabled, WinINET proxy), the WebView2-missing message box

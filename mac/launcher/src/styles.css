@@ -795,3 +795,13 @@ details.more[open] > summary .chev { transform: rotate(90deg); }
 .android-steps { margin: 14px 0; }
 .android-first, .android-time { margin: 10px 0 0; }
 .android-termux { margin-top: 28px; }
+
+/* a question or a list in the page (ask.ts, padnav.ts) and the control the controller is on (Linux) */
+.ask-layer { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: rgba(0, 0, 0, 0.65); }
+.ask-box { width: min(560px, 88vw); max-height: 84vh; overflow: auto; padding: 22px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.ask-box h2 { margin: 0 0 10px; }
+.ask-box p { margin: 0 0 18px; white-space: pre-line; }
+.ask-buttons { justify-content: flex-end; }
+.pad-list { display: flex; flex-direction: column; gap: 6px; width: min(380px, 88vw); }
+.pad-list button { width: 100%; flex-shrink: 0; }
+.pad-focus { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }

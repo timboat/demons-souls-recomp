@@ -20,15 +20,14 @@ pub const SCRIPT_LINUX: &str = include_str!("install_linux.sh");
 /// `Checked::env` comes on top.
 pub fn command(target: &Path, c: &Checked) -> Result<std::process::Command, String> {
     use crate::platform::{Os, OS};
-    use std::process::Command;
     match OS {
         Os::Mac => {
-            let mut cmd = Command::new("/usr/bin/nice");
+            let mut cmd = crate::platform::command("/usr/bin/nice");
             cmd.args(["-n", "10", "/bin/zsh", "-c", SCRIPT]);
             Ok(cmd)
         }
         Os::Linux => {
-            let mut cmd = Command::new("nice");
+            let mut cmd = crate::platform::command("nice");
             cmd.args(["-n", "10", "/bin/bash", "-c", SCRIPT_LINUX]);
             Ok(cmd)
         }

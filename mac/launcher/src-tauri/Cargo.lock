@@ -702,6 +702,7 @@ dependencies = [
  "cc",
  "crc32fast",
  "flate2",
+ "libc",
  "memchr",
  "objc2",
  "objc2-app-kit",

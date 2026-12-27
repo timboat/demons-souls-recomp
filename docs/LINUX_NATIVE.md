@@ -187,6 +187,15 @@ for the Proton build (`linux/play.sh`) gets the same artwork. Steam rewrites its
 so it closes for a moment and opens again. The first change keeps a copy of the old list
 (`shortcuts.vdf.before-demons-souls`).
 
+**The launcher:** with `DemonsSoulsLauncher.AppImage` in the port folder, `linux/native/launcher.py` (the applications menu
+and the Steam entry start it) opens that one: the same launcher as on Windows and the Mac (source: `mac/launcher`). It takes over
+the older window's settings at its first start. The controller works it: D-pad or left stick to move, A to choose, B back, L1 / R1
+for the pages, Start to play. `launcher.py --classic` or `DES_CLASSIC_LAUNCHER=1` opens the older window, which also opens by itself
+when the new one cannot start. `DES_LAUNCHER_DATA=<folder>` keeps a second set of launcher settings.
+
+**On a Steam Deck, start the game from Steam** (*Add to Steam*). Started another way, Steam leaves the Deck's controls in its desktop
+layout: they act as a mouse and a keyboard.
+
 `linux/native/play.sh` settings (environment): `DES_FPS=60|30|unlimited` (default 60),
 `DES_SPEED=0` (turns off the quicker code for breaking objects, physics, particles and drawing; on by default),
 `DES_FULLSCREEN=0|1` (default 1 on a Deck), `DES_MOVIES=0|1`, `DES_NAME`, `DES_GAME=game_remaster`,

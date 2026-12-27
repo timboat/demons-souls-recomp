@@ -15,9 +15,13 @@ mod android;
 mod app_icon;
 mod bootstrap;
 mod coop;
+#[cfg(target_os = "linux")]
+mod gamepad;
 mod input_map;
 mod launcher_ini;
 mod install;
+#[cfg(target_os = "linux")]
+mod linux;
 mod mods;
 mod paths;
 mod platform;
@@ -212,6 +216,10 @@ pub struct Settings {
     pub no_rebuild: bool,
     pub gpu_warm: bool,
     pub tex_dump: bool,
+    /// Linux: DES_ASYNC_SHADERS=0 when off (new shaders are built while the game waits).
+    pub async_shaders: bool,
+    /// Steam Deck: DES_GPU_CLOCK, MHz or "auto".
+    pub gpu_clock: String,
 }
 
 impl Default for Settings {
@@ -294,6 +302,8 @@ impl Default for Settings {
             no_rebuild: false,
             gpu_warm: false,
             tex_dump: false,
+            async_shaders: true,
+            gpu_clock: "800".into(),
         }
     }
 }
@@ -366,6 +376,10 @@ fn rpcs3_dir() -> PathBuf {
 }
 
 fn load_settings_json() -> Settings {
+    #[cfg(target_os = "linux")]
+    if !settings_path().exists() {
+        return linux::first_settings();
+    }
     fs::read_to_string(settings_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
@@ -392,7 +406,8 @@ fn for_this_os(s: &mut Settings, os: platform::Os) {
     if os != platform::Os::Mac && s.window_mode == "fullscreen" {
         s.window_mode = "borderless".into();
     }
-    if os != platform::Os::Windows && !matches!(s.fps.as_str(), "30" | "60") {
+    let linux = os == platform::Os::Linux && s.fps == "unlimited";
+    if os != platform::Os::Windows && !linux && !matches!(s.fps.as_str(), "30" | "60") {
         s.fps = "60".into();
     }
 }
@@ -630,6 +645,10 @@ fn find_port_dirs_now() -> Vec<Builds> {
     if let Some(r) = std::env::var_os("DES_ROOT") {
         cands.push(PathBuf::from(r));
     }
+    // an AppImage runs from a mounted folder of its own: where the file itself lies
+    if let Some(dir) = std::env::var_os("APPIMAGE").map(PathBuf::from).and_then(|f| f.parent().map(Path::to_path_buf)) {
+        cands.extend(dir.ancestors().take(5).map(Path::to_path_buf));
+    }
     cands.extend(own_repo());
     // the folder the launcher sits in and the ones above it (a Windows release: next to PLAY.bat)
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
@@ -777,6 +796,11 @@ fn last_save(st: &Settings) -> Option<SaveInfo> {
 /// The translated shaders on disk: PS3RECOMP_MSL_CACHE, play.sh's `cache/msl` unless the extra
 /// variables move it.
 fn msl_cache_dir(s: &Settings) -> Option<PathBuf> {
+    // linux/native/play.sh keeps its SPIR-V in the user's cache folder
+    if platform::OS == platform::Os::Linux {
+        let cache = || std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home().join(".cache"));
+        return Some(extra_var(s, "PS3RECOMP_SPIRV_CACHE").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| cache().join("demons-souls-recomp/spirv")));
+    }
     extra_var(s, "PS3RECOMP_MSL_CACHE").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| port_root(s).map(|r| r.join("cache/msl")))
 }
 
@@ -831,6 +855,10 @@ fn tool_path() -> std::ffi::OsString {
     if !cfg!(windows) {
         parts.extend(["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(PathBuf::from));
     }
+    // an AppImage's own folder is not the tools'
+    if let Some(d) = std::env::var_os("APPDIR").filter(|d| cfg!(target_os = "linux") && !d.is_empty()) {
+        parts.retain(|p| !p.starts_with(&d));
+    }
     let mut seen = std::collections::HashSet::new();
     parts.retain(|p| seen.insert(p.clone()));
     std::env::join_paths(parts).unwrap_or_else(|_| std::env::var_os("PATH").unwrap_or_default())
@@ -865,7 +893,7 @@ fn clt_installed() -> bool {
     if !cfg!(target_os = "macos") {
         return true;
     }
-    Command::new("xcode-select")
+    platform::command("xcode-select")
         .arg("-p")
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -945,11 +973,11 @@ fn own_process_group(cmd: &mut Command) {
 fn kill_tree(pid: u32, force: bool) {
     #[cfg(unix)]
     {
-        let _ = Command::new("kill").arg(if force { "-KILL" } else { "-TERM" }).arg(format!("-{pid}")).status();
+        let _ = platform::command("kill").arg(if force { "-KILL" } else { "-TERM" }).arg(format!("-{pid}")).status();
     }
     #[cfg(windows)]
     {
-        let mut cmd = Command::new("taskkill");
+        let mut cmd = platform::command("taskkill");
         cmd.args(["/PID", &pid.to_string(), "/T"]);
         if force {
             cmd.arg("/F");
@@ -972,11 +1000,11 @@ fn command_stdout(cmd: &mut Command) -> Option<String> {
 /// never signalled.
 #[cfg(not(windows))]
 fn process_running(name: &str) -> bool {
-    Command::new("pgrep").args(["-x", name]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+    platform::command("pgrep").args(["-x", name]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 #[cfg(windows)]
 fn process_running(name: &str) -> bool {
-    let mut cmd = Command::new("tasklist");
+    let mut cmd = platform::command("tasklist");
     cmd.args(["/NH", "/FI", &format!("IMAGENAME eq {name}")]);
     command_stdout(no_console(&mut cmd)).is_some_and(|o| o.to_ascii_lowercase().contains(&name.to_ascii_lowercase()))
 }
@@ -1081,8 +1109,8 @@ fn us_only_env(s: &Settings, features: &Features, us: bool, shape_ok: bool) -> V
 fn launch_env(s: &Settings, port: Option<&Path>, input: &InputEnv, features: &Features) -> Vec<(String, String)> {
     let mut env: Vec<(String, String)> = Vec::new();
     // mac/play.sh's own settings
-    if s.fps == "30" {
-        env.push(("DES_FPS".into(), "30".into()));
+    if s.fps == "30" || (s.fps == "unlimited" && platform::OS == platform::Os::Linux) {
+        env.push(("DES_FPS".into(), s.fps.clone()));
     }
     if !s.movies {
         env.push(("DES_MOVIES".into(), "0".into()));
@@ -1106,6 +1134,15 @@ fn launch_env(s: &Settings, port: Option<&Path>, input: &InputEnv, features: &Fe
         env.extend(extras);
         if s.scale_filter == "nearest" {
             env.push(("DES_UPSCALE".into(), "nearest".into()));
+        }
+        if s.shadow_scale {
+            env.push(("LD_RES_SCALE_SHADOW".into(), "1".into()));
+        }
+        if !s.async_shaders {
+            env.push(("DES_ASYNC_SHADERS".into(), "0".into()));
+        }
+        if s.gpu_clock == "auto" || s.gpu_clock.parse::<u32>().is_ok_and(|n| n != 800 && (200..=2000).contains(&n)) {
+            env.push(("DES_GPU_CLOCK".into(), s.gpu_clock.clone())); // play.sh: only on a Deck
         }
     }
     if s.verbose_log {
@@ -1142,6 +1179,8 @@ fn launch_env(s: &Settings, port: Option<&Path>, input: &InputEnv, features: &Fe
     // PLAY.bat / linux/native/play.sh: borderless full screen on the window's monitor
     if platform::OS != platform::Os::Mac && matches!(s.window_mode.as_str(), "fullscreen" | "borderless") {
         env.push(("DES_FULLSCREEN".into(), "1".into()));
+    } else if platform::OS == platform::Os::Linux {
+        env.push(("DES_FULLSCREEN".into(), "0".into())); // play.sh's own default is 1 on a Steam Deck
     }
     let mut set = |k: &str, v: String| {
         if features.contains(k) {
@@ -1159,7 +1198,8 @@ fn launch_env(s: &Settings, port: Option<&Path>, input: &InputEnv, features: &Fe
         }
     }
     let lang = s.game_lang.trim();
-    if !lang.is_empty() && lang.len() <= 8 && lang.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+    // Linux: a choice of translations.py's list, as on Windows (language_env adds its variables)
+    if platform::OS != platform::Os::Linux && !lang.is_empty() && lang.len() <= 8 && lang.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         set("PS3_LANG", lang.to_string());
     }
     if s.aa == "fxaa" || (s.aa == "smaa" && features.contains("smaa")) {
@@ -1348,6 +1388,9 @@ async fn launch_preview(state: State<'_, AppState>, settings: Settings, run: Opt
         out.push("PLAY.bat".into());
         return Ok(out.join("\n"));
     }
+    if platform::OS == platform::Os::Linux {
+        let _ = add_language_env(&settings, &root, &mut env); // not installed yet: Play does that first
+    }
     env.extend(run_env(&settings, run));
     let mut out = vec![format!("cd {} &&", shell_quote(&s(&root)))];
     out.extend(env.into_iter().map(|(k, v)| format!("{k}={}", shell_quote(&v))));
@@ -1433,6 +1476,9 @@ fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<boo
         cleared = c;
         refresh_kbm_icons(&root);
     }
+    if platform::OS == platform::Os::Linux {
+        add_language_env(&s, &root, &mut env)?;
+    }
     // after launcher.ini's choices, which clear it
     add_run_env(&s, run, &mut env, &mut cleared);
     if let Some(d) = &report_dir {
@@ -1512,7 +1558,7 @@ fn windows_play_env(s: &Settings, root: &Path, tauri: Vec<(String, String)>) -> 
     let mine: BTreeSet<String> = parse_env_lines(&s.extra_env).into_iter().map(|(k, _)| k.to_ascii_uppercase()).collect();
     let mut env: Vec<(String, String)> =
         tauri.into_iter().filter(|(k, _)| !launcher_ini::ENV_NAMES.contains(&k.as_str()) && !mine.contains(&k.to_ascii_uppercase())).collect();
-    let lang = language_env(root, &ini)?;
+    let lang = language_env(root, &launcher_ini::language(&ini), launcher_ini::game_dir(&ini))?;
     let mut cleared = Vec::new();
     for (k, v) in launcher_ini::game_env(&ini, &lang) {
         env.retain(|(x, _)| !x.eq_ignore_ascii_case(&k));
@@ -1525,18 +1571,40 @@ fn windows_play_env(s: &Settings, root: &Path, tauri: Vec<(String, String)>) -> 
     Ok((env, cleared))
 }
 
+/// The language chosen and the game folder it is for: launcher.ini's on Windows, this launcher's own
+/// settings on Linux (boss rush and the Randomiser are made from game/).
+fn language_choice(s: &Settings, root: &Path) -> (String, String) {
+    if platform::OS == platform::Os::Windows {
+        let ini = launcher_ini::Ini::load(&root.join("launcher.ini"));
+        return (launcher_ini::language(&ini).to_string(), launcher_ini::game_dir(&ini).to_string());
+    }
+    let id = s.game_lang.trim();
+    let dir = if s.game_copy == "game_remaster" { "game_remaster" } else { "game" };
+    (if id.is_empty() { "en" } else { id }.to_string(), dir.to_string())
+}
+
+/// The language's variables for Play on Linux; one the extra variables set stays as it is.
+fn add_language_env(s: &Settings, root: &Path, env: &mut Vec<(String, String)>) -> Result<(), String> {
+    let (want, dir) = language_choice(s, root);
+    for (k, v) in language_env(root, &want, &dir)? {
+        if !env.iter().any(|(x, _)| *x == k) {
+            env.push((k, v));
+        }
+    }
+    Ok(())
+}
+
 /// The language choice's variables (launcher.cpp lang_prepare, NOTES fix 162): translations.py
 /// list for the game folder. English, a list that cannot be read, or a choice this folder does not
 /// have: nothing (English is never blocked). A translation that would have to be installed first is
 /// refused with a pointer to the classic window (Phase 2 brings that here).
-fn language_env(root: &Path, ini: &launcher_ini::Ini) -> Result<Vec<(String, String)>, String> {
-    let want = launcher_ini::language(ini);
+fn language_env(root: &Path, want: &str, game_dir: &str) -> Result<Vec<(String, String)>, String> {
     // English too: an installed translation has to come out again first
-    let Some(v) = language_list(root, launcher_ini::game_dir(ini)) else { return Ok(Vec::new()) };
+    let Some(v) = language_list(root, game_dir) else { return Ok(Vec::new()) };
     let installed = v["installed"].as_str().unwrap_or("");
     let choices = v["choices"].as_array().cloned().unwrap_or_default();
     let ok = |c: &serde_json::Value| c["available"].as_bool() != Some(false);
-    let Some(c) = choices.iter().find(|c| c["id"] == want.as_str() && ok(c)).or_else(|| choices.iter().find(|c| c["id"] == "en")) else {
+    let Some(c) = choices.iter().find(|c| c["id"] == want && ok(c)).or_else(|| choices.iter().find(|c| c["id"] == "en")) else {
         return Ok(Vec::new());
     };
     let id = c["id"].as_str().unwrap_or("en");
@@ -1552,7 +1620,7 @@ fn translations_cmd(root: &Path, args: &[&str], game_dir: &str) -> Option<Comman
     if !py.is_file() || !script.is_file() {
         return None;
     }
-    let mut cmd = Command::new(&py);
+    let mut cmd = platform::command(&py);
     cmd.arg(&script).args(args).arg("--game").arg(root.join(game_dir)).current_dir(root).env("PYTHONIOENCODING", "utf-8").stdin(Stdio::null());
     Some(cmd)
 }
@@ -1569,8 +1637,8 @@ fn language_list(root: &Path, game_dir: &str) -> Option<serde_json::Value> {
 async fn win_languages() -> Option<serde_json::Value> {
     tauri::async_runtime::spawn_blocking(|| {
         let s = load_settings_file();
-        let root = port_root(&s).filter(|_| platform::OS == platform::Os::Windows)?;
-        language_list(&root, launcher_ini::game_dir(&launcher_ini::Ini::load(&root.join("launcher.ini"))))
+        let root = port_root(&s).filter(|_| platform::OS != platform::Os::Mac)?;
+        language_list(&root, &language_choice(&s, &root).1)
     })
     .await
     .ok()
@@ -1581,7 +1649,7 @@ async fn win_languages() -> Option<serde_json::Value> {
 /// (translations.py apply; Arabic takes a couple of minutes). Nothing to do = Ok at once.
 #[tauri::command]
 async fn prepare_language(app: AppHandle) -> Result<(), String> {
-    if platform::OS != platform::Os::Windows {
+    if platform::OS == platform::Os::Mac {
         return Ok(());
     }
     // never while the game has the files open
@@ -1591,12 +1659,11 @@ async fn prepare_language(app: AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(|| {
         let s = load_settings_file();
         let Some(root) = port_root(&s) else { return Ok(()) };
-        let ini = launcher_ini::Ini::load(&root.join("launcher.ini"));
-        if language_env(&root, &ini).is_ok() {
+        let (want, dir) = language_choice(&s, &root);
+        if language_env(&root, &want, &dir).is_ok() {
             return Ok(());
         }
-        let want = launcher_ini::language(&ini);
-        let Some(mut cmd) = translations_cmd(&root, &["apply", &want], launcher_ini::game_dir(&ini)) else { return Ok(()) };
+        let Some(mut cmd) = translations_cmd(&root, &["apply", &want], &dir) else { return Ok(()) };
         let out = no_console(&mut cmd).output().map_err(|e| e.to_string())?;
         if out.status.success() {
             return Ok(());
@@ -1695,7 +1762,7 @@ fn run_repair() -> Result<(), String> {
     if platform::OS != platform::Os::Windows || !root.join("REPAIR.bat").is_file() {
         return Err("REPAIR.bat is not in the game folder".into());
     }
-    let mut cmd = Command::new("cmd");
+    let mut cmd = platform::command("cmd");
     // the bat by its full path: in a network folder cmd cannot make it the current directory (GitHub issue #45)
     #[cfg(windows)]
     {
@@ -1713,7 +1780,7 @@ fn run_report() -> Result<(), String> {
     if platform::OS != platform::Os::Windows || !bat.is_file() {
         return Err("REPORT.bat is not in the game folder".into());
     }
-    let mut cmd = Command::new("cmd");
+    let mut cmd = platform::command("cmd");
     cmd.args(["/d", "/c", "start", "", "cmd", "/c", "REPORT.bat"]).current_dir(&root);
     no_console(&mut cmd).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
@@ -1725,7 +1792,7 @@ fn refresh_kbm_icons(root: &Path) {
     if !(py.is_file() && tool.is_file() && root.join("game/PS3_GAME/USRDIR").is_dir()) {
         return;
     }
-    let mut cmd = Command::new(&py);
+    let mut cmd = platform::command(&py);
     cmd.arg(&tool).arg("--if-stale").current_dir(root).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     if let Ok(mut c) = no_console(&mut cmd).spawn() {
         for _ in 0..600 {
@@ -1787,6 +1854,7 @@ pub struct Status {
     other_game_running: bool,
     rebuild_running: bool,
     data_root: String,
+    deck: bool,
     host_supported: bool,
     os: String,
     /// "macOS", "Linux", "Windows", as the window shows it.
@@ -1826,6 +1894,10 @@ async fn get_status(app: AppHandle, state: State<'_, AppState>) -> Result<Status
             rebuild_running,
             data_root: self::s(&data_root()),
             host_supported: host_supported(),
+            #[cfg(target_os = "linux")]
+            deck: linux::is_deck(),
+            #[cfg(not(target_os = "linux"))]
+            deck: false,
             os: std::env::consts::OS.into(),
             os_name: platform::os_name().into(),
             finder_icon: bundle.as_deref().is_some_and(app_icon::has_finder_icon),
@@ -2084,7 +2156,7 @@ async fn list_screens() -> Vec<String> {
         return Vec::new();
     }
     tauri::async_runtime::spawn_blocking(|| {
-        command_stdout(Command::new("/usr/bin/osascript").args([
+        command_stdout(platform::command("/usr/bin/osascript").args([
             "-l",
             "JavaScript",
             "-e",
@@ -2268,11 +2340,19 @@ fn steam_dir() -> PathBuf {
 }
 
 fn steam_target() -> steam::Target {
+    #[cfg(target_os = "linux")]
+    if let Some(root) = port_root(&load_settings_file()) {
+        return steam::Target::new(&linux::steam_exe(&root));
+    }
     steam::Target::new(&play_shortcut::executable(&steam_dir().join(play_shortcut::NAME)))
 }
 
 fn steam_available() -> bool {
-    cfg!(target_os = "macos") && app_icon::app_bundle().is_some()
+    // Game Mode: Steam cannot be closed there, and the entry is made on the desktop
+    #[cfg(target_os = "linux")]
+    return !linux::game_mode() && port_root(&load_settings_file()).is_some_and(|r| linux::steam_exe(&r).is_file());
+    #[cfg(not(target_os = "linux"))]
+    return cfg!(target_os = "macos") && app_icon::app_bundle().is_some();
 }
 
 fn steam_art(st: &Settings) -> Option<steam::Art> {
@@ -2321,6 +2401,11 @@ async fn steam_add(app: AppHandle) -> Result<SteamAdded, String> {
         }
         if steam::running() {
             return Err("steam-running".to_string());
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(root) = port_root(&load_settings_file()) {
+            linux::steam_add(&root)?;
+            return Ok(SteamAdded { users: users.len(), art: true });
         }
         let icns = app_icon::app_bundle().and_then(|b| play_shortcut::bundle_icns(&b));
         fs::create_dir_all(steam_dir()).map_err(|e| e.to_string())?;
@@ -2557,7 +2642,7 @@ fn install_brew_deps(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<S
     if slot.is_some() {
         return Err("an install is already running".into());
     }
-    let mut cmd = Command::new(&brew);
+    let mut cmd = platform::command(&brew);
     cmd.arg("install")
         .args(&missing)
         .env("PATH", tool_path())
@@ -2672,7 +2757,7 @@ fn install_finished(state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 fn install_clt() -> Result<(), String> {
-    Command::new("xcode-select")
+    platform::command("xcode-select")
         .arg("--install")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -2751,13 +2836,13 @@ fn rebuild_script(steps: &[String]) -> String {
 fn rebuild_command(root: &Path, steps: &[String], jobs: Option<u32>) -> Command {
     match platform::OS {
         platform::Os::Mac => {
-            let mut cmd = Command::new("/usr/bin/nice");
+            let mut cmd = platform::command("/usr/bin/nice");
             cmd.args(["-n", "10", "/bin/zsh", "-c", &rebuild_script(steps)]);
             cmd
         }
         platform::Os::Linux => {
             let argv = platform::script_argv(root, platform::rebuild_script(), &rebuild_steps(steps));
-            let mut cmd = Command::new("nice");
+            let mut cmd = platform::command("nice");
             cmd.arg("-n").arg("10").args(&argv);
             cmd
         }
@@ -2878,7 +2963,7 @@ fn pull_sources(app: AppHandle, state: State<'_, AppState>) -> Result<(), String
         return Err("a rebuild is running".into());
     }
     let root = port_root(&load_settings_file()).ok_or("no port folder")?;
-    let mut cmd = Command::new("git");
+    let mut cmd = platform::command("git");
     cmd.arg("-C")
         .arg(&root)
         .args(["pull", "--ff-only"])
@@ -2908,6 +2993,7 @@ const URL_ALLOWED: &[&str] = &[
     "http://redump.org/disc/16199/",
     "https://rpcs3.net",
     "https://github.com/hamzafallahi/DeS-OmniRoll",
+    "steam://open/keyboard", // Steam's on-screen keyboard (padnav.ts)
 ];
 
 #[tauri::command]
@@ -2915,7 +3001,7 @@ fn open_url(url: String) -> Result<(), String> {
     if !URL_ALLOWED.iter().any(|p| url.starts_with(p)) || url.chars().any(|c| c.is_whitespace() || c == '"') {
         return Err(format!("{url}: not a link this app opens"));
     }
-    let mut cmd = Command::new(platform::opener());
+    let mut cmd = platform::command(platform::opener());
     no_console(&mut cmd).arg(&url).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
@@ -2945,7 +3031,7 @@ fn reveal_target(p: &Path) -> Result<(PathBuf, bool), String> {
 
 fn reveal_unix(p: PathBuf) -> Result<(), String> {
     let (target, select) = reveal_target(&p)?;
-    let mut cmd = Command::new(platform::opener());
+    let mut cmd = platform::command(platform::opener());
     match platform::OS {
         platform::Os::Mac => {
             if select {
@@ -3151,7 +3237,7 @@ fn session_exit(dir: &Path, status: Option<std::process::ExitStatus>, started: u
 }
 
 fn command_line(program: &str, args: &[&str]) -> String {
-    command_stdout(Command::new(program).args(args)).map(|s| s.trim().to_string()).unwrap_or_default()
+    command_stdout(platform::command(program).args(args)).map(|s| s.trim().to_string()).unwrap_or_default()
 }
 
 /// UTC "YYYY-MM-DD HH:MM:SS".
@@ -3183,7 +3269,7 @@ fn system_info(b: &Builds, root: &Path, env: &[(String, String)], argv: &[String
         if mem > 0 {
             line("memory", &format!("{} GB", mem >> 30));
         }
-        let gpus = command_stdout(Command::new("/usr/sbin/system_profiler").args(["SPDisplaysDataType", "-json"]))
+        let gpus = command_stdout(platform::command("/usr/sbin/system_profiler").args(["SPDisplaysDataType", "-json"]))
             .and_then(|j| serde_json::from_str::<serde_json::Value>(&j).ok())
             .map(|v| {
                 v["SPDisplaysDataType"]
@@ -3533,7 +3619,20 @@ pub fn run() {
             let args: Vec<String> = std::env::args().collect();
             let st = app.state::<AppState>();
             *st.play_request.lock().unwrap() = play_shortcut::requested(args.iter().cloned());
-            *st.exit_with_game.lock().unwrap() = play_shortcut::exit_requested(&args);
+            *st.exit_with_game.lock().unwrap() = play_shortcut::exit_requested(&args) || args.iter().any(|a| a == "--steam");
+            #[cfg(target_os = "linux")]
+            {
+                let (a, b) = (app.handle().clone(), app.handle().clone());
+                gamepad::watch(
+                    move || {
+                        a.state::<AppState>().game.lock().unwrap().is_none()
+                            && (linux::game_mode() || a.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false)))
+                    },
+                    move |act| {
+                        let _ = b.emit("pad", act);
+                    },
+                );
+            }
             *st.start_view.lock().unwrap() = play_shortcut::start_view(&args);
             #[cfg(debug_assertions)]
             offscreen_for_tests(app.handle());
