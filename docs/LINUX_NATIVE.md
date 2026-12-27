@@ -4,10 +4,16 @@ The game built as a Linux program and drawn by ps3recomp's Vulkan backend, inste
 through Proton (`linux/play.sh`, [LINUX.md](LINUX.md)). It skips Wine and the D3D12 → Vulkan translation,
 and the Steam Deck gets more from its CPU.
 
-**Status:** tested on the Steam Deck only (RADV, SteamOS 3, built in an Arch distrobox). Other GPUs and
-distros, NVIDIA's driver included, should work but are untested. Not there yet compared with the Windows
-build: the frame-timing recorder, texture dumping/replacement, models, and custom frame rates (60, 30 and
-unlimited only). The internal resolution (360p to 4x) and the window's shape (4:3, 16:10, ...) are in, see
+**Status:** tested on the Steam Deck (RADV, SteamOS 3, built in an Arch distrobox) and on one PC with a GTX 980
+(NVIDIA's driver). Other GPUs and distros should work but are untested. Not there yet compared with the Windows
+build:
+
+- texture packs and texture dumps, models, the frame-timing recorder
+- custom frame rates (60, 30 and unlimited only)
+- the F7, F8 and F9 keys: use the launcher's Easy mode and God mode boxes, or start with `DES_MODMENU=1` and press F10
+- keyboard and Xbox button icons: the game shows the PlayStation ones
+
+The internal resolution (360p to 4x) and the window's shape (4:3, 16:10, ...) are in, see
 [Resolution, window size and picture shape](#resolution-window-size-and-picture-shape); they were tested on one
 PC (GTX 980, Wayland) and not yet on a Steam Deck.
 
@@ -66,8 +72,11 @@ Run these commands from a terminal in your desktop session as your regular user.
 
 ```sh
 git clone https://github.com/timboat/demons-souls-recomp
-demons-souls-recomp/linux/native/install.sh
+cd demons-souls-recomp
+linux/native/install.sh
 ```
+
+It needs about 14 GB of free space, on a Steam Deck about 22 GB with the build container.
 
 On a Steam Deck, install in desktop mode: the installer is worked with the pointer, not with the controller's
 buttons (right trackpad and right trigger, or the touch screen; Steam + X opens the keyboard). *Find it...* opens the
@@ -80,8 +89,8 @@ Redump's page for your disc ([the README lists them](../README.md#supported-disc
 installer's steps:
 
 - **The build tools:** missing ones are installed through your distribution's package manager after one
-  password prompt (Arch, Debian / Ubuntu, Fedora families). On SteamOS it makes the `des-build`
-  container instead (below).
+  password prompt (Arch, Debian / Ubuntu, Fedora families). On SteamOS, and on Bazzite, Silverblue and Kinoite,
+  it makes the `des-build` container instead (below), or completes one that was left half made.
 - **The build:** every step of `linux/native/build.sh`, with a checklist and a progress bar.
 - **The menu entries:** they go in your applications menu, with an icon cut from your disc's artwork. The
   window then offers Play, the launcher, and **Add to Steam**.
@@ -187,9 +196,10 @@ shows a frame or so late instead of the game stalling; the launcher's "Compile n
 `DES_GPU_CLOCK=<MHz>|auto` (default 800; restored to automatic when the game exits). The saves are in
 `gamedata/`, the same folder the Proton build uses. Logs: `logs/last_run_err.txt`.
 
-Present options (experimental, off by default; GTX 980 + i7-7700K, 1-1 test scene, +2% each, 56.1-56.6 vs 55.1 fps): `PS3RECOMP_VK_ASYNC_PRESENT=1`
-finishes each present (GPU wait, window blit) on a thread of its own so the RSX thread goes on to the next frame;
-`PS3RECOMP_VK_UNSPLIT_PRESENT=1` uses the direct present the Android build uses (no copy-out, no wait). The frame rate in that
+Present options (GTX 980 + i7-7700K, 1-1 test scene, +2% each, 56.1-56.6 vs 55.1 fps): `PS3RECOMP_VK_ASYNC_PRESENT=1`
+(experimental, off by default) finishes each present (GPU wait, window blit) on a thread of its own so the RSX thread goes on to the next frame;
+`PS3RECOMP_VK_UNSPLIT_PRESENT` (on by default, except on a Steam Deck; `0` turns it off) uses the direct present the
+Android build uses (no copy-out, no wait). The frame rate in that
 scene is the same with `DES_FPS=unlimited`: the limit is the game's own thread chain, not the present.
 
 Hot cores (`DES_HOTCORES=0` turns them off; off on the Steam Deck by default): HighGraphics, the SPU command dispatcher and
@@ -200,10 +210,10 @@ two CPUs is worse (47 fps), and idle-class spinner threads to keep the cores awa
 
 ### The Tk launcher compared with the Windows / Mac launcher
 
-The Tk window (`linux/native/launcher.py`) has, besides Play and the settings: **More -> Saves: backups,
-restore, .zip...** (the save slots in `gamedata/`, a backup list, Make a backup, Restore selected, Export .zip,
+The Tk window (`linux/native/launcher.py`) has, besides Play and the settings: **More -> Saves
+(backups, restore, .zip)...** (the save slots in `gamedata/`, a backup list, Make a backup, Restore selected, Export .zip,
 Import .zip), **Update** (a window that asks `setup/run.py update --check` and installs the newest version),
-and **More -> Mods in mods/ (list)**. The logic is `linux/native/launcher_data.py`, tested headless by
+and **More -> Installed mods...**. The logic is `linux/native/launcher_data.py`, tested headless by
 `python3 -m unittest discover -s linux/native/tests`.
 
 - Backups are `tools/make_mods.py`'s own (`gamedata/mod_backups/<date time>/savedata`, the newest 10 kept, a
@@ -228,8 +238,8 @@ What the Tk launcher does **not** do (the Windows / Mac Tauri launcher does):
   `tools/make_mods.py` builds, read-only; the archive list cannot be reordered or switched off per mod.
 - The Update window does not show download progress apart from the log below the settings, has no "skip this
   version", and the release-ZIP install was not run on a real ZIP copy (see fix 308 in NOTES.md).
-- The Saves and Updates windows are keyboard / mouse windows: the controller navigation of the main window
-  (D-pad, A, B) does not reach inside them.
+- A controller works the Saves, Updates, Trophies, Credits and Mods windows too, but not the file windows of Export
+  .zip and Import .zip (keyboard and mouse).
 
 ### Resolution, window size and picture shape
 
@@ -240,6 +250,7 @@ always did: 1280x720, a 1280x720 window, the picture stretched over the whole wi
 | variable | values | what it does |
 |---|---|---|
 | `DES_RES_SCALE` | `0.5` / `360p`, `0.6667` / `480p`, `1` (default), `1.25`, `1.5`, `2`, `3`, `4`; also `2/3`, `540p`, `1080p`, ... | the size the game is *drawn* at, in twelfths of 1280x720: 360p = 640x360, 480p = 854x480 (rounded up, so the width is even), 1.5 = 1920x1080. The window shows it scaled to its size. The log names the size (`[RSX vulkan] internal resolution ...`). `LD_RES_SCALE` does the same and wins |
+| `DES_RES_SHADOWS` | `1` | above 1x only: the shadow map is drawn finer too (sharper shadows, more GPU work). `LD_RES_SCALE_SHADOW` does the same |
 | `DES_SIZE` | `<width>x<height>`, 320x180 up to 8192x8192 | the size the window opens at (e.g. `1024x768` for a 4:3 window). Only the window: the game keeps drawing its 16:9 picture. Not with `DES_FULLSCREEN=1` (that covers the screen); a window you resize afterwards keeps working. Not on Android |
 | `DES_ASPECT` | `stretch`, `letterbox`, `crop` | what the 16:9 picture does in a window that is not 16:9. **stretch** (the default here, as before): fills the window, nothing is cut, 16:9 is squeezed (a 4:3 window shows everything, tall and thin; on a Deck's 16:10 screen 11% taller). **letterbox**: all of it, undistorted, black bars (`PS3RECOMP_VK_LETTERBOX=1` did this before; Android letterboxes by default). **crop**: fills the window undistorted and cuts what does not fit (in 4:3 the left and right eighth, HUD corners with them). A bad value is reported in the log and the default is used. `LD_ASPECT` does the same and wins |
 | `DES_SCREEN` | `4:3`, `16:10`, `21:9`, `5:4`, `1024x768`, `1.3333`, `window`; unset / `off` = the game as it was | a TRUE picture of that shape: the game itself draws the world for it (its camera code gets the wanted aspect instead of 16:9, so nothing is stretched in the 3D scene), and the window shows the whole picture; in a window of another shape bars (letterbox; `DES_ASPECT` still wins), in a window of that shape it fills it. `window` = the shape of the window (intended to follow a resize live: not verified; the camera aspect is bounded to 1:2..4:1). Use it with `DES_SIZE=1024x768`. The 2D layer (HUD, menus, text, icons) is un-squeezed by the draw engine (`DES_SCREEN_HUD`); the pre-rendered movies (intro, title, ending, ... movies) and the title screen are shown letterboxed in their own 16:9 frame (bars top and bottom in a 4:3 window), in-engine cutscenes stay 4:3 like the world. **Limits:** big 2D art (backdrops, logos, boot logos, loading screens) is still squeezed to 75% width; only the every release's lift has the camera hunks (US, Europe, Asia, Japan and the 1.04 builds). Details: docs/NOTES.md fixes 248 and 250 |
@@ -257,7 +268,7 @@ bars of a letterbox are dead for the pointer; the timer keeps its own shape insi
 
 What is not covered at the lower resolutions: only what the 1-1 courtyard, the title screen and the post-game scene show was
 compared with 1x; lens flares / occlusion counts, sky and the paths that read the picture back were not reached in a
-test (the unit tests cover their arithmetic). Shadow maps stay at the game's size. Frame dump for a test:
+test (the unit tests cover their arithmetic). Shadow maps stay at the game's size (`DES_RES_SHADOWS=1` above 1x). Frame dump for a test:
 `PS3RECOMP_VK_WINDOW_DUMP_AT=<present number>` (with `PS3RECOMP_VK_WINDOW_DUMP=<file.ppm>`) writes the window's own
 image of that one present, bars, crop and overlays included (`PS3RECOMP_VK_DUMP` writes the internal picture instead).
 

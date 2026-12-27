@@ -69,7 +69,7 @@ DECK = is_deck()
 DEFAULTS = {
     'fps': '60',               # 60 | 30 | unlimited
     'game': 'game',            # game | game_remaster | bossrush | random | random_enemies | random_both
-    'br_souls': '1',
+    'br_souls': '2',
     'random_hp': 'match',      # DES_RANDOM_HP: match = a randomised enemy has the HP of the one it replaced; own
     'name': 'Slayer',
     'fullscreen': DECK,
@@ -1153,7 +1153,15 @@ def main_window(steam=False):
     try:
         import tkinter as tk
         from tkinter import ttk, filedialog, messagebox
+        os.environ.pop('DES_TK_PYTHON', None)
     except ImportError:
+        # Steam's shortcut and the menu entry may run the system's Python; the installer fetched one with Tk then
+        py = os.path.join(ROOT, 'deps', 'python', 'bin', 'python3')
+        if os.access(py, os.X_OK) and os.path.realpath(py) != os.path.realpath(sys.executable or '') and \
+                not os.environ.get('DES_TK_PYTHON'):
+            os.environ['DES_TK_PYTHON'] = '1'       # once: that one may have no Tk either
+            sys.stdout.flush()
+            os.execv(py, [py, os.path.abspath(__file__)] + sys.argv[1:])
         print('The launcher needs Tk for Python (tkinter). Debian / Ubuntu: sudo apt install python3-tk; '
               'Fedora: sudo dnf install python3-tkinter; Arch: sudo pacman -S tk.\n'
               'Without it, linux/native/play.sh starts the game and linux/native/build.sh builds it.')
@@ -1549,6 +1557,11 @@ def main_window(steam=False):
     logbox.configure(state='disabled')
 
     def log(text):
+        if text.startswith('@@DS '):        # setup/progress.py's events, for programs: only what they say
+            e = D.parse_event(text) or {}
+            if e.get('ev') not in ('msg', 'error') or not e.get('text'):
+                return
+            text = '%s\n' % e['text']
         logbox.configure(state='normal')
         logbox.insert('end', text)
         logbox.see('end')
@@ -1587,7 +1600,9 @@ def main_window(steam=False):
         b_update.configure(state='disabled' if running else 'normal')
         b_stop.configure(state='normal' if running else 'disabled')
         if not running:
-            if built:
+            if built and D.update_pending(ROOT):
+                status.set('An update is downloaded but not built yet: press Rebuild to finish it.')
+            elif built:
                 status.set('Ready to play.')
             elif os.path.isfile(ELF):
                 status.set('The game files are there, the compile is not: Rebuild finishes it.')
@@ -1676,18 +1691,23 @@ def main_window(steam=False):
 
     def start(c, ch):
         status.set('Playing. The logos and the first load take about a minute.')
+        last = {'line': ''}
+
+        def play_line(line):
+            if line.strip():
+                last['line'] = line.strip()
 
         def done(code):
             pads.reset()
             runs_fill()             # a new run is one of them now
             if code not in (0, -signal.SIGTERM, 130, 143):
                 if messagebox.askyesno('Demon\'s Souls',
-                                       'Demon\'s Souls stopped with an error (exit code %d).\n\n'
-                                       'Open the logs folder?' % code):
+                                       'Demon\'s Souls stopped with an error (exit code %d).\n\n%s'
+                                       'Open the logs folder?' % (code, last['line'][:400] + '\n\n' if last['line'] else '')):
                     open_path(LOGS)
             elif steam:
                 root.destroy()      # from Steam: the game ended, so does the "game" Steam started
-        run('play', ['bash', PLAY], play_env(c, ch['env']), on_done=done)
+        run('play', ['bash', PLAY], play_env(c, ch['env']), on_line=play_line, on_done=done)
 
     def build_line(line):
         if line.startswith('==> '):
@@ -1732,13 +1752,31 @@ def main_window(steam=False):
     def install_update(kind):
         """A git clone: git pull --ff-only (no Python environment needed). A release ZIP: setup/run.py update
         --install (it makes the .venv the setup's tools use, and downloads the release). Then the rebuild."""
-        rebuild = lambda code: do_build(['toolkit', 'lift', 'build']) if code == 0 else \
-            messagebox.showerror('Demon\'s Souls', 'The update failed (see the log above).')
+        git = kind == 'git' or os.path.exists(os.path.join(ROOT, '.git'))
+        fresh = D.mark_update(ROOT)     # until build.sh has built it, the launcher says that the program is the old one
+        failed = {'why': ''}
+
+        def update_line(line):
+            e = D.parse_event(line) or {}
+            if e.get('ev') == 'error' and e.get('text'):
+                failed['why'] = str(e['text']).strip()
+            elif e.get('ev') == 'progress' and e.get('total'):
+                prog.set('Downloading the update: %d%%' % (100 * e.get('done', 0) // e['total']))
+
+        def rebuild(code):
+            if code == 0:
+                return do_build(['toolkit', 'lift', 'build'])
+            if git and fresh:
+                D.unmark_update(ROOT)       # a pull that fails changes nothing
+            refresh()
+            prog.set('The update failed.')
+            messagebox.showerror('Demon\'s Souls', 'The update failed: %s' % failed['why'] if failed['why'] else
+                                 'The update failed (see the log above).')
         prog.set('Updating...')
-        if kind == 'git' or os.path.isdir(os.path.join(ROOT, '.git')):
+        if git:
             run('build', ['git', 'pull', '--ff-only'], dict(os.environ), on_done=rebuild)
         else:
-            run('build', D.update_argv('install', ROOT), dict(os.environ), on_done=rebuild)
+            run('build', D.update_argv('install', ROOT), dict(os.environ), on_line=update_line, on_done=rebuild)
 
     def do_stop():
         p = state['proc']

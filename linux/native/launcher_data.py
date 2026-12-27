@@ -8,6 +8,7 @@ other game folders (Boss rush, Random, Co-op) are not done here (docs/LINUX_NATI
 
 Updates: setup/run.py update --check / --install with --progress jsonl; this reads its "@@DS {json}" lines.
 """
+import filecmp
 import json
 import os
 import shutil
@@ -276,6 +277,45 @@ def update_summary(lines):
         elif e.get('ev') == 'error':
             err = e.get('text') or e.get('code') or 'error'
     return info, err
+
+
+def pending_marker(root=ROOT):
+    return os.path.join(root, 'port', '.update_pending')
+
+
+def mark_update(root=ROOT):
+    """An update starts: until linux/native/build.sh has built it (it removes this file) the program is the old one.
+    True when this call made the mark, False when an earlier update left it."""
+    p = pending_marker(root)
+    if os.path.isfile(p):
+        return False
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, 'w') as f:
+        f.write('update started, not built yet\n')
+    return True
+
+
+def unmark_update(root=ROOT):
+    try:
+        os.remove(pending_marker(root))
+    except OSError:
+        pass
+
+
+def update_pending(root=ROOT):
+    """The program is older than the port's files: an update was not built to its end, or a patch differs from the copy
+    build.sh keeps of what it built (port/build_linux/built/; a build from before that has none and says nothing)."""
+    if os.path.isfile(pending_marker(root)):
+        return True
+    built = os.path.join(root, 'port', 'build_linux', 'built')
+    try:
+        for name in os.listdir(built):
+            now = os.path.join(root, 'patches', name)
+            if os.path.isfile(now) and not filecmp.cmp(os.path.join(built, name), now, shallow=False):
+                return True
+    except OSError:
+        pass
+    return False
 
 
 def check_update(root=ROOT, timeout=90):

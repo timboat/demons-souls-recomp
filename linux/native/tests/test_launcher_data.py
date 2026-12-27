@@ -1,5 +1,7 @@
 """The Tk launcher's saves / updates / mods logic (linux/native/launcher_data.py): headless, temp folders only.
 Run: python3 -m unittest discover -s linux/native/tests"""
+import subprocess
+import shutil
 import json, os, sys, tempfile, time, unittest, zipfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import launcher_data as L
@@ -150,6 +152,51 @@ class Mods(unittest.TestCase):
             open(os.path.join(t, 'mods', 'a.7z'), 'wb').write(b'1')
             open(os.path.join(t, 'mods', 'README.txt'), 'w').write('x')
             self.assertEqual([m['name'] for m in L.list_mods(t)], ['a.7z', 'B.zip'])
+
+
+
+class UpdatePending(unittest.TestCase):
+    def test_marker_and_built_copies(self):
+        with tempfile.TemporaryDirectory() as t:
+            self.assertFalse(L.update_pending(t))
+            self.assertTrue(L.mark_update(t))
+            self.assertFalse(L.mark_update(t))      # an earlier update's
+            self.assertTrue(L.update_pending(t))
+            L.unmark_update(t)
+            self.assertFalse(L.update_pending(t))
+            for d in ('patches', 'port/build_linux/built'):
+                os.makedirs(os.path.join(t, d))
+                with open(os.path.join(t, d, 'ps3recomp-local.patch'), 'w') as f:
+                    f.write('same')
+            self.assertFalse(L.update_pending(t))
+            with open(os.path.join(t, 'patches', 'ps3recomp-local.patch'), 'w') as f:
+                f.write('newer')
+            self.assertTrue(L.update_pending(t))
+
+
+class TkFallback(unittest.TestCase):
+    """The system's Python without Tk: the portable one is started in its place, once, with the same arguments."""
+    def test_portable_python(self):
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for prog in ('launcher.py', 'installer.py'):
+            with tempfile.TemporaryDirectory() as t:
+                for d in ('linux/native', 'deps/python/bin', 'no_tk', 'conf'):
+                    os.makedirs(os.path.join(t, d))
+                for f in ('launcher.py', 'launcher_data.py', 'installer.py', 'build.sh'):
+                    shutil.copy(os.path.join(here, f), os.path.join(t, 'linux/native', f))
+                with open(os.path.join(t, 'no_tk', 'tkinter.py'), 'w') as f:
+                    f.write('raise ImportError("no Tk")\n')
+                py = os.path.join(t, 'deps/python/bin/python3')
+                with open(py, 'w') as f:
+                    f.write('#!/bin/bash\necho "portable $*"\nexec %s "$@"\n' % sys.executable)
+                os.chmod(py, 0o755)
+                r = subprocess.run([sys.executable, os.path.join(t, 'linux/native', prog), '--steam'], capture_output=True,
+                                   text=True, timeout=30, env=dict(os.environ, PYTHONPATH=os.path.join(t, 'no_tk'),
+                                                                   XDG_CONFIG_HOME=os.path.join(t, 'conf')))
+                self.assertEqual(r.stdout.count('portable ' + t), 1, r.stdout + r.stderr)
+                self.assertIn(prog + ' --steam', r.stdout)
+                self.assertIn('needs', r.stdout)
+                self.assertEqual(r.returncode, 1)
 
 
 if __name__ == '__main__':
