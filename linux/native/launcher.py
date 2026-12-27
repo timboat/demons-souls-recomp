@@ -1189,7 +1189,52 @@ def main_window(steam=False):
     # --- settings ----------------------------------------------------------------------------------------
     body = ttk.Frame(root, padding=12)
     body.pack(fill='both', expand=True)
-    opts = ttk.LabelFrame(body, text='Settings', padding=10)
+    # Everything above the log sits in a canvas that scrolls when the screen is too low for it (a Steam Deck is
+    # 800 px tall); on a taller screen it is as high as its content and the bar is hidden. The item the controller
+    # or the keyboard is on is always scrolled into view (mark, below).
+    view = ttk.Frame(body)
+    canvas = tk.Canvas(view, highlightthickness=0, takefocus=0, yscrollincrement=1,
+                       background=style.lookup('TFrame', 'background'))
+    vbar = ttk.Scrollbar(view, orient='vertical', command=canvas.yview, takefocus=0)
+    page = ttk.Frame(canvas)
+    page_id = canvas.create_window(0, 0, anchor='nw', window=page)
+    canvas.pack(side='left', fill='both', expand=True)
+
+    def fit(_e=None):
+        canvas.configure(scrollregion=(0, 0, 1, page.winfo_reqheight()))
+        canvas.itemconfigure(page_id, width=canvas.winfo_width())
+        if page.winfo_reqheight() > canvas.winfo_height():
+            vbar.pack(side='right', fill='y', padx=(6, 0), before=canvas)
+        else:
+            vbar.pack_forget()
+            canvas.yview_moveto(0)
+    canvas.configure(yscrollcommand=vbar.set)
+    canvas.bind('<Configure>', fit)
+    page.bind('<Configure>', fit)
+
+    def see(path):
+        """Scroll the settings so that the item at this path is in view, with a little room around it."""
+        if not path.startswith(str(page) + '.') or page.winfo_reqheight() <= canvas.winfo_height():
+            return
+        w = root.nametowidget(path)
+        top_y, room = w.winfo_rooty() - page.winfo_rooty(), 40
+        first, height = canvas.canvasy(0), canvas.winfo_height()
+        if top_y - room < first:
+            canvas.yview_moveto(max(0, top_y - room) / page.winfo_reqheight())
+        elif top_y + w.winfo_height() + room > first + height:
+            canvas.yview_moveto((top_y + w.winfo_height() + room - height) / page.winfo_reqheight())
+
+    def wheel(e):
+        """The mouse wheel scrolls the settings, over a dropdown too (it would change the choice there)."""
+        if str(e.widget).startswith(str(canvas)) and page.winfo_reqheight() > canvas.winfo_height():
+            canvas.yview_scroll(-60 if e.num == 4 else 60, 'units')
+            return 'break'
+    low = root.winfo_screenheight() < 1000
+    for button in ('<Button-4>', '<Button-5>') if low else ():
+        root.bind_all(button, wheel, add='+')
+        root.bind_class('TCombobox', button, wheel)
+
+    opts = ttk.LabelFrame(page, text='Settings', padding=10)
     opts.pack(fill='x')
     v = {
         'fps': tk.StringVar(value=conf['fps']),
@@ -1437,7 +1482,7 @@ def main_window(steam=False):
     opts.columnconfigure(1, weight=1)
 
     # --- QoL fixes: options that change how the original game plays (off by default) ------------------------
-    qol = ttk.LabelFrame(body, text='QoL Fixes (these change the original game)', padding=10)
+    qol = ttk.LabelFrame(page, text='QoL Fixes (these change the original game)', padding=10)
     qol.pack(fill='x', pady=(10, 0))
     for key, txt in (('easy', 'Easy mode at start: attacks that hit you take half as much HP'),
                      ('omniroll', 'Locked-on rolls follow the stick (the OmniRoll mod by hamzafallahi)'),
@@ -1445,7 +1490,7 @@ def main_window(steam=False):
         ttk.Checkbutton(qol, text=txt, variable=v[key]).pack(anchor='w')
 
     # --- picture filters (PICS): two columns of label + dropdown; the setting keeps the value, the box the label --
-    pic = ttk.LabelFrame(body, text='Picture filters', padding=10)
+    pic = ttk.LabelFrame(page, text='Picture filters', padding=10)
     pic.pack(fill='x', pady=(10, 0))
     for i, (key, label, _var, choices, d) in enumerate(PICS):
         shown = dict((val, s) for s, val in choices)
@@ -1472,7 +1517,7 @@ def main_window(steam=False):
         var.trace_add('write', remember)
 
     # --- rebuild / update (the first install is linux/native/installer.py) ----------------------------------
-    inst = ttk.LabelFrame(body, text='Rebuild and update', padding=10)
+    inst = ttk.LabelFrame(page, text='Rebuild and update', padding=10)
     inst.pack(fill='x', pady=(10, 0))
     ttk.Checkbutton(inst, text='Whole-program optimization (ThinLTO: a few % faster, a longer build)',
                     variable=v['lto']).grid(row=3, column=0, columnspan=4, sticky='w')
@@ -1483,8 +1528,9 @@ def main_window(steam=False):
     bar.grid(row=4, column=0, columnspan=4, sticky='we', pady=(8, 0))
     ttk.Label(inst, textvariable=prog).grid(row=5, column=0, columnspan=4, sticky='w')
 
-    logbox = tk.Text(body, height=5, wrap='none', font=('TkFixedFont', 9), takefocus=0)
-    logbox.pack(fill='both', expand=True, pady=(10, 0))
+    logbox = tk.Text(body, height=3 if low else 5, wrap='none', font=('TkFixedFont', 9), takefocus=0)
+    logbox.pack(side='bottom', fill='x' if low else 'both', expand=not low, pady=(10, 0))
+    view.pack(fill='both', expand=low)
     logbox.configure(state='disabled')
 
     def log(text):
@@ -1543,6 +1589,8 @@ def main_window(steam=False):
                              bufsize=1, start_new_session=True)
         state['proc'], state['kind'] = p, kind
         refresh()
+        if kind == 'build':
+            canvas.yview_moveto(1)      # the progress bar is the last thing in the settings
 
         def reader():
             sink = open(BUILD_LOG, 'a') if kind == 'build' else None
@@ -1858,9 +1906,10 @@ def main_window(steam=False):
                 pass
         cursor['path'] = path
         try:
+            see(path)
             if path and str(T('winfo', 'class', path)).startswith('T'):
                 T(path, 'state', 'user1')
-        except tk.TclError:
+        except (tk.TclError, KeyError):     # KeyError: a widget Tk made itself, unknown to tkinter
             pass
     root.bind_all('<FocusIn>', lambda e: mark(str(e.widget)), add='+')
 
@@ -1951,7 +2000,9 @@ def main_window(steam=False):
     refresh()
     lang_show()
     lang_load()
-    # Fit the screen (a Steam Deck is 800 px tall): the log is what gives way.
+    # Fit the screen (a Steam Deck is 800 px tall): the settings scroll then.
+    root.update_idletasks()
+    canvas.configure(width=page.winfo_reqwidth(), height=page.winfo_reqheight())
     root.update_idletasks()
     h = min(root.winfo_reqheight(), root.winfo_screenheight() - 60)
     root.geometry('%dx%d' % (max(root.winfo_reqwidth(), 560), h))
