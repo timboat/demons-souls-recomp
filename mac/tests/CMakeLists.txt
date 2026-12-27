@@ -104,6 +104,7 @@ foreach(target test_vertex_fetch test_subchannels)
     target_compile_options(${target} PRIVATE -UNDEBUG -fno-strict-aliasing -ffp-contract=off)
     add_test(NAME ${target} COMMAND ${target})
 endforeach()
+target_link_libraries(test_subchannels PRIVATE m)   # rsx_draw_engine.c: hypotf (glibc keeps it in libm)
 find_package(Python3 3.10 COMPONENTS Interpreter REQUIRED)
 add_test(NAME interrupted_lift COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_patch_sync.py")
 add_test(NAME play_configuration COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_play.py")
@@ -139,9 +140,9 @@ endforeach()
 target_compile_definitions(test_spu_int_float_scalar PRIVATE SPU_SCALAR_HELPERS=1)
 target_compile_definitions(test_spu_int_float_scalar_int PRIVATE SPU_SCALAR_INT=1)
 
-add_executable(test_taskset_lifecycle test_taskset_lifecycle.c
+add_executable(test_taskset_lifecycle test_taskset_lifecycle.c runtime_stubs.c
     "${PS3RECOMP_DIR}/runtime/platform/win32_compat.c")
-add_executable(test_spu_thread_group test_spu_thread_group.c
+add_executable(test_spu_thread_group test_spu_thread_group.c runtime_stubs.c
     "${SPU}/spu_workload.c" "${SPU}/spu_lifted_thread.c"
     "${PS3RECOMP_DIR}/runtime/syscalls/spu_fallback.c"
     "${PS3RECOMP_DIR}/runtime/syscalls/sdk_version_weak.c"
