@@ -8,8 +8,13 @@ t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 cd "$t"
 "$img" --appimage-extract >/dev/null
 mv squashfs-root mount1; cp -a mount1 mount2
-mkdir toy; printf 'cmake_minimum_required(VERSION 3.20)\nproject(toy C)\nadd_executable(toy toy.c)\n' > toy/CMakeLists.txt
-echo 'int main(void) { return 0; }' > toy/toy.c
+mkdir toy   # needs no compiler: SteamOS has none
+cat > toy/CMakeLists.txt <<'EOF'
+cmake_minimum_required(VERSION 3.20)
+project(toy NONE)
+add_custom_command(OUTPUT made COMMAND ${CMAKE_COMMAND} -E touch made)
+add_custom_target(toy ALL DEPENDS made)
+EOF
 
 start() {   # what AppRun does before a build, then the build with the tools it hands to setup/build.py
   local m=$t/$1 py kit
