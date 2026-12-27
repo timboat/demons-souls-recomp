@@ -186,7 +186,8 @@ cp "$SRC/SOURCES.txt" "$LIC/SOURCES.txt"
 say "this repo's scripts and patches"
 mkdir -p "$SHARE"
 (cd "$REPO" && git ls-files -z --cached --others --exclude-standard -- \
-    setup tools patches project linux docs fonts mods translations models textures README.md LICENSE .gitattributes) |
+    setup tools patches project linux docs fonts mods translations models textures README.md LICENSE .gitattributes \
+    ':(exclude)tools/tests/lock_shim') |   # test_lock_native's stand-in ppu_recomp.h: the name check_payload refuses
   while IFS= read -r -d '' f; do
     [ -f "$REPO/$f" ] || continue
     mkdir -p "$SHARE/$(dirname "$f")"
