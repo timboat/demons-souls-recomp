@@ -69,10 +69,14 @@ git clone https://github.com/timboat/demons-souls-recomp
 demons-souls-recomp/linux/native/install.sh
 ```
 
+On a Steam Deck, install in desktop mode: the installer is worked with the pointer, not with the controller's
+buttons (right trackpad and right trigger, or the touch screen; Steam + X opens the keyboard). *Find it...* opens the
+Redump page of your disc and *Paste* puts the copied key in. The game and its launcher then work with the controller.
+
 The installer window asks for your disc image (an .iso, a Redump .zip, or a dumped disc folder) and its
 disc key; **Install** does the rest. The disc key is only for an
 encrypted (Redump) image: copy the "Disc Key" line from
-[Redump's page for this disc](http://redump.org/disc/16199/) (the window has a button for it). The
+Redump's page for your disc ([the README lists them](../README.md#supported-discs); the window has a button for it). The
 installer's steps:
 
 - **The build tools:** missing ones are installed through your distribution's package manager after one

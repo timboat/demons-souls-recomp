@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Demon's Souls - one-click installer for the native Linux build.
 
-Choose your disc image (BLUS-30443), paste its disc key if it is an encrypted (Redump) image, press Install.
+Choose your disc image (any disc of setup/region.py), paste its disc key if it is an encrypted (Redump) image, press Install.
 The rest is automatic:
   1. the build tools: checked. CMake, Ninja and Python come portable into the port's folder (.venv, deps/python);
      the compiler and the libraries the game links (clang, lld, SDL2, glslang, SPIRV-Tools, the Vulkan
@@ -33,7 +33,6 @@ import time
 import getpass
 import json
 
-REDUMP_PAGE = 'http://redump.org/disc/16199/'   # Demon's Souls (USA), BLUS-30443: its "Disc Key" line
 SOURCES_URL = os.environ.get('DES_SOURCES_URL', 'https://github.com/timboat/demons-souls-recomp')
 SOURCES_BRANCH = os.environ.get('DES_SOURCES_BRANCH', 'main')
 BOX = 'des-build'
@@ -46,6 +45,32 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 IN_CHECKOUT = os.path.isfile(os.path.join(HERE, 'build.sh')) and os.path.basename(HERE) == 'native'
 DEFAULT_ROOT = (os.path.dirname(os.path.dirname(HERE)) if IN_CHECKOUT
                 else os.path.expanduser('~/DemonsSoulsRecomp-native'))
+
+# The discs the port is made for: (name, serial, Redump page with the "Disc Key" line). setup/region.py's when the port
+# is here; this copy only for the installer run on its own, before it has cloned the port.
+DISCS = [('USA', 'BLUS-30443', 'http://redump.org/disc/16199/'), ('Europe', 'BLES-00932', 'http://redump.org/disc/28776/'),
+         ('Asia', 'BCAS-20071', 'http://redump.org/disc/63200/'), ('Japan', 'BCJS-30022', 'http://redump.org/disc/59863/')]
+if IN_CHECKOUT:
+    try:
+        sys.path.insert(0, os.path.join(DEFAULT_ROOT, 'setup'))
+        import region
+        DISCS = [(x['name'], x['serial'], x['redump_page']) for x in region.REGIONS.values() if 'update_of' not in x]
+    except (ImportError, AttributeError, KeyError):
+        pass
+
+
+def disc_of(path):
+    """The DISCS entry of a disc image, or None: not chosen yet, not known, or the port is not here to read it with."""
+    if not IN_CHECKOUT or not os.path.isfile(path):
+        return None
+    try:
+        sys.path.insert(0, os.path.join(DEFAULT_ROOT, 'tools'))
+        import iso_extract
+        tid = iso_extract.title_id(path)
+    except (Exception, SystemExit):     # not a disc image, or a cut-off one: Install says which
+        return None
+    return next((d for d in DISCS if d[1].replace('-', '') == tid), None)
+
 
 # Build tools by distribution family: the compiler and the libraries linux/native/build.sh links (and git).
 # CMake, Ninja (.venv) and Python with Tk (deps/python, get_python.sh) are not here: they come portable.
@@ -135,17 +160,66 @@ def main():
     if 'clam' in style.theme_names():
         style.theme_use('clam')
     style.configure('Big.TButton', font=('TkDefaultFont', 12, 'bold'), padding=(18, 8))
-    style.configure('Link.TLabel', foreground='#1a5fb4')
     style.configure('Horizontal.TProgressbar', background='#3584e4')   # clam's own fill is light grey: full looks empty
     family = distro_family()
     st = {'proc': None, 'cancelled': False, 'step': None, 'started': 0.0, 'done_steps': set()}
 
-    outer = ttk.Frame(root, padding=14)
-    outer.pack(fill='both', expand=True)
+    # The bar, the message, the details and the buttons keep their place at the bottom; the rest scrolls when the screen
+    # is too low for all of it (a Steam Deck is 800 px tall, and a failed install opens the details).
+    foot = ttk.Frame(root, padding=(14, 0, 14, 14))
+    foot.pack(side='bottom', fill='x')
+    canvas = tk.Canvas(root, highlightthickness=0, takefocus=0, yscrollincrement=1,
+                       background=style.lookup('TFrame', 'background'))
+    vbar = ttk.Scrollbar(root, orient='vertical', command=canvas.yview, takefocus=0)
+    canvas.configure(yscrollcommand=vbar.set)
+    canvas.pack(side='left', fill='both', expand=True)
+    outer = ttk.Frame(canvas, padding=14)
+    outer_id = canvas.create_window(0, 0, anchor='nw', window=outer)
+
+    def fit(_e=None):
+        canvas.configure(scrollregion=(0, 0, 1, outer.winfo_reqheight()))
+        canvas.itemconfigure(outer_id, width=canvas.winfo_width())
+        if outer.winfo_reqheight() > canvas.winfo_height():
+            vbar.pack(side='right', fill='y', before=canvas)
+        else:
+            vbar.pack_forget()
+            canvas.yview_moveto(0)
+    canvas.bind('<Configure>', fit)
+    outer.bind('<Configure>', fit)
+
+    def see(e):     # Tab goes to an item that is scrolled away
+        if str(e.widget).startswith(str(outer) + '.') and outer.winfo_reqheight() > canvas.winfo_height():
+            y, first = e.widget.winfo_rooty() - outer.winfo_rooty(), canvas.canvasy(0)
+            if y < first or y + e.widget.winfo_height() > first + canvas.winfo_height():
+                canvas.yview_moveto(max(0, y - 40) / outer.winfo_reqheight())
+    root.bind_all('<FocusIn>', see, add='+')
+
+    def wheel(e):
+        if str(e.widget).startswith(str(canvas)) and outer.winfo_reqheight() > canvas.winfo_height():
+            canvas.yview_scroll(-60 if e.num == 4 else 60, 'units')
+    root.bind_all('<Button-4>', wheel, add='+')
+    root.bind_all('<Button-5>', wheel, add='+')
+    foot_was = {'h': 0}
+
+    def resize(_e=None):
+        """The window follows the bottom part (details, Play, the offer) up to the height of the screen."""
+        h = foot.winfo_reqheight()
+        if h != foot_was['h'] and root.state() == 'normal':
+            foot_was['h'] = h
+            w = max(outer.winfo_reqwidth() + vbar.winfo_reqwidth(), foot.winfo_reqwidth(), root.winfo_width())
+            root.geometry('%dx%d' % (w, min(outer.winfo_reqheight() + h, root.winfo_screenheight() - 60)))
+    foot.bind('<Configure>', resize)
+
     ttk.Label(outer, text="Install Demon's Souls", font=('TkDefaultFont', 16, 'bold')).pack(anchor='w')
-    ttk.Label(outer, wraplength=600, justify='left',
+    ttk.Label(outer, wraplength=740, justify='left',
               text='The native Linux build of the PC port, made on this computer from your own copy of the game '
-                   '(Demon\'s Souls, USA, BLUS-30443). Nothing of the game is downloaded.').pack(anchor='w', pady=(2, 10))
+                   '(Demon\'s Souls for PS3: %s). Nothing of the game is downloaded.'
+                   % ', '.join('%s %s' % d[:2] for d in DISCS)).pack(anchor='w', pady=(2, 10))
+    if is_deck():
+        ttk.Label(outer, wraplength=740, justify='left', foreground='#666',
+                  text='On the Steam Deck, install in desktop mode: the right trackpad moves the pointer, the right '
+                       'trigger clicks, Steam + X opens the keyboard. The touch screen works too. The finished game '
+                       'plays with the controller.').pack(anchor='w', pady=(0, 10))
 
     form = ttk.Frame(outer)
     form.pack(fill='x')
@@ -178,16 +252,32 @@ def main():
     e_key = ttk.Entry(form, textvariable=key, width=56, font=('TkFixedFont', 10))
     e_key.grid(row=4, column=0, sticky='we', pady=2)
 
-    def open_redump():
-        subprocess.Popen(['xdg-open', REDUMP_PAGE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    b3 = ttk.Button(form, text='Find it on Redump', command=open_redump)
-    b3.grid(row=4, column=1, columnspan=2, sticky='we', padx=(6, 0))
-    link = ttk.Label(form, style='Link.TLabel', cursor='hand2', wraplength=600, justify='left',
-                     text='Copy the 32-character "Disc Key" from Redump\'s page for this disc (%s) and paste it here. '
-                          'Only an encrypted (Redump) image needs it; a decrypted .iso or a disc folder does not, '
-                          'and a .dkey file next to the image is found on its own.' % REDUMP_PAGE)
-    link.grid(row=5, column=0, columnspan=3, sticky='w')
-    link.bind('<Button-1>', lambda _e: open_redump())
+    def open_redump(_e=None):
+        """The Redump page of the chosen image's disc; the list of discs when that is not known."""
+        d = disc_of(os.path.expanduser(iso.get().strip()))
+        if d:
+            return open_page(d[2])
+        discs.tk_popup(b3.winfo_rootx(), b3.winfo_rooty() + b3.winfo_height())
+
+    def open_page(url):
+        subprocess.Popen(['xdg-open', url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def paste_key():    # no keyboard needed for it on a Steam Deck
+        try:
+            key.set(root.clipboard_get().strip())
+        except tk.TclError:
+            pass        # nothing on the clipboard, or no text
+    b5 = ttk.Button(form, text='Paste', command=paste_key)
+    b5.grid(row=4, column=1, padx=(6, 0))
+    b3 = ttk.Button(form, text='Find it...', command=open_redump)
+    b3.grid(row=4, column=2, padx=(6, 0))
+    discs = tk.Menu(b3, tearoff=0)
+    for name, serial, url in DISCS:
+        discs.add_command(label='%s (%s) on Redump' % (name, serial), command=lambda u=url: open_page(u))
+    ttk.Label(form, foreground='#666', wraplength=740, justify='left',
+              text='The 32-character "Disc Key" on Redump\'s page for your disc: "Find it..." opens the page. Only an '
+                   'encrypted (Redump) image needs it; a decrypted .iso or a disc folder does not, and a .dkey file next '
+                   'to the image is found on its own.').grid(row=5, column=0, columnspan=3, sticky='w')
 
     ttk.Label(form, text='3. Install into', font=('TkDefaultFont', 10, 'bold')).grid(row=6, column=0, columnspan=3, sticky='w', pady=(10, 0))
     e_dest = ttk.Entry(form, textvariable=dest, width=56)
@@ -237,12 +327,12 @@ def main():
         var = tk.StringVar(value='     ' + label)
         ttk.Label(prog, textvariable=var).grid(row=i // 2, column=i % 2, sticky='w', padx=(0, 20))
         checks[s] = (var, label)
-    bar = ttk.Progressbar(outer, maximum=100, mode='determinate')
+    bar = ttk.Progressbar(foot, maximum=100, mode='determinate')
     bar.pack(fill='x', pady=(8, 0))
     msg = tk.StringVar(value='')
-    ttk.Label(outer, textvariable=msg, wraplength=600, justify='left').pack(anchor='w', pady=(4, 0))
+    ttk.Label(foot, textvariable=msg, wraplength=740, justify='left').pack(anchor='w', pady=(4, 0))
 
-    logframe = ttk.Frame(outer)
+    logframe = ttk.Frame(foot)
     logbox = tk.Text(logframe, height=8, wrap='none', font=('TkFixedFont', 9))
     sb = ttk.Scrollbar(logframe, command=logbox.yview)
     logbox.configure(yscrollcommand=sb.set, state='disabled')
@@ -266,7 +356,7 @@ def main():
         logbox.see('end')
         logbox.configure(state='disabled')
 
-    btns = ttk.Frame(outer)
+    btns = ttk.Frame(foot)
     btns.pack(fill='x', pady=(10, 0))
     b_install = ttk.Button(btns, text='Install', style='Big.TButton')
     b_install.pack(side='left')
@@ -286,10 +376,10 @@ def main():
         messagebox.showinfo('Demon\'s Souls', 'The report is on the clipboard (your user name is removed). Paste it into the '
                             'GitHub issue.')
     ttk.Button(btns, text='Copy report', command=copy_report).pack(side='right', padx=6)
-    after = ttk.Frame(outer)   # Play / launcher, once installed
-    offer = ttk.Frame(outer)   # the offer to delete the disc image, once the installer has proved nothing needs it
+    after = ttk.Frame(foot)   # Play / launcher, once installed
+    offer = ttk.Frame(foot)   # the offer to delete the disc image, once the installer has proved nothing needs it
 
-    inputs = (e_iso, e_key, e_dest, b1, b2, b4, c_upd)
+    inputs = (e_iso, e_key, e_dest, b1, b2, b4, b5, c_upd)
 
     def set_busy(busy):
         for w in inputs:
@@ -336,6 +426,7 @@ def main():
     def fail(text):
         msg.set(text)
         set_busy(False)
+        canvas.yview_moveto(0)      # the image and the key, to put them right
         if st['step']:
             mark(st['step'], 'fail')
         if not shown['log']:
@@ -379,7 +470,7 @@ def main():
             near = [f for f in os.listdir(os.path.dirname(img) or '.') if f.lower().endswith('.dkey')]
             if not os.path.isfile(stem + '.dkey') and not near:
                 if not messagebox.askyesno('Demon\'s Souls', 'A Redump .zip is encrypted and needs its disc key '
-                                           '(the "Find it on Redump" button). Try without one anyway?'):
+                                           '(the "Find it..." button). Try without one anyway?'):
                     return
         try:
             free = shutil.disk_usage(rd if os.path.isdir(rd) else os.path.dirname(rd) or '/').free / 1e9
@@ -390,6 +481,7 @@ def main():
         except OSError:
             pass
         set_busy(True)
+        canvas.yview_moveto(1)      # the list of steps
         st['started'] = time.time()
         tick()
         get_sources()
@@ -567,12 +659,12 @@ def main():
                 w.destroy()
             if not info.get('eligible'):
                 if info.get('kind') == 'folder' and info.get('reason_text'):   # a dumped folder is never deleted for you
-                    ttk.Label(offer, text=info['reason_text'][0], wraplength=600, justify='left', foreground='#666').pack(anchor='w')
+                    ttk.Label(offer, text=info['reason_text'][0], wraplength=740, justify='left', foreground='#666').pack(anchor='w')
                     offer.pack(fill='x', pady=(10, 0), before=btns)
                 return
             o = info['offer']
             ttk.Label(offer, text=o['title'], font=('TkDefaultFont', 11, 'bold')).pack(anchor='w')
-            ttk.Label(offer, text=o['body'], wraplength=600, justify='left').pack(anchor='w', pady=(4, 2))
+            ttk.Label(offer, text=o['body'], wraplength=740, justify='left').pack(anchor='w', pady=(4, 2))
             ttk.Label(offer, text=o['note_bin'], foreground='#666').pack(anchor='w')
             key_var = tk.BooleanVar(value=False)
             if info.get('sidecar'):
@@ -665,7 +757,9 @@ def main():
     if IN_CHECKOUT and os.access(os.path.join(DEFAULT_ROOT, 'port', 'build_linux', 'DemonsSoulsRecomp'), os.X_OK):
         msg.set('This copy is installed already. Install again checks every step and rebuilds what changed.')
     root.update_idletasks()
-    root.minsize(root.winfo_reqwidth(), min(root.winfo_reqheight(), root.winfo_screenheight() - 60))
+    canvas.configure(width=outer.winfo_reqwidth(), height=outer.winfo_reqheight())
+    resize()
+    root.minsize(outer.winfo_reqwidth() + vbar.winfo_reqwidth(), 500)
     root.mainloop()
     return 0
 
