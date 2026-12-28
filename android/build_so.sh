@@ -54,7 +54,10 @@ case "${DES_SPU_RZ:-only}" in
   0) rzo=OFF rzc=OFF;; only) rzo=ON rzc=OFF;; check) rzo=OFF rzc=ON;;
   *) fail "DES_SPU_RZ=$DES_SPU_RZ: only, check or 0";;
 esac
-cmake -S "$DES_ROOT/project" -B "$DES_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Fast \
+# pkg-config sees only the arm64 prefix: on a Mac with Homebrew's spirv-cross the SDK's CMakeLists found the host's
+# library and the link failed. The -U drop a host hit cached by an older configure (pull request 79, NOTES 504).
+export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig:$PREFIX/share/pkgconfig" PKG_CONFIG_PATH=
+cmake -U 'SPVC*' -U 'pkgcfg_lib_SPVC*' -U '__pkg_config_*SPVC*' -S "$DES_ROOT/project" -B "$DES_BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Fast \
       -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
       -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=29 \
       -DCMAKE_PREFIX_PATH="$PREFIX" -DCMAKE_FIND_ROOT_PATH="$PREFIX" \

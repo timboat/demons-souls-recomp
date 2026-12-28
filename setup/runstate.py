@@ -84,7 +84,7 @@ def _vs_and_llvm():
 
 
 def built_exe(root):
-    return _p(root, 'port', 'build_opt', EXE_NAME if os.name == 'nt' else 'DemonsSoulsRecomp')
+    return _p(root, 'port', 'build_opt', 'DemonsSoulsRecomp' if sys.platform == 'darwin' else EXE_NAME)   # Linux builds the Windows program too
 
 
 def _same_file(a, b):

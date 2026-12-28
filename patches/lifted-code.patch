@@ -1192,7 +1192,7 @@ diff -ruN a/recompiled/ppu_recomp_016.cpp b/recompiled/ppu_recomp_016.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
-@@ -34227,8 +34230,81 @@
+@@ -34227,8 +34230,93 @@
          goto loc_00119248;
  }
  
@@ -1267,14 +1267,58 @@ diff -ruN a/recompiled/ppu_recomp_016.cpp b/recompiled/ppu_recomp_016.cpp
 +      } }
 +}
 +
++/* PORT PATCH (NOTES fix 500): the camera trails the player by moving a fixed share of the way each FRAME (0.1 while walking), made
++ * for 30 frames a second. Standing 0.116 behind at 30 fps it was 0.060 behind at 60 and 0.015 at 200: glued to every step of the
++ * walk. The share for a frame of any length, the same at 1/30 s (DES_CAM_SHARE=0: as before). */
++#include <math.h>
++static double s_cam_dt;
++static float des_cam_share(double share)
++{
++    static int on = -1; if (on < 0) { const char* e = getenv("DES_CAM_SHARE"); on = !(e && *e == '0'); }
++    if (!on || !(s_cam_dt > 0.0) || s_cam_dt >= 1.0 / 30.0 || !(share > 0.0) || share >= 1.0) return (float)share;
++    return (float)(1.0 - pow(1.0 - share, s_cam_dt * 30.0));
++}
  void func_00119670(ppu_context* ctx) {
      PPU_MM_SNAP
++        s_cam_dt = ctx->fpr[1];
 +        ps3_host_mouse_look_frame(); s_des_mlook_applied = 0;   /* PORT PATCH fix 78 */
 +        if (s_des_mlook_recent > 0) s_des_mlook_recent--;      /* PORT PATCH fix 110 */
          uint64_t _cs_14 = ctx->gpr[14];
          uint64_t _cs_15 = ctx->gpr[15];
          uint64_t _cs_16 = ctx->gpr[16];
-@@ -37492,6 +37568,7 @@
+@@ -34407,6 +34495,7 @@
+         ctx->fpr[10] = ppu_fp_single(ppu_fsub(ctx->fpr[10], ctx->fpr[4]));
+         ctx->fpr[8] = ppu_fp_single(ppu_fsub(ctx->fpr[8], ctx->fpr[3]));
+         { uint32_t tmp = vm_read32(ctx->gpr[30] + -0x7F14); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[13] = ftmp; }
++        ctx->fpr[13] = des_cam_share(ctx->fpr[13]);   /* PORT PATCH fix 500 */
+         ctx->fpr[9] = ppu_fp_single(ppu_fmadd_core(ctx->fpr[9], ctx->fpr[13], ctx->fpr[7], 0, 0));
+         ctx->fpr[12] = ppu_fp_single(ppu_fmadd_core(ctx->fpr[0], ctx->fpr[12], ctx->fpr[6], 0, 0));
+         ctx->fpr[11] = ppu_fp_single(ppu_fmadd_core(ctx->fpr[0], ctx->fpr[11], ctx->fpr[5], 0, 0));
+@@ -36303,6 +36392,7 @@
+         { uint32_t tmp = vm_read32(ctx->gpr[31] + 0x1AC); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[13] = ftmp; }
+         { uint32_t tmp = vm_read32(ctx->gpr[31] + 0x1B0); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[12] = ftmp; }
+ loc_0011B604:
++        ctx->fpr[13] = des_cam_share(ctx->fpr[13]); ctx->fpr[12] = des_cam_share(ctx->fpr[12]);   /* PORT PATCH fix 500: across, up */
+         ctx->gpr[0] = (int64_t)(int32_t)(0);
+         { uint32_t tmp = vm_read32(ctx->gpr[31] + 0x1A0); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[11] = ftmp; }
+         { uint32_t tmp = vm_read32(ctx->gpr[31] + 0x1A4); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[0] = ftmp; }
+@@ -37028,6 +37118,7 @@
+         ctx->fpr[13] = ppu_fp_single(ppu_fsub(ctx->fpr[13], ctx->fpr[10]));
+         { uint32_t tmp = vm_read32(ctx->gpr[30] + -0x7CF0); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[12] = ftmp; }
+         ctx->gpr[0] = vm_read8(ctx->gpr[31] + 0x12C);
++        ctx->fpr[12] = des_cam_share(ctx->fpr[12]);   /* PORT PATCH fix 500 */
+         { uint64_t ea = ((ctx->gpr[25] + ctx->gpr[9])) & ~0xFULL; vm_raw_ld16(&ctx->vr[15], ea); }
+         { int64_t a = (int32_t)ctx->gpr[0]; int64_t b = (int64_t)0; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
+         ctx->fpr[0] = ppu_fp_single(ppu_fmadd_core(ctx->fpr[0], ctx->fpr[12], ctx->fpr[11], 0, 0));
+@@ -37152,6 +37243,7 @@
+         ctx->gpr[4] = ctx->gpr[1] + (int64_t)(0xE90);
+         { uint64_t ea = (ctx->gpr[17]) & ~0xFULL; vm_raw_ld16(&ctx->vr[1], ea); }
+         { uint32_t tmp = vm_read32(ctx->gpr[31] + 0x17C); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[0] = ftmp; }
++        ctx->fpr[0] = des_cam_share(ctx->fpr[0]);   /* PORT PATCH fix 500 */
+         { uint64_t ea = (ctx->gpr[4]) & ~0xFULL; vm_raw_ld16(&ctx->vr[2], ea); }
+         { float ftmp = (float)ctx->fpr[0]; uint32_t tmp; memcpy(&tmp, &ftmp, 4); vm_write32(ctx->gpr[1] + 0xC4, tmp); }
+         vmx_vsubfp(&ctx->vr[1], &ctx->vr[1], &ctx->vr[2], ctx->vscr);
+@@ -37492,6 +37584,7 @@
          { uint32_t tmp = vm_read32(ctx->gpr[30] + -0x7CE8); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[12] = ftmp; }
          { float ftmp = (float)ctx->fpr[12]; uint32_t tmp; memcpy(&tmp, &ftmp, 4); vm_write32(ctx->gpr[31] + 0x128, tmp); }
  loc_0011C7D8:
@@ -1282,7 +1326,7 @@ diff -ruN a/recompiled/ppu_recomp_016.cpp b/recompiled/ppu_recomp_016.cpp
          ctx->gpr[10] = ctx->gpr[1] + (int64_t)(0xC4);
          { uint32_t tmp = vm_read32(ctx->gpr[31] + 0x134); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[13] = ftmp; }
          ctx->gpr[11] = (int64_t)(int32_t)(0);
-@@ -37560,7 +37637,7 @@
+@@ -37560,7 +37653,7 @@
          { float ftmp = (float)ctx->fpr[0]; uint32_t tmp; memcpy(&tmp, &ftmp, 4); vm_write32(ctx->gpr[31] + 0x134, tmp); }
  loc_0011C8DC:
          { int64_t a = (int32_t)ctx->gpr[29]; int64_t b = (int64_t)0; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
@@ -1291,7 +1335,7 @@ diff -ruN a/recompiled/ppu_recomp_016.cpp b/recompiled/ppu_recomp_016.cpp
          { uint32_t tmp = vm_read32(ctx->gpr[31] + 0x130); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[9] = ftmp; }
          { uint32_t tmp = vm_read32(ctx->gpr[31] + 0x1C4); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[0] = ftmp; }
          { float ftmp = (float)ctx->fpr[9]; uint32_t tmp; memcpy(&tmp, &ftmp, 4); vm_write32(ctx->gpr[31] + 0x140, tmp); }
-@@ -37576,7 +37653,7 @@
+@@ -37576,7 +37669,7 @@
          { uint64_t ea = ((ctx->gpr[1] + ctx->gpr[0])) & ~0xFULL; vm_raw_st16(ea, &ctx->vr[27]); }
          { uint32_t tmp = vm_read32(ctx->gpr[1] + 0xF0); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[0] = ftmp; }
          { double a = ctx->fpr[0]; double b = ctx->fpr[13]; uint32_t cr_val = (a != a || b != b) ? 1 : (a < b) ? 8 : (a > b) ? 4 : 2; ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
@@ -1300,7 +1344,7 @@ diff -ruN a/recompiled/ppu_recomp_016.cpp b/recompiled/ppu_recomp_016.cpp
          ctx->gpr[0] = (int64_t)(int32_t)(0xE0);
          { uint64_t ea = ((ctx->gpr[1] + ctx->gpr[0])) & ~0xFULL; vm_raw_st16(ea, &ctx->vr[27]); }
          { uint32_t tmp = vm_read32(ctx->gpr[1] + 0xE4); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[0] = ftmp; }
-@@ -59047,8 +59124,46 @@
+@@ -59047,8 +59140,46 @@
          { g_trampoline_fn = (void(*)(void*))func_0012F100; return; }
  }
  
@@ -1347,7 +1391,7 @@ diff -ruN a/recompiled/ppu_recomp_016.cpp b/recompiled/ppu_recomp_016.cpp
          uint64_t _cs_18 = ctx->gpr[18];
          uint64_t _cs_19 = ctx->gpr[19];
          uint64_t _cs_20 = ctx->gpr[20];
-@@ -59095,7 +59210,7 @@
+@@ -59095,7 +59226,7 @@
          ctx->gpr[28] = (int64_t)(int32_t)(0x560);
          { uint32_t tmp = vm_read32(ctx->gpr[30] + -0x7F80); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[0] = ftmp; }
          ctx->gpr[27] = (int64_t)(int32_t)(0x10);
@@ -1356,7 +1400,7 @@ diff -ruN a/recompiled/ppu_recomp_016.cpp b/recompiled/ppu_recomp_016.cpp
          ctx->gpr[26] = (int64_t)(int32_t)(0x20);
          ctx->fpr[1] = ppu_fp_single(ppu_fmul(ctx->fpr[1], ctx->fpr[0]));
          { uint32_t tmp = vm_read32(ctx->gpr[4] + 0x58); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[29] = ftmp; }
-@@ -59127,7 +59242,7 @@
+@@ -59127,7 +59258,7 @@
          ctx->gpr[7] = vm_read32(ctx->gpr[30] + -0x7F6C);
          ctx->gpr[0] = (int64_t)(int32_t)(0xC0);
          ctx->gpr[11] = vm_read32(ctx->gpr[30] + -0x7F70);
@@ -1365,7 +1409,7 @@ diff -ruN a/recompiled/ppu_recomp_016.cpp b/recompiled/ppu_recomp_016.cpp
          ctx->gpr[6] = vm_read32(ctx->gpr[30] + -0x7F64);
          ctx->gpr[5] = ppc_rldicl(ctx->gpr[24], 0, 32);
          { uint64_t ea = ((ctx->gpr[1] + ctx->gpr[8])) & ~0xFULL; vm_raw_st16(ea, &ctx->vr[6]); }
-@@ -59693,6 +59808,7 @@
+@@ -59693,6 +59824,7 @@
  
  void func_0012FAB8(ppu_context* ctx) {
      PPU_MM_SNAP
@@ -1373,7 +1417,7 @@ diff -ruN a/recompiled/ppu_recomp_016.cpp b/recompiled/ppu_recomp_016.cpp
          uint64_t _cs_26 = ctx->gpr[26];
          uint64_t _cs_27 = ctx->gpr[27];
          uint64_t _cs_28 = ctx->gpr[28];
-@@ -59708,7 +59824,7 @@
+@@ -59708,7 +59840,7 @@
          vmx_vslw(&ctx->vr[10], &ctx->vr[10], &ctx->vr[10]);
          vm_write64(ctx->gpr[1] + 0x2B0, ctx->gpr[28]);
          vm_write64(ctx->gpr[1] + 0x2B8, ctx->gpr[29]);
@@ -1382,7 +1426,7 @@ diff -ruN a/recompiled/ppu_recomp_016.cpp b/recompiled/ppu_recomp_016.cpp
          ctx->gpr[9] = (int64_t)(int32_t)((uint32_t)0x4049 << 16);
          { uint32_t tmp = vm_read32(ctx->gpr[30] + -0x7F80); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[13] = ftmp; }
          ctx->gpr[11] = ppc_rldicl(ctx->gpr[11], 0, 32);
-@@ -59740,7 +59856,7 @@
+@@ -59740,7 +59872,7 @@
          ctx->gpr[0] = ctx->gpr[0] | ctx->gpr[9];
          ctx->gpr[9] = vm_read32(ctx->gpr[30] + -0x7F6C);
          { uint64_t ea = (ctx->gpr[10]) & ~0xFULL; vm_raw_ld16(&ctx->vr[2], ea); }

@@ -359,7 +359,7 @@ def capture(setup, fn):
 def exe_path(setup):
     if os.environ.get('DS_NATIVE') == '1':   # the native Linux build (linux/native/build.sh)
         return os.path.join(setup.ROOT, 'port', 'build_linux', 'DemonsSoulsRecomp')
-    return os.path.join(setup.build.BUILD, 'DemonsSoulsRecomp' + setup.build.EXE)
+    return os.path.join(setup.build.BUILD, 'DemonsSoulsRecomp' + ('' if sys.platform == 'darwin' else '.exe'))   # Linux too: the Windows program
 
 
 def verify_steps(setup):

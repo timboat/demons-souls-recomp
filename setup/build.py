@@ -914,7 +914,7 @@ def build_xwin(jobs=None, targets=(), runtime_only=False, plan_only=False):
     if not avx2 and not runtime_only:
         say('  CPU without AVX2 (or DS_AVX2=0): building the SPU code without it')
     ps3recomp = fwd(os.path.join(ROOT, 'deps', 'ps3recomp'))
-    first = not os.path.isfile(os.path.join(bdir, 'DemonsSoulsRecomp' + EXE))   # no program yet: the first build
+    first = not os.path.isfile(os.path.join(bdir, 'DemonsSoulsRecomp.exe'))   # no program yet: the first build
     if not os.path.isfile(os.path.join(bdir, 'build.ninja')):
         cfg = [cmake, '-S', ps3recomp if runtime_only else fwd(os.path.join(ROOT, 'project')),
                '-B', fwd(bdir), '-G', 'Ninja',
@@ -1120,7 +1120,7 @@ def build(jobs=None, targets=(), plan_only=False):
     # two runs of the same environment: CMake (so that ninja's plan is the one the build will follow), then the
     # plan shown to the person waiting (ninja -n: big updates are announced before they start), then ninja
     prelude = lines[:3]
-    first = not os.path.isfile(os.path.join(BUILD, 'DemonsSoulsRecomp' + EXE))
+    first = not os.path.isfile(os.path.join(BUILD, 'DemonsSoulsRecomp.exe'))
     rc = run_bat(lines + ['exit /b 0'], 'configuring')
     if rc:
         return finish(rc, avx2, full=not targets)
@@ -1199,10 +1199,10 @@ def show_plan(ninja, bdir, env, targets, jobs, first, always=False):
 
 def finish(rc, avx2, full=True):
     if rc == 0:   # linked a moment ago: an antivirus may have taken it (protocol code quarantined)
-        exe = os.path.join(BUILD, 'DemonsSoulsRecomp' + EXE)
+        exe = os.path.join(BUILD, 'DemonsSoulsRecomp.exe')
         if os.path.exists(os.path.dirname(exe)) and full:
             try:
-                progress.check_written(exe, 'DemonsSoulsRecomp' + EXE)
+                progress.check_written(exe, 'DemonsSoulsRecomp.exe')
             except progress.Failure as e:
                 if progress.gui():
                     progress.fail_from(e)

@@ -1243,7 +1243,7 @@ def copy_kit(dest):
 def finish_record():
     """Phase B of game/.install_manifest.json: what the finished game/ looks like (setup/disc_cleanup.py). Silent."""
     try:
-        exe = os.path.join(build.BUILD, 'DemonsSoulsRecomp' + build.EXE)
+        exe = disc_cleanup.exe_path(sys.modules[__name__])
         disc_cleanup.write_phase_b(ROOT, {'eboot_bin_sha256': EBOOT_BIN_SHA256, 'eboot_elf_sha256': EBOOT_ELF_SHA256}, exe)
     except OSError:
         pass

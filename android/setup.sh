@@ -137,20 +137,21 @@ CURL=(curl); ds_gui && CURL=(curl -sS)    # no progress meter in the launcher's 
 # ---- 1. the tools ---------------------------------------------------------------------------------------
 step "Tools"
 ds_step tools start
-# Java 17 or newer: JAVA_HOME (env.sh finds Homebrew's on macOS), one this script fetched before, java on PATH.
+# Java 17 to 22 (Gradle 8.9 stops at anything newer: "Unsupported class file major version"): JAVA_HOME (env.sh finds Homebrew's on macOS), one this script fetched before, java on PATH.
 java_major() { "$1" -version 2>&1 | sed -n 's/.*version "\([0-9]*\).*/\1/p' | head -n 1; }
 JDK_DIR=$base/jdk-17
+java_fits() { local v; v=$(java_major "$1"); [ "${v:-0}" -ge 17 ] && [ "$v" -le 22 ]; }
 jdk_home() {   # the folder with bin/java inside an unpacked Temurin (macOS: Contents/Home)
   local d
   for d in "$JDK_DIR"/*/Contents/Home "$JDK_DIR"/*; do [ -x "$d/bin/java$DES_EXE" ] && { echo "$d"; return 0; }; done
   return 1
 }
 have_java=
-if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java$DES_EXE" ] && [ "$(java_major "$JAVA_HOME/bin/java$DES_EXE")" -ge 17 ] 2>/dev/null; then
+if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java$DES_EXE" ] && java_fits "$JAVA_HOME/bin/java$DES_EXE" 2>/dev/null; then
   have_java=1
 elif j=$(jdk_home); then
   export JAVA_HOME=$(winp "$j"); have_java=1   # C:/... on Windows: sdkmanager.bat is not an MSYS program
-elif [ "$DES_HOST_OS" != darwin ] && command -v java >/dev/null 2>&1 && [ "$(java_major java)" -ge 17 ] 2>/dev/null; then
+elif [ "$DES_HOST_OS" != darwin ] && command -v java >/dev/null 2>&1 && java_fits java 2>/dev/null; then
   have_java=1; unset JAVA_HOME     # macOS's /usr/bin/java is a stub that opens a dialog: never tried there
 fi
 

@@ -7863,3 +7863,41 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Measured on Windows: 233.2 fps with the menu there but never opened, 233.4 with DES_SETTINGS_MENU=0. Game time 1.000 s per s at 30 and 60 (US, EU, Japan 1.04, Steam Deck).
     - Checked on an AYN Thor (Android): SELECT held opens it, a short press does not; buttons and taps change rows; 40 fps, FXAA and 4x filtering picked there are taken over by the first screen and used by the next start (39.3 fps measured). 4-1 at the 60 setting: 58.96 fps with the menu there, 58.96 with DES_SETTINGS_MENU=0 (two runs each). The Thor's own controls count as a pad, so the touch controls and their MENU button are hidden on it: that button has not been tried on a device yet.
     - Tests: DES_SETTINGS_TEST, _LOG and _DUMP (head of ds_settings.cpp); mac/tests/test_settings_*.
+498. **Map loads crash or hang after some ten warps: SPURS event flags ran out (2026-12-24).**
+     - The game makes a SPURS event flag per file it unpacks, at a new heap address each time, and there is no call that ends one. The runtime kept a host-side slot per address, 64 of them, and never gave one
+       back; when none was free `cellSpursEventFlagInitialize` failed, the inflate set-up (func_00BD5330) with it, and the game's own panic in Decompressor.cpp followed (`[null-write] ... guest-fn=0x00A9DD58`,
+       or a load that never ends). It takes about eight area changes in one session.
+     - Now the wait slot comes from the flag's address (libs/spurs/cellSpurs.c, 256 shared slots, which cannot run out). Two flags on one slot only wake each other to look again.
+     - tests/test_spurs_event_flags_many.c: 2000 flags, two flags that share a slot, 16 waiters at once. In the game: 50 runs with 12 map loads each (600 loads, 30 of the runs with three copies of the game at once), none crashed or hung; the build before crashed or hung in 2 of 4 such runs.
+     - Pull request 82 (ziggyziggler). Here also: the filter bit of a flag's line is written only once, and tests/test_spurs_event_flags_many.c builds on Windows.
+499. **Setup: Linux, Fedora, Android (2026-12-26, pull request 83, ziggyziggler).**
+     - setup/build.py looked for the finished program without `.exe` on Linux and called a build that worked failed. setup.py (install record), disc_cleanup.py and runstate.py had the same fault.
+     - CMake finds Fedora's FFmpeg headers; android/setup.sh takes Java 17 to 22 only (Gradle 8.9).
+500. **Camera follows the player the same at any frame rate: US 1.00 disc only (2026-12-24).**
+     - The camera trails the player by a fixed share of the way each frame (0.1 while walking), made for 30 frames a second, so above 30 fps it hung closer and stiffer. The share now follows the frame's length: `1 - (1 - share)^(dt * 30)`, in `des_cam_share` in patches/lifted-code.patch (ppu_recomp_016.cpp, `func_00119670` and the four call sites that use the share). At 1/30 s it returns the share unchanged; `DES_CAM_SHARE=0` gives the old behaviour. The turning speed was right already.
+     - Distance behind a walking player at 30 / 60 / unlimited fps: 0.40 / 0.30 / 0.08 before, 0.40 at 30 and 0.41 at unlimited now.
+     - Not covered: other regions (their lifted code is different and ignores this); measured only on the US 1.00 disc.
+     - Pull request 84 (ziggyziggler). Still by the frame: the camera's distance (+0x1A8), its rest pitch (+0x18C), the ramp of the turning speed (+0x218) and the change of a camera area (+0x294).
+501. **The title's films as one red plate after a visit to some worlds (2026-12-27).**
+   - A texture at a render target's address was always that target. After the worlds are left, their memory goes to the title, and the frames of the title's films can lie where a world had a depth target. That depth, all far,
+     read as a colour is (1, 0, 0).
+   - Now every colour and depth target keeps a sample (64 places) of the guest memory under it, taken when it is drawn, at most every 32 frames. Drawing never touches guest memory, so a target that has not been drawn for more
+     than two frames and whose memory differs from its sample is out of date: the memory is shown until the target is drawn again (`eng_mark_*` in libs/video/rsx_draw_engine.c). The engine's own stores do not count.
+   - The log says it, 24 times at most: "is out of date, its memory is newer". `RSX_ENGINE_MEMORY_NEWER=0`: as before.
+   - libs/video/tests/test_rsx_draw_engine.c: a depth and a colour target whose memory is rewritten; both fail without the change.
+     - Pull request 89 (ziggyziggler). The shared draw engine, so Linux, Android and macOS; the D3D12 renderer has the same gap by reading (not seen there). Here also: a colour target that was bound but never drawn no longer hides the newer memory; the samples stay inside the used width of a row.
+502. **Less work per frame on desktop Linux (2026-12-26).**
+     - Textures and meshes are looked at for changes by the clock (whole hashes 60 times a second at most, samples 120), not once a frame. `PS3RECOMP_ENG_LOOK_EVERY_FRAME=1` is the old way and the default on every other system. A clear-only shadow map takes the backend's snapshot (`PS3RECOMP_ENG_CLEAR_SNAPSHOT=0`: off). Pipeline keys are hashed eight bytes at a time.
+     - Desktop Linux no longer defines `DES_DESKTOP_LINUX`, so it takes the runtime paths of fix 240 like Windows and macOS. `-DDES_DESKTOP_LINUX=1` brings the old ones back.
+     - SPU `fa fs fm fma fms fnms` in single precision on x86 with FMA, with an exact correction to truncation; lanes outside its range go through the doubles as before. `-DSPU_X4_OFF=1`: without. 100 million random lanes an operation and 40,560 special ones against integer arithmetic: no difference.
+     - After the merge: a texture that changed once keeps its full check every frame, as before (fix 302). The merged code trusted it again after 255 quiet checks; a small rewrite could then stay unseen for up to 16 checks, the fault of fix 138 (portraits without a face).
+     - Not covered: NVIDIA and Intel cards; other systems keep what they had.
+     - Pull request 86 (ziggyziggler), taken over by hand: ours kept are the run table of 391, the sparse hash, the look-up of equal keys (476) and the snapshot of a cleared map (492), which now also ends when the first caster is drawn. SPU order: SPU_X86_RZ, then this form, then the doubles. shufb and fesd are vector code on every SSE4.1 build (tests test_spu_shufb, test_spu_fesd: 0 differences).
+503. **Pipelines are built off the render thread on desktop Linux (2026-12-26).**
+     - The driver compiled a whole pipeline on the render thread the first time something was drawn. The shader workers now build it; a draw waits up to 3 ms a frame for it and is then left out for that frame, but for occlusion counts, which wait. `RSX_VK_ASYNC_PIPELINES=0`: as before.
+     - `pipelines.bin` beside the shader cache lists the pipelines of earlier sessions; they are built again in the background at the start (`RSX_VK_PIPELINE_WARM=0`: not). It is thrown away when the build, the driver or the card changes.
+     - Not covered: NVIDIA and Intel cards; other systems are as before.
+     - Pull request 85 (ziggyziggler). Here it is fix 436's own code, now on by default on desktop Linux too: workers by processor (2, 4 or 6), the list written every 10 s and at exit when there is no pipeline cache thread, shadow, depth and occlusion draws wait without a limit, no pinning, the workers end at exit.
+504. **What was left of pull request 79 (erikomis; the rest is 443, 448, 457).**
+     - macOS: 16384 pipelines and shader functions, one line in the log when a table is full; an autorelease pool for each pass of the frame clock. Android build on a Mac: pkg-config sees only the arm64 prefix.
+     - Not taken: DES_ADPF_ACTUAL (448/457 do it), PS3RECOMP_ENG_TEXCACHE (more than Vulkan's object table holds), the CNTVCT clock (its first-use check can differ between threads, and it runs on while the device sleeps), textures decoded off the render thread (leaves out draws that must not be left out).
