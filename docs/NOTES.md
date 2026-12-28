@@ -7705,6 +7705,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - A longer check of the same build on the Thor at 60 fps, about 37 minutes: no freeze.
 482. **Windows: a player gets the speed work of 372 to 397 without setting anything (USA disc; DES_SPEED=0 = the ten switches off; 2026-12-25).** Until now the native parts were on only on Android, and the build options only where a test set them, so a normal
     install on a PC had almost nothing of it.
+    - **Native Linux (x86-64) too since 2026-12-27:** the ten switches are on there after a tour of all worlds on a Steam Deck and the user's own play test. The Windows program under Wine or Proton stays without, macOS too.
     - `project/ds_pc_defaults.cpp` sets, before main(): DES_BREAK_NATIVE, DES_DRAW_NATIVE, DES_PHYS_NATIVE, DES_FX_SPU, DES_FX_NATIVE, DES_LOCK_TICKET, DES_JOBS_WAKE, DES_DISPQ_FAST, GCM_DRAIN_TICKS, DES_LATE_FRAME. A variable that is set stays
       as it is, so NAME=0 turns one part back. DES_DISPQ_BATCH was on already (PLAY.bat). DES_BREAK_SPREAD is not among them: it gave little and changes when pieces start to move (389).
     - Only the USA disc until fix 486, all discs since. CMakeLists.txt looks for one of the hooks in ppu_recomp_060.cpp and sets DS_SPEED_HOOKS (then DS_US_HOOKS); without it nothing is set. Under Wine and Proton nothing is set either (never played there), DES_SPEED=1 turns it on.
@@ -7801,14 +7802,14 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - **Native build without FFmpeg headers, and on Fedora** (they are in /usr/include/ffmpeg there): CMake stopped. build.sh looks for the folder and passes it, or builds without movies as it always said.
     - **Update of a Linux ZIP copy took the Windows ZIP**, so linux/ stayed old while VERSION said the new one. setup/update.py takes the system's own ZIP and keeps the scripts executable. The OLD updater does the next update, so the Windows ZIP has linux/ and mac/setup_steps.py too, and build.sh sets the right to run again.
     - Also: compile jobs by memory (1.5 GB each) in build.sh; a moved game folder; sources that changed but carry an old date (their sha256 in the build folder's .sources); curl, wget or Python for the portable Python; a full disk or damaged zip during the extraction said in words; relative paths to the image and key; an edited input.toml stays (.new beside it); play.sh says when an update is not built yet (built/ in the build folder, as PLAY.bat); LD_RES_SCALE_SHADOW on native Linux.
-    - The installer and launcher windows: branch linux-check, from the Steam Deck.
+    - The installer and launcher windows came from the Steam Deck (495).
     - Open: keyboard and Xbox button icons, F7 / F9 and texture packs in the native build; accented letters in DES_NAME; a sound device lost while playing (untested).
     - Tested: setup/tests/test_kit_copy.py, the release packing with this tree, and in the Linux workflow a second start with the AppImage's own tools (linux/appimage/test_second_start.sh). NOT tested: a whole setup and update with a real AppImage, Fedora, Debian, a real update of a ZIP copy.
 
 490. **The launcher window for Linux gets to the player: ZIP, git clone and update (2026-12-27; for the first release that has it).** GitHub builds mac/launcher as an AppImage on ubuntu-22.04 with its own WebKitGTK (.github/workflows/launcher-linux.yml: cargo test, vitest, no game files, glibc 2.35 at most, a start in a virtual screen).
     - release.yml calls that workflow and puts the file into the Linux ZIP as DemonsSoulsLauncher.AppImage (executable) and on the release as DemonsSoulsLauncher-Linux.AppImage. Without it the packing stops.
     - setup/update.py: update_launcher() takes it on x86-64 Linux when there is a native build (port/build_linux; the Proton kit has no use for it). linux/native/build.sh runs `update.py --launcher` after a good build: a folder without the file gets the newest release's, with --newest after an update (port/.update_pending). It never stops a build; DES_KEEP_LAUNCHER=1 = never. No such file in the release (v2026.12.17 and older): one line of text.
-    - linux/native/launcher.py starts it when it is there and keeps its own window as the fallback (branch linux-check). To ship a release WITHOUT the window: revert this one commit.
+    - linux/native/launcher.py starts it when it is there and keeps its own window as the fallback. To ship a release WITHOUT the window: revert this one commit.
     - Tested: setup/tests/test_launcher_window.py (7, on Windows and in the Linux workflow), the release packing with stand-ins. NOT tested: a real release with it.
 
 491. **Android: pink where textures belong on a graphics chip without DXT, such as Mali (2026-12-27).** A player's picture from a Poco X7 Pro (Mali): text, icons and clothes in solid pink, the frame rate fine.
@@ -7820,10 +7821,25 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - AYN Thor with PS3_VK_BC=0 (1-1, 4-1, 3-1, back to 1-1 at 30 fps, one run each): the pictures match the normal ones. Graphics memory at the end 1120 MB normal, 1699 MB unpacked, 1385 MB with PS3_VK_BC_MB=100. One stall of 120 to 300 ms when a world appears (normal 60 to 74 ms); standing 29.5 fps in all three.
     - The same player had no sound in the game and parts of the map that came seconds late. Not explained: no log. The release has neither the audio watchdog of 325 nor the later work on new shaders.
 
-494. **macOS: two memory leaks, and the first check of this version on a Mac (2026-12-27; M2 Pro, 16 GB, macOS 26.6.2, by the Mac's own session).** Numbers 492 and 493 belong to the Steam Deck's work.
+492. **Vulkan: the flight through the Nexus after the tutorial ran at 14 to 19 fps on a Steam Deck, now 60 (2026-12-27).** Scene remo/scn000010.
+    - Cause: a shadow map that was only cleared (no caster in view) went through guest memory at every read: a wait for the GPU, 16 MB back, converted, decoded, uploaded again. The scene reads two of 2048x2048 a frame, 57 ms on the Deck.
+    - eng_zdepth_snapshot now takes a cleared target when the backend sets depth_snapshot_of_clear. Vulkan does: its clears are recorded at once, so also Android gets it. Metal does not: its clears may wait for the next pass. D3D12 has its own renderer.
+    - PS3RECOMP_ENG_CLEAR_SNAPSHOT=0 = as before. Test: test_rsx_draw_engine.c, "depth snapshot of a clear" (249 checks in all). Same pictures with and without on the Deck. NOT tested: on an Android device.
+
+493. **Steam Deck: the GPU clock stayed at 800 MHz for every other game after a session that was killed (2026-12-27).** Steam's "Exit game" can end play.sh before its trap runs.
+    - play.sh notes its pid in $XDG_RUNTIME_DIR/des-gpu-clock; a watcher outside Steam's process tree (systemd-run --user) and the next play.sh put the clock back to automatic when that pid is gone. A "manual" setting without the mark is the player's and stays.
+
+494. **macOS: two memory leaks, and the first check of this version on a Mac (2026-12-27; M2 Pro, 16 GB, macOS 26.6.2, by the Mac's own session).**
     - Leak 1, 88 MB in half an hour: texture2DDescriptorWithPixelFormat: returns an autoreleased object, and the RSX FIFO thread has no autorelease pool. mtl_tex2d_desc (rsx_metal_backend.m) makes one that ARC frees; all 18 places use it.
     - Leak 2, 113 MB in half an hour: every spu_ch_wake made a condition variable, also for job contexts on the stack that nobody destroys. The Mac now has Linux's rule of 461: none there means nobody slept, so nothing is made. DES_MAC_WAKE_ALWAYS=1 = as before.
     - 32 minutes, 16 warps through six worlds: 1327 MB at the start and 1896 at the end before, 1158 and 1670 after; laps 2 and 3 added 87 MB before, 19 after. Mean 59.9 fps.
     - Against v2026.12.17 on the same route (Nexus, Tutorial, 4-1, 1-1; at 1x and 2x): both at 60 fps, the same pictures; the seam in the HUD bars at 2x (337/361) is gone. PLAY, boss rush and randomiser start from the launcher.
     - Tests: test_nv308a_inline did not link on a Mac (mac/tests/coh_ppu_stub.c). setup/tests/test_linux_launcher.py is now test_launcher_window.py: mac/tests has a file of the old name, and unittest discover took the wrong one.
     - NOT done: nobody listened to the sound (475, 479), no update from a v2026.12.17 install, not on another Mac.
+
+495. **Native Linux: the launcher window, the installer and updates (2026-12-27, made and tested on a Steam Deck; the user tried it there and wants it in).**
+    - The launcher of Windows and macOS (mac/launcher) runs on Linux, with a controller too (gamepad.rs, padnav.ts); linux/native/launcher.py starts it and stays as the fallback. Programs it starts do not get the AppImage's environment.
+    - A copy from a release ZIP updates on the Updates page (release.rs: setup/run.py update, then the build); before, the page knew only git.
+    - The installer fits a Steam Deck's screen, needs no keyboard, names every disc, and copes with half-made containers, Bazzite, Silverblue and Fedora's FFmpeg.
+    - Play shows a progress bar while a translation goes into the game (Arabic takes 5 to 6 minutes on a Deck, almost all of it the title movie).
+    - Checked on the Deck: install from the disc image in 18 minutes; an update from a stand-in release; 32 minutes through five worlds at 59 to 60 fps. The game's memory still grew by about 4 MB a minute in the second lap: cause not known. NOT tested: a real GitHub release, a download cut off half-way.

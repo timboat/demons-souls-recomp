@@ -323,7 +323,7 @@ Its saves are in `random\runs\<n>\gamedata` (saves made before runs existed beco
 
 Experimental. Made for this port with **MrSuS60**, **zackcage6** and other native speakers from the Discord:
 menus, items, dialogue and subtitles right to left, the title logo and movie. Pick **العربية (Arabic)** under
-**Language** in the launcher. The first time, it is built from your own game files in about two minutes (the
+**Language** in the launcher. The first time, it is built from your own game files, a few minutes with the movie (the
 originals are kept in `game/arabic_backup`); English puts them back. Without the launcher:
 `.venv\Scripts\python translations\translations.py apply ar` (`apply en` to undo; run it again after an update); on the
 European and Asian discs also start the game with `PS3_LANG=en`.

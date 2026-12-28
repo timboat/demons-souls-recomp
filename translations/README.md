@@ -19,7 +19,7 @@ them back. Never commit game files or the game's own text here.
 ## Choosing and testing one on the European disc
 
 1. In the launcher, set **Language** to the translation, for example **العربية (Arabic)**, and press Play. The first
-   time, building it takes about two minutes; the messages say `European disc: text in MSG/UK_ENGLISH`.
+   time, building it takes a few minutes, longer with a translated opening movie; the messages say `European disc: text in MSG/UK_ENGLISH`.
    Without the launcher: `.venv\Scripts\python translations\translations.py apply ar`, then start the game with
    `PS3_LANG=en`. With `PS3_LANG` not set the game uses the language of the PC, so on a French, German, Spanish or
    Italian system it would show the disc's own text in that language and not the translation.

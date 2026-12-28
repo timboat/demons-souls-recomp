@@ -151,7 +151,7 @@ def apply(choice, game):
         remove(game)
     if c['kind'] == 'translation':
         t = next(x for x in translations() if x['id'] == choice)
-        print(f"Installing {t['name']}: building it from your game files (about two minutes)...", flush=True)
+        print(f"Installing {t['name']}: building it from your game files (a few minutes, longer with a translated opening movie)...", flush=True)
         if run_installer(t, game, False):
             sys.exit(f"Could not install {t['name']} (the messages above say why).")
     print('OK ' + choice, flush=True)

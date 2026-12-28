@@ -404,7 +404,7 @@ set(DS_SOURCES
     ds_phys_native.cpp   # fix 376: Havok's broadphase update and the sort of the pairs natively (DES_PHYS_NATIVE)
     ds_mopp_native.cpp   # fix 462: Havok's query of a mesh natively (DES_PHYS_MOPP, off)
     ds_draw_native.cpp   # fix 372: HighGraphics' bone palette, pose and constant upload natively (DES_DRAW_NATIVE, off)
-    ds_pc_defaults.cpp   # fix 482: the speed switches a player on Windows gets without setting them (DES_SPEED=0 = none)
+    ds_pc_defaults.cpp   # fix 482: the speed switches a player on Windows or native Linux gets without setting them (DES_SPEED=0 = none)
     ds_freeze.cpp   # the freeze recorder: who waits for what when the game stands still (DES_FREEZE_LOG, on for Android)
     ds_lock_native.cpp   # fix 375: the lock of Havok's job queue in turn, waking its SPU threads (DES_LOCK_TICKET, DES_JOBS_WAKE; DES_JOBS_ORDER, off)
     ds_fx_spu.cpp   # fix 377: the two hot particle functions of SPU images 2 to 5 natively (DES_FX_SPU, off)
