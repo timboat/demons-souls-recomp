@@ -242,10 +242,18 @@ Not on it: an internal resolution below the screen's (the Vulkan renderer has no
 grades and film effects of the desktop launchers (they work when set in des.ini: `PS3_VIBRANCE`, `PS3_LUT_PRESET`,
 ...), co-op.
 
+### Settings menu
+
+The MENU button of the touch controls (or SELECT held on a controller) opens the game's Settings menu. While it is open
+the touch controls show only CLOSE, and a tap chooses what it touches; Back goes back or closes it. The game does not
+pause. The choices are kept in `files/menu_settings.ini`, which is read between `launcher.ini` and `des.ini`; the first
+screen takes over the ones it has a row for at the next start of the app. `DES_SETTINGS_MENU=0` in `des.ini` turns the
+menu off.
+
 ### Mod menu (USA disc)
 
 With **Mod menu** on, hold SELECT and L3 for a moment to open it in the game; the same again, or Circle, closes it. The
-touch controls have no L3, so they get a MENU button beside SELECT. The D-pad moves, left and right change a value,
+touch controls have no L3, so they get a MOD button under MENU. The D-pad moves, left and right change a value,
 Cross runs a row, L1 / R1 change the page. The game does not pause while it is open. It does nothing with another
 region's disc or in boss rush.
 
@@ -540,7 +548,8 @@ M0, measured on a Ryzen 7 5800X (16 threads, 32 GB), NDK r28c, `CMAKE_BUILD_TYPE
 - **Touch** (`android/app/src/main/java/io/github/timboat/desrecomp/TouchControls.java`), drawn over the
   game while no controller is connected: a floating left stick (a thumb anywhere in the lower left), the
   camera (a drag anywhere on the right half that is not a button), ✕ ○ □ △ and R3 (lock on) at the lower
-  right, L1 / L2 and R1 / R2 in the top corners, a D-pad on the left, SELECT / START at the top. Its state
+  right, L1 / L2 and R1 / R2 in the top corners, a D-pad on the left, SELECT / START at the top, MENU (the
+  Settings menu) beside them, and MOD with the mod menu on. Its state
   goes to cellPad's port 0 (`ps3_pad_touch_set`, merged after the keyboard as the keyboard is with a pad),
   so touch, a controller and a keyboard can be used together. Tested on the Pixel.
 - **Keys** (a keyboard, or adb): `input.toml`'s layout; `adb shell input keyevent --longpress KEYCODE_ENTER`

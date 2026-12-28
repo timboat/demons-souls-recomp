@@ -80,6 +80,7 @@ DEFAULTS = {
     'mana': False,             # DES_MANA_REGEN: the player gets MP back over time (QoL Fixes)
     'god': False,
     'easy': False,             # DES_EASY: attacks that hit the player take half the HP (NOTES fix 164)
+    'menu_play': (),           # those of the four above that the game's own menu turned on: not for boss rush and co-op
     'gpu_clock': '800',        # Steam Deck: MHz or auto
     'lto': False,
     'coop': 'off',             # off | host | join (docs/COOP.md; not with boss rush)
@@ -128,6 +129,12 @@ VIDEO = (
 for _p in VIDEO:
     DEFAULTS[_p[0]] = _p[4]
 STEPS = ['deps', 'venv', 'game', 'decrypt', 'toolkit', 'lift', 'build']
+
+
+# The settings the game's own Settings menu can change too (NOTES 497): variable -> setting, beside PICS and VIDEO.
+MENU_VARS = {'DES_FPS': 'fps', 'DES_FULLSCREEN': 'fullscreen', 'DES_GOD': 'god', 'DES_EASY': 'easy',
+             'DES_MANA_REGEN': 'mana', 'DES_OMNIROLL': 'omniroll'}
+PLAY_VARS = ('DES_OMNIROLL', 'DES_MANA_REGEN', 'DES_GOD', 'DES_EASY')      # the menu has these in the normal game only
 
 
 # The Randomiser's runs, random/runs/<n>/ (tools/make_random.py): one world (seed) and its saves each.
@@ -525,6 +532,68 @@ def lang_needs_apply(data, ch):
     return (ch['kind'] == 'translation' and inst != ch['id']) or (inst is not None and inst != ch['id'])
 
 
+def game_running():
+    """A game runs, started here or not: it names its first thread 'ppu main', and pgrep -x goes by that."""
+    try:
+        return subprocess.call(['pgrep', '-x', 'ppu main'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
+    except OSError:
+        return False
+
+
+def take_menu_changes(c, root=ROOT):
+    """What the player changed in the game's Settings menu (menu_settings.ini) goes into the settings c, which are
+    saved. Not while a game runs. Returns the names of the settings that changed."""
+    path = os.path.join(root, D.MENU_FILE)
+    try:
+        with open(path, encoding='utf-8') as f:
+            text = f.read()
+    except (OSError, ValueError):
+        return []
+    env = play_env(dict(c, menu_play=()))     # the choices themselves, also those boss rush and co-op leave out
+    new = dict(c)
+    choices = {var: (key, [val for _s, val in vals]) for key, _label, var, vals, _d in PICS + VIDEO}
+    forced = [v for v, other in (('DES_RES_SCALE', 'LD_RES_SCALE'), ('DES_ASPECT', 'LD_ASPECT')) if env.get(other)]
+
+    def take(var, val):
+        """val None: only whether there is a setting for this variable that reaches the game."""
+        if var in forced or (var not in choices and var not in MENU_VARS):
+            return False
+        if val is None:
+            return True
+        if var in choices:
+            key, vals = choices[var]
+            if (val or 'off') not in vals or (var == 'PS3_LUT_PRESET' and not val and env.get('PS3_LUT')):
+                return False
+            new[key] = val or 'off'
+        elif var == 'DES_FPS':
+            if val not in ('30', '60', 'unlimited'):
+                return False
+            new['fps'] = val
+        else:
+            key, on = MENU_VARS[var], val == '1'
+            if var in PLAY_VARS and on != bool(new[key]) and (on or key in new['menu_play']):
+                new['menu_play'] = [k for k in new['menu_play'] if k != key] + [key] * on
+            new[key] = on
+        return True
+    left = D.menu_absorb(text, env, take)
+    if left is None or game_running():
+        return []
+    changed = [k for k in new if new[k] != c[k]]
+    try:
+        if changed:
+            save_conf(new)
+        if left:
+            with open(path + '.tmp', 'w', encoding='utf-8') as f:
+                f.write(left)
+            os.replace(path + '.tmp', path)
+        else:
+            os.remove(path)
+    except OSError as e:
+        print('%s: %s' % (path, e), file=sys.stderr)
+    c.update(new)
+    return changed
+
+
 def lang_apply_argv(ch, game):
     return [lang_python(), TRANSLATIONS, 'apply', ch['id'], '--game', game]
 
@@ -540,6 +609,7 @@ def play_env(c, lang_env=None):
     # the environment themselves keeps priority, as typed extra settings do in the other launchers.
     for k, val in (lang_env or {}).items():
         e.setdefault(k, val)
+    e['DES_LAUNCHER'] = '1'     # the game's Settings menu: these settings are what its choices compare with (NOTES 497)
     e['DES_FPS'] = c['fps']
     e['DES_NAME'] = c['name'] or 'Slayer'
     e['DES_FULLSCREEN'] = '1' if c['fullscreen'] else '0'
@@ -563,14 +633,10 @@ def play_env(c, lang_env=None):
         e['DES_GAME'] = c['game']
     if c['skip_intro']:
         e['DES_SKIP_INTRO'] = '1'
-    if c['omniroll']:
-        e['DES_OMNIROLL'] = '1'
-    if c['mana']:
-        e['DES_MANA_REGEN'] = '1'
-    if c['god']:
-        e['DES_GOD'] = '1'
-    if c['easy']:
-        e['DES_EASY'] = '1'
+    held = c.get('menu_play', ()) if c['game'] == 'bossrush' or coop_on(c) else ()
+    for var in PLAY_VARS:
+        if c[MENU_VARS[var]] and MENU_VARS[var] not in held:
+            e[var] = '1'
     # Co-op: play.sh makes game_coop and its saves (coop/); Host runs the matchmaking server in this game, Join
     # connects to the host's address.
     if coop_on(c):
@@ -1168,6 +1234,7 @@ def main_window(steam=False):
         return 1
 
     conf = load_conf()
+    take_menu_changes(conf)
     root = tk.Tk()
     root.title("Demon's Souls - native Linux launcher")
     root.minsize(560, 0)
@@ -1258,6 +1325,7 @@ def main_window(steam=False):
 
     opts = ttk.LabelFrame(page, text='Settings', padding=10)
     opts.pack(fill='x')
+    boxes = {}      # setting -> (the label its dropdown shows, value -> label)
     v = {
         'fps': tk.StringVar(value=conf['fps']),
         'game': tk.StringVar(value=conf['game']),
@@ -1495,6 +1563,7 @@ def main_window(steam=False):
         shown = dict((val, s) for s, val in choices)
         lv = tk.StringVar(value=shown.get(conf.get(key, d), shown[d]))
         v[key] = tk.StringVar(value=conf.get(key, d) if conf.get(key, d) in shown else d)
+        boxes[key] = (lv, shown)
         ttk.Label(opts, text=label).grid(row=row, column=0, sticky='w', pady=2)
         box = ttk.Combobox(opts, textvariable=lv, values=[s for s, _val in choices], width=12, state='readonly')
         box.grid(row=row, column=1, sticky='w')
@@ -1519,6 +1588,7 @@ def main_window(steam=False):
         shown = dict((val, s) for s, val in choices)
         lv = tk.StringVar(value=shown.get(conf.get(key, d), shown[d]))
         v[key] = tk.StringVar(value=conf.get(key, d) if conf.get(key, d) in shown else d)
+        boxes[key] = (lv, shown)
         ttk.Label(pic, text=label).grid(row=i // 2, column=(i % 2) * 2, sticky='w', pady=2, padx=(0 if i % 2 == 0 else 16, 6))
         box = ttk.Combobox(pic, textvariable=lv, values=[s for s, _val in choices], width=12, state='readonly')
         box.grid(row=i // 2, column=(i % 2) * 2 + 1, sticky='w')
@@ -1533,11 +1603,27 @@ def main_window(steam=False):
         return c
 
     def remember(*_):
-        conf.update(current())
+        c = current()
+        # changed here: the launcher's own choice, for boss rush and co-op too
+        c['menu_play'] = [k for k in conf['menu_play'] if c[k] == conf[k]]
+        conf.update(c)
         conf.pop('random_run')
         save_conf(conf)
     for var in v.values():
         var.trace_add('write', remember)
+
+    def menu_changes():
+        """What the game's Settings menu changed, into the settings and what the window shows."""
+        c = dict(conf)
+        changed = take_menu_changes(c)
+        for k in changed:
+            if k in boxes:
+                boxes[k][0].set(boxes[k][1][c[k]])
+            if k in v:
+                v[k].set(c[k])
+        if 'menu_play' in changed:
+            conf['menu_play'] = c['menu_play']
+            save_conf(conf)
 
     # --- rebuild / update (the first install is linux/native/installer.py) ----------------------------------
     inst = ttk.LabelFrame(page, text='Rebuild and update', padding=10)
@@ -1652,6 +1738,7 @@ def main_window(steam=False):
         remember()
         if busy():
             return
+        menu_changes()
         if not os.access(EXE, os.X_OK):
             return open_installer()
         bad = coop_problem(current())
@@ -1690,7 +1777,7 @@ def main_window(steam=False):
         start(c, ch)
 
     def start(c, ch):
-        status.set('Playing. The logos and the first load take about a minute.')
+        status.set('Playing. The logos and the first load take about a minute. F2, or Select held, opens Settings in the game.')
         last = {'line': ''}
 
         def play_line(line):
@@ -1699,6 +1786,7 @@ def main_window(steam=False):
 
         def done(code):
             pads.reset()
+            menu_changes()
             runs_fill()             # a new run is one of them now
             if code not in (0, -signal.SIGTERM, 130, 143):
                 if messagebox.askyesno('Demon\'s Souls',
@@ -2123,7 +2211,9 @@ def new_launcher(args, app=None):
 
 def main():
     if '--play' in sys.argv[1:]:
-        return play_now(load_conf())
+        c = load_conf()
+        take_menu_changes(c)
+        return play_now(c)
     rc = new_launcher(sys.argv[1:])
     if rc is not None:
         return rc

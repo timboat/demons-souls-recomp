@@ -10,7 +10,9 @@ Updates: setup/run.py update --check / --install with --progress jsonl; this rea
 """
 import filecmp
 import json
+import math
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -336,3 +338,82 @@ def list_mods(root=ROOT):
     """The mod archives in mods/ (what tools/make_mods.py builds from): dict(name, size)."""
     md = os.path.join(root, 'mods')
     return [dict(name=n, size=os.path.getsize(os.path.join(md, n))) for n in _make_mods().mod_archives(md)]
+
+
+# --- the game's Settings menu (NOTES 497) ------------------------------------------------------------------------
+# menu_settings.ini in the port folder, written by the game: VARIABLE=value;was[;mark;prev][;direct]. The rules are
+# project/ds_settings_model.h's (sections 3 and 5), as in mac/launcher/src-tauri/src/menu_changes.rs.
+MENU_FILE = 'menu_settings.ini'
+_SHAPES = {'stretch': ('stretch', 'wide', 'squeeze', '1'), 'crop': ('crop', 'fill', 'full', 'cover', 'zoom', '2'),
+           'letterbox': ('letterbox', 'fit', 'bars', 'pillarbox', '0')}
+_SLIDERS = {'PS3_SHARPEN': (0.0, 0.0, 1.0), 'PS3_VIGNETTE': (0.0, 0.0, 1.0), 'PS3_GRAIN': (0.0, 0.0, 1.0),
+            'PS3_VIBRANCE': (0.0, -1.0, 1.0), 'PS3_CONTRAST': (1.0, 0.5, 1.5)}     # neutral, lowest, highest
+_NAMES = {'PS3_AA': ('fxaa', 'smaa'), 'PS3_LUT_PRESET': ('warm', 'cool', 'film', 'vivid', 'file')}
+
+
+def _number(s):
+    if not re.fullmatch(r'[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?', s):
+        return None
+    v = float(s)
+    return v if math.isfinite(v) else None
+
+
+def menu_canon(var, raw):
+    """One spelling per value of a native Linux run, '' = not set; the same texts as the model's canon()."""
+    s = (raw or '').strip().lower()
+    if var in ('DES_FULLSCREEN', 'DES_EASY', 'DES_GOD', 'DES_MANA_REGEN', 'DES_OMNIROLL'):
+        return '1' if s.startswith('1') else '0'
+    if var == 'DES_FPS':
+        v = _number(s)
+        return s if s == 'unlimited' else '%d' % v if v is not None and v == int(v) and 30 <= v <= 240 else '60'
+    if var == 'DES_RES_SCALE':
+        m = re.fullmatch(r'(\d+\.?\d*|\.\d+)(p|/(\d+\.?\d*|\.\d+))?x?', s)
+        v = float(m.group(1)) if m else 1.0
+        if m and (m.group(2) == 'p' or (not s.endswith('x') and not m.group(2) and v >= 100)):
+            v /= 720
+        elif m and m.group(3):
+            v = v / float(m.group(3)) if float(m.group(3)) else 1.0
+        q = 12 if v <= 0 else max(6, min(48, int(min(v, 4.0) * 12 + 0.5)))
+        return '' if q == 12 else '0.6667' if q == 8 else '%.4g' % (q / 12)
+    if var == 'DES_ASPECT':
+        return next((k for k, names in _SHAPES.items() if s in names), 'stretch')
+    if var == 'PS3_ANISO':
+        n = int((re.match(r'\d+', s) or ['0'])[0])
+        return '' if n <= 1 else str(min(n, 16))
+    if var in _SLIDERS:
+        neutral, lo, hi = _SLIDERS[var]
+        v = _number(s)
+        v = neutral if v is None else max(lo, min(hi, v))
+        return '' if abs(v - neutral) < 0.005 else '%.2f' % v
+    if var in _NAMES:
+        return s if s in _NAMES[var] else ''
+    return s
+
+
+def _menu_line(line):
+    var, eq, rest = line.lstrip('\ufeff').rstrip().partition('=')
+    p = rest.split(';')
+    return (var, p) if eq and var != 'pid' and re.fullmatch(r'\w+', var, re.A) and len(p) >= 2 else None
+
+
+def menu_absorb(text, env, take):
+    """The file's lines into the settings. env: what the launcher gives the game now; take(variable, value) puts a
+    value into its setting, False = it has none for it. A line on trial (a mark), one for a LUT file of the player's and
+    one take() refuses stay; one whose `was` is not the launcher's choice any more goes, but `direct` (a start by hand,
+    whose `was` says nothing here) is taken whatever it is. Returns the file's new
+    text ('' = no line is left), None = nothing to do."""
+    last = dict(x for x in map(_menu_line, text.split('\n')) if x)     # of a variable's lines the last one counts
+    gone = set()
+    for var, p in last.items():
+        if (len(p) > 2 and p[2] in ('new', 'started')) or p[1].strip() == 'file':
+            continue
+        own = menu_canon(var, env.get(var, ''))
+        if var == 'PS3_LUT_PRESET' and not own and env.get('PS3_LUT'):
+            own = 'file'
+        changed_here = own != menu_canon(var, p[1]) and not (len(p) > 2 and p[-1] == 'direct')
+        if take(var, None) and (changed_here or take(var, menu_canon(var, p[0]))):
+            gone.add(var)
+    if not gone:
+        return None
+    keep = [x for x in text.splitlines() if (_menu_line(x) or ('',))[0] not in gone]
+    return '\n'.join(keep) + '\n' if any(map(_menu_line, keep)) else ''

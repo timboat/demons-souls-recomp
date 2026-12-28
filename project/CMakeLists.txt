@@ -399,6 +399,10 @@ set(DS_SOURCES
     ds_modmenu_items.cpp   # the mod menu's Items page: give via AddInventoryItem, inventory read-back (pure part: ds_modmenu_items.h)
     ds_modmenu_spawnpage.cpp   # the mod menu's Spawn page: clone a placed enemy part with the game's creators (pure part: ds_modmenu_spawnpage.h)
     ds_modmenu_spawn.cpp   # spawn research spike: live character list dump (DES_MODMENU_TEST_SPAWN)
+    ds_settings.cpp   # in-game Settings menu (NOTES 497): state, start rule, menu_settings.ini (pure part: ds_settings_model.h)
+    ds_settings_ui.cpp   # its look: layout, drawing, hit test, pure CPU
+    ds_settings_art.cpp   # its art and font, read from the player's own game files
+    ds_settings_play.cpp   # rate and play switches between the menu and the lifted code
     ds_break_test.cpp   # fixes 363, 366: breakable objects: debris lines in the perf log, DES_DEBRIS_LOD, DES_BREAK_AT and DES_BOOM_AT (tests); effects in the test area 99
     ds_break_native.cpp   # fix 373: native code for the costly parts of a big break (DES_BREAK_NATIVE, DES_BREAK_SPREAD), off by default
     ds_phys_native.cpp   # fix 376: Havok's broadphase update and the sort of the pairs natively (DES_PHYS_NATIVE)
@@ -426,6 +430,8 @@ if(DS_SPU_RZ_DEF AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$
 endif()
 # the mod menu's text uses stb_truetype.h (public domain), which lives with the font library
 set_source_files_properties(ds_modmenu_ui.cpp PROPERTIES INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/libs/font")
+# the Settings menu: the same, and stb_image.h (public domain) of the codec library
+set_source_files_properties(ds_settings_ui.cpp ds_settings_art.cpp PROPERTIES INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/libs/font;${PS3RECOMP_DIR}/libs/codec")
 if(ANDROID)
     add_library(${PROJECT_NAME} SHARED "${CMAKE_CURRENT_SOURCE_DIR}/../android/android_main.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/../android/perf_recorder.cpp"               # fix 364

@@ -81,6 +81,7 @@ extern PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*);
 unsigned long long ps3_qpc_us(void);
 void ps3_indirect_call(ppu_context* ctx);
 int coop_mode(void);
+int ps3_settings_open(unsigned* serial);         /* cellPad.c: the Settings menu is open (NOTES 497) */
 uint32_t des_easy_damage(uint32_t chr, uint32_t damage);   /* the lifted hit hook's scaler: 100 -> the percent once g_des_player_chr is set */
 }
 
@@ -704,12 +705,14 @@ void init(ppu_context* ctx)
 
 extern "C" void dsmod_touch_ui(int shown) { __atomic_store_n(&g_touch_ui, shown, __ATOMIC_RELAXED); }
 
+extern "C" int dsmod_on(void) { return g_state == 1; }
+
 extern "C" void dsmod_step(ppu_context* ctx)
 {
     if (__builtin_expect(g_state == 0, 1)) return;
     if (g_state < 0) { init(ctx); if (g_state == 0) return; }
     /* the menu's input, from cellPad.c */
-    const int open = g_ps3_modmenu_open;
+    const int open = g_ps3_modmenu_open && !ps3_settings_open(nullptr);   /* never both */
     unsigned ev[EV_N];
     for (int i = 0; i < EV_N; i++) ev[i] = g_ps3_modmenu_ev[i];
     if (open != g_open) {

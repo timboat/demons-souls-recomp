@@ -7,6 +7,7 @@ import android.graphics.RectF;
 import android.hardware.input.InputManager;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
@@ -19,6 +20,7 @@ import java.util.List;
  * SELECT and R3 (lock on). Their state goes to the game's pad port 0 through nativeTouchPad
  * (android_main.cpp -> cellPad.c's ps3_pad_touch_set), merged with a real controller or keyboard if one
  * is there too. Hidden while a game controller is connected (it comes back when the last one goes).
+ * While the game's Settings menu is open (NOTES 497) only a CLOSE button is left, and a tap goes to the menu.
  *
  * Layout, in units of a tenth of the screen's height: the left stick appears where a thumb lands in the
  * lower left, the right stick (camera) anywhere on the right half that is not a button.
@@ -26,6 +28,10 @@ import java.util.List;
 public class TouchControls extends View implements InputManager.InputDeviceListener {
     static native void nativeTouchPad(int buttons, int sticks);
     static native void nativeTouchShown(boolean shown);
+    // libs/input/settings_input.h; the position in window pixels
+    static native boolean nativeSettingsOpen();
+    static native void nativeSettingsRequest(int req);
+    static native void nativeSettingsTap(float x, float y);
 
     // CELL_PAD_CTRL_* (libs/input/cellPad.h)
     static final int SELECT = 1, L3 = 1 << 1, R3 = 1 << 2, START = 1 << 3, UP = 1 << 4, RIGHT = 1 << 5,
@@ -34,8 +40,12 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     /** Not a pad button: the performance recorder's mark (shown only while "Performance recording" is on). */
     static final int MARK = 1 << 30;
     /** Not a pad button either: opens and closes the mod menu (SELECT + L3 for a moment; there is no L3 here). */
-    static final int MENU = 1 << 29;
-    private static final int MENU_MS = 300;   // modmenu_input.h wants the chord held for 150 ms
+    static final int MOD = 1 << 29;
+    private static final int MOD_MS = 300;   // modmenu_input.h wants the chord held for 150 ms
+    /** The game's Settings menu. */
+    static final int MENU = 1 << 28;
+    private static final int PAD_MASK = 0xFFFF;
+    private static final int REQ_CLOSE = 2, REQ_TOGGLE = 3;   // PS3_SET_REQ_*
 
     static final class Btn {
         final int mask; final String label; final boolean round;
@@ -80,7 +90,11 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         btns.add(new Btn(START, "START", false));
         btns.add(new Btn(R3, "R3", true));
         if (DeSActivity.sPerfRec) btns.add(new Btn(MARK, "MARK", false));
-        if (DeSActivity.sModMenu) btns.add(new Btn(MENU, "MENU", false));
+        if (DeSActivity.sSettingsMenu) {
+            try { nativeSettingsOpen(); haveMenu = true; } catch (UnsatisfiedLinkError e) { /* an older libmain.so without it */ }
+        }
+        if (haveMenu) btns.add(new Btn(MENU, "MENU", false));
+        if (DeSActivity.sModMenu) btns.add(new Btn(MOD, "MOD", false));
         line.setStyle(Paint.Style.STROKE);
         text.setTextAlign(Paint.Align.CENTER);
         text.setColor(0xFFFFFFFF);
@@ -118,6 +132,8 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         place(START, w / 2f + 1.1f * u, 0.55f * u, 1.7f * u, 0.65f * u);
         place(MARK, w / 2f + 3.3f * u, 0.55f * u, 1.7f * u, 0.65f * u);
         place(MENU, w / 2f - 3.3f * u, 0.55f * u, 1.7f * u, 0.65f * u);
+        place(MOD, w / 2f - 3.3f * u, (haveMenu ? 1.4f : 0.55f) * u, 1.7f * u, 0.65f * u);
+        close.r.set(w - 1.3f * u - sw / 2, 0.75f * u - sh / 2, w - 1.3f * u + sw / 2, 0.75f * u + sh / 2);
         ls.homeX = 3.4f * u; ls.homeY = h - 2.4f * u;
         rs.homeX = w - 5.6f * u; rs.homeY = h - 4.6f * u;
         text.setTextSize(0.38f * u);
@@ -136,6 +152,12 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     public boolean onTouchEvent(MotionEvent e) {
         final int action = e.getActionMasked();
         final int idx = e.getActionIndex();
+        if (haveMenu) {
+            if (action == MotionEvent.ACTION_DOWN) lookAtMenu();   // F2 on a keyboard may have opened it
+            pollUntil = SystemClock.uptimeMillis() + 2000;
+            if (!polling) { polling = true; postDelayed(menuPoll, POLL_MS); }
+            if (menuOpen) { menuTouch(e, action, idx); return true; }
+        }
         switch (action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN: {
@@ -145,7 +167,8 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                 if (b != null && b.pointer < 0) {
                     b.pointer = id;
                     if (b.mask == MARK) { DeSActivity.perfMark(2); DeSActivity.perfHold(true); }
-                    if (b.mask == MENU) { menuTap = true; removeCallbacks(menuUp); postDelayed(menuUp, MENU_MS); }
+                    if (b.mask == MOD) { modTap = true; removeCallbacks(modUp); postDelayed(modUp, MOD_MS); }
+                    if (b.mask == MENU) { menuRequest(REQ_TOGGLE); if (menuOpen) return true; }
                     break;
                 }
                 if (x < getWidth() * 0.45f && y > getHeight() * 0.45f && ls.pointer < 0) grab(ls, id, x, y);
@@ -201,8 +224,75 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         invalidate();
     }
 
-    private boolean menuTap;      // a short tap still holds the chord for MENU_MS
-    private final Runnable menuUp = new Runnable() { @Override public void run() { menuTap = false; send(); } };
+    private boolean modTap;       // a short tap still holds the chord for MOD_MS
+    private final Runnable modUp = new Runnable() { @Override public void run() { modTap = false; send(); } };
+
+    // ---- the game's Settings menu ----
+
+    private static final int POLL_MS = 100;
+    private boolean haveMenu, menuOpen, polling;
+    private long pollUntil;       // a held SELECT opens it too, so the state is looked at while it is open and shortly after a touch
+    private final Btn close = new Btn(0, "CLOSE", false);
+    private int tapId = -1;       // the finger that may still be a tap
+    private float tapX, tapY;
+
+    private final Runnable menuPoll = new Runnable() {
+        @Override public void run() {
+            lookAtMenu();
+            boolean held = false;
+            for (Btn b : btns) held |= b.pointer >= 0;
+            polling = menuOpen || held || SystemClock.uptimeMillis() < pollUntil;
+            if (polling) postDelayed(this, POLL_MS);
+        }
+    };
+
+    private void lookAtMenu() {
+        final boolean open = nativeSettingsOpen();
+        if (open == menuOpen) return;
+        menuOpen = open;
+        tapId = close.pointer = -1;
+        freeButtons();
+        letGo(ls); letGo(rs);
+        removeCallbacks(modUp);
+        modTap = false;
+        send();
+        invalidate();
+    }
+
+    private void menuRequest(int req) { nativeSettingsRequest(req); lookAtMenu(); }
+
+    /** Open: CLOSE closes it, a tap (one finger, not dragged) goes to the menu with its position, nothing to the game. */
+    private void menuTouch(MotionEvent e, int action, int idx) {
+        final float x = e.getX(idx), y = e.getY(idx), slack = 0.15f * u;
+        switch (action) {
+            case MotionEvent.ACTION_DOWN:
+                if (x >= close.r.left - slack && x <= close.r.right + slack && y >= close.r.top - slack && y <= close.r.bottom + slack)
+                    close.pointer = e.getPointerId(idx);
+                else { tapId = e.getPointerId(idx); tapX = x; tapY = y; }
+                break;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                tapId = -1;
+                break;
+            case MotionEvent.ACTION_MOVE: {
+                final int i = tapId < 0 ? -1 : e.findPointerIndex(tapId);
+                if (i >= 0 && Math.hypot(e.getX(i) - tapX, e.getY(i) - tapY) > 0.4f * u) tapId = -1;
+                break;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_POINTER_UP: {
+                final int id = e.getPointerId(idx);
+                if (id == close.pointer) { close.pointer = -1; menuRequest(REQ_CLOSE); }
+                else if (id == tapId) { tapId = -1; nativeSettingsTap(tapX, tapY); }
+                break;
+            }
+            case MotionEvent.ACTION_CANCEL:
+                tapId = close.pointer = -1;
+                break;
+            default:
+                return;
+        }
+        invalidate();
+    }
 
     private void release(int id) {
         for (Btn b : btns) if (b.pointer == id) { b.pointer = -1; if (b.mask == MARK) DeSActivity.perfHold(false); }
@@ -212,8 +302,8 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
 
     private void send() {
         int m = 0;
-        for (Btn b : btns) if (b.pointer >= 0 && b.mask != MARK && b.mask != MENU) m |= b.mask;
-        if (menuTap) m |= SELECT | L3;
+        for (Btn b : btns) if (b.pointer >= 0) m |= b.mask & PAD_MASK;
+        if (modTap) m |= SELECT | L3;
         int sticks = ls.ax | ls.ay << 8 | rs.ax << 16 | rs.ay << 24;
         if (m == sentButtons && sticks == sentSticks) return;
         sentButtons = m; sentSticks = sticks;
@@ -222,17 +312,20 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
 
     @Override
     protected void onDraw(Canvas c) {
-        for (Btn b : btns) {
-            boolean on = b.pointer >= 0;
-            fill.setColor(on ? 0x80FFFFFF : 0x28FFFFFF);
-            line.setColor(on ? 0xC0FFFFFF : 0x60FFFFFF);
-            if (b.round) { c.drawOval(b.r, fill); c.drawOval(b.r, line); }
-            else { float rr = 0.2f * u; c.drawRoundRect(b.r, rr, rr, fill); c.drawRoundRect(b.r, rr, rr, line); }
-            text.setAlpha(on ? 255 : 170);
-            c.drawText(b.label, b.r.centerX(), b.r.centerY() - (text.descent() + text.ascent()) / 2, text);
-        }
+        if (menuOpen) { drawBtn(c, close); return; }
+        for (Btn b : btns) drawBtn(c, b);
         drawStick(c, ls);
         drawStick(c, rs);
+    }
+
+    private void drawBtn(Canvas c, Btn b) {
+        boolean on = b.pointer >= 0;
+        fill.setColor(on ? 0x80FFFFFF : 0x28FFFFFF);
+        line.setColor(on ? 0xC0FFFFFF : 0x60FFFFFF);
+        if (b.round) { c.drawOval(b.r, fill); c.drawOval(b.r, line); }
+        else { float rr = 0.2f * u; c.drawRoundRect(b.r, rr, rr, fill); c.drawRoundRect(b.r, rr, rr, line); }
+        text.setAlpha(on ? 255 : 170);
+        c.drawText(b.label, b.r.centerX(), b.r.centerY() - (text.descent() + text.ascent()) / 2, text);
     }
 
     private void drawStick(Canvas c, Stick s) {

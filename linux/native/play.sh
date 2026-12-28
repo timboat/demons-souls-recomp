@@ -213,7 +213,10 @@ fi
 [ "${DES_EASY:-}" = 1 ] && export DES_EASY=1
 [ "${DES_OMNIROLL:-}" = 1 ] && export DES_OMNIROLL=1
 [ "${DES_MANA_REGEN:-}" = 1 ] && export DES_MANA_REGEN=1
-if [ "${DES_FULLSCREEN:-${DECK:-0}}" = 1 ]; then export PS3RECOMP_VK_FULLSCREEN=1; else unset PS3RECOMP_VK_FULLSCREEN; fi
+# DES_FULLSCREEN and DES_FPS_ASKED: what was chosen, for the game's Settings menu (NOTES 497).
+if [ "${DES_FULLSCREEN:-${DECK:-0}}" = 1 ]; then export DES_FULLSCREEN=1 PS3RECOMP_VK_FULLSCREEN=1
+else export DES_FULLSCREEN=0; unset PS3RECOMP_VK_FULLSCREEN; fi
+export DES_FPS_ASKED="${DES_FPS:-auto}"
 if [ "${DES_MOVIES:-1}" = 1 ]; then unset PS3_NO_SAIL; else export PS3_NO_SAIL=1; fi
 if [ "${DES_ASYNC_SHADERS:-1}" = 1 ]; then export RSX_VK_ASYNC_SHADERS=1; else export RSX_VK_ASYNC_SHADERS=0; fi
 case "${DES_FPS:-60}" in

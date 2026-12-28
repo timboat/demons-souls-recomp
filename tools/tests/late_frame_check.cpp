@@ -10,6 +10,7 @@ typedef unsigned long long ULONGLONG;
 static double T = 1e6;                                             /* us */
 static int g_locked;
 static const double PERIOD = 1e6 / 240, DISPLAY = 1e6 / 120.02;
+static double vblank_period_us(void) { return PERIOD; }             /* the Settings menu changes it (NOTES 497) */
 unsigned long long ps3_qpc_us(void) { return (unsigned long long)T; }
 static int rsx_live_draw_display_vblank(unsigned long long* vb, double* dp)
 {

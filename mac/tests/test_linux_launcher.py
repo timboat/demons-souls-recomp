@@ -139,6 +139,99 @@ class LauncherVideoSettings(unittest.TestCase):
                          ('0.5', '1024x768', 'crop', 'nearest'))
 
 
+class MenuChanges(unittest.TestCase):
+    """menu_settings.ini, written by the game's Settings menu, taken over into the settings (NOTES 497)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix='des menu ')
+        self.addCleanup(self.tmp.cleanup)
+        self.file = Path(self.tmp.name) / 'menu_settings.ini'
+        for p in (mock.patch.object(L, 'CONF_DIR', self.tmp.name),
+                  mock.patch.object(L, 'CONF', os.path.join(self.tmp.name, 'linux-launcher.json')),
+                  mock.patch.object(L, 'game_running', lambda: self.running),
+                  mock.patch.dict(os.environ, clean_env(), clear=True)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.running = False
+
+    def take(self, text, **conf):
+        self.file.write_bytes(text.encode('utf-8'))
+        c = L.load_conf()
+        c.update(conf)
+        changed = L.take_menu_changes(c, self.tmp.name)
+        return c, changed, self.file.read_text() if self.file.exists() else None
+
+    def test_taken_while_the_launchers_choice_stands(self):
+        c, changed, left = self.take('# x\npid=0\nDES_FPS=30;60\nPS3_AA=smaa;fxaa\nPS3_SHARPEN=;0.50\nDES_GOD=1;0\n'
+                                     'DES_ASPECT=letterbox;stretch\nDES_RES_SCALE=1.5;\nDES_FULLSCREEN=1;0\n',
+                                     pic_aa='fxaa', pic_sharpen='0.50', fullscreen=False)
+        self.assertEqual((c['fps'], c['pic_aa'], c['pic_sharpen'], c['god'], c['aspect'], c['res_scale'], c['fullscreen']),
+                         ('30', 'smaa', 'off', True, 'letterbox', '1.5', True))
+        self.assertEqual(len(changed), 8)       # and menu_play
+        self.assertIsNone(left)
+        self.assertEqual(L.load_conf()['pic_aa'], 'smaa')       # saved
+        # changed in the launcher since: the line goes, the launcher's choice stays
+        c, changed, left = self.take('PS3_AA=smaa;fxaa\n', pic_aa='off')
+        self.assertEqual((c['pic_aa'], changed, left), ('off', [], None))
+
+    def test_what_stays_in_the_file(self):
+        text = ('pid=9\nDES_RES_SCALE=2;;new;\nAUDIO_MUTE=1;\nPS3_MOUSE_SENS=2;1\nFUTURE=1;0\nPS3_LUT_PRESET=warm;file\n'
+                'DES_FPS=72;60\n')
+        self.assertEqual(self.take(text)[1:], ([], text))
+        c, changed, left = self.take(text + 'PS3_GRAIN=0.25;\r\n')
+        self.assertEqual((c['pic_grain'], changed, left), ('0.25', ['pic_grain'], text))
+        self.assertEqual(self.take('DES_RES_SCALE=2;1.5;started;1.5\n')[1:], ([], 'DES_RES_SCALE=2;1.5;started;1.5\n'))
+        with mock.patch.dict(os.environ, {'LD_RES_SCALE': '3'}):
+            self.assertEqual(self.take('DES_RES_SCALE=2;\n')[1:], ([], 'DES_RES_SCALE=2;\n'))
+
+    def test_a_start_by_hand_is_taken_whatever_was_is(self):
+        c, changed, left = self.take('PS3_AA=smaa;;direct\nDES_FPS=30;unlimited;direct\n', pic_aa='fxaa')
+        self.assertEqual((c['pic_aa'], c['fps'], left), ('smaa', '30', None))
+        text = 'DES_RES_SCALE=2;;new;1.5;direct\nPS3_ANISO=6;;direct\nPS3_MOUSE_SENS=1;1;direct\n'
+        self.assertEqual(self.take(text)[1:], ([], text))
+        with mock.patch.dict(os.environ, {'PS3_LUT': 'a.png'}):     # "off" cannot be said beside a LUT file
+            self.assertEqual(self.take('PS3_LUT_PRESET=;warm;direct\n')[1:], ([], 'PS3_LUT_PRESET=;warm;direct\n'))
+
+    def test_the_shared_table_of_starts(self):
+        """The table the game's start rule is tested with too (test_settings_model.cpp)."""
+        rows = [[x.strip() for x in r.split('|')] for r in
+                (Path(__file__).parent / 'settings_start_cases.txt').read_text().splitlines() if r and not r.startswith('#')]
+        self.assertGreaterEqual(len(rows), 20)
+        for line, own, _script, _u, _l, _hu, _hl, taken, left, _then in rows:
+            with self.subTest(line=line, own=own):
+                text = 'PS3_AA=%s\n' % line
+                for _ in range(2):
+                    c, _changed, rest = self.take(text, pic_aa=own)
+                    self.assertEqual((c['pic_aa'], rest), (taken, text if left == '=' else None))
+                    if rest is None:
+                        break
+                    own = taken
+
+    def test_play_says_that_a_launcher_starts_it(self):
+        self.assertEqual(L.play_env(L.load_conf())['DES_LAUNCHER'], '1')
+
+    def test_the_menus_gameplay_options_stay_out_of_boss_rush_and_co_op(self):
+        def play(c, **k):
+            e = L.play_env(dict(c, **k))
+            return [v for v in ('DES_GOD', 'DES_EASY', 'DES_OMNIROLL', 'DES_MANA_REGEN') if v in e]
+        # easy mode is the launcher's own choice
+        c, _changed, left = self.take('DES_GOD=1;0\nDES_EASY=1;0;direct\nDES_MANA_REGEN=1;0\n', easy=True)
+        self.assertIsNone(left)
+        self.assertEqual(sorted(L.load_conf()['menu_play']), ['god', 'mana'])       # saved
+        for k in (dict(), dict(game='random', coop='host'), dict(game='game_remaster')):
+            self.assertEqual(play(c, **k), ['DES_GOD', 'DES_EASY', 'DES_MANA_REGEN'], k)
+        for k in (dict(game='bossrush'), dict(coop='host'), dict(coop='join')):
+            self.assertEqual(play(c, **k), ['DES_EASY'], k)
+        # turned off in the menu while boss rush is chosen here: compared with the choice, not with what boss rush gets
+        c, _changed, left = self.take('DES_GOD=0;1\n', god=True, mana=True, menu_play=['god', 'mana'], game='bossrush')
+        self.assertEqual((c['god'], c['menu_play'], left), (False, ['mana'], None))
+
+    def test_not_while_a_game_runs(self):
+        self.running = True
+        c, changed, left = self.take('PS3_AA=smaa;\n')
+        self.assertEqual((c['pic_aa'], changed, left), ('off', [], 'PS3_AA=smaa;\n'))
+
+
 @unittest.skipUnless(sys.platform.startswith('linux') and shutil.which('bash'), 'play.sh is a bash script for Linux')
 class PlayShVideoSettings(unittest.TestCase):
     """play.sh with a fake build that prints the environment it was started with."""
@@ -152,7 +245,7 @@ class PlayShVideoSettings(unittest.TestCase):
         build = self.root / 'port/build_linux'
         build.mkdir(parents=True)
         exe = build / 'DemonsSoulsRecomp'
-        exe.write_text('#!/bin/sh\nenv | grep -E "^(DES_|LD_)(SIZE|ASPECT|UPSCALE|RES_SCALE)=" | sort > "$CAPTURE"\n')
+        exe.write_text('#!/bin/sh\nenv | grep -E "^(DES_|LD_)(SIZE|ASPECT|UPSCALE|RES_SCALE${ALSO:-})=" | sort > "$CAPTURE"\n')
         exe.chmod(0o755)
         elf = self.root / 'game/PS3_GAME/USRDIR/EBOOT.elf'
         elf.parent.mkdir(parents=True)
@@ -188,6 +281,13 @@ class PlayShVideoSettings(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         c = self.captured()
         self.assertEqual((c['DES_ASPECT'], c['DES_UPSCALE']), ('letterbox', 'nearest'))
+
+    def test_the_choices_the_settings_menu_compares_with(self):
+        self.assertEqual(self.play(ALSO='|FULLSCREEN|FPS_ASKED').returncode, 0)
+        self.assertEqual(self.captured(), {'DES_FULLSCREEN': '0', 'DES_FPS_ASKED': '30'})
+        self.env.pop('DES_FPS')
+        self.assertEqual(self.play(ALSO='|FULLSCREEN|FPS_ASKED', DES_FULLSCREEN='1').returncode, 0)
+        self.assertEqual(self.captured(), {'DES_FULLSCREEN': '1', 'DES_FPS_ASKED': 'auto'})
 
     def test_size_range_and_shape(self):
         for ok in ('320x180', '8192x8192', '1280x720'):

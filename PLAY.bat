@@ -12,6 +12,9 @@ rem   arrows d-pad (switch items)   Enter Start   Backspace Select   F1 capture/
 rem Keys only count while the game window is in front. At Create Profile a text box opens for the
 rem character name: type it, Enter = OK, Esc = Cancel (the game ignores keys while it is open).
 rem "set DES_NAME=<name>" before launching skips the box and uses that name.
+rem Settings menu (NOTES 497): F2 in the game window, or Back held on a pad, changes most of these choices while you
+rem play. They are kept in menu_settings.ini; one you change here or in the launcher afterwards wins. "set
+rem DES_SETTINGS_MENU=0" turns the menu off.
 rem God mode (fix 44): F9 in the game window turns it on / off (the window title says [GOD MODE - F9]):
 rem you cannot die and HP, MP and stamina stay full. "set DES_GOD=1" before launching starts with it on.
 rem Easy mode (fix 164): F7 turns it on / off ([EASY MODE - F7] in the title): attacks that hit you
@@ -206,6 +209,9 @@ for /f %%R in ('powershell -NoProfile -Command "(Get-CimInstance Win32_VideoCont
 if "%DES_REFRESH%"=="" set "DES_REFRESH=60"
 rem Auto (DES_FPS unset): an even rate for this screen (:auto_fps below): 60 on 60 / 120 / 240 Hz, 50 on
 rem 100 Hz, 72 on 144 Hz, 55 on 165 Hz, 75 on 75 Hz; with DES_VRR=1 (G-Sync / FreeSync) always 60.
+rem DES_FPS_ASKED: the choice itself, before it becomes a number, for the game's Settings menu (NOTES 497).
+set "DES_FPS_ASKED=%DES_FPS%"
+if "%DES_FPS%"=="" set "DES_FPS_ASKED=auto"
 if "%DES_FPS%"=="" call :auto_fps
 if "%DES_FPS%"=="60" (
   set "DES_60FPS=1"

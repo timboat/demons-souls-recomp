@@ -50,6 +50,8 @@ pub fn take_over(v: &Value, s: &mut Settings) {
     flag("mana", &mut s.mana_regen);
     flag("god", &mut s.god_mode);
     flag("easy", &mut s.easy_mode);
+    let from_menu = |k: &str| v["menu_play"].as_array().is_some_and(|a| a.iter().any(|x| x == k));
+    s.menu_play = [("god", "godMode"), ("easy", "easyMode"), ("omniroll", "omniroll"), ("mana", "manaRegen")].iter().filter(|p| from_menu(p.0)).map(|p| p.1.into()).collect();
     if let Some(full) = v["fullscreen"].as_bool() {
         s.window_mode = if full { "borderless" } else { "windowed" }.into();
     }
@@ -150,7 +152,7 @@ mod tests {
     fn the_old_launchers_settings_are_taken_over() {
         let v: Value = serde_json::from_str(
             r#"{"fps":"unlimited","game":"bossrush","br_souls":"5","random_hp":"match","name":"Ann","fullscreen":true,"movies":false,
-                "async_shaders":false,"god":true,"gpu_clock":"1100","coop":"join","coop_join":"amber-tiger-lake-moon","language":"fr",
+                "async_shaders":false,"god":true,"menu_play":["god"],"gpu_clock":"1100","coop":"join","coop_join":"amber-tiger-lake-moon","language":"fr",
                 "pic_aa":"smaa","pic_sharpen":"0.50","pic_contrast":"off","pic_aniso":"8","res_scale":"1.5","win_size":"off","aspect":"off","upscale":"nearest"}"#,
         )
         .unwrap();
@@ -158,6 +160,7 @@ mod tests {
         take_over(&v, &mut s);
         assert_eq!((s.fps.as_str(), s.game_copy.as_str(), s.br_souls.as_str(), s.char_name.as_str()), ("unlimited", "bossrush", "5", "Ann"));
         assert_eq!((s.window_mode.as_str(), s.movies, s.async_shaders, s.god_mode, s.easy_mode), ("borderless", false, false, true, false));
+        assert_eq!(s.menu_play, ["godMode"]);
         assert_eq!((s.gpu_clock.as_str(), s.coop.as_str(), s.coop_join.as_str(), s.game_lang.as_str()), ("1100", "join", "amber-tiger-lake-moon", "fr"));
         assert_eq!((s.aa.as_str(), s.sharpen, s.contrast, s.aniso), ("smaa", 0.5, 1.0, 8));
         assert_eq!((s.res_scale.as_str(), s.window_size.as_str(), s.aspect.as_str(), s.scale_filter.as_str(), s.random_hp.as_str()), ("1.5", "", "stretch", "nearest", ""));

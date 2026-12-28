@@ -27,7 +27,7 @@ class Glue(unittest.TestCase):
         self.assertEqual(have, set(want))
         for name, (ret, n) in want.items():
             m = re.search(r'JNIEXPORT\s+(\w+)\s+JNICALL\s+Java_io_github_timboat_desrecomp_%s\s*\(([^)]*)\)' % name, cpp)
-            self.assertEqual(m.group(1), {'void': 'void', 'int': 'jint'}[ret], name)
+            self.assertEqual(m.group(1), {'void': 'void', 'int': 'jint', 'boolean': 'jboolean'}[ret], name)
             self.assertEqual(len(m.group(2).split(',')), n + 2, name)      # JNIEnv*, jclass
 
     def test_no_weak_hooks(self):

@@ -29,6 +29,7 @@
 
 extern "C" void ps3_overlay_image(const void* rgba, int w, int h, float cx, float bottom, float height);
 extern "C" const char* ps3_game_sfo_path(void);
+extern "C" int ps3_settings_open(unsigned* serial);   /* cellPad.c: the Settings menu is open (NOTES 497) */
 extern "C" int ps3_trophy_unlock_host(const char* comm_id, int trophy_id);
 extern "C" int ps3_trophy_is_unlocked(const char* comm_id, int trophy_id);
 extern "C" void (*volatile g_ps3_trophy_unlocked_hook)(const char* comm_id, int trophy_id);
@@ -53,6 +54,7 @@ struct Hold {
 struct OvImage { std::vector<unsigned char> px; int w = 0, h = 0; float cx = 0, bottom = 0, height = 0; };
 Spin g_ov_mu;
 OvImage g_ov[DS_OV_COUNT];
+int g_ov_top = -1;   // whose picture the renderer has, -1 = none
 }   // namespace
 
 extern "C" void ds_overlay_image(int owner, const void* rgba, int w, int h, float cx, float bottom, float height)
@@ -65,10 +67,14 @@ extern "C" void ds_overlay_image(int owner, const void* rgba, int w, int h, floa
         o.px.assign((const unsigned char*)rgba, (const unsigned char*)rgba + (size_t)w * h * 4);
         o.w = w; o.h = h; o.cx = cx; o.bottom = bottom; o.height = height;
     }
-    const OvImage& top = !g_ov[DS_OV_TROPHY].px.empty() ? g_ov[DS_OV_TROPHY]
-                         : !g_ov[DS_OV_MODMENU].px.empty() ? g_ov[DS_OV_MODMENU] : g_ov[DS_OV_BOSSRUSH];
-    if (top.px.empty()) ps3_overlay_image(nullptr, 0, 0, 0, 0, 0);
-    else ps3_overlay_image(top.px.data(), top.w, top.h, top.cx, top.bottom, top.height);
+    int t = -1;
+    for (const int k : {DS_OV_SETTINGS, DS_OV_TROPHY, DS_OV_MODMENU, DS_OV_BOSSRUSH, DS_OV_HINT})
+        if (!g_ov[k].px.empty()) { t = k; break; }
+    if (t == g_ov_top && t != owner) return;   // hidden under another picture, or nothing to hide: no new upload
+    g_ov_top = t;
+    if (t < 0) { ps3_overlay_image(nullptr, 0, 0, 0, 0, 0); return; }
+    const OvImage& top = g_ov[t];
+    ps3_overlay_image(top.px.data(), top.w, top.h, top.cx, top.bottom, top.height);
 }
 
 namespace {
@@ -435,6 +441,12 @@ bool popup_on()
     return on == 1;
 }
 
+// ms of time in which the popup can be seen: the open Settings menu covers it
+void sleep_seen(int ms)
+{
+    while (ms > 0) { std::this_thread::sleep_for(std::chrono::milliseconds(100)); if (!ps3_settings_open(nullptr)) ms -= 100; }
+}
+
 void show(const std::string& comm, int id)
 {
     if (!load_set(comm.c_str())) return;
@@ -455,7 +467,7 @@ void show(const std::string& comm, int id)
         ds_overlay_image(DS_OV_TROPHY, f.data(), W, H, 0.5f, bottom, height);
     };
     for (int s = 1; s <= 6; s++) { frame(s / 6.0f); std::this_thread::sleep_for(std::chrono::milliseconds(40)); }
-    std::this_thread::sleep_for(std::chrono::milliseconds(5200));
+    sleep_seen(5200);
     for (int s = 9; s >= 1; s--) { frame(s / 10.0f); std::this_thread::sleep_for(std::chrono::milliseconds(45)); }
     ds_overlay_image(DS_OV_TROPHY, nullptr, 0, 0, 0, 0, 0);
     std::this_thread::sleep_for(std::chrono::milliseconds(400));   // a gap between two popups
@@ -470,7 +482,10 @@ void worker()
             Hold l(g_q_mu);
             if (!g_q.empty()) { next = g_q.front(); g_q.pop_front(); have = true; }
         }
-        if (have) show(next.first, next.second);
+        if (have) {
+            while (ps3_settings_open(nullptr)) std::this_thread::sleep_for(std::chrono::milliseconds(100));   // after the Settings menu
+            show(next.first, next.second);
+        }
         else std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
 }

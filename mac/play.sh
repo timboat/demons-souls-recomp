@@ -188,6 +188,7 @@ if [ -z "${DES_MOVIES:-}" ]; then
     echo "No FFmpeg found (brew install ffmpeg): the movies are skipped."; fi
 fi
 if [ "$DES_MOVIES" = 1 ]; then unset PS3_NO_SAIL; else export PS3_NO_SAIL=1; fi
+export DES_FPS_ASKED="${DES_FPS:-auto}"   # the choice itself, for the game's Settings menu (NOTES 497)
 case "${DES_FPS:-60}" in
   60) export DES_60FPS=1 PS3_VBLANK_HZ=120 PS3_CLOCK_SCALE=200 ;;
   30) unset DES_60FPS PS3_VBLANK_HZ PS3_CLOCK_SCALE ;;
@@ -204,9 +205,27 @@ if [ "${DES_LOG:-0}" = 1 ]; then export PS3_VERBOSE=1; else export PS3_VERBOSE="
 for f in out err; do
   [ -f "$LOGS/last_run_$f.txt" ] && mv -f "$LOGS/last_run_$f.txt" "$LOGS/last_run_${f}_prev.txt"
 done
+# Full screen from the game's Settings menu (NOTES 497): the window is there before the game, so its line in
+# menu_settings.ini (PS3_WINDOW_MODE=<new>;<the launcher's then>[;direct]) is applied here, while the launcher's choice is
+# still that one. The window gets the new value, the game the launcher's: the game judges the same line itself.
+set -- "$BIN" "$EBOOT"
+MENU_INI=${DES_MENU_FILE:-$(dirname "$PS3_HDD0_ROOT")/menu_settings.ini}
+if [ "${DES_SETTINGS_MENU:-1}" != 0 ] && [ -f "$MENU_INI" ]; then
+  MODE_WAS=${PS3_WINDOW_MODE:-} MODE_NOW=
+  case "$MODE_WAS" in fullscreen|borderless) MODE_FULL=fullscreen ;; *) MODE_FULL= ;; esac
+  case "$(tr -d '\r' < "$MENU_INI" | sed -n -e 's/;direct$//' -e 's/^PS3_WINDOW_MODE=//p' | tail -n 1)|$MODE_FULL" in
+    'fullscreen;|') MODE_NOW=fullscreen ;;
+    ';fullscreen|fullscreen') MODE_NOW=windowed ;;
+  esac
+  if [ -n "$MODE_NOW" ]; then
+    if [ -n "$MODE_WAS" ]; then set -- /usr/bin/env "PS3_WINDOW_MODE=$MODE_WAS" "$@"
+    else set -- /usr/bin/env -u PS3_WINDOW_MODE "$@"; fi
+    export PS3_WINDOW_MODE="$MODE_NOW"
+  fi
+fi
 echo "Demon's Souls: game log in $LOGS/last_run_err.txt"
 set +e
-"$WIN" --title "$PS3_TITLE" --size "$SIZE" -- "$BIN" "$EBOOT" \
+"$WIN" --title "$PS3_TITLE" --size "$SIZE" -- "$@" \
   > "$LOGS/last_run_out.txt" 2> "$LOGS/last_run_err.txt"
 CODE=$?
 [ $CODE -eq 0 ] || echo "Demon's Souls exited with code $CODE. The logs are in $LOGS/last_run_*.txt."

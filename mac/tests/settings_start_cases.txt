@@ -1,0 +1,28 @@
+# The Settings menu's start rule and the launchers' take-over of menu_settings.ini (NOTES 497): one table for the game
+# (test_settings_model.cpp), the launchers (menu_changes.rs, test_linux_launcher.py) and Android (test_android_menu.py).
+# The variable is PS3_AA everywhere; off = not set, "=" = the line stays as it is, gone = it is deleted.
+#  line        what the file has after "PS3_AA="; without ";direct" also what a file from before that mark has
+#  launcher    the launcher's own value now        script   what a start by hand has (PLAY.bat, play.sh)
+#  L: uses, line    a start by the launcher, nothing taken over before      H: uses, line    a start by hand
+#  taken: own, line    the launcher looks at the file, no game runs         then    what its next start uses
+# line                      | launcher | script | L: uses | line               | H: uses | line                | taken: own | line | then
+smaa;fxaa                   | fxaa     | off    | smaa    | =                  | off     | =                   | smaa       | gone | smaa
+smaa;                       | off      | off    | smaa    | =                  | smaa    | =                   | smaa       | gone | smaa
+smaa;                       | fxaa     | off    | fxaa    | gone               | smaa    | =                   | fxaa       | gone | fxaa
+smaa;                       | off      | fxaa   | smaa    | =                  | fxaa    | =                   | smaa       | gone | smaa
+smaa;                       | smaa     | off    | smaa    | gone               | smaa    | =                   | smaa       | gone | smaa
+;fxaa                       | fxaa     | off    | off     | =                  | off     | =                   | off        | gone | off
+;fxaa                       | smaa     | fxaa   | smaa    | gone               | off     | =                   | smaa       | gone | smaa
+smaa;smaa                   | smaa     | smaa   | smaa    | gone               | smaa    | gone                | smaa       | gone | smaa
+smaa;;direct                | off      | off    | smaa    | =                  | smaa    | =                   | smaa       | gone | smaa
+smaa;;direct                | fxaa     | off    | fxaa    | =                  | smaa    | =                   | smaa       | gone | smaa
+smaa;;direct                | off      | fxaa   | smaa    | =                  | fxaa    | gone                | smaa       | gone | smaa
+smaa;;direct                | smaa     | off    | smaa    | =                  | smaa    | =                   | smaa       | gone | smaa
+;fxaa;direct                | fxaa     | fxaa   | off     | =                  | off     | =                   | off        | gone | off
+;fxaa;direct                | smaa     | off    | smaa    | =                  | off     | gone                | off        | gone | off
+smaa;;new;                  | off      | off    | smaa    | smaa;;started;     | smaa    | smaa;;started;      | off        | =    | smaa
+smaa;;new;                  | fxaa     | off    | fxaa    | gone               | smaa    | smaa;;started;      | fxaa       | =    | fxaa
+smaa;;new;;direct           | fxaa     | off    | fxaa    | =                  | smaa    | smaa;;started;;direct | fxaa     | =    | fxaa
+smaa;;started;              | off      | fxaa   | off     | gone               | fxaa    | =                   | off        | =    | off
+smaa;;started;fxaa;direct   | off      | off    | fxaa    | fxaa;;direct       | fxaa    | fxaa;;direct        | off        | =    | fxaa
+smaa;;started;;direct       | fxaa     | fxaa   | fxaa    | =                  | fxaa    | gone                | fxaa       | =    | fxaa

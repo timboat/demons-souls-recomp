@@ -27,8 +27,9 @@ const DEVICES: Device[] = ["keyboard", "mouseButtons", "controller"];
  * it does in Demon's Souls, as the port's README ("Controls") and mac/input.toml
  * name them: R1 attack, R2 strong attack, L1 block, L2 parry, ○ roll / dash /
  * back, ✕ interact / confirm, △ two-hand, □ use item, R3 lock on, the D-pad
- * switches items, START the menu. L3 and SELECT have no action of their own
- * there, so they stay as the bare PS3 button. */
+ * switches items, START the menu, SELECT leaves a message (held, it opens the
+ * port's Settings menu). L3 has no action of its own there, so it stays as the
+ * bare PS3 button. */
 const CONTROLS: { id: string; label: string | Key; act?: Key }[] = [
   { id: "cross", label: "✕", act: "act.cross" },
   { id: "circle", label: "○", act: "act.circle" },
@@ -41,7 +42,7 @@ const CONTROLS: { id: string; label: string | Key; act?: Key }[] = [
   { id: "l3", label: "L3" },
   { id: "r3", label: "R3", act: "act.r3" },
   { id: "start", label: "START", act: "act.start" },
-  { id: "select", label: "SELECT" },
+  { id: "select", label: "SELECT", act: "act.select" },
   { id: "up", label: "controls.dpad", act: "act.dpad" },
   { id: "down", label: "controls.dpad" },
   { id: "left", label: "controls.dpad" },

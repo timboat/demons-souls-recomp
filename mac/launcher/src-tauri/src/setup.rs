@@ -252,6 +252,7 @@ impl runner::Sink for WindowSink {
             Item::Event(e) => {
                 if e.kind == crate::proto::Kind::Moved {
                     if let Some(to) = e.str("to").filter(|t| paths::is_kit(Path::new(t))) {
+                        let _writer = crate::settings_lock();
                         let mut st = crate::load_settings_file();
                         st.port_dir = to.to_string();
                         let _ = crate::write_settings(&st);

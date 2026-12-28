@@ -265,7 +265,10 @@ auto_fps() {
   done
   echo 60
 }
-if [ -z "${DES_FPS:-}" ]; then DES_FPS=$(auto_fps); fi
+# For the game's Settings menu (NOTES 497), as PLAY.bat: the choice itself, the screen's refresh rate and the rate played;
+# DES_FPS_AUTO is what auto means here (a Steam Deck's 30 is not in the game's own rule).
+export DES_FPS_ASKED="${DES_FPS:-auto}" DES_REFRESH="$REFRESH" DES_FPS_AUTO="$(auto_fps)"
+export DES_FPS="${DES_FPS:-$DES_FPS_AUTO}"
 FPS_NOTE=
 case "$DES_FPS" in
   30) ;;

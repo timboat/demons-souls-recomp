@@ -44,6 +44,9 @@
 /DemonsSoulsLauncher.AppImage
 /DemonsSoulsLauncher.AppImage.new
 /launcher.ini
+# the choices of the game's Settings menu, and the file it is written through
+/menu_settings.ini
+/menu_settings.ini.*
 /update_pending.txt
 *.iso
 *.zip

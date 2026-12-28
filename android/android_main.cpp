@@ -15,6 +15,8 @@
 //                                          (DES_GPU_DRIVER=custom: the player's own graphics driver, gpu_driver.cpp)
 //   files/game_bossrush, files/bossrush    boss rush's changed files and its timer font and saves
 //                                          (android/push_bossrush.sh; DES_BOSS_RUSH=1)
+//   files/menu_settings.ini                what the player changed in the game's Settings menu (NOTES 497); read between
+//                                          launcher.ini and des.ini, taken over into launcher.ini by the first screen
 //   files/des.ini                          optional KEY=VALUE lines that override the settings below
 //                                          (lines starting with # are comments; KEY= with nothing unsets)
 //
@@ -61,6 +63,19 @@ Java_io_github_timboat_desrecomp_TouchControls_nativeTouchPad(JNIEnv*, jclass, j
 // The on-screen controls came up (no controller) or went away.
 extern "C" __attribute__((visibility("default"))) JNIEXPORT void JNICALL
 Java_io_github_timboat_desrecomp_TouchControls_nativeTouchShown(JNIEnv*, jclass, jboolean shown) { dsmod_touch_ui(shown); }
+
+// The game's Settings menu (NOTES 497; libs/input/settings_input.h, project/ds_settings_host.h): the MENU and CLOSE
+// buttons, and the taps while it is open (the touch controls keep every touch from SDL).
+extern "C" void ds_settings_boot(const char* file);
+extern "C" int  ps3_settings_open(uint32_t* serial);
+extern "C" void ps3_settings_request(int req);
+extern "C" void ps3_settings_tap(float win_x, float win_y);
+extern "C" __attribute__((visibility("default"))) JNIEXPORT jboolean JNICALL
+Java_io_github_timboat_desrecomp_TouchControls_nativeSettingsOpen(JNIEnv*, jclass) { return ps3_settings_open(nullptr) ? JNI_TRUE : JNI_FALSE; }
+extern "C" __attribute__((visibility("default"))) JNIEXPORT void JNICALL
+Java_io_github_timboat_desrecomp_TouchControls_nativeSettingsRequest(JNIEnv*, jclass, jint req) { ps3_settings_request(req); }
+extern "C" __attribute__((visibility("default"))) JNIEXPORT void JNICALL
+Java_io_github_timboat_desrecomp_TouchControls_nativeSettingsTap(JNIEnv*, jclass, jfloat x, jfloat y) { ps3_settings_tap(x, y); }
 
 #define TAG "DeS"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
@@ -479,7 +494,9 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int, char**) {
 
     // The launcher screen's choices (LauncherActivity writes launcher.ini), then des.ini, which wins: a
     // hand-made or test des.ini still decides everything it names.
+    // Between the two: what the player changed in the game's own Settings menu.
     apply_ini(F + "/launcher.ini");
+    ds_settings_boot((F + "/menu_settings.ini").c_str());
     apply_ini(F + "/des.ini");
     ps3_timer_slack_init();   // 1 ns timer slack before any thread of ours starts (DES_TIMER_SLACK=0 in des.ini turns it off)
 #ifdef DES_PGO_GEN

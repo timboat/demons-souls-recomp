@@ -41,6 +41,8 @@ export interface Settings {
   easyMode: boolean;
   omniroll: boolean;
   manaRegen: boolean;
+  /** Those of the four above that the game's own menu turned on (lib.rs menu_play). */
+  menuPlay: string[];
   coop: string;
   coopJoin: string;
   windowSize: string;
@@ -367,13 +369,45 @@ document.querySelectorAll<HTMLElement>("[data-url]").forEach((b) =>
   b.addEventListener("click", () => invoke("open_url", { url: b.dataset.url })));
 
 // ---- settings persistence --------------------------------------------------------
+let saves = 0; // sent so far
+let saving = 0; // sent and not answered yet
+async function saveNow() {
+  saves++;
+  saving++;
+  try {
+    await invoke("save_settings", { settings });
+  } finally {
+    saving--;
+  }
+}
 const persist = createSaver(
-  () => invoke("save_settings", { settings }),
+  saveNow,
   () => {
     flashSaved();
     updatePreview();
   },
 );
+
+/** The game's Settings menu (lib.rs menu_changes): what the player changed there goes into the controls here. The
+ *  backend takes nothing while a game runs. What the player changed here while it was looking stays. True when
+ *  something came. */
+async function takeMenuChanges(): Promise<boolean> {
+  if (gameRunning) return false;
+  for (let p; (p = persist.flush()); ) await p.catch(() => {}); // changed here a moment ago: the backend has to know that it is newer
+  const [before, sent, busy] = [structuredClone(settings), saves, saving > 0];
+  const m = await invoke<Partial<Settings> | null>("menu_changes").catch(() => null);
+  if (!m || !Object.keys(m).length) return false;
+  const text = (s: Settings, k: string) => JSON.stringify(s[k as keyof Settings]);
+  const mine = Object.keys(m).filter((k) => text(settings, k) !== text(before, k));
+  const marks = [...settings.menuPlay.filter((k) => mine.includes(k)), ...(m.menuPlay ?? settings.menuPlay).filter((k) => !mine.includes(k))];
+  Object.assign(settings, Object.fromEntries(Object.entries(m).filter(([k]) => !mine.includes(k))), { menuPlay: marks });
+  // a save sent before this has the old values, and may have come after the backend's
+  if (mine.length || busy || saves !== sent) await saveNow().catch(() => {});
+  syncAll();
+  renderGame();
+  void updatePreview();
+  return true;
+}
 
 async function updatePreview() {
   try {
@@ -493,6 +527,8 @@ function bindCheck(id: string, key: BoolKey) {
   sync();
   el.addEventListener("change", () => {
     settings[key] = el.checked;
+    // the launcher's own choice now, for boss rush and co-op too
+    settings.menuPlay = settings.menuPlay.filter((k) => k !== key);
     syncAll();
     persist(key === "gameIcon" ? () => refreshStatus() : undefined);
   });
@@ -815,6 +851,7 @@ const DEFAULTS: Partial<Settings> = {
   easyMode: false,
   omniroll: false,
   manaRegen: false,
+  menuPlay: [],
   coop: "off",
   coopJoin: "",
   windowSize: "",
@@ -1275,6 +1312,7 @@ async function startGame(diagnostic: boolean) {
   if (starting) return;
   starting = true;
   try {
+    await takeMenuChanges();
     // Windows: the chosen translation goes into the game folder first (Arabic: a few minutes)
     if (currentOs() !== "macos") {
       homeMsg(t("home.preparing"));
@@ -1390,6 +1428,8 @@ initWinKeys();
 watchFit();
 // the classic window may have changed them while this one was open
 window.addEventListener("focus", () => void renderWinKeys());
+// a game started without this window (PLAY.bat, a shortcut) may have ended meanwhile
+window.addEventListener("focus", () => void takeMenuChanges());
 
 $("disc-open").addEventListener("click", () => status?.game.root && invoke("reveal", { path: status.game.root }));
 
@@ -2305,7 +2345,9 @@ const gameExitWaiters: (() => void)[] = [];
 listen<number>("game-exit", (ev) => {
   gameRunning = false;
   gameExitWaiters.splice(0).forEach((f) => f());
-  homeMsg(t("home.exited", { code: ev.payload }));
+  const closed = t("home.exited", { code: ev.payload });
+  homeMsg(closed);
+  void takeMenuChanges().then((taken) => taken && homeMsg(`${closed} ${t("home.menuTaken")}`));
   refreshStatus();
   refreshReport();
   if (troubleOpen()) showLog();

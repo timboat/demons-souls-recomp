@@ -531,6 +531,33 @@ fn play_mode_reaches_the_environment() {
     }
 }
 
+/// What the game's Settings menu turned on does not reach boss rush and co-op; the launcher's own choice does.
+#[test]
+fn the_menus_gameplay_options_stay_out_of_boss_rush() {
+    let f = Features::new();
+    let env = |s: &Settings| -> BTreeMap<String, String> { launch_env(s, None, &InputEnv::default(), &f).into_iter().collect() };
+    let mut s = Settings { god_mode: true, easy_mode: true, menu_play: vec!["godMode".into()], ..Default::default() };
+    assert!(env(&s).contains_key("DES_GOD"));
+    s.coop = "host".into();
+    assert!(!env(&s).contains_key("DES_GOD") && env(&s).contains_key("DES_EASY"));
+    s.game_copy = "random".into(); // no co-op with it
+    assert!(env(&s).contains_key("DES_GOD"));
+    s.game_copy = "bossrush".into();
+    assert!(!env(&s).contains_key("DES_GOD") && env(&s).contains_key("DES_EASY"));
+    // Windows: launcher.ini has the choice, launcher.json where it came from
+    let d = std::env::temp_dir().join(format!("ds-winmenu-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    for (game, held) in [(0, false), (3, true)] {
+        fs::write(d.join("launcher.ini"), format!("[launcher]\r\ngame={game}\r\ngod_mode=1\r\neasy_mode=1\r\n")).unwrap();
+        let (e, cleared) = windows_play_env(&s, &d, Vec::new()).unwrap();
+        assert_eq!(e.iter().any(|(k, _)| k == "DES_GOD"), !held);
+        assert_eq!(cleared.iter().any(|k| k == "DES_GOD"), held);
+        assert!(e.contains(&("DES_EASY".to_string(), "1".to_string())));
+    }
+    fs::remove_dir_all(&d).unwrap();
+}
+
 #[test]
 fn linux_picture_shape_names_letterbox() {
     let mut s = Settings::default();

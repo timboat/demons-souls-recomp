@@ -1,4 +1,4 @@
-# lifted-code-japan.patch: everything of lifted-code.patch sha256 9ed9803b9b265747f3af44f1376053d0bd557f73586a44c4d613666c0bd92469; first carried over from the Asian patch, since fix 366 with tools/carry_patch.py and hand ports (NOTES fix 486; patches/asia/README.md)
+# lifted-code-japan.patch: everything of lifted-code.patch sha256 699e78248e8f63ea3b38c2a41e9d5adda32aea40d440cddc30c5ae1e1637e788; first carried over from the Asian patch, since fix 366 with tools/carry_patch.py and hand ports (NOTES fix 486; patches/asia/README.md)
 diff -ruN a/recompiled/ppu_recomp.h b/recompiled/ppu_recomp.h
 --- a/recompiled/ppu_recomp.h
 +++ b/recompiled/ppu_recomp.h
@@ -284,7 +284,7 @@ diff -ruN a/recompiled/ppu_recomp_011.cpp b/recompiled/ppu_recomp_011.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
-@@ -31506,8 +31508,542 @@
+@@ -31506,8 +31508,571 @@
          return;
  }
  
@@ -402,6 +402,12 @@ diff -ruN a/recompiled/ppu_recomp_011.cpp b/recompiled/ppu_recomp_011.cpp
 +extern "C" volatile unsigned g_ps3_pad_inject;   /* cellPad.c */
 +extern "C" volatile int g_ps3_present_black;     /* rsx_live_draw.c */
 +extern "C" void br_step(void);   /* project/ds_boss_rush.cpp: boss rush timer (DES_BOSS_RUSH) */
++/* The Settings menu (project/ds_settings_play.cpp, NOTES 497): each gives back the value it is given until the player changes it there. */
++extern "C" int  ds_rate_sixty(int from_env);
++extern "C" int  ds_rate_max_fps(int from_env);
++extern "C" int  ds_play_poll(int which, int now);   /* 0 god mode, 1 Easy mode, 2 mana regen, 3 roll in any direction */
++extern "C" int  ds_player_wanted(void);
++extern "C" void ds_player_report(int hp);
 +extern "C" int br_take_souls(void);
 +extern "C" void br_souls_done(int n);
 +volatile int g_des_title_shown;
@@ -590,8 +596,19 @@ diff -ruN a/recompiled/ppu_recomp_011.cpp b/recompiled/ppu_recomp_011.cpp
 +          easy = !easy; g_des_easy_pct = easy ? easy_pct : 100;
 +          fprintf(stderr, "[des] easy mode %s (F7)\n", easy ? "ON" : "OFF");
 +          g_des_title_easy = easy; des_title(); }
++      /* The Settings menu (NOTES 497): its rows show these values and change them as the keys do. */
++      { const int g = ds_play_poll(0, god), z = ds_play_poll(1, easy), m = ds_play_poll(2, mana);
++        if (g != god) { god = g; if (!god) clear_flag = 1;
++                        fprintf(stderr, "[des] god mode %s (Settings)\n", god ? "ON" : "OFF");
++                        g_des_title_god = god; des_title(); }
++        if (z != easy) { easy = z; g_des_easy_pct = easy ? easy_pct : 100;
++                         fprintf(stderr, "[des] easy mode %s (Settings)\n", easy ? "ON" : "OFF");
++                         g_des_title_easy = easy; des_title(); }
++        if (m != mana) { mana = m; mana_acc = 0.0f;
++                         fprintf(stderr, "[des] mana regen %s (Settings)\n", mana ? "ON" : "OFF"); } }
 +      const int want_dump = dump && ps3_qpc_us() - dump_t >= 5000000ull;
-+      if (!(god || clear_flag || want_dump || easy || mana)) g_des_player_chr = 0;
++      const int want_hp = ds_player_wanted();   /* the open menu follows the player's health */
++      if (!(god || clear_flag || want_dump || easy || mana || want_hp)) g_des_player_chr = 0;
 +      else {
 +          const uint32_t toc = vm_read32((uint32_t)ctx->gpr[2] - 0x7888);   /* Asia: TOC -0x7888 (US -0x7884) */
 +          const uint32_t pp = toc ? vm_read32(toc - 0x7F00) : 0;
@@ -629,7 +646,8 @@ diff -ruN a/recompiled/ppu_recomp_011.cpp b/recompiled/ppu_recomp_011.cpp
 +                  fprintf(stderr, "[des] player chr %08X:", chr);
 +                  for (uint32_t o = 0x380; o < 0x480; o += 4) fprintf(stderr, "%s%03X=%d", o % 0x20 ? " " : "\n  ", o, (int32_t)vm_read32(chr + o));
 +                  fprintf(stderr, "\n"); }
-+          } else if (clear_flag) clear_flag = 0; } }
++          } else if (clear_flag) clear_flag = 0;
++          if (want_hp) ds_player_report(chr ? (int32_t)vm_read32(chr + 0x3C4) : -1); } }
 +    /* DES_WARP_AT=<sec>:<area>,<block>,<point> (PORT DEBUG): at <sec> seconds after the first step,
 +     * request the stage change the event scripts' proxy:WarpNextStage(area, block, 0, 0, point) does
 +     * (lua_WarpNextStage 0x451430 -> 0x20D468 / 0x20D4A8 / 0x20D5A8: map id (area<<24 | block<<16),
@@ -769,9 +787,18 @@ diff -ruN a/recompiled/ppu_recomp_011.cpp b/recompiled/ppu_recomp_011.cpp
 +     * of paying the lost time back at up to 3x speed over the next 24 steps. NOTES fix 72. */
 +    { static int on = -1; static unsigned ring[24]; static unsigned n_ring, at; static float cur;
 +      static unsigned long long last, sum; static unsigned long long stall_us;
++      static int sixty, adaptive, back;
 +      if (on < 0) { const char* e = getenv("DES_60FPS"); const char* a = getenv("DES_ADAPTIVE_STEP");
-+                    on = (e && *e == '1' && !(a && *a == '0')) ? 1 : 0;
++                    sixty = (e && *e == '1') ? 1 : 0; adaptive = !(a && *a == '0'); on = sixty && adaptive;
 +                    const char* st = getenv("DES_STALL_MS"); stall_us = (unsigned long long)(st ? atoi(st) : 100) * 1000ull; }
++      /* Another rate from the Settings menu (NOTES 497): 30 fps is the console's fixed 1/30 s again; the average starts
++       * anew. A 1/60 that the frame loop still wrote around the change is put right as well. */
++      { const int s = ds_rate_sixty(sixty);
++        if (s != sixty) { sixty = s; on = sixty && adaptive; back = !sixty;
++                          n_ring = at = 0; last = sum = 0; cur = 0.0f;
++                          if (!sixty) vm_write32(0x018FA70C, 0x3D088889u);   /* 1/30 */
++                          fprintf(stderr, "[des] step: %s (Settings)\n", on ? "real time" : sixty ? "1/60 s" : "1/30 s"); }
++        else if (back && vm_read32(0x018FA70C) == 0x3C888889u) vm_write32(0x018FA70C, 0x3D088889u); }
 +      /* DES_FIXED_STEP=<s> (PORT DEBUG): every step is <s> game seconds whatever the frame rate -- a step
 +       * as short as a very high frame rate's (1/240, 1/480) on any PC; game time runs slow or fast by design. */
 +      /* "<s>@<sec>": only from <sec> seconds after the first step (menus and loading at normal speed). */
@@ -794,6 +821,8 @@ diff -ruN a/recompiled/ppu_recomp_011.cpp b/recompiled/ppu_recomp_011.cpp
 +              static float floor_s = 0.0f;
 +              if (floor_s == 0.0f) { const char* e = getenv("DES_MAX_FPS"); const double n = e ? atof(e) : 60.0;
 +                                     floor_s = (float)(1.0 / (n >= 30.0 && n <= 1000.0 ? n : 60.0)); }
++              const int menu_max = ds_rate_max_fps(0);   /* 0 = not changed in the Settings menu */
++              if (menu_max > 0) floor_s = 1.0f / (float)menu_max;
 +              if (target < floor_s) target = floor_s;
 +              if (target > 1.0f / 30.0f) target = 1.0f / 30.0f;
 +              cur = cur > 0.0f ? cur + 0.25f * (target - cur) : target;
@@ -813,7 +842,7 @@ diff -ruN a/recompiled/ppu_recomp_011.cpp b/recompiled/ppu_recomp_011.cpp
 +      if (on == 1) {
 +          if (g_des_title_shown) {
 +              on = 0; g_ps3_pad_inject = 0; g_ps3_present_black = 0;
-+              if (!getenv("DES_60FPS")) vm_write32(0x018FA70C, saved);   /* the adaptive step takes over otherwise */
++              if (!ds_rate_sixty(getenv("DES_60FPS") ? 1 : 0)) vm_write32(0x018FA70C, saved);   /* the adaptive step takes over otherwise */
 +              fprintf(stderr, "[des] intro skipped: title screen after %u fast steps\n", n);
 +          } else {
 +              n++;
@@ -1740,7 +1769,7 @@ diff -ruN a/recompiled/ppu_recomp_026.cpp b/recompiled/ppu_recomp_026.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
-@@ -11375,6 +11377,107 @@
+@@ -11375,6 +11377,110 @@
          goto loc_0031A10C;
  }
  
@@ -1759,6 +1788,7 @@ diff -ruN a/recompiled/ppu_recomp_026.cpp b/recompiled/ppu_recomp_026.cpp
 + *   - des_omniroll_hold(): after every roll decision (the call in func_0031C5F8), the new facing is held for
 + *     0.3 s of the game's frame time, so lock-on cannot pull it back at the start of the roll. */
 +static int g_des_omniroll = -1, g_des_omniroll_log;
++extern "C" int ds_play_poll(int which, int now);   /* the Settings menu (project/ds_settings_play.cpp, NOTES 497) */
 +static float g_des_omniroll_hold_left, g_des_omniroll_hold_yaw;
 +static int des_omniroll_on(void)
 +{
@@ -1767,7 +1797,9 @@ diff -ruN a/recompiled/ppu_recomp_026.cpp b/recompiled/ppu_recomp_026.cpp
 +        const char* l = getenv("DES_OMNIROLL_LOG"); g_des_omniroll_log = (l && *l == '1') ? 1 : 0;
 +        if (g_des_omniroll) fprintf(stderr, "[des] omniroll ON (DES_OMNIROLL): locked-on rolls follow the stick\n");
 +    }
-+    return g_des_omniroll;
++    const int on = ds_play_poll(3, g_des_omniroll);
++    if (on != g_des_omniroll) { g_des_omniroll = on; fprintf(stderr, "[des] omniroll %s (Settings)\n", on ? "ON" : "OFF"); }
++    return on;
 +}
 +static float des_omniroll_rdf(const ppu_mm* m, uint32_t a) { const uint32_t u = vm_read32_mm(m, a); float f; memcpy(&f, &u, 4); return f; }
 +static void des_omniroll_wrf(const ppu_mm* m, uint32_t a, float f) { uint32_t u; memcpy(&u, &f, 4); vm_write32_mm(m, a, u); }
@@ -1848,7 +1880,7 @@ diff -ruN a/recompiled/ppu_recomp_026.cpp b/recompiled/ppu_recomp_026.cpp
  void func_0031A168(ppu_context* ctx) {
      PPU_MM_SNAP
          uint64_t _cs_14 = ctx->gpr[14];
-@@ -11719,7 +11822,7 @@
+@@ -11719,7 +11825,7 @@
          if ((!((ctx->cr >> 3) & 1))) goto loc_0031AD14;
          ctx->gpr[0] = (int64_t)(int32_t)(1);
          vm_write8(ctx->gpr[15] + 0x158, ctx->gpr[0]);
@@ -1857,7 +1889,7 @@ diff -ruN a/recompiled/ppu_recomp_026.cpp b/recompiled/ppu_recomp_026.cpp
          goto loc_0031A498;
  loc_0031A628:
          { uint32_t tmp = vm_read32(ctx->gpr[30] + -0x7F8C); float ftmp; memcpy(&ftmp, &tmp, 4); ctx->fpr[26] = ftmp; }
-@@ -12153,7 +12256,7 @@
+@@ -12153,7 +12259,7 @@
  loc_0031ACCC:
          ctx->gpr[0] = (int64_t)(int32_t)(1);
          vm_write8(ctx->gpr[15] + 0x158, ctx->gpr[0]);
@@ -1866,7 +1898,7 @@ diff -ruN a/recompiled/ppu_recomp_026.cpp b/recompiled/ppu_recomp_026.cpp
          goto loc_0031A498;
  loc_0031ACDC:
          ctx->gpr[3] = ctx->gpr[1] + (int64_t)(0x74);
-@@ -12169,7 +12272,7 @@
+@@ -12169,7 +12275,7 @@
  loc_0031AD04:
          ctx->gpr[0] = (int64_t)(int32_t)(1);
          vm_write8(ctx->gpr[15] + 0x158, ctx->gpr[0]);
@@ -1875,7 +1907,7 @@ diff -ruN a/recompiled/ppu_recomp_026.cpp b/recompiled/ppu_recomp_026.cpp
          goto loc_0031A498;
  loc_0031AD14:
          { double a = ctx->fpr[30]; double b = ctx->fpr[0]; uint32_t cr_val = (a != a || b != b) ? 1 : (a < b) ? 8 : (a > b) ? 4 : 2; ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
-@@ -12211,7 +12314,7 @@
+@@ -12211,7 +12317,7 @@
  loc_0031AD9C:
          ctx->gpr[0] = (int64_t)(int32_t)(1);
          vm_write8(ctx->gpr[15] + 0x158, ctx->gpr[0]);
@@ -1884,7 +1916,7 @@ diff -ruN a/recompiled/ppu_recomp_026.cpp b/recompiled/ppu_recomp_026.cpp
          goto loc_0031A498;
  loc_0031ADAC:
          ctx->lr = 0x0031ADB0; func_0027D040(ctx); DRAIN_TRAMPOLINE(ctx);
-@@ -13931,7 +14034,9 @@
+@@ -13931,7 +14037,9 @@
          ctx->fpr[1] = ctx->fpr[30];
          ctx->gpr[3] = ctx->gpr[14] | ctx->gpr[14];
          ctx->gpr[5] = vm_read64(ctx->gpr[1] + 0x450);
@@ -2956,7 +2988,7 @@ diff -ruN a/recompiled/ppu_recomp_060.cpp b/recompiled/ppu_recomp_060.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
-@@ -48374,8 +48377,36 @@
+@@ -48374,8 +48377,38 @@
          goto loc_00A303E8;
  }
  
@@ -2964,6 +2996,7 @@ diff -ruN a/recompiled/ppu_recomp_060.cpp b/recompiled/ppu_recomp_060.cpp
 + * its vblank at once and not at the next point of the vblank grid (cellGcm_late_frame in cellGcmSys.c). */
 +extern "C" void cellGcm_frame_out(void);
 +extern "C" void cellGcm_late_frame(void);
++extern "C" int  ds_rate_sixty(int from_env);   /* the Settings menu's frame rate (project/ds_settings_play.cpp, NOTES 497) */
 +static int des_late_frame(void)
 +{
 +    static const int on = [] { const char* e = getenv("DES_LATE_FRAME"); return e && *e == '1' ? 1 : 0; }();
@@ -2984,16 +3017,17 @@ diff -ruN a/recompiled/ppu_recomp_060.cpp b/recompiled/ppu_recomp_060.cpp
 +     * 0x0190A710 every frame -- 1/30 s, a fixed step. Halve it, as RPCS3's 60 FPS patch for disc
 +     * v1.00 does; run with PS3_VBLANK_HZ=120 (the frame loop takes 2 vblanks) and PS3_CLOCK_SCALE=200
 +     * (the game's frame skip measures frames in guest time). See DemonsSouls/NOTES.md fix 28. */
-+    { static int on = -1;
++    { static int on = -1, halved = 0;
 +      if (on < 0) { const char* e = getenv("DES_60FPS"); on = (e && *e == '1') ? 1 : 0; }
-+      if (on == 1 && vm_read32(0x018FA70C) == 0x3D088889u) {
++      if (!ds_rate_sixty(on)) halved = 0;   /* also after a change to 30 in the Settings menu: the step stays 1/30 */
++      else if (!halved && vm_read32(0x018FA70C) == 0x3D088889u) {
 +          vm_write32(0x018FA70C, 0x3C888889u);   /* 1/60 */
-+          fprintf(stderr, "[des] 60 fps step: game step 1/30 -> 1/60 s\n"); on = 2; } }
++          fprintf(stderr, "[des] 60 fps step: game step 1/30 -> 1/60 s\n"); halved = 1; } }
 +    if (des_late_frame()) cellGcm_frame_out();   /* PORT PATCH fix 384 */
          uint64_t _cs_30 = ctx->gpr[30];
          ctx->gpr[0] = vm_read8(ctx->gpr[3] + 0x9);
          ctx->gpr[11] = vm_read8(ctx->gpr[3] + 0xA);
-@@ -48511,6 +48542,7 @@
+@@ -48511,6 +48544,7 @@
          ctx->gpr[4] = ctx->gpr[4] | 0x86A0;
          if (((ctx->cr >> 1) & 1)) goto loc_00A306B4;
          ctx->gpr[3] = vm_read32(ctx->gpr[30] + -0x7FEC);

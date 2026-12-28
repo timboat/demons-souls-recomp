@@ -218,7 +218,7 @@ public class LauncherActivity extends Activity {
             opts.add(new Opt("Mod menu", "DES_MODMENU",
                     new String[] { "Off", "On" }, new String[] { "", "1" },
                     new String[] { "The game without it.",
-                            "SELECT + L3 opens it in the game, or the MENU button with the touch controls. US disc only, not in boss rush." }));
+                            "SELECT + L3 opens it in the game, or the MOD button with the touch controls. US disc only, not in boss rush." }));
             opts.add(new Opt("Performance recording", "DES_PERF_REC",
                     new String[] { "Off", "On" }, new String[] { "", "1" },
                     new String[] { "Nothing is recorded.",
@@ -245,6 +245,7 @@ public class LauncherActivity extends Activity {
             Map<String, String> des = readIni(new File(dir, "des.ini"));
             for (Opt o : opts) if (des.containsKey(o.key)) overridden.add(o.title);
             for (Opt o : opts) o.kept = o.sel;
+            takeMenuChanges(des);
             if (driver != null) {
                 String failed = driver.sel == 1 || GpuDriver.CUSTOM.equals(des.get(GpuDriver.KEY)) ? GpuDriver.lastFailure(ctx) : null;
                 if (failed != null) {   // back to the system's until the player chooses it again
@@ -300,11 +301,43 @@ public class LauncherActivity extends Activity {
             catch (ActivityNotFoundException e) { GpuDriver.note("This device has no file picker."); invalidate(); }
         }
 
-        private void save() {
+        /** What the player changed in the game's Settings menu (files/menu_settings.ini) becomes the rows' choice, unless the
+         *  row was changed here since. Not while the game that wrote the file still runs. */
+        private void takeMenuChanges(Map<String, String> des) {
+            final File file = new File(dir, MenuSettings.FILE);
+            if (!file.isFile()) return;
+            try {
+                final String text = new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+                final int pid = MenuSettings.pid(text);
+                if (pid > 0 && pid != android.os.Process.myPid() && new File("/proc/" + pid).exists()) return;
+                final String left = MenuSettings.absorb(text, new MenuSettings.Rows() {
+                    private Opt row(String var) {
+                        for (Opt o : opts) if (o.key.equals(var) && !des.containsKey(var)) return o;
+                        return null;
+                    }
+                    @Override public String get(String var) { final Opt o = row(var); return o.values[o.choice()]; }
+                    @Override public boolean set(String var, String value) {
+                        final Opt o = row(var);
+                        if (o == null || value == null) return o != null;
+                        for (int i = 0; i < o.values.length; i++)
+                            if (o.values[i].equals(value) && !o.off[i]) { o.sel = o.kept = i; return true; }
+                        return false;
+                    }
+                });
+                if (left == null || !save()) return;
+                if (left.isEmpty()) { file.delete(); return; }
+                final File tmp = new File(dir, MenuSettings.FILE + ".tmp");
+                try (FileWriter w = new FileWriter(tmp)) { w.write(left); }
+                if (!tmp.renameTo(file)) tmp.delete();
+            } catch (Exception e) { /* the game applies the lines itself */ }
+        }
+
+        private boolean save() {
             try (FileWriter w = new FileWriter(new File(dir, "launcher.ini"))) {
                 w.write("# Written by the app's first screen. des.ini beside it overrides these lines.\n");
                 for (Opt o : opts) if (!o.values[o.choice()].isEmpty()) w.write(o.key + "=" + o.values[o.choice()] + "\n");
-            } catch (Exception e) { /* the game then starts with its defaults */ }
+                return true;
+            } catch (Exception e) { return false; /* the game then starts with its defaults */ }
         }
 
         private void choose(Opt o, int i) {

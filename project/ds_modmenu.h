@@ -26,6 +26,8 @@ void dsmod_step(struct ppu_context* ctx);
 /* The same, taking the calling thread's context (g_active_ctx): what br_step() (called at the top of the lifted
  * per-step function func_0001B8D0) uses, so the spike needs no change to the lifted code. */
 void dsmod_step_here(void);
+/* 1 = the menu is on: god mode, Easy mode and mana regeneration are its own then (g_dsmod). */
+int dsmod_on(void);
 /* Android: the on-screen touch controls came up (1) or went away (0). Any thread. */
 void dsmod_touch_ui(int shown);
 

@@ -19,6 +19,7 @@ mod coop;
 mod gamepad;
 mod input_map;
 mod launcher_ini;
+mod menu_changes;
 mod install;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -196,6 +197,9 @@ pub struct Settings {
     pub easy_mode: bool,
     pub omniroll: bool,
     pub mana_regen: bool,
+    /// Those of the four (as the page names them) that are on because the game's own menu turned them on, not the
+    /// player here: Play leaves them out of boss rush and co-op (menu_changes.rs PLAY).
+    pub menu_play: Vec<String>,
     /// Co-op: "off", "host" or "join" (DES_COOP; not with boss rush), and the host's join code or
     /// address for Join (DES_COOP_JOIN).
     pub coop: String,
@@ -289,6 +293,7 @@ impl Default for Settings {
             easy_mode: false,
             omniroll: false,
             mana_regen: false,
+            menu_play: Vec::new(),
             coop: "off".into(),
             coop_join: String::new(),
             ui_open: Vec::new(),
@@ -413,6 +418,13 @@ fn for_this_os(s: &mut Settings, os: platform::Os) {
     }
 }
 
+/// One writer of the settings at a time: held from reading them to write_settings' end. After state.game, never before it.
+fn settings_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The caller holds settings_lock.
 fn write_settings(s: &Settings) -> Result<(), String> {
     // Windows: what the player changed here goes into launcher.ini too, and nothing else
     if let Some(ini_path) = shared_ini(s) {
@@ -431,6 +443,55 @@ fn write_settings(s: &Settings) -> Result<(), String> {
     let tmp = p.with_extension("json.tmp");
     fs::write(&tmp, serde_json::to_string_pretty(s).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     fs::rename(&tmp, &p).map_err(|e| e.to_string())
+}
+
+/// What the player changed in the game's Settings menu goes into the settings (menu_changes.rs), while no game runs.
+/// Returns the settings that changed, as the page names them.
+fn take_menu_changes(state: &AppState) -> Option<serde_json::Map<String, serde_json::Value>> {
+    if !port_root(&load_settings_file())?.join(menu_changes::FILE).is_file() {
+        return None;
+    }
+    // the file is the game's while one runs (this launcher's, or any other). A slow question on some PCs: before the
+    // settings are read, and without their lock
+    let game = state.game.lock().unwrap();
+    if game.is_some() || process_running(platform::game_process()) {
+        return None;
+    }
+    let _writer = settings_lock();
+    let old = load_settings_file();
+    let root = port_root(&old)?;
+    let file = root.join(menu_changes::FILE);
+    let text = fs::read_to_string(&file).ok()?;
+    // Windows: Play reads launcher.ini in the port folder; the settings have to be written to the same one
+    let ini = match shared_ini(&old) {
+        Some(p) if p.parent().is_some_and(|d| canonical(d.into()) == canonical(root.clone())) => Some(launcher_ini::Ini::load_to_save(&p).ok()?),
+        None if platform::OS != platform::Os::Windows => None,
+        _ => return None,
+    };
+    let all: Features = FEATURE_MARKERS.iter().map(|m| m.to_string()).collect();
+    let extra = parse_env_lines(&old.extra_env);
+    // the choices themselves: what boss rush and co-op leave out counts too
+    let choices = Settings { menu_play: Vec::new(), ..old.clone() };
+    let own = menu_changes::Own::new(launch_env(&choices, None, &InputEnv::default(), &all), &extra, ini.as_ref());
+    let mut new = old.clone();
+    let left = menu_changes::absorb(platform::OS, &text, &own, &mut new)?;
+    let (a, b) = (serde_json::to_value(&old).ok()?, serde_json::to_value(&new).ok()?);
+    let changed: serde_json::Map<String, serde_json::Value> =
+        b.as_object()?.iter().filter(|(k, v)| a.get(k.as_str()) != Some(*v)).map(|(k, v)| (k.clone(), v.clone())).collect();
+    // the settings first: cut short in between, the lines go at the next look
+    if !changed.is_empty() {
+        write_settings(&new).ok()?;
+    }
+    let done = if left.is_empty() {
+        fs::remove_file(&file)
+    } else {
+        let tmp = file.with_extension("ini.tmp");
+        fs::write(&tmp, left).and_then(|_| fs::rename(&tmp, &file))
+    };
+    if let Err(e) = done {
+        eprintln!("[launcher] {}: {e}", file.display());
+    }
+    (!changed.is_empty()).then_some(changed)
 }
 
 fn parse_env_lines(text: &str) -> Vec<(String, String)> {
@@ -1322,6 +1383,8 @@ fn launch_env(s: &Settings, port: Option<&Path>, input: &InputEnv, features: &Fe
         set("PS3_STALL_SAMPLE", s.stall_sample_ms.clamp(50, 10_000).to_string());
     }
     env.extend(parse_env_lines(&s.extra_env));
+    let out = menu_changes::withheld(s, &env);
+    env.retain(|(k, _)| !out.contains(&k.as_str()));
     env
 }
 
@@ -1567,6 +1630,10 @@ fn windows_play_env(s: &Settings, root: &Path, tauri: Vec<(String, String)>) -> 
             Some(v) => env.push((k, v)),
             None => cleared.push(k),
         }
+    }
+    for k in menu_changes::withheld(s, &env) {
+        env.retain(|(x, _)| x != k);
+        cleared.push(k.into());
     }
     cleared.retain(|k| !env.iter().any(|(x, _)| x.eq_ignore_ascii_case(k)));
     Ok((env, cleared))
@@ -2245,13 +2312,26 @@ fn start_script(ui_lang: &str) -> String {
 }
 
 #[tauri::command]
-fn get_settings() -> Settings {
-    load_settings_file()
+async fn get_settings(app: AppHandle) -> Settings {
+    let load = move || {
+        take_menu_changes(&app.state::<AppState>());
+        load_settings_file()
+    };
+    tauri::async_runtime::spawn_blocking(load).await.unwrap_or_else(|_| load_settings_file())
+}
+
+/// The settings the game's Settings menu changed since the page last looked; None = none.
+#[tauri::command]
+async fn menu_changes(app: AppHandle) -> Option<serde_json::Map<String, serde_json::Value>> {
+    tauri::async_runtime::spawn_blocking(move || take_menu_changes(&app.state::<AppState>())).await.ok().flatten()
 }
 
 #[tauri::command]
 fn save_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
-    write_settings(&settings)?;
+    {
+        let _writer = settings_lock();
+        write_settings(&settings)?;
+    }
     sync_app_icon(&app);
     Ok(())
 }
@@ -2752,7 +2832,11 @@ fn start_install(app: AppHandle, state: State<'_, AppState>, inputs: install::In
     }
     fs::create_dir_all(data_root()).map_err(|e| format!("{}: {e}", data_root().display()))?;
     st.install = inputs;
-    write_settings(&st)?;
+    {
+        let _writer = settings_lock();
+        // read again: the checks above take a while
+        write_settings(&Settings { install: st.install.clone(), ..load_settings_file() })?;
+    }
     let mut cmd = install::command(&target, &checked)?;
     cmd.current_dir(data_root())
         .env("PATH", tool_path())
@@ -2793,6 +2877,7 @@ fn install_finished(state: State<'_, AppState>) -> Result<(), String> {
     if game_busy(&state) {
         return Err(BUSY.into());
     }
+    let _writer = settings_lock();
     let mut st = load_settings_file();
     let target = install_target(&st);
     if !resolve_builds(&target).ok {
@@ -3714,6 +3799,7 @@ pub fn run() {
             setup::setup_report_save,
             setup::setup_remember_key,
             get_settings,
+            menu_changes,
             save_settings,
             get_input_map,
             save_input_map,

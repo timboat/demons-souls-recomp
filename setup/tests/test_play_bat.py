@@ -74,6 +74,17 @@ class PlayBat(unittest.TestCase):
         rc, out = self.run_bat()
         self.assertEqual(rc, 0, out)
 
+    def test_the_rate_as_it_was_chosen(self):
+        """DES_FPS_ASKED, for the game's Settings menu (NOTES 497): before auto becomes a number."""
+        bat = os.path.join(self.d, 'asked.bat')
+        with open(bat, 'w', newline='\r\n') as f:
+            f.write('\n'.join(['@echo off'] + cut(play_lines(), 'set "DES_FPS_ASKED=', 'if "%DES_FPS%"=="" call :auto_fps')
+                              + ['echo %DES_FPS_ASKED%/%DES_FPS%', 'exit /b 0', ':auto_fps', 'set DES_FPS=50', 'exit /b 0']) + '\n')
+        for fps, want in (('', 'auto/50'), ('30', '30/30'), ('unlimited', 'unlimited/unlimited')):
+            env = dict(os.environ, DES_FPS=fps, DES_FPS_ASKED='old')
+            r = subprocess.run(['cmd', '/d', '/c', bat], capture_output=True, text=True, env=env, timeout=60)
+            self.assertEqual(r.stdout.strip(), want)
+
     def lock(self, pid):
         with open(os.path.join(self.d, 'logs', 'setup.lock'), 'w') as f:
             f.write(json.dumps({'op': 'build', 'pid': pid, 'start': round(time.time(), 3)}, separators=(',', ':')))

@@ -10,7 +10,7 @@ build:
 
 - texture packs and texture dumps, models, the frame-timing recorder
 - custom frame rates (60, 30 and unlimited only)
-- the F7, F8 and F9 keys: use the launcher's Easy mode and God mode boxes, or start with `DES_MODMENU=1` and press F10
+- the F7, F8 and F9 keys: use the game's Settings menu (F2, or Select held), the launcher's Easy mode and God mode boxes, or start with `DES_MODMENU=1` and press F10
 - keyboard and Xbox button icons: the game shows the PlayStation ones
 
 The internal resolution (360p to 4x) and the window's shape (4:3, 16:10, ...) are in, see

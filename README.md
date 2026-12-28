@@ -259,8 +259,13 @@ game window does not have the focus.
 | arrows | switch items | Enter / Backspace | Start / Select |
 | Esc or F1 | release the mouse | Alt+Enter / F11 | fullscreen |
 | F7 | Easy mode | F9 | god mode |
+| F2 (pad: hold Select) | Settings menu | | |
 
 - **Menus:** the mouse is a pointer (not on the Asian and Japanese discs without update 1.04): hover selects, left click confirms or switches a category tab, right click goes back, the wheel scrolls.
+- **Settings menu:** F2, or Select held for half a second (in the game's own menus a short press; on Android the MENU button),
+  changes the picture, frame rate, sound and QoL options while you play. The game does not pause. What needs a new start
+  says so. The choices are kept in `menu_settings.ini`, and the launcher takes them over once the game is closed.
+  `DES_SETTINGS_MENU=0` turns the menu off.
 - F7, F8 and F9 work in the Windows build (also through Proton). Native Linux: the launcher's Easy mode and God mode boxes.
 - **Button icons** (not in the native Linux build) follow what you used last: keys, or Xbox buttons for a controller (`LD_TEX_KBM`, `LD_TEX_PAD`
   to fix one).

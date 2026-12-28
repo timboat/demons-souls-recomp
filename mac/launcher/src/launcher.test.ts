@@ -17,7 +17,7 @@ const status = {
 };
 const settings = {
   uiLang: "", gameCopy: "random", coop: "off", coopJoin: "", randomHp: "", fps: "auto", extraEnv: "", portDir: "", display: "",
-  lutPath: "", mods: [], uiOpen: [], rebuildSteps: [], install: {}, aniso: 0, aa: "", sharpen: 0, gamma: 1, vibrance: 0, contrast: 1,
+  lutPath: "", mods: [], uiOpen: [], menuPlay: [], rebuildSteps: [], install: {}, aniso: 0, aa: "", sharpen: 0, gamma: 1, vibrance: 0, contrast: 1,
   vignette: 0, grain: 0, lutStrength: 1, mouseSens: 1, mouseDeadzone: 0, rumbleStrength: 100, saveBackupsKeep: 10, jobs: 0,
 };
 const answers: Record<string, unknown> = {
@@ -38,7 +38,13 @@ vi.mock("@tauri-apps/api/core", () => ({
     return cmd in answers ? Promise.resolve(answers[cmd]) : Promise.reject(new Error(cmd));
   },
 }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: () => Promise.resolve(() => {}) }));
+const listeners: Record<string, (e: { payload: unknown }) => void> = {};
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (name: string, f: (e: { payload: unknown }) => void) => {
+    listeners[name] = f;
+    return Promise.resolve(() => {});
+  },
+}));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: () => Promise.resolve(false), open: () => Promise.resolve(null), save: () => Promise.resolve(null) }));
 
 const wait = (ms = 50) => new Promise((r) => setTimeout(r, ms));
@@ -74,6 +80,106 @@ describe("the launcher", () => {
     ];
     await main;
     await wait(200);
+  });
+
+  it("takes over what the game's Settings menu changed once the game has closed, and keeps it when saving", async () => {
+    answers.menu_changes = { fps: "30", aa: "smaa" };
+    listeners["game-exit"]({ payload: 0 });
+    await wait();
+    expect([byId("fps-rate").value, byId("aa").value]).toEqual(["30", "smaa"]);
+    expect(byId("home-msg").textContent).toContain("Settings menu");
+    // nothing new: nothing changes, and the next save has the taken values
+    answers.menu_changes = null;
+    window.dispatchEvent(new Event("focus"));
+    await wait();
+    change("coop", "off");
+    await wait(400);
+    expect(argsOf("save_settings")!.settings).toMatchObject({ fps: "30", aa: "smaa" });
+    change("fps-rate", "auto");
+    change("aa", "");
+    await wait(400);
+    delete answers.menu_changes;
+  });
+
+  it("keeps what the player changes while the game's Settings menu is being read, and saves both", async () => {
+    let answer = (_: unknown) => {};
+    const slow = () => (answers.menu_changes = new Promise((r) => (answer = r)));
+    slow();
+    window.dispatchEvent(new Event("focus"));
+    change("fps-rate", "60");
+    calls.length = 0;
+    answer({ fps: "30", aa: "smaa" }); // before the click's own save
+    await wait();
+    expect([byId("fps-rate").value, byId("aa").value]).toEqual(["60", "smaa"]);
+    expect(argsOf("save_settings")!.settings).toMatchObject({ fps: "60", aa: "smaa" });
+    // a save that ran meanwhile had the old values of the menu's rows
+    await wait(400);
+    slow();
+    window.dispatchEvent(new Event("focus"));
+    change("coop", "off");
+    await wait(400);
+    calls.length = 0;
+    answer({ aa: "fxaa" });
+    await wait();
+    expect(argsOf("save_settings")!.settings).toMatchObject({ fps: "60", aa: "fxaa" });
+    // nothing changed here: nothing to save
+    answers.menu_changes = { aa: "" };
+    calls.length = 0;
+    window.dispatchEvent(new Event("focus"));
+    await wait(400);
+    expect(calls.map((c) => c[0])).not.toContain("save_settings");
+    answers.menu_changes = null;
+    change("fps-rate", "auto");
+    await wait(400);
+    delete answers.menu_changes;
+  });
+
+  it("saves a change that still waits before the game's Settings menu is read", async () => {
+    answers.menu_changes = null;
+    change("fps-rate", "60");
+    calls.length = 0;
+    window.dispatchEvent(new Event("focus"));
+    await wait();
+    expect(calls.map((c) => c[0]).filter((c) => c === "save_settings" || c === "menu_changes")).toEqual(["save_settings", "menu_changes"]);
+    expect(calls[0][1]!.settings).toMatchObject({ fps: "60" });
+    change("fps-rate", "auto");
+    await wait(400);
+    delete answers.menu_changes;
+  });
+
+  it("knows the gameplay options the game's menu turned on, until the player changes them here", async () => {
+    const saved = () => argsOf("save_settings")!.settings as Record<string, unknown>;
+    const flip = (id: string) => {
+      byId<HTMLInputElement>(id).checked = !byId<HTMLInputElement>(id).checked;
+      byId(id).dispatchEvent(new Event("change"));
+    };
+    answers.menu_changes = { godMode: true, omniroll: true, menuPlay: ["godMode", "omniroll"] };
+    window.dispatchEvent(new Event("focus"));
+    await wait();
+    answers.menu_changes = null;
+    flip("easy-mode");
+    await wait(400);
+    expect(saved()).toMatchObject({ godMode: true, easyMode: true, menuPlay: ["godMode", "omniroll"] });
+    flip("god-mode");
+    flip("god-mode");
+    flip("omniroll");
+    flip("easy-mode");
+    await wait(400);
+    expect(saved()).toMatchObject({ godMode: true, omniroll: false, menuPlay: [] });
+    flip("god-mode");
+    // turned on here while the menu's answer was on its way: the player's own
+    let answer = (_: unknown) => {};
+    await wait(400);
+    answers.menu_changes = new Promise((r) => (answer = r));
+    window.dispatchEvent(new Event("focus"));
+    flip("god-mode");
+    answer({ godMode: true, manaRegen: true, menuPlay: ["godMode", "manaRegen"] });
+    await wait(400);
+    expect(saved()).toMatchObject({ godMode: true, manaRegen: true, menuPlay: ["manaRegen"] });
+    delete answers.menu_changes;
+    flip("god-mode");
+    flip("mana-regen");
+    await wait(400);
   });
 
   it("reads the status again after Co-op is changed", async () => {
@@ -267,6 +373,18 @@ describe("persist", () => {
     persist();
     await wait();
     expect([saves.mock.calls.length, after.mock.calls.length]).toEqual([1, 1]);
+  });
+
+  it("saves at once when asked, and not again later", async () => {
+    const [saves, after] = [vi.fn(async () => {}), vi.fn()];
+    const persist = createSaver(saves, () => {}, 20);
+    expect(persist.flush()).toBeUndefined(); // nothing waits
+    expect(saves).not.toHaveBeenCalled();
+    persist(after);
+    await persist.flush();
+    expect([saves.mock.calls.length, after.mock.calls.length]).toEqual([1, 1]);
+    await wait(40);
+    expect(saves).toHaveBeenCalledTimes(1);
   });
 });
 

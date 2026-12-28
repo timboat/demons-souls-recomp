@@ -69,8 +69,10 @@ public class DeSActivity extends SDLActivity {
      *  side adds the chord and the MARK button, the thermal and battery readings, and the run's device info. False again
      *  once the recording has ended. */
     static volatile boolean sPerfRec;
-    /** DES_MODMENU is on: the touch controls get a MENU button. */
+    /** DES_MODMENU is on: the touch controls get a MOD button. */
     static volatile boolean sModMenu;
+    /** The game's Settings menu is there (DES_SETTINGS_MENU is not 0): the touch controls get a MENU button. */
+    static volatile boolean sSettingsMenu;
     /** Returns 0 before the recorder starts, 1 while it runs, 2 when it was stopped, 3 when it could not write its files. */
     static native int nativePerfEnv(int status, float headroom, int battC10, int battPct, int plugged, int lowMem, int availMb);
     static native void nativePerfMark(int src);   // 1 chord, 2 touch button
@@ -84,6 +86,7 @@ public class DeSActivity extends SDLActivity {
         sPerfRec = readIniValue("DES_PERF_REC", "").startsWith("1");
         final String mm = readIniValue("DES_MODMENU", "");
         sModMenu = !mm.isEmpty() && !mm.equals("0") && !readIniValue("DES_BOSS_RUSH", "").equals("1");
+        sSettingsMenu = !readIniValue("DES_SETTINGS_MENU", "1").equals("0");
         if (sModMenu) installFont();
         super.onCreate(savedInstanceState);
         // A game: the screen stays on while it is in front (no lock in the middle of a fight or a test run).

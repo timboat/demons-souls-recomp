@@ -167,6 +167,7 @@ and writes its own map, `cache/launcher_input.toml`, before each Play):
 | arrows | d-pad |
 | Return | Start |
 | Backspace | Select |
+| F2 or Cmd+, | Settings menu |
 
 Esc or Cmd releases the mouse.
 
