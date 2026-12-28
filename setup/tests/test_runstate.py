@@ -74,7 +74,7 @@ class Stale(Tree):
         for n in runstate.PLAY_STALE_PATCHES:
             touch(self.root, 'patches', n, data=n.encode())
             touch(self.root, 'port', 'build_opt', 'built', n, data=n.encode())
-        touch(self.root, 'port', 'build_opt', 'DemonsSoulsRecomp.exe' if os.name == 'nt' else 'DemonsSoulsRecomp')
+        touch(self.root, 'port', 'build_opt', 'DemonsSoulsRecomp' if sys.platform == 'darwin' else 'DemonsSoulsRecomp.exe')
 
     def test_current_build(self):
         self.build()
