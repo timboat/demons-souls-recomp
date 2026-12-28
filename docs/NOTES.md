@@ -7816,7 +7816,8 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - Now such a texture is RGBA8 and each upload is unpacked on the CPU (rsx_bc_decode.h, in vk_eng_texture_upload). The crossbar is the view's, on the same four channels. Nothing changes where the chip has the formats. Log: `DXT textures unpacked on the CPU`.
     - Memory: 4 to 8 times the DXT size, and the engine kept up to 1024 textures, those of areas long left too. New hook texture_mem_over: over PS3_VK_BC_MB (768) MB the engine lets go, before it makes a new texture, what no frame used for 120 frames, the longest unused first.
     - PS3_VK_BC=0 takes this path on a chip that has DXT, to test it.
-    - Tested: libs/video/tests/test_bc_decode.c (now in mac/tests), 1024x1024 random blocks of each kind against Pillow's decoder (at most 1 of 255 apart, rounding), test_rsx_draw_engine.c with the limit (241 checks). NOT tested: on a Mali phone; how much longer loading takes there.
+    - Tested: libs/video/tests/test_bc_decode.c (now in mac/tests), 1024x1024 random blocks of each kind against Pillow's decoder (at most 1 of 255 apart, rounding), test_rsx_draw_engine.c with the limit (241 checks). NOT tested: on a Mali phone.
+    - AYN Thor with PS3_VK_BC=0 (1-1, 4-1, 3-1, back to 1-1 at 30 fps, one run each): the pictures match the normal ones. Graphics memory at the end 1120 MB normal, 1699 MB unpacked, 1385 MB with PS3_VK_BC_MB=100. One stall of 120 to 300 ms when a world appears (normal 60 to 74 ms); standing 29.5 fps in all three.
     - The same player had no sound in the game and parts of the map that came seconds late. Not explained: no log. The release has neither the audio watchdog of 325 nor the later work on new shaders.
 
 494. **macOS: two memory leaks, and the first check of this version on a Mac (2026-12-27; M2 Pro, 16 GB, macOS 26.6.2, by the Mac's own session).** Numbers 492 and 493 belong to the Steam Deck's work.

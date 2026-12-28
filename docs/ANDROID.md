@@ -50,7 +50,7 @@ driver "PowerVR D-Series Vulkan Driver" 25.3@6908880 (conformance 1.4.5.0).
   Valley -- figures that include what the NVIDIA driver maps into the process.)
 - `textureCompressionBC` is false, BC1/2/3 are sampleable per format: DXT textures on. No depthBounds.
 - A chip without BC1/2/3 (Mali): the textures are unpacked on the CPU into RGBA8 (NOTES fix 491; before that they were pink).
-  `PS3_VK_BC_MB` (768) limits the memory they keep. Not yet run on a Mali phone.
+  `PS3_VK_BC_MB` (768) limits the memory they keep. Run on the Thor with `PS3_VK_BC=0`, not yet on a Mali phone.
 - In game (a save pushed from the PC, loaded through the menus; the Tutorial, Boletaria's tunnel, standing):
   29.2-30.0 fps over 2 minutes, 240-290 draws a frame, game time 0.97-1.00 s per real second; VmHWM 712 MB
   (733 MB in an earlier run). Every hitch of 100 ms or more was a one-draw loading-screen frame. Thermal
