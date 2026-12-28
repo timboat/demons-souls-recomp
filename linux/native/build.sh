@@ -258,7 +258,7 @@ for s in $steps; do
       mkdir -p "$DES_BUILD/built"
       cp "$DES_ROOT"/patches/ps3recomp-local.patch "$DES_ROOT"/patches/lifted-code*.patch "$DES_BUILD/built/"
       updated=; if [ -f "$DES_ROOT/port/.update_pending" ]; then updated=1; fi
-      rm -f "$DES_ROOT/port/.update_pending"
+      rm -f "$DES_ROOT/port/.update_pending" "$DES_ROOT/update_pending.txt"   # the second one is setup/run.py's
     fi
     # The keyboard / mouse button icons, from this copy of the game (NOTES fixes 91, 134). Never stops the
     # build: without them the game shows the PS3 buttons.
