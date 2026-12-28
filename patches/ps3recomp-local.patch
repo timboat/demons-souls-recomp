@@ -55327,7 +55327,7 @@ index 4b7df8c5..e74674e3 100644
  
  #endif /* PS3_LOG_H */
 diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
-index 5fc5020..9d04e1a 100644
+index 5fc5020..7842473 100644
 --- a/runtime/spu/spu_channels.c
 +++ b/runtime/spu/spu_channels.c
 @@ -12,12 +12,20 @@
@@ -56751,7 +56751,7 @@ index 5fc5020..9d04e1a 100644
          SPU_EVENT_SET(ctx, 0x400u);
      }
  }
-@@ -1147,13 +1829,76 @@ static int spu_ch_ready(spu_context* ctx, uint32_t channel)
+@@ -1147,13 +1829,74 @@ static int spu_ch_ready(spu_context* ctx, uint32_t channel)
      }
  }
  
@@ -56801,20 +56801,18 @@ index 5fc5020..9d04e1a 100644
 +        __atomic_fetch_add(&ctx->lr_seq, 1, __ATOMIC_SEQ_CST);
 +        spu_lr_seq_wake(ctx, locked);
 +    }
-+#if defined(__linux__)
-+    /* fix 461: no condition variable there yet means that nobody ever slept on it (spu_ch_wait makes it on its first
-+     * sleep), so there is nobody to wake and none is made here. A thread on its way into that first sleep is missed
-+     * as before: the wake takes no lock that the sleeper holds, and spu_ch_wait looks again every 10 ms. */
-+    if (ps3_wake_fast() && !__atomic_load_n(&ctx->ch_wait_cv, __ATOMIC_SEQ_CST)) return;
-+#elif defined(__APPLE__)
-+    /* fix 494: the same rule on the Mac, where the wake was also a leak: it makes the condition variable (128 bytes)
-+     * on first use, and most contexts woken here are short-lived job contexts on the stack (spurs_job.c,
-+     * spu_lifted_job.h), cleared by the next spu_context_init and never destroyed: 113 MB after half an hour.
-+     * DES_MAC_WAKE_ALWAYS=1 makes one on every wake again. */
++#if defined(__linux__) || defined(__APPLE__)
++    /* fix 461, 494, 496: no condition variable there yet means that nobody ever slept on it (spu_ch_wait makes it on
++     * its first sleep), so there is nobody to wake and none is made here. A thread on its way into that first sleep is
++     * missed as before: the wake takes no lock that the sleeper holds, and spu_ch_wait looks again every 10 ms.
++     * Making one here was a leak: most contexts woken are short-lived job contexts on the stack (spurs_job.c,
++     * spu_lifted_job.h), cleared by the next spu_context_init and never destroyed: 4 MB a minute on a Steam Deck.
++     * On Windows a condition variable is one pointer without memory of its own. DES_CH_WAKE_ALWAYS=1: one on every
++     * wake again. */
 +    static int s_wake_always = -1;
 +    if (__builtin_expect(s_wake_always < 0, 0)) {
-+        const char* e = getenv("DES_MAC_WAKE_ALWAYS");
-+        s_wake_always = e && *e == '1';
++        const char* v = getenv("DES_CH_WAKE_ALWAYS");
++        s_wake_always = v && *v == '1';
 +    }
 +    if (!s_wake_always && !__atomic_load_n(&ctx->ch_wait_cv, __ATOMIC_SEQ_CST)) return;
 +#endif
@@ -56829,7 +56827,7 @@ index 5fc5020..9d04e1a 100644
  
  /* PS3_FTRACE: when this SPU thread last left a blocking wait. The time between
   * two waits is a busy span, tagged with the lifted image and the SPURS workload
-@@ -1217,6 +1962,670 @@ static void spu_ch_wait(spu_context* ctx, uint32_t channel, const char* op)
+@@ -1217,6 +1960,670 @@ static void spu_ch_wait(spu_context* ctx, uint32_t channel, const char* op)
      ctx->status = SPU_STATUS_RUNNING;
  }
  
@@ -57500,7 +57498,7 @@ index 5fc5020..9d04e1a 100644
  /* ===========================================================================
   * Channel read (returns value in the preferred word slot)
   * ===========================================================================*/
-@@ -1234,6 +2643,40 @@ u128 spu_rdch(spu_context* ctx, uint32_t channel)
+@@ -1234,6 +2641,40 @@ u128 spu_rdch(spu_context* ctx, uint32_t channel)
       * raise above), but only block it when the SPU has actually enabled events
       * (event_mask != 0) -- a masked-off read must return 0 immediately, not
       * park forever. RdInMbox/RdSigNotify park on their PPU producers. */
@@ -57541,7 +57539,7 @@ index 5fc5020..9d04e1a 100644
      if (channel == SPU_RdInMbox || channel == SPU_RdSigNotify1 || channel == SPU_RdSigNotify2)
          spu_ch_wait(ctx, channel, "rdch");
      else if (channel == SPU_RdEventStat && ctx->event_mask != 0)
-@@ -1298,7 +2741,21 @@ u128 spu_rdch(spu_context* ctx, uint32_t channel)
+@@ -1298,7 +2739,21 @@ u128 spu_rdch(spu_context* ctx, uint32_t channel)
          break;
      }
      case SPU_RdEventMask:   v = ctx->event_mask;                        break;
@@ -57564,7 +57562,7 @@ index 5fc5020..9d04e1a 100644
      /* CBEA 9.8: numeric bit 0 is interrupt-enable, independent of run status.
       * This runtime models nonisolated SPUs, so the isolation bit stays clear. */
      case SPU_RdMachStat:    v = ctx->int_enable & 1u; break;
-@@ -1789,7 +3246,58 @@ static void spu_dcache_shadow_stats(void)
+@@ -1789,7 +3244,58 @@ static void spu_dcache_shadow_stats(void)
                  __atomic_load_n(&s_dcache_misses, __ATOMIC_RELAXED),
                  __atomic_load_n(&s_dcache_shadow_bad, __ATOMIC_RELAXED));
  }
@@ -57623,7 +57621,7 @@ index 5fc5020..9d04e1a 100644
  {
      const int mode = spu_dcache_mode();
      if (!mode || !ctx) return spu_lifted_lookup_full(ctx, lsa);
-@@ -1887,14 +3395,35 @@ static int spu_ovl_ea_known(uint32_t ea)
+@@ -1887,14 +3393,35 @@ static int spu_ovl_ea_known(uint32_t ea)
      return 1;   /* full (cannot happen): never filter */
  }
  
@@ -57660,7 +57658,7 @@ index 5fc5020..9d04e1a 100644
      }
  }
  
-@@ -2067,11 +3596,13 @@ static int spu_taskset_resident_image(const spu_context* ctx)
+@@ -2067,11 +3594,13 @@ static int spu_taskset_resident_image(const spu_context* ctx)
  void spu_overlay_register_sig(const uint8_t sig[16], int image_id)
  {
      if (s_ovl_src_count < SPU_OVL_SRC_MAX) {
@@ -57675,7 +57673,7 @@ index 5fc5020..9d04e1a 100644
      }
  }
  
-@@ -2083,13 +3614,14 @@ void spu_overlay_register_sig(const uint8_t sig[16], int image_id)
+@@ -2083,13 +3612,14 @@ void spu_overlay_register_sig(const uint8_t sig[16], int image_id)
   * keeps in its own data can be lifted. A body larger than one DMA arrives as
   * consecutive GETs (contiguous EA and LS); those are appended to the same
   * file. One file per source EA: ovl_<ea>.bin. */
@@ -57694,7 +57692,7 @@ index 5fc5020..9d04e1a 100644
      static uint32_t s_seen[256]; static unsigned s_n;
      static SPU_TLS uint32_t t_src, t_next_ea, t_next_lsa;
      FILE* f = NULL; char path[512];
-@@ -2115,7 +3647,9 @@ static void spu_ovl_dump(spu_context* ctx, uint32_t ea, uint32_t lsa, const uint
+@@ -2115,7 +3645,9 @@ static void spu_ovl_dump(spu_context* ctx, uint32_t ea, uint32_t lsa, const uint
  void spu_lockguard_check(spu_context* ctx, uint32_t ea, const uint8_t* src, uint32_t size, const char* what)
  {
      static int64_t s_g = -2;
@@ -57705,7 +57703,7 @@ index 5fc5020..9d04e1a 100644
      if (s_g < 0 || !vm_base) return;
      uint32_t g = (uint32_t)s_g;
      if (g < ea || g + 4 > ea + size) return;
-@@ -2148,6 +3682,7 @@ void spu_overlay_note_get(spu_context* ctx, uint32_t ea, const uint8_t* ls, uint
+@@ -2148,6 +3680,7 @@ void spu_overlay_note_get(spu_context* ctx, uint32_t ea, const uint8_t* ls, uint
          }
      }
      int nsrc = __atomic_load_n(&s_ovl_src_count, __ATOMIC_ACQUIRE);
@@ -57713,7 +57711,7 @@ index 5fc5020..9d04e1a 100644
      if (size < 512 && !spu_ovl_ea_known(ea)) return;
      for (int i = 0; i < nsrc; i++) {
          const spu_ovl_src* o = &s_ovl_src[i];
-@@ -2275,9 +3810,8 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
+@@ -2275,9 +3808,8 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
       * the real task entry -- so image 22 cannot halt on the first one. But a task
       * that has since done work and calls EXIT again means it: returning there makes
       * it re-enter and spin (observed: 6x num=0 from link 0x26E18 once the task is
@@ -57725,7 +57723,7 @@ index 5fc5020..9d04e1a 100644
      if (num == 0 && ctx->image_id == 22 && !getenv("YDKJ_CRI_EXIT_HALT")) {
          if (s_exit_seen++ == 0) { ctx->gpr[3]._u32[0] = 0; return; }   /* bootstrap */
          { static int _n = 0; if (PS3_LOG_FIRST(_n, 8))
-@@ -2372,6 +3906,27 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
+@@ -2372,6 +3904,27 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
          ctx->gpr[3]._u32[0] = 0;
          return;
      }
@@ -57753,7 +57751,7 @@ index 5fc5020..9d04e1a 100644
      /* EXIT(0, cri bootstrap)/YIELD(1)/POLL(3)/RECV_WKL_FLAG(4):
       * report success and resume (return -> lifted caller continues at its link). */
      ctx->gpr[3]._u32[0] = 0;
-@@ -2600,8 +4155,39 @@ static int spu_smc_microstep(spu_context* ctx)
+@@ -2600,8 +4153,39 @@ static int spu_smc_microstep(spu_context* ctx)
      return 0;
  }
  
@@ -57793,7 +57791,7 @@ index 5fc5020..9d04e1a 100644
      /* Real SPU bi/bisl mask the target to the 256 KB local store; the high bits
       * of a computed pointer (e.g. a packed handle like 0x7a028803) are ignored.
       * Without this, any indirect branch through such a value fails the lookup
-@@ -3316,4 +4902,15 @@ void spu_trace_rt(spu_context* ctx, uint32_t rt)
+@@ -3316,4 +4900,15 @@ void spu_trace_rt(spu_context* ctx, uint32_t rt)
  
  #ifdef __cplusplus
  }

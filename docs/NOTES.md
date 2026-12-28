@@ -7832,7 +7832,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
 
 494. **macOS: two memory leaks, and the first check of this version on a Mac (2026-12-27; M2 Pro, 16 GB, macOS 26.6.2, by the Mac's own session).**
     - Leak 1, 88 MB in half an hour: texture2DDescriptorWithPixelFormat: returns an autoreleased object, and the RSX FIFO thread has no autorelease pool. mtl_tex2d_desc (rsx_metal_backend.m) makes one that ARC frees; all 18 places use it.
-    - Leak 2, 113 MB in half an hour: every spu_ch_wake made a condition variable, also for job contexts on the stack that nobody destroys. The Mac now has Linux's rule of 461: none there means nobody slept, so nothing is made. DES_MAC_WAKE_ALWAYS=1 = as before.
+    - Leak 2, 113 MB in half an hour: every spu_ch_wake made a condition variable, also for job contexts on the stack that nobody destroys. The Mac now has Linux's rule of 461: none there means nobody slept, so nothing is made. DES_CH_WAKE_ALWAYS=1 = as before (DES_MAC_WAKE_ALWAYS until 496).
     - 32 minutes, 16 warps through six worlds: 1327 MB at the start and 1896 at the end before, 1158 and 1670 after; laps 2 and 3 added 87 MB before, 19 after. Mean 59.9 fps.
     - Against v2026.12.17 on the same route (Nexus, Tutorial, 4-1, 1-1; at 1x and 2x): both at 60 fps, the same pictures; the seam in the HUD bars at 2x (337/361) is gone. PLAY, boss rush and randomiser start from the launcher.
     - Tests: test_nv308a_inline did not link on a Mac (mac/tests/coh_ppu_stub.c). setup/tests/test_linux_launcher.py is now test_launcher_window.py: mac/tests has a file of the old name, and unittest discover took the wrong one.
@@ -7843,4 +7843,9 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - A copy from a release ZIP updates on the Updates page (release.rs: setup/run.py update, then the build); before, the page knew only git.
     - The installer fits a Steam Deck's screen, needs no keyboard, names every disc, and copes with half-made containers, Bazzite, Silverblue and Fedora's FFmpeg.
     - Play shows a progress bar while a translation goes into the game (Arabic takes 5 to 6 minutes on a Deck, almost all of it the title movie).
-    - Checked on the Deck: install from the disc image in 18 minutes; an update from a stand-in release; 32 minutes through five worlds at 59 to 60 fps. The game's memory still grew by about 4 MB a minute in the second lap: cause not known. NOT tested: a real GitHub release, a download cut off half-way.
+    - Checked on the Deck: install from the disc image in 18 minutes; an update from a stand-in release; 32 minutes through five worlds at 59 to 60 fps. The game's memory still grew by about 4 MB a minute in the second lap: see 496. NOT tested: a real GitHub release, a download cut off half-way.
+
+496. **Native Linux: the game's memory grew by 3 to 4 MB a minute (2026-12-28, found on a Steam Deck by that machine's own session).**
+    - The Mac's leak 2 (494) was on Linux too. The rule of 461 (no condition variable there = nobody slept, make none) held only with DES_WAKE_FAST=1, which is off on Linux. Standing still for 150 s: 10.9 MB more, all but 0.01 of it 118,989 blocks from the wake in spu_ch_wake.
+    - The rule now holds on Linux, Android and macOS whatever DES_WAKE_FAST says; the rest of WAKE_FAST stays off on Linux. DES_CH_WAKE_ALWAYS=1 = as before. Windows never had it.
+    - Checked before the change: with DES_WAKE_FAST=1 the memory stood still at 49.51 MB for a minute, at 60 fps. Android had the rule since 461.
