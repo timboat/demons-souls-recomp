@@ -35,6 +35,16 @@ interface UpdateInfo {
   rebuildNeeded: boolean;
   builtAt: number;
   app: AppUpdate;
+  /** Linux, a copy from a release ZIP: the newest release (null = not asked yet). */
+  release: Release | null;
+  fromZip: boolean;
+}
+interface Release {
+  current: string;
+  latest: string;
+  available: boolean;
+  notes: string;
+  error: string | null;
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -47,7 +57,9 @@ let opts: {
   canRebuild: () => boolean;
   rebuild: () => void;
   pull: () => void;
+  release: () => void;
 };
+let release: Release | null = null; // kept over the later checks that do not ask the network
 
 const date = (s: number) => (s ? new Date(s * 1000).toLocaleString(lang()) : "?");
 
@@ -59,6 +71,7 @@ export async function refreshUpdates(net: boolean) {
   try {
     info = await invoke<UpdateInfo>("check_updates", { online: net });
     online = online || net;
+    if (net) release = info.release;
   } catch {
     info = null;
   }
@@ -84,6 +97,14 @@ export function renderUpdates() {
   const s = info?.sources;
   if (!info || !s) {
     src.append(line("small muted", t(checking ? "update.checking" : "update.notChecked")));
+  } else if (info.fromZip) {
+    if (!release) src.append(line("small muted", t(checking ? "update.checking" : "update.notChecked")));
+    else if (release.error) src.append(line("small warn-text", t("update.relFailed", { e: release.error })));
+    else if (release.available) {
+      src.append(line("warn-text", t("update.relNew", { v: release.latest, cur: release.current })));
+      if (release.notes) src.append(line("update-notes", release.notes));
+    } else src.append(line("ok-text", t("update.relCurrent", { cur: release.current })));
+    if (info.rebuildNeeded) src.append(line("warn-text", t("update.rebuildShort")));
   } else if (!s.git) {
     src.append(line("small muted", t("update.noGit")));
   } else {
@@ -99,6 +120,10 @@ export function renderUpdates() {
   const pull = $<HTMLButtonElement>("src-pull");
   pull.classList.toggle("hidden", !(s?.behind && !s.dirty));
   pull.disabled = opts.busy();
+  const relNews = !!info?.fromZip && !!release?.available;
+  const rel = $<HTMLButtonElement>("rel-install");
+  rel.classList.toggle("hidden", !relNews);
+  rel.disabled = opts.busy();
   const rb = $<HTMLButtonElement>("src-rebuild");
   rb.classList.toggle("hidden", !info?.rebuildNeeded);
   rb.disabled = !opts.canRebuild();
@@ -114,11 +139,12 @@ export function renderUpdates() {
   else app.append(line("ok-text", t("update.appUpToDate", { cur: a.current })));
   $("app-open").classList.toggle("hidden", !a?.newer || !a.url);
   // nothing to check automatically: no checkout and no releases
-  $("update-auto-row").classList.toggle("hidden", !!info && !s?.git && !!a?.disabled);
+  $("update-auto-row").classList.toggle("hidden", !!info && !s?.git && !info.fromZip && !!a?.disabled);
 
   // Home: one bar for whatever is new
   const news: string[] = [];
   if (s?.behind) news.push(t("update.behind", { n: s.behind, up: s.upstream }));
+  if (relNews) news.push(t("update.relNew", { v: release!.latest, cur: release!.current }));
   if (info?.rebuildNeeded) news.push(t("update.rebuildShort"));
   if (a?.newer) news.push(t("update.newRelease", { v: a.latest ?? "", cur: a.current }));
   $("home-update").classList.toggle("hidden", !news.length);
@@ -129,6 +155,7 @@ export function initUpdates(o: typeof opts) {
   opts = o;
   $("update-check").addEventListener("click", () => refreshUpdates(true));
   $("src-pull").addEventListener("click", () => opts.pull());
+  $("rel-install").addEventListener("click", () => opts.release());
   $("src-rebuild").addEventListener("click", () => opts.rebuild());
   $("app-open").addEventListener("click", () => info?.app.url && invoke("open_url", { url: info.app.url }));
   $("home-update-go").addEventListener("click", () => {

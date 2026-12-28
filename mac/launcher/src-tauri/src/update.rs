@@ -7,7 +7,8 @@
 //!   changes of its own is left to the player). The builds are "older than
 //!   the sources" when the newest commit touching what goes into them
 //!   (project/, patches/, setup/, tools/, mac/) is newer than the build.
-//!   A folder that is not a git checkout just says so.
+//!   A folder that is not a git checkout just says so (on Linux a release ZIP's copy updates
+//!   through release.rs).
 //! - **The launcher.** The newest GitHub release of `REPO` against this build's
 //!   version. The launcher has no release page yet, so `REPO` is `None` and the
 //!   card says the check is off, with no network access for it. Set it when

@@ -29,20 +29,21 @@ export class RebuildProgress {
   cancelled = false;
   started = 0;
   /** "rebuild", "install" (Home's Install the game: every step), or "pull"
-   * for Updates > Get the new sources (no steps). */
-  kind: "rebuild" | "install" | "pull" = "rebuild";
+   * for Updates > Get the new sources, "release" for Install the new version (no steps). */
+  kind: "rebuild" | "install" | "pull" | "release" = "rebuild";
   /** The "ERROR: ..." lines the scripts printed. */
   errors: string[] = [];
 
-  reset(only: string[] = [], kind: "rebuild" | "install" | "pull" = "rebuild") {
+  reset(only: string[] = [], kind: "rebuild" | "install" | "pull" | "release" = "rebuild") {
     this.kind = kind;
     this.log = [];
     this.errors = [];
     this.cancelled = false;
     this.started = Date.now();
+    const noSteps = kind === "pull" || kind === "release";
     const want = (id: StepId) =>
-      kind === "install" || id === "deps" || id === "venv" ? kind !== "pull" : !INSTALL_ONLY.includes(id) && (!only.length || only.includes(id));
-    this.steps = kind === "pull" ? [] : STEP_IDS.filter(want).map((id) => ({ id, state: "pending", start: 0, secs: 0 }));
+      kind === "install" || id === "deps" || id === "venv" ? !noSteps : !INSTALL_ONLY.includes(id) && (!only.length || only.includes(id));
+    this.steps = noSteps ? [] : STEP_IDS.filter(want).map((id) => ({ id, state: "pending", start: 0, secs: 0 }));
   }
 
   /** The step that is running, or the one that failed. */

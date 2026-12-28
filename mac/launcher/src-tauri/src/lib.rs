@@ -27,6 +27,7 @@ mod paths;
 mod platform;
 mod play_shortcut;
 mod proto;
+mod release;
 mod report;
 mod runs;
 mod runner;
@@ -2978,6 +2979,10 @@ pub struct UpdateInfo {
     rebuild_needed: bool,
     built_at: u64,
     app: update::AppUpdate,
+    /// Linux, a copy from a release ZIP (no git): the newest release; None = not asked (offline).
+    release: Option<release::Release>,
+    /// ... and that this copy updates that way.
+    from_zip: bool,
 }
 
 #[tauri::command]
@@ -2988,16 +2993,18 @@ async fn check_updates(online: bool) -> UpdateInfo {
         let b = root.as_deref().map(resolve_builds);
         let sources = root.as_deref().map(|r| update::sources(r, online)).unwrap_or_default();
         let built_at = b.as_ref().map_or(0, |b| b.built_at);
-        let rebuild_needed = built_at > 0 && sources.sources_time > built_at;
+        let rebuild_needed = built_at > 0 && (sources.sources_time > built_at || root.as_deref().is_some_and(release::pending));
+        let from_zip = root.as_deref().is_some_and(release::applies);
+        let release = root.as_deref().filter(|_| online && from_zip).map(release::check);
         let app = if online {
             update::check_app(env!("CARGO_PKG_VERSION"))
         } else {
             update::AppUpdate { current: env!("CARGO_PKG_VERSION").into(), ..Default::default() }
         };
-        UpdateInfo { sources, rebuild_needed, built_at, app }
+        UpdateInfo { sources, rebuild_needed, built_at, app, release, from_zip }
     })
     .await
-    .unwrap_or(UpdateInfo { sources: Default::default(), rebuild_needed: false, built_at: 0, app: Default::default() })
+    .unwrap_or(UpdateInfo { sources: Default::default(), rebuild_needed: false, built_at: 0, app: Default::default(), release: None, from_zip: false })
 }
 
 /// "Get the new sources": git pull --ff-only in the port folder, streamed as rebuild-line /
@@ -3731,6 +3738,7 @@ pub fn run() {
             game_status,
             check_updates,
             pull_sources,
+            release::install_release,
             check_prereqs,
             install_clt,
             install_brew_deps,

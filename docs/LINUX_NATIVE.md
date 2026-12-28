@@ -234,6 +234,8 @@ and **More -> Installed mods...**. The logic is `linux/native/launcher_data.py`,
 - Update: a git clone installs with `git pull --ff-only`; a release ZIP copy installs with
   `setup/run.py update --install` (which makes the `.venv` the setup's tools use and downloads the release); both
   are followed by the toolkit, lift and build steps. The check is `setup/run.py update --check`.
+  The shared launcher window does the same for a release ZIP copy (Updates → Install the new version;
+  `mac/launcher/src-tauri/src/release.rs`).
 
 What the Tk launcher does **not** do (the Windows / Mac Tauri launcher does):
 

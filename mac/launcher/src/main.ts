@@ -2202,10 +2202,11 @@ function renderRebuildCard() {
   });
 }
 
-async function startRebuild() {
-  const steps = settings.rebuildSteps?.length ? settings.rebuildSteps : [];
-  if (!steps.length && !(await ask(t("run.askAll"), { title: t("run.start"), kind: "info" }))) return;
-  if (prereqs && !prereqs.ok && !(await ask(t("install.askMissing"), { title: t("run.start"), kind: "warning" }))) return;
+/** `after`: the steps an update needs, without a question (the player pressed Install). */
+async function startRebuild(after?: string[]) {
+  const steps = after ?? (settings.rebuildSteps?.length ? settings.rebuildSteps : []);
+  if (!after && !steps.length && !(await ask(t("run.askAll"), { title: t("run.start"), kind: "info" }))) return;
+  if (!after && prereqs && !prereqs.ok && !(await ask(t("install.askMissing"), { title: t("run.start"), kind: "warning" }))) return;
   progress.reset(steps);
   $("log").textContent = "";
   $("install-msg").textContent = "";
@@ -2271,7 +2272,7 @@ listen<number>("rebuild-exit", (ev) => {
   const code = ev.payload;
   const msg = $("install-msg");
   if (progress.cancelled) msg.textContent = t("install.cancelled");
-  else if (code === 0) msg.textContent = t(progress.kind === "pull" ? "update.pulled" : "install.done");
+  else if (code === 0) msg.textContent = t(progress.kind === "pull" || progress.kind === "release" ? "update.pulled" : "install.done");
   else msg.textContent = t("install.failed", { code });
   msg.className = code === 0 ? "ok" : "bad";
   progress.finish(code === 0);
@@ -2291,6 +2292,12 @@ listen<number>("rebuild-exit", (ev) => {
   }
   flushLog();
   refreshStatus();
+  if (progress.kind === "release" && !progress.cancelled && code === 0) {
+    // the new files are in: build them
+    void startRebuild(["toolkit", "lift", "build"]);
+    void refreshUpdates(true);
+    return;
+  }
   refreshUpdates(false);
 });
 
@@ -2349,6 +2356,21 @@ async function main() {
       $("log").textContent = "";
       try {
         await invoke("pull_sources");
+        rebuildRunning = true;
+      } catch (e) {
+        $("install-msg").textContent = String(e);
+      }
+      renderProgress();
+    },
+    release: async () => {
+      goTo("updates:install");
+      progress.reset([], "release");
+      rebuildOutcome = null;
+      $("log").textContent = "";
+      $("install-msg").className = "";
+      $("install-msg").textContent = t("update.relRunning");
+      try {
+        await invoke("install_release");
         rebuildRunning = true;
       } catch (e) {
         $("install-msg").textContent = String(e);
