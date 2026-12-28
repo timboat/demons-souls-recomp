@@ -36,7 +36,7 @@ add_executable(test_subchannels test_subchannels.c engine_host_stubs.c ${VERTEX}
     "${VIDEO}/rsx_draw_engine.c" "${VIDEO}/rsx_texture_layout.c"
     "${VIDEO}/rsx_vp_decompiler.c" "${VIDEO}/rsx_fp_decompiler.c" "${VIDEO}/des_screen.c")
 # One inline transfer of up to 1792 words (NV308A, cellGcmSys.c); from pull request 79
-add_executable(test_nv308a_inline "${VIDEO}/tests/test_nv308a_inline.c")
+add_executable(test_nv308a_inline "${VIDEO}/tests/test_nv308a_inline.c" coh_ppu_stub.c)
 target_include_directories(test_nv308a_inline PRIVATE "${PS3RECOMP_DIR}/include" "${VIDEO}")
 target_compile_options(test_nv308a_inline PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
 if(APPLE)

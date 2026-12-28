@@ -7809,7 +7809,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - release.yml calls that workflow and puts the file into the Linux ZIP as DemonsSoulsLauncher.AppImage (executable) and on the release as DemonsSoulsLauncher-Linux.AppImage. Without it the packing stops.
     - setup/update.py: update_launcher() takes it on x86-64 Linux when there is a native build (port/build_linux; the Proton kit has no use for it). linux/native/build.sh runs `update.py --launcher` after a good build: a folder without the file gets the newest release's, with --newest after an update (port/.update_pending). It never stops a build; DES_KEEP_LAUNCHER=1 = never. No such file in the release (v2026.12.17 and older): one line of text.
     - linux/native/launcher.py starts it when it is there and keeps its own window as the fallback (branch linux-check). To ship a release WITHOUT the window: revert this one commit.
-    - Tested: setup/tests/test_linux_launcher.py (7, on Windows and in the Linux workflow), the release packing with stand-ins. NOT tested: a real release with it.
+    - Tested: setup/tests/test_launcher_window.py (7, on Windows and in the Linux workflow), the release packing with stand-ins. NOT tested: a real release with it.
 
 491. **Android: pink where textures belong on a graphics chip without DXT, such as Mali (2026-12-27).** A player's picture from a Poco X7 Pro (Mali): text, icons and clothes in solid pink, the frame rate fine.
     - Cause: the PS3's textures are DXT1/3/5 (BC1 to BC3). Adreno samples them, so does the Pixel 10's PowerVR (it reports the three formats one by one). Mali does not, and vk_eng_texture_create then returned nothing: every such texture was the 1x1 pink stand-in. In v2026.12.17 too.
@@ -7818,3 +7818,11 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - PS3_VK_BC=0 takes this path on a chip that has DXT, to test it.
     - Tested: libs/video/tests/test_bc_decode.c (now in mac/tests), 1024x1024 random blocks of each kind against Pillow's decoder (at most 1 of 255 apart, rounding), test_rsx_draw_engine.c with the limit (241 checks). NOT tested: on a Mali phone; how much longer loading takes there.
     - The same player had no sound in the game and parts of the map that came seconds late. Not explained: no log. The release has neither the audio watchdog of 325 nor the later work on new shaders.
+
+494. **macOS: two memory leaks, and the first check of this version on a Mac (2026-12-27; M2 Pro, 16 GB, macOS 26.6.2, by the Mac's own session).** Numbers 492 and 493 belong to the Steam Deck's work.
+    - Leak 1, 88 MB in half an hour: texture2DDescriptorWithPixelFormat: returns an autoreleased object, and the RSX FIFO thread has no autorelease pool. mtl_tex2d_desc (rsx_metal_backend.m) makes one that ARC frees; all 18 places use it.
+    - Leak 2, 113 MB in half an hour: every spu_ch_wake made a condition variable, also for job contexts on the stack that nobody destroys. The Mac now has Linux's rule of 461: none there means nobody slept, so nothing is made. DES_MAC_WAKE_ALWAYS=1 = as before.
+    - 32 minutes, 16 warps through six worlds: 1327 MB at the start and 1896 at the end before, 1158 and 1670 after; laps 2 and 3 added 87 MB before, 19 after. Mean 59.9 fps.
+    - Against v2026.12.17 on the same route (Nexus, Tutorial, 4-1, 1-1; at 1x and 2x): both at 60 fps, the same pictures; the seam in the HUD bars at 2x (337/361) is gone. PLAY, boss rush and randomiser start from the launcher.
+    - Tests: test_nv308a_inline did not link on a Mac (mac/tests/coh_ppu_stub.c). setup/tests/test_linux_launcher.py is now test_launcher_window.py: mac/tests has a file of the old name, and unittest discover took the wrong one.
+    - NOT done: nobody listened to the sound (475, 479), no update from a v2026.12.17 install, not on another Mac.

@@ -38,7 +38,7 @@ jobs:
         run: python3 tools/tests/test_lift_opt.py
       - name: Setup and updates on Linux (file modes, the launcher's AppImage)
         run: |
-          python3 setup/tests/test_linux_launcher.py
+          python3 setup/tests/test_launcher_window.py
           python3 setup/tests/test_kit_copy.py
 
   appimage:
