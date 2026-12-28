@@ -7859,4 +7859,6 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - A resolution that never gets to the title screen (the line still says "started") goes back to the one before at the next start.
     - Overlay pictures may be 2048 x 1152 now (512 lines before); a larger one was hidden without a word. ds_overlay.h sends a picture only when the top one changed. A sampler or colour table is freed only after the GPU has finished the frame that uses it.
     - God mode, easy mode, mana regeneration and roll from the menu are not used in boss rush and co-op.
+    - Film grain (PS3_GRAIN) had a faint diagonal pattern: its sin() hash runs out of float steps at large numbers. Now a whole-number hash (PCG, grain_hash) on D3D12, Vulkan and Metal.
+    - Measured on Windows: 233.2 fps with the menu there but never opened, 233.4 with DES_SETTINGS_MENU=0. Game time 1.000 s per s at 30 and 60 (US, EU, Japan 1.04, Steam Deck).
     - Tests: DES_SETTINGS_TEST, _LOG and _DUMP (head of ds_settings.cpp); mac/tests/test_settings_*.

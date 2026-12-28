@@ -283,7 +283,13 @@ class PlayShVideoSettings(unittest.TestCase):
         self.assertEqual((c['DES_ASPECT'], c['DES_UPSCALE']), ('letterbox', 'nearest'))
 
     def test_the_choices_the_settings_menu_compares_with(self):
+        def dmi(name):
+            p = Path('/sys/class/dmi/id') / name
+            return p.read_text().strip() if p.exists() else ''
+        deck = dmi('board_vendor') == 'Valve' and dmi('product_name') in ('Jupiter', 'Galileo')     # full screen without a choice
         self.assertEqual(self.play(ALSO='|FULLSCREEN|FPS_ASKED').returncode, 0)
+        self.assertEqual(self.captured(), {'DES_FULLSCREEN': '1' if deck else '0', 'DES_FPS_ASKED': '30'})
+        self.assertEqual(self.play(ALSO='|FULLSCREEN|FPS_ASKED', DES_FULLSCREEN='0').returncode, 0)
         self.assertEqual(self.captured(), {'DES_FULLSCREEN': '0', 'DES_FPS_ASKED': '30'})
         self.env.pop('DES_FPS')
         self.assertEqual(self.play(ALSO='|FULLSCREEN|FPS_ASKED', DES_FULLSCREEN='1').returncode, 0)
