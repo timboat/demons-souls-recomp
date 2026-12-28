@@ -7861,4 +7861,5 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - God mode, easy mode, mana regeneration and roll from the menu are not used in boss rush and co-op.
     - Film grain (PS3_GRAIN) had a faint diagonal pattern: its sin() hash runs out of float steps at large numbers. Now a whole-number hash (PCG, grain_hash) on D3D12, Vulkan and Metal.
     - Measured on Windows: 233.2 fps with the menu there but never opened, 233.4 with DES_SETTINGS_MENU=0. Game time 1.000 s per s at 30 and 60 (US, EU, Japan 1.04, Steam Deck).
+    - Checked on an AYN Thor (Android): SELECT held opens it, a short press does not; buttons and taps change rows; 40 fps, FXAA and 4x filtering picked there are taken over by the first screen and used by the next start (39.3 fps measured). 4-1 at the 60 setting: 58.96 fps with the menu there, 58.96 with DES_SETTINGS_MENU=0 (two runs each). The Thor's own controls count as a pad, so the touch controls and their MENU button are hidden on it: that button has not been tried on a device yet.
     - Tests: DES_SETTINGS_TEST, _LOG and _DUMP (head of ds_settings.cpp); mac/tests/test_settings_*.
