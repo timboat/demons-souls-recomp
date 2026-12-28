@@ -7821,9 +7821,10 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - AYN Thor with PS3_VK_BC=0 (1-1, 4-1, 3-1, back to 1-1 at 30 fps, one run each): the pictures match the normal ones. Graphics memory at the end 1120 MB normal, 1699 MB unpacked, 1385 MB with PS3_VK_BC_MB=100. One stall of 120 to 300 ms when a world appears (normal 60 to 74 ms); standing 29.5 fps in all three.
     - The same player had no sound in the game and parts of the map that came seconds late. Not explained: no log. The release has neither the audio watchdog of 325 nor the later work on new shaders.
 
-492. **Vulkan: the flight through the Nexus after the tutorial ran at 14 to 19 fps on a Steam Deck, now 60 (2026-12-27).** Scene remo/scn000010.
+492. **Vulkan and Metal: the flight through the Nexus after the tutorial ran at 14 to 19 fps on a Steam Deck, now 60 (2026-12-27).** Scene remo/scn000010.
     - Cause: a shadow map that was only cleared (no caster in view) went through guest memory at every read: a wait for the GPU, 16 MB back, converted, decoded, uploaded again. The scene reads two of 2048x2048 a frame, 57 ms on the Deck.
-    - eng_zdepth_snapshot now takes a cleared target when the backend sets depth_snapshot_of_clear. Vulkan does: its clears are recorded at once, so also Android gets it. Metal does not: its clears may wait for the next pass. D3D12 has its own renderer.
+    - eng_zdepth_snapshot now takes a cleared target when the backend sets depth_snapshot_of_clear. Vulkan does (its clears are recorded at once), so also Android gets it. Metal does too: it encodes its records in order, and a clear that no draw covers is its own pass. D3D12 has its own renderer.
+    - macOS (M2 Pro, 2026-12-28, by the Mac's own session): the scene reads one such map a frame there. Before: 1,063 stores, 21 of 80 seconds under 58 fps, down to 45. Now: no store, 60 fps throughout. Same pictures in the flight, 1-1 and 4-1. NOT seen there: shadows of other moving characters.
     - PS3RECOMP_ENG_CLEAR_SNAPSHOT=0 = as before. Test: test_rsx_draw_engine.c, "depth snapshot of a clear" (249 checks in all). Same pictures with and without on the Deck. NOT tested: on an Android device.
 
 493. **Steam Deck: the GPU clock stayed at 800 MHz for every other game after a session that was killed (2026-12-27).** Steam's "Exit game" can end play.sh before its trap runs.
@@ -7835,7 +7836,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
     - 32 minutes, 16 warps through six worlds: 1327 MB at the start and 1896 at the end before, 1158 and 1670 after; laps 2 and 3 added 87 MB before, 19 after. Mean 59.9 fps.
     - Against v2026.12.17 on the same route (Nexus, Tutorial, 4-1, 1-1; at 1x and 2x): both at 60 fps, the same pictures; the seam in the HUD bars at 2x (337/361) is gone. PLAY, boss rush and randomiser start from the launcher.
     - Tests: test_nv308a_inline did not link on a Mac (mac/tests/coh_ppu_stub.c). setup/tests/test_linux_launcher.py is now test_launcher_window.py: mac/tests has a file of the old name, and unittest discover took the wrong one.
-    - NOT done: nobody listened to the sound (475, 479), no update from a v2026.12.17 install, not on another Mac.
+    - Later (2026-12-28): the user listened, the sound is fine (475, 479); an update from a v2026.12.17 copy works. NOT done: another Mac.
 
 495. **Native Linux: the launcher window, the installer and updates (2026-12-27, made and tested on a Steam Deck; the user tried it there and wants it in).**
     - The launcher of Windows and macOS (mac/launcher) runs on Linux, with a controller too (gamepad.rs, padnav.ts); linux/native/launcher.py starts it and stays as the fallback. Programs it starts do not get the AppImage's environment.
