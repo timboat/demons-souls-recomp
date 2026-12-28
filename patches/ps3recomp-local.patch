@@ -40567,7 +40567,7 @@ index 0000000..d407cdc
 +
 +#endif
 diff --git a/libs/video/rsx_vulkan_backend.c b/libs/video/rsx_vulkan_backend.c
-index db64302..8fe5a3a 100644
+index db64302..54e01b5 100644
 --- a/libs/video/rsx_vulkan_backend.c
 +++ b/libs/video/rsx_vulkan_backend.c
 @@ -20,10 +20,12 @@
@@ -41159,10 +41159,10 @@ index db64302..8fe5a3a 100644
      return r;
  }
  
++#include "rsx_bc_decode.h"     /* DXT on a chip that cannot sample it (NOTES fix 491) */
 +#if defined(__ANDROID__)
 +static u64 vk_now_ns(void);
 +static int vk_android_subopt;   /* atomic: a present answered VK_SUBOPTIMAL_KHR (vk_android_turned) */
-+#include "rsx_bc_decode.h"     /* DXT on a chip that cannot sample it (NOTES fix 491) */
 +#include "rsx_vulkan_pace.h"   /* even frame pacing: vk_pace_* (NOTES fix 434) */
 +#endif
 +
