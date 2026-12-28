@@ -11,6 +11,9 @@ Demon's Souls, natively recompiled for PC, Linux, Steam Deck, macOS and Android,
 
 - **erikomis** - the native macOS version (arm64 / Metal, #30), its internal resolution, MetalFX, window
   modes, LUTs and texture packs (#53), and the Mac launcher app.
+- **ziggyziggler** - the crash after many map loads (#82), setup fixes for Linux, Fedora and Android (#83), a
+  camera that follows the same at any frame rate (#84), fewer long freezes and less work per frame on Linux
+  (#85, #86), and the red title films (#89).
 - **r41d** - Easy mode (#55) and OmniRoll, locked-on rolls that follow the stick (#57).
 - **gumbarros** - the native Linux installer's check for running as root (#66).
 
