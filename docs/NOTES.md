@@ -7876,6 +7876,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
 500. **Camera follows the player the same at any frame rate: US 1.00 disc only (2026-12-24).**
      - The camera trails the player by a fixed share of the way each frame (0.1 while walking), made for 30 frames a second, so above 30 fps it hung closer and stiffer. The share now follows the frame's length: `1 - (1 - share)^(dt * 30)`, in `des_cam_share` in patches/lifted-code.patch (ppu_recomp_016.cpp, `func_00119670` and the four call sites that use the share). At 1/30 s it returns the share unchanged; `DES_CAM_SHARE=0` gives the old behaviour. The turning speed was right already.
      - Distance behind a walking player at 30 / 60 / unlimited fps: 0.40 / 0.30 / 0.08 before, 0.40 at 30 and 0.41 at unlimited now.
+     - Measured on Windows after the merge (2026-12-28), camera point behind a running player, `DES_CAM_SHARE=0` / now: 1.22 / 1.22 at 30 fps, 0.61 / 1.19 at 60, 0.43 / 1.18 at about 85.
      - Not covered: other regions (their lifted code is different and ignores this); measured only on the US 1.00 disc.
      - Pull request 84 (ziggyziggler). Still by the frame: the camera's distance (+0x1A8), its rest pitch (+0x18C), the ramp of the turning speed (+0x218) and the change of a camera area (+0x294).
 501. **The title's films as one red plate after a visit to some worlds (2026-12-27).**
