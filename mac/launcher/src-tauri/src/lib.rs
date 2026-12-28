@@ -1645,6 +1645,30 @@ async fn win_languages() -> Option<serde_json::Value> {
     .flatten()
 }
 
+#[derive(Serialize, Clone)]
+struct LanguageProgress {
+    id: String,
+    frac: f64,
+}
+
+/// How many frames the translation's title movie has (make_ar_title_movie.py: `N = 300`).
+fn movie_frame_total(root: &Path) -> usize {
+    let text = fs::read_to_string(root.join("translations/arabic/make_ar_title_movie.py")).unwrap_or_default();
+    text.lines().find_map(|l| l.strip_prefix("N = ")?.split_whitespace().next()?.parse().ok()).filter(|n| *n > 0).unwrap_or(300)
+}
+
+/// The frames drawn so far: <tmp>/<a temporary folder>/frames/f0001.png ...
+fn movie_frames(tmp: &Path) -> usize {
+    let dirs = fs::read_dir(tmp).into_iter().flatten().flatten();
+    dirs.map(|d| fs::read_dir(d.path().join("frames")).map_or(0, |f| f.flatten().filter(|f| f.path().extension().is_some_and(|x| x == "png")).count())).max().unwrap_or(0)
+}
+
+/// 0..1 of an install: the texts, fonts and menus are the first few seconds, the frames nearly all of it, then the
+/// movie is packed and the files are put into the game folder.
+fn language_fraction(frames: usize, total: usize) -> f64 {
+    if frames == 0 { 0.01 } else { 0.03 + 0.93 * (frames.min(total) as f64 / total.max(1) as f64) }
+}
+
 /// Install (or take out) the chosen translation before Play, as the classic launcher does
 /// (translations.py apply; Arabic takes a couple of minutes). Nothing to do = Ok at once.
 #[tauri::command]
@@ -1656,7 +1680,7 @@ async fn prepare_language(app: AppHandle) -> Result<(), String> {
     if app.state::<AppState>().game.lock().unwrap().is_some() || process_running(platform::game_process()) {
         return Ok(()); // Play refuses on its own
     }
-    tauri::async_runtime::spawn_blocking(|| {
+    tauri::async_runtime::spawn_blocking(move || {
         let s = load_settings_file();
         let Some(root) = port_root(&s) else { return Ok(()) };
         let (want, dir) = language_choice(&s, &root);
@@ -1664,7 +1688,29 @@ async fn prepare_language(app: AppHandle) -> Result<(), String> {
             return Ok(());
         }
         let Some(mut cmd) = translations_cmd(&root, &["apply", &want], &dir) else { return Ok(()) };
-        let out = no_console(&mut cmd).output().map_err(|e| e.to_string())?;
+        // its temporary files in a folder of their own: the movie frames there are the progress
+        let tmp = std::env::temp_dir().join(format!("des_language_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        cmd.env("TMPDIR", &tmp).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let out = no_console(&mut cmd).spawn().and_then(|child| {
+            let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let (stop, app, tmp, id) = (done.clone(), app.clone(), tmp.clone(), want.clone());
+            let total = movie_frame_total(&root);
+            let watch = thread::spawn(move || {
+                while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    let p = LanguageProgress { id: id.clone(), frac: language_fraction(movie_frames(&tmp), total) };
+                    let _ = app.emit("language-progress", p);
+                    thread::sleep(std::time::Duration::from_millis(500));
+                }
+            });
+            let out = child.wait_with_output();
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = watch.join();
+            out
+        });
+        let _ = fs::remove_dir_all(&tmp);
+        let out = out.map_err(|e| e.to_string())?;
         if out.status.success() {
             return Ok(());
         }

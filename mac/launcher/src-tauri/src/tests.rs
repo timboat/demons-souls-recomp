@@ -730,3 +730,24 @@ fn a_rebuild_from_the_appimage() {
     assert!(left.is_empty(), "{left:?}");
     assert!(out.status.success());
 }
+
+/// The language install's progress comes from the movie frames in its temporary folder.
+#[test]
+fn language_progress() {
+    let d = std::env::temp_dir().join(format!("des_langprog_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    assert_eq!(movie_frames(&d), 0);
+    fs::create_dir_all(d.join("tmpabc/frames")).unwrap();
+    fs::create_dir_all(d.join("des_arabic_x/MENU")).unwrap();
+    for n in ["f0001.png", "f0002.png", "note.txt"] {
+        fs::write(d.join("tmpabc/frames").join(n), "").unwrap();
+    }
+    assert_eq!(movie_frames(&d), 2);
+    fs::remove_dir_all(&d).unwrap();
+    assert!(language_fraction(0, 300) < language_fraction(1, 300));
+    assert!((language_fraction(150, 300) - 0.495).abs() < 1e-9);
+    assert!(language_fraction(400, 300) < 1.0);
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    assert_eq!(movie_frame_total(&root), 300);
+    assert_eq!(movie_frame_total(Path::new("/nowhere")), 300);
+}

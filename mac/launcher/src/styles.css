@@ -347,6 +347,7 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px rg
 .play-btn:disabled { filter: grayscale(0.7); box-shadow: none; }
 .home-msg { position: relative; color: var(--muted); font-size: 12px; margin: -10px 28px 12px; word-break: break-word; text-align: right; }
 .home-msg:empty { display: none; }
+.lang-progress { position: relative; margin: -4px 28px 14px; }
 .home-msg.refused { color: var(--warn); font-size: 14px; font-weight: 600; }
 #not-installed h2 { font-size: 22px; margin: 4px 0 6px; }
 #not-installed p { max-width: 560px; margin-bottom: 16px; }

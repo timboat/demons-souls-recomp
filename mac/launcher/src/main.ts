@@ -243,6 +243,8 @@ let rebuildRunning = false;
 /** The Android page (Windows only), made when the launcher starts. */
 let android: AndroidPage | null = null;
 const progress = new RebuildProgress();
+/** Play is putting a translation into the game folder. */
+let preparing = false;
 
 // ---- navigation ----------------------------------------------------------------
 // Play is one open page: the everyday settings in cards, the rarer ones in folded sections
@@ -1188,7 +1190,7 @@ function renderHome() {
   const play = $<HTMLButtonElement>("play");
   $("play-label").textContent = t(gameRunning ? "home.stop" : "home.play");
   play.classList.toggle("stop", gameRunning);
-  play.disabled = !gameRunning && (rebuildRunning || !status.hostSupported || !b?.ok || status.otherGameRunning || !!block);
+  play.disabled = !gameRunning && (preparing || rebuildRunning || !status.hostSupported || !b?.ok || status.otherGameRunning || !!block);
   show($("run-state"), gameRunning || status.otherGameRunning);
   $("run-state-text").textContent = t(gameRunning ? "home.running" : "home.otherRunning");
   show($("make-shortcut"), !!status.appBundle && status.os === "macos" && !!b?.ok);
@@ -1253,6 +1255,21 @@ function homeMsg(text: string, refused = false) {
   msg.classList.toggle("refused", refused);
 }
 
+// Play puts a translation into the game folder first (prepare_language): how far it is
+let langSince = 0;
+listen<{ id: string; frac: number }>("language-progress", ({ payload: { id, frac } }) => {
+  if (!starting) return;
+  if (!langSince) langSince = Date.now();
+  const sel = $<HTMLSelectElement>("game-lang");
+  const lang = Array.from(sel.options).find((o) => o.value === id)?.text ?? id;
+  const adding = id !== "" && id !== "en";
+  const secs = (Date.now() - langSince) / 1000;
+  const min = frac > 0.06 && secs > 10 ? Math.max(1, Math.round((secs * (1 - frac)) / frac / 60)) : 0;
+  homeMsg(adding ? t("home.langInstall", { lang, pct: Math.floor(frac * 100), eta: min ? `, ${t("install.eta", { min })}` : "" }) : t("home.langRemove"));
+  show($("lang-progress"), adding);
+  $("lang-bar").style.width = `${(frac * 100).toFixed(1)}%`;
+});
+
 let starting = false;
 async function startGame(diagnostic: boolean) {
   if (starting) return;
@@ -1261,7 +1278,14 @@ async function startGame(diagnostic: boolean) {
     // Windows: the chosen translation goes into the game folder first (Arabic: a few minutes)
     if (currentOs() !== "macos") {
       homeMsg(t("home.preparing"));
-      await invoke("prepare_language");
+      langSince = 0;
+      preparing = $<HTMLButtonElement>("play").disabled = true;
+      try {
+        await invoke("prepare_language");
+      } finally {
+        preparing = $<HTMLButtonElement>("play").disabled = false;
+        show($("lang-progress"), false);
+      }
     }
     const r = await invoke<{ log: string; backup: string | null; backupError: string | null; report: string | null }>("play", { diagnostic, run: playRun() });
     gameRunning = true;
