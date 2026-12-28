@@ -256,7 +256,12 @@ if [ "${DES_LOG:-0}" = 1 ]; then export PS3_VERBOSE=1; else export PS3_VERBOSE="
 
 # Steam Deck: pin the GPU clock for this session (linux/play.sh explains why), back to automatic on exit.
 GPU_DEV=/sys/class/drm/card0/device GPU_PRIV=/usr/bin/steamos-polkit-helpers/steamos-priv-write
-gpu_clock_restore() { "$GPU_PRIV" "$GPU_DEV/power_dpm_force_performance_level" auto >/dev/null 2>&1; }
+GPU_MARK=${XDG_RUNTIME_DIR:-/tmp}/des-gpu-clock     # the pid of the play.sh that pinned it
+gpu_clock_restore() { "$GPU_PRIV" "$GPU_DEV/power_dpm_force_performance_level" auto >/dev/null 2>&1; rm -f "$GPU_MARK"; }
+# A session that was killed (Steam's "Exit game" can end this script before its trap runs) left the clock pinned.
+if [ -n "$DECK" ] && [ -x "$GPU_PRIV" ] && [ -f "$GPU_MARK" ] && ! kill -0 "$(cat "$GPU_MARK")" 2>/dev/null; then
+  gpu_clock_restore
+fi
 if [ -n "$DECK" ] && [ "${DES_GPU_CLOCK:-800}" != auto ] && [ -x "$GPU_PRIV" ] &&
    [ -f "$GPU_DEV/pp_od_clk_voltage" ] && [ "$(cat "$GPU_DEV/power_dpm_force_performance_level" 2>/dev/null)" = auto ]; then
   GC=${DES_GPU_CLOCK:-800}
@@ -266,6 +271,13 @@ if [ -n "$DECK" ] && [ "${DES_GPU_CLOCK:-800}" != auto ] && [ -x "$GPU_PRIV" ] &
      "$GPU_PRIV" "$GPU_DEV/pp_od_clk_voltage" c; then
     trap gpu_clock_restore EXIT
     trap 'exit 130' INT TERM HUP
+    # Killed without a chance to run the trap: a watcher outside Steam's process tree puts it back, so that
+    # other games do not stay at this clock. It leaves alone what a newer session pinned (its pid in the mark).
+    echo $$ > "$GPU_MARK"
+    command -v systemd-run >/dev/null && systemd-run --user --collect --quiet -- bash -c '
+      while kill -0 "$1" 2>/dev/null; do sleep 2; done
+      [ "$(cat "$2" 2>/dev/null)" = "$1" ] && { "$3" "$4" auto; rm -f "$2"; }' \
+      _ $$ "$GPU_MARK" "$GPU_PRIV" "$GPU_DEV/power_dpm_force_performance_level" >/dev/null 2>&1
     echo "GPU clock pinned at $GC MHz for this session (DES_GPU_CLOCK=auto turns this off)."
   else
     gpu_clock_restore
