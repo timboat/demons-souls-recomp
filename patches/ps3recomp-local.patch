@@ -670,10 +670,10 @@ index 02b751b2..81fb3d77 100644
  {
      uint32_t tag_ea = (uint32_t)(uintptr_t)tag;
 diff --git a/libs/codec/cellAtrac.c b/libs/codec/cellAtrac.c
-index 61386584..accd63ff 100644
+index 61386584..e8775aac 100644
 --- a/libs/codec/cellAtrac.c
 +++ b/libs/codec/cellAtrac.c
-@@ -14,16 +14,28 @@
+@@ -14,21 +14,37 @@
   * Game's three tracks: first + fact[0] lands exactly on the last frame
   * boundary of the data chunk, and each loop spans the whole track.
   *
@@ -706,7 +706,16 @@ index 61386584..accd63ff 100644
  #include <string.h>
  
  #define AT3P_SAMPLES   2048
-@@ -46,6 +58,11 @@ typedef struct {
+ #define AT3P_DELAY     0x170
+ #define ATRAC_MAX_SLOTS 16
++/* The bit reader loads 4 bytes at a time without a limit check, so the last frame is read past its end.
++ * Android puts a large malloc right against a guard page: the track then crashed at its last frame
++ * (Phalanx, 1:52 into the boss music; GitHub #93). A page of zeros after the file is always readable. */
++#define ATRAC_HOST_PAD 4096
+ 
+ typedef struct {
+     u32 channels, block_align;
+@@ -46,6 +62,11 @@ typedef struct {
      s32 loop_num;              /* -1 forever, 0 none, n more laps */
      s32 next_frame;            /* frame the decoder expects next */
      s32 pcm_frame;             /* frame held in pcm[], -1 = none */
@@ -718,7 +727,7 @@ index 61386584..accd63ff 100644
      float pcm[2][AT3P_SAMPLES];
  } AtracSlot;
  
-@@ -139,6 +156,45 @@ static int decode_frame(AtracSlot* s, s32 k)
+@@ -139,6 +160,45 @@ static int decode_frame(AtracSlot* s, s32 k)
  
  static int looping(const AtracSlot* s) { return s->t.loop_start >= 0 && s->loop_num != 0; }
  
@@ -764,7 +773,7 @@ index 61386584..accd63ff 100644
  s32 cellAtracSetDataAndGetMemSize(u32 pHandle, u32 pucBufferAddr, u32 uiReadByte,
                                    u32 uiBufferByte, u32 puiWorkMemByte)
  {
-@@ -153,19 +209,29 @@ s32 cellAtracSetDataAndGetMemSize(u32 pHandle, u32 pucBufferAddr, u32 uiReadByte
+@@ -153,19 +213,29 @@ s32 cellAtracSetDataAndGetMemSize(u32 pHandle, u32 pucBufferAddr, u32 uiReadByte
          fprintf(stderr, "[cellAtrac] SetData: not an ATRAC3plus file (0x%08X)\n", (u32)rc);
          return rc;
      }
@@ -778,10 +787,10 @@ index 61386584..accd63ff 100644
 +    u8* host = NULL;
 +    if (uiReadByte < file_bytes) {   /* streaming: keep our own copy of the file */
 +        if (uiReadByte > uiBufferByte) return (s32)CELL_ATRAC_ERROR_READSIZE_OVER_BUFFER;
-+        host = (u8*)malloc(file_bytes);
++        host = (u8*)malloc((size_t)file_bytes + ATRAC_HOST_PAD);
 +        if (!host) return (s32)CELL_ATRAC_ERROR_API_FAIL;
 +        memcpy(host, file, uiReadByte);
-+        memset(host + uiReadByte, 0, file_bytes - uiReadByte);
++        memset(host + uiReadByte, 0, (size_t)file_bytes - uiReadByte + ATRAC_HOST_PAD);
 +        fprintf(stderr, "[cellAtrac] SetData: streaming, %u of %u bytes on memory, buffer %u bytes\n",
 +                uiReadByte, file_bytes, uiBufferByte);
 +    }
@@ -802,7 +811,7 @@ index 61386584..accd63ff 100644
      if (puiWorkMemByte) vm_write32(puiWorkMemByte, 0x1000);
      fprintf(stderr, "[cellAtrac] SetData handle=0x%08X ch=%u frames=%u first=%d end=%d loop=[%d,%d)\n",
              pHandle, t.channels, t.data_bytes / t.block_align, t.first, t.end,
-@@ -196,8 +262,7 @@ s32 cellAtracDeleteDecoder(u32 pHandle)
+@@ -196,8 +266,7 @@ s32 cellAtracDeleteDecoder(u32 pHandle)
  {
      AtracSlot* s = slot_of(pHandle);
      if (!s) return (s32)CELL_ATRAC_ERROR_UNSET_DATA;
@@ -812,7 +821,7 @@ index 61386584..accd63ff 100644
      return CELL_OK;
  }
  
-@@ -222,6 +287,17 @@ s32 cellAtracDecode(u32 pHandle, u32 pfOutAddr, u32 puiSamples, u32 puiFinishfla
+@@ -222,6 +291,17 @@ s32 cellAtracDecode(u32 pHandle, u32 pfOutAddr, u32 puiSamples, u32 puiFinishfla
      const s32 k = s->pos / AT3P_SAMPLES, at = s->pos - k * AT3P_SAMPLES;
      s32 n = AT3P_SAMPLES - at;
      if (n > limit - s->pos) n = limit - s->pos;
@@ -830,7 +839,7 @@ index 61386584..accd63ff 100644
      decode_frame(s, k);
      const u32 ch = s->t.channels;
      for (s32 i = 0; i < n; i++)
-@@ -233,14 +309,101 @@ s32 cellAtracDecode(u32 pHandle, u32 pfOutAddr, u32 puiSamples, u32 puiFinishfla
+@@ -233,14 +313,101 @@ s32 cellAtracDecode(u32 pHandle, u32 pfOutAddr, u32 puiSamples, u32 puiFinishfla
      s->pos += n;
      if (puiSamples) vm_write32(puiSamples, (u32)n);
      if (puiFinishflag) vm_write32(puiFinishflag, !looping(s) && s->pos >= s->t.end);
@@ -934,7 +943,7 @@ index 61386584..accd63ff 100644
      return CELL_OK;
  }
  
-@@ -319,9 +482,12 @@ s32 cellAtracSetLoopNum(u32 pHandle, s32 iLoopNum)
+@@ -319,9 +486,12 @@ s32 cellAtracSetLoopNum(u32 pHandle, s32 iLoopNum)
  
  s32 cellAtracResetPlayPosition(u32 pHandle, u32 uiSample, u32 uiWriteByte)
  {
@@ -4806,6 +4815,160 @@ index 00000000..347ed8de
 +#endif
 +
 +#endif /* PS3RECOMP_SAIL_MPEGPS_H */
+diff --git a/libs/codec/tests/test_atrac_track_end.c b/libs/codec/tests/test_atrac_track_end.c
+new file mode 100644
+index 00000000..18962c7c
+--- /dev/null
++++ b/libs/codec/tests/test_atrac_track_end.c
+@@ -0,0 +1,148 @@
++/*
++ * ps3recomp -- cellAtrac must not read past the end of a streamed track
++ *
++ * The ATRAC3plus bit reader loads 4 bytes at a time and has no limit check, so
++ * the last frame of a track is read a few bytes past its end. cellAtrac keeps
++ * a copy of a streamed track in a malloc block; where the allocator puts big
++ * blocks right against a guard page (Android's scudo), the game crashed at the
++ * last frame (Demon's Souls: the Phalanx's music, after 1:52).
++ *
++ * Here every block cellAtrac.c allocates ends at an unreadable page, on every
++ * host. The tracks are made up: two frames of pseudo-random bits, which decode
++ * to noise or not at all. Only where the decoder reads is tested. For the sound
++ * itself see test_cellAtrac.c.
++ *
++ * Build (from the repo root; no runtime lib needed):
++ *   clang-cl /O2 -w /Iinclude libs/codec/tests/test_atrac_track_end.c
++ *            third_party/at3_standalone/*.cpp
++ */
++#include <signal.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <stdint.h>
++#include <string.h>
++#ifdef _WIN32
++#include <windows.h>
++#else
++#include <sys/mman.h>
++#include <unistd.h>
++#endif
++
++/* A block whose last byte is the last one before an unreadable page. */
++static void* s_base; static size_t s_span;
++static void* guarded_malloc(size_t n)
++{
++    enum { PAGE = 65536 };   /* a multiple of every host's page size */
++    const size_t body = (n + PAGE - 1) / PAGE * PAGE;
++    if (s_base) { fprintf(stderr, "FAIL: a second block\n"); exit(1); }
++    s_span = body + PAGE;
++#ifdef _WIN32
++    DWORD old;
++    s_base = VirtualAlloc(NULL, s_span, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
++    if (!s_base || !VirtualProtect((char*)s_base + body, PAGE, PAGE_NOACCESS, &old)) exit(3);
++#else
++    s_base = mmap(NULL, s_span, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
++    if (s_base == MAP_FAILED || mprotect((char*)s_base + body, PAGE, PROT_NONE)) exit(3);
++#endif
++    return (char*)s_base + body - n;
++}
++static void guarded_free(void* p)
++{
++    if (!p) return;
++#ifdef _WIN32
++    VirtualFree(s_base, 0, MEM_RELEASE);
++#else
++    munmap(s_base, s_span);
++#endif
++    s_base = NULL;
++}
++
++uint8_t* vm_base;
++#define malloc guarded_malloc
++#define free guarded_free
++#include "../cellAtrac.c"
++#undef malloc
++#undef free
++
++/* The guest-memory accessors' hooks into the PPU/SPU runtime; inert here. */
++int g_resv_store_active;
++uint32_t g_ww_lo, g_ww_hi;
++void ppu_resv_break_store(uint64_t ea) { (void)ea; }
++void ps3_ww_report_inline(uint32_t a, uint64_t v, int w) { (void)a; (void)v; (void)w; }
++int spu_coh_is_reserved(uint32_t a) { (void)a; return 0; }
++void spu_lockline_lock(void) {}
++void spu_lockline_unlock(void) {}
++void spu_coh_notify_write(uint32_t a) { (void)a; }
++void spu_coh_notify_write_ppu(uint32_t a) { (void)a; }
++
++enum { MEM = 1u << 20, H = 0x100, WORK = 0x200, ARGS = 0x20, PCM = 0x10000, BUF = 0x80000,
++       ALIGN = 376, FRAMES = 2, HEAD = 80, BYTES = HEAD + FRAMES * ALIGN, TRACKS = 4000 };
++
++static volatile unsigned s_track;
++static void on_crash(int sig)
++{
++    (void)sig;
++    printf("FAIL: track %u: read past the end of the track\n", s_track);
++    fflush(stdout);
++    _exit(1);
++}
++
++static void put(u8* p, u32 v, int n) { for (int i = 0; i < n; i++) p[i] = (u8)(v >> (8 * i)); }
++static u32 s_rng;
++static u32 rnd(void) { s_rng ^= s_rng << 13; s_rng ^= s_rng >> 17; s_rng ^= s_rng << 5; return s_rng; }
++
++static void make_track(u8* f, u32 seed)
++{
++    static const u8 guid[16] = { 0xBF, 0xAA, 0x23, 0xE9, 0x58, 0xCB, 0x71, 0x44,
++                                 0xA1, 0x19, 0xFF, 0xFA, 0x01, 0xE4, 0xCE, 0x62 };
++    memset(f, 0, BYTES);
++    memcpy(f, "RIFF", 4); put(f + 4, BYTES - 8, 4); memcpy(f + 8, "WAVEfmt ", 8); put(f + 16, 52, 4);
++    put(f + 20, 0xFFFE, 2); put(f + 22, 1, 2); put(f + 24, 48000, 4); put(f + 32, ALIGN, 2);
++    put(f + 36, 34, 2); memcpy(f + 44, guid, 16);
++    memcpy(f + 72, "data", 4); put(f + 76, FRAMES * ALIGN, 4);
++    s_rng = seed * 2654435761u + 1;
++    for (int i = HEAD; i < BYTES; i++) f[i] = (u8)(rnd() >> 11);
++    for (int k = 0; k < FRAMES; k++) f[HEAD + k * ALIGN] &= 0x1F;   /* start bit 0, unit type 0 = mono */
++}
++
++int main(void)
++{
++    static u8 f[BYTES];
++    unsigned decoded = 0;
++    vm_base = calloc(1, MEM);
++    signal(SIGSEGV, on_crash);
++#ifdef SIGBUS
++    signal(SIGBUS, on_crash);
++#endif
++    if (!freopen(
++#ifdef _WIN32
++        "NUL"
++#else
++        "/dev/null"
++#endif
++        , "w", stderr)) return 3;                /* one SetData line per track */
++    for (s_track = 1; s_track <= TRACKS; s_track++) {
++        make_track(f, s_track);
++        const u32 first = HEAD + ALIGN;          /* the last frame comes later: streaming */
++        memcpy(vm_base + BUF, f, first);
++        if (cellAtracSetDataAndGetMemSize(H, BUF, first, first, ARGS) != CELL_OK ||
++            cellAtracCreateDecoder(H, WORK, 0, 0) != CELL_OK) { puts("FAIL: set-up"); return 1; }
++        for (int calls = 0; calls < 8; calls++) {
++            if (cellAtracGetStreamDataInfo(H, ARGS, ARGS + 4, ARGS + 8) == CELL_OK) {
++                const u32 to = vm_read32(ARGS), at = vm_read32(ARGS + 8);
++                u32 n = vm_read32(ARGS + 4);
++                if (at < BYTES) {
++                    if (n > BYTES - at) n = BYTES - at;
++                    if (n) { memcpy(vm_base + to, f + at, n); cellAtracAddStreamData(H, n); }
++                }
++            }
++            const s32 rc = cellAtracDecode(H, PCM, ARGS, ARGS + 4, ARGS + 8);
++            if (rc == (s32)CELL_ATRAC_ERROR_ALLDATA_WAS_DECODED) break;
++            if (rc == CELL_OK) decoded++;
++        }
++        cellAtracDeleteDecoder(H);
++    }
++    printf("%s: %u tracks, %u of %u frames decoded, none read past the end\n",
++           decoded == TRACKS * FRAMES ? "PASS" : "FAIL", TRACKS, decoded, TRACKS * FRAMES);
++    return decoded != TRACKS * FRAMES;
++}
 diff --git a/libs/codec/tests/test_vdec_decode.c b/libs/codec/tests/test_vdec_decode.c
 index 2f781d1e..3caf58cc 100644
 --- a/libs/codec/tests/test_vdec_decode.c
