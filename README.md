@@ -395,10 +395,11 @@ of the Mac's launcher app; on Windows the **Mod menu** box in the launcher, or `
 - `DES_MODMENU=1`: an in-game menu, opened with **F10** or **Select + L3** (on a keyboard: Backspace + C). Not with
   boss rush or co-op. On Windows F9 / F7 (god / easy mode) then switch the menu's own rows.
   Its Teleport page has a **Developer maps** list: the test maps and leftovers FromSoftware left on the disc. Nothing is
-  saved while you are in one, and your save is backed up first. Northern Limit 3 has no floor on the disc: you fall.
+  saved while you are in one. Your save is backed up once per session, before the first such trip or other change from
+  the mod menu. Northern Limit 3 has no floor on the disc: you fall.
 - `DES_DEBUG_MENU=1` (with the mod menu): **the game's own debug menu, brought back by
   [gibbed](https://github.com/gibbed/DemonsSoulsDebug).** Open it on the mod menu's Player page and close the mod menu.
-  D-pad, Cross and Circle use it, SELECT closes it. It can change your progress: copy your save first. Much of it is
+  D-pad, Cross and Circle use it. SELECT gives the buttons back to the game, SELECT again closes it. It can change your progress: copy your save first. Much of it is
   in Japanese, and some entries do nothing.
 - `DES_DEBUG_TITLE=1`: the title debug menu in place of the title screen, with Map Select. Also gibbed's work.
 - `DES_SCREEN=4:3` (also `5:4`, `16:10`, `21:9`, `window`): the game draws the world for that shape instead of

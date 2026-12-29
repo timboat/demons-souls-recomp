@@ -302,7 +302,7 @@ void build_rows(Rows& r, int list)
             static const char* const st[] = { "OFF", "OPEN", "SHOWN" };
             const int m = ds_dbgmenu_mode();
             add(r, R_DBG, ui::Row::ACTION, "Game's debug menu", m < 0 ? "-" : st[m % 3],
-                m < 0 ? "Restored by gibbed. Ready after the title screen." : "Restored by gibbed. Opens when you close this menu; SELECT closes it.", false, m >= 0);
+                m < 0 ? "Restored by gibbed. Ready after the title screen." : "Restored by gibbed. Opens when you close this menu; SELECT twice closes it.", false, m >= 0);
         } else {
             add(r, R_DBG, ui::Row::ACTION, "Game's debug menu", "OFF", "Restored by gibbed. Put DES_DEBUG_MENU=1 in Extra settings and start again.", false, false);
         }

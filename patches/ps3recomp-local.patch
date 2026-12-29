@@ -69331,7 +69331,7 @@ index f076ef89..4b2f47c7 100644
       * so that directory is the booted game tree: <root>/game/<id>/X is
       * <boot>/PS3_GAME/X when the former does not exist. Simpsons Arcade reads
 diff --git a/runtime/syscalls/sys_ppu_thread.c b/runtime/syscalls/sys_ppu_thread.c
-index 41d5721..71e04fd 100644
+index 41d5721..676dfbb 100644
 --- a/runtime/syscalls/sys_ppu_thread.c
 +++ b/runtime/syscalls/sys_ppu_thread.c
 @@ -169,6 +169,399 @@ static void wait_first_block(const ppu_thread_info* t, uint64_t tid)
@@ -69754,15 +69754,29 @@ index 41d5721..71e04fd 100644
  
      fprintf(stderr, "[THREAD %llu] host thread started, entry=0x%08llX hosttid=%lu\n",
              (unsigned long long)info->ctx.thread_id,
-@@ -269,6 +668,7 @@ static void* ppu_host_thread_proc(void* param)
+@@ -265,17 +664,19 @@ static void* ppu_host_thread_proc(void* param)
+ #endif
+     }
+     info->state = PPU_THREAD_STATE_FINISHED;
+-    table_unlock();
  
-     /* Signal anyone waiting for join */
+-    /* Signal anyone waiting for join */
++    /* Signal anyone waiting for join. Still under the table lock: a detach frees these objects once it sees FINISHED. */
  #ifdef _WIN32
 +    { extern void sys_timer_usleep_thread_exit(void); sys_timer_usleep_thread_exit(); }   /* its usleep timer */
      SetEvent(info->finish_event);
++    table_unlock();
      return 0;
  #else
-@@ -327,6 +727,7 @@ uint64_t ppu_thread_register_main(void)
+     pthread_mutex_lock(&info->finish_mutex);
+     info->finished = 1;
+     pthread_cond_signal(&info->finish_cond);
+     pthread_mutex_unlock(&info->finish_mutex);
++    table_unlock();
+     return NULL;
+ #endif
+ }
+@@ -327,6 +728,7 @@ uint64_t ppu_thread_register_main(void)
          t->joinable = 0;                    /* nobody joins the main thread */
          strncpy(t->name, "main", sizeof(t->name) - 1);
          ps3_ft_name(1, "main");
@@ -69770,7 +69784,7 @@ index 41d5721..71e04fd 100644
          ps3_tprof_thread('P', 1);
          ps3_thread_name("ppu main");      /* registered from the boot thread itself */
  #ifdef _WIN32
-@@ -372,50 +773,60 @@ unsigned long long ppu_thread_cpu_us(unsigned tid)
+@@ -372,50 +774,60 @@ unsigned long long ppu_thread_cpu_us(unsigned tid)
      (void)tid; return 0;
  #endif
  }
@@ -69845,7 +69859,21 @@ index 41d5721..71e04fd 100644
  }
  
  int64_t sys_ppu_thread_create(ppu_context* ctx)
-@@ -707,8 +1118,12 @@ int64_t sys_ppu_thread_join(ppu_context* ctx)
+@@ -622,10 +1034,11 @@ int64_t sys_ppu_thread_exit(ppu_context* ctx)
+     ppu_thread_info* t = find_thread(tid);
+     if (t) {
+         t->exit_status = (int64_t)status;
+-        /* A non-joinable host thread frees its slot in ppu_host_thread_proc, right after the
++        /* A joinable one is stamped FINISHED there too: stamped here, a detach could free the slot before the epilogue
++         * stamped it again. A non-joinable host thread frees its slot in ppu_host_thread_proc, right after the
+          * unwind below (freeing it here let a new thread take the slot while this one still ran its epilogue).
+          * The main thread (slot 0) has no such epilogue and is marked FINISHED as before. */
+-        if (t->joinable || t == &g_ppu_threads[0])
++        if (t == &g_ppu_threads[0])
+             t->state = PPU_THREAD_STATE_FINISHED;
+ 
+ #ifdef _WIN32
+@@ -707,8 +1120,12 @@ int64_t sys_ppu_thread_join(ppu_context* ctx)
  
      /* Clean up */
  #ifdef _WIN32
