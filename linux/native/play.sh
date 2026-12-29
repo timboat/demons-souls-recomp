@@ -186,6 +186,12 @@ export PS3RECOMP_VK_GUEST_PROGRAMS=1 PS3RECOMP_VK_WINDOW=1 VK_DRAW_BATCH=1
 # draws skipped meanwhile: pop-in) unless DES_ASYNC_SHADERS=0 (on the render thread: a stutter).
 export PS3RECOMP_SPIRV_CACHE="${PS3RECOMP_SPIRV_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/demons-souls-recomp/spirv}"
 mkdir -p "$PS3RECOMP_SPIRV_CACHE" 2>/dev/null || unset PS3RECOMP_SPIRV_CACHE
+# The disc's own shader files: their programs are built in the background from the start, so nothing is missing or
+# stops the picture when it is first seen (RSX_VK_GPL=0 or RSX_VK_DISC_LIST=0 turns it off).
+for DS in "$D/$DES_GAME" "$D/game"; do
+  [ -n "${PS3RECOMP_DISC_SHADERS:-}" ] && break
+  [ -f "$DS/PS3_GAME/USRDIR/SHADER/ds_flver.shaderbnd" ] && export PS3RECOMP_DISC_SHADERS="$DS/PS3_GAME/USRDIR/SHADER"
+done
 # The SPU command dispatcher takes the rest of a fetched queue line without re-reserving it (NOTES fix 150) and
 # waits for work instead of spinning (fix 145).
 export DES_DISPQ_BATCH="${DES_DISPQ_BATCH:-1}" SPU_DISPQ_WAIT="${SPU_DISPQ_WAIT:-1}"

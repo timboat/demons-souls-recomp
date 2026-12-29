@@ -109,6 +109,12 @@ for s in $steps; do
         for inc in /usr/include /usr/local/include; do [ -f "$inc/$h" ] && found=1; done
         [ -n "$found" ] || missing="$missing <$h>"
       done
+      # rsx_vulkan_gpl.h needs headers from 1.3.210 on (Ubuntu 22.04 has 1.3.204, and a glslang too old for the shaders)
+      for inc in /usr/include /usr/local/include; do
+        [ -f "$inc/vulkan/vulkan_core.h" ] && ! grep -q VK_EXT_graphics_pipeline_library "$inc/vulkan/vulkan_core.h" &&
+          fail "the Vulkan headers in $inc are too old (1.3.210 or newer is needed): this needs Ubuntu 24.04, Debian 12 or
+  newer, or the build container (docs/LINUX_NATIVE.md)."
+      done
       if [ -n "$missing" ]; then
         fail "missing:$missing. Arch: sudo pacman -S clang lld sdl2 glslang spirv-tools vulkan-headers ffmpeg git
   Debian / Ubuntu: sudo apt install clang lld libsdl2-dev glslang-dev glslang-tools spirv-tools libvulkan-dev libavcodec-dev git
