@@ -6244,3 +6244,10 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
      than two frames and whose memory differs from its sample is out of date: the memory is shown until the target is drawn again (`eng_mark_*` in libs/video/rsx_draw_engine.c). The engine's own stores do not count.
    - The log says it, 24 times at most: "is out of date, its memory is newer". `RSX_ENGINE_MEMORY_NEWER=0`: as before.
    - libs/video/tests/test_rsx_draw_engine.c: a depth and a colour target whose memory is rewritten; both fail without the change.
+330. **The sound stops for good in the middle of the game: a lost signal in libmixer (2026-12-28).**
+   - Seen on Android (Snapdragon 8 Gen 2 class, US 1.00 disc) after 32 minutes: the game went on at 30 fps without any sound, `voice thread 0%` in the `[audio-rate]` lines. The sound does not come back by itself.
+   - Once per audio block libmixer's `_cellsurMixerMain` wakes `_sys_MixerChStripMain` (US: 0x0154D3E0): sys_mutex_lock with a limit of 100 us, new count, sys_cond_signal, unlock. It does not look at the lock's result. When the host
+     pauses the strip thread for longer than that between its check of the count and its sys_cond_wait, the signal goes out before anybody waits. Both threads then sleep for good, and MOMixerThread (semaphore 3) and synth2 behind them.
+     Read from the stuck process: count 0x57ED0 written, 0x57ECF the last one the strip thread had seen, both sys_cond_wait records not signalled, the mutex free.
+   - Now sys_mutex_lock with a limit under 1 ms goes on trying for up to about a second (runtime/syscalls/sys_mutex.c). In the US executable this is the only lock with such a limit; limits of 1 ms and more are as before.
+   - tests/sync_stress/test_mutex_short_limit.c: the same hand-off with the strip thread paused 2 ms at that place now and then. Before: stuck at the first pause. Now: 20000 hand-offs, 200 pauses.
