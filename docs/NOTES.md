@@ -7939,3 +7939,15 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
      - The game ends two threads at each map change and joins them. sys_ppu_thread_exit sets the event the joiner waits for BEFORE the thread's own epilogue, which stamps the slot FINISHED. When the joiner was quicker it freed the slot, the epilogue stamped it afterwards, and it was never free again. All 64 were gone after 19 changes.
      - The join now waits for the host thread itself, as pthread_join does on the other systems. They never had it. Every disc.
      - sys_ppu_thread_detach had the same gap on every system (from reading, never seen): the epilogue alone stamps FINISHED now, and signals under the table lock.
+510. **The sound stops for good in the middle of the game: a lost signal in libmixer (2026-12-28).**
+     - Seen on Android (Snapdragon 8 Gen 2 class, US 1.00 disc) after 32 minutes: the game went on at 30 fps without any sound, `voice thread 0%` in the `[audio-rate]` lines. The sound does not come back by itself.
+     - Once per audio block libmixer's `_cellsurMixerMain` wakes `_sys_MixerChStripMain` (US: 0x0154D3E0): sys_mutex_lock with a limit of 100 us, new count, sys_cond_signal, unlock. It does not look at the lock's result. When the host
+       pauses the strip thread for longer than that between its check of the count and its sys_cond_wait, the signal goes out before anybody waits. Both threads then sleep for good, and MOMixerThread (semaphore 3) and synth2 behind them.
+       Read from the stuck process: count 0x57ED0 written, 0x57ECF the last one the strip thread had seen, both sys_cond_wait records not signalled, the mutex free.
+     - Now sys_mutex_lock with a limit under 1 ms goes on trying for up to about a second (runtime/syscalls/sys_mutex.c). In the US executable this is the only lock with such a limit; limits of 1 ms and more are as before.
+     - tests/sync_stress/test_mutex_short_limit.c: the same hand-off with the strip thread paused 2 ms at that place now and then. Before: stuck at the first pause. Now: 20000 hand-offs, 200 pauses.
+     - Found and fixed by jsp244 (pull request 95).
+511. **Android: the game closed at the last frame of some music, for example 1:52 into the Phalanx's track (2026-12-29).** Found and fixed by jsp244 (pull request 96). Very likely issue 93.
+     - The ATRAC3plus bit reader loads 4 bytes at a time without a limit check. cellAtrac.c kept a streamed track in a malloc block of exactly the file's size, and Android puts large blocks right against a guard page, so the last frame could be read past the end.
+     - Now 4096 zero bytes follow the file. The sound does not change. 9 of the disc's 587 longer tracks crashed before, none now (the author's run on a handheld, Android 13).
+     - libs/codec/tests/test_atrac_track_end.c needs no game files.

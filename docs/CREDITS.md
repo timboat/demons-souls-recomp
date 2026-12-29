@@ -14,6 +14,8 @@ Demon's Souls, natively recompiled for PC, Linux, Steam Deck, macOS and Android,
 - **ziggyziggler** - the crash after many map loads (#82), setup fixes for Linux, Fedora and Android (#83), a
   camera that follows the same at any frame rate (#84), fewer long freezes and less work per frame on Linux
   (#85, #86), and the red title films (#89).
+- **jsp244** - two Android faults: the game closing at the end of some music, such as the Phalanx's (#96), and the
+  sound that could stop for good (#95).
 - **r41d** - Easy mode (#55) and OmniRoll, locked-on rolls that follow the stick (#57).
 - **gumbarros** - the native Linux installer's check for running as root (#66).
 

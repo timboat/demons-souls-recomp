@@ -69493,6 +69493,73 @@ index f076ef89..4b2f47c7 100644
      /* An HDD game (a PSN title, CATEGORY "HG") boots from /dev_hdd0/game/<id>/,
       * so that directory is the booted game tree: <root>/game/<id>/X is
       * <boot>/PS3_GAME/X when the former does not exist. Simpsons Arcade reads
+diff --git a/runtime/syscalls/sys_mutex.c b/runtime/syscalls/sys_mutex.c
+index ed427714..ef2b56d5 100644
+--- a/runtime/syscalls/sys_mutex.c
++++ b/runtime/syscalls/sys_mutex.c
+@@ -250,6 +250,21 @@ static void mutex_watch_leave(int slot)
+ }
+ #endif
+ 
++/* A time limit under 1 ms assumes the PS3's scheduler: the holder is running, or runs again within
++ * microseconds. A host can pause the holder for longer than that, and the guest may not be ready for
++ * the timeout. Sony's libmixer (cellSurMixer) locks with a 100 us limit before it wakes its channel
++ * strip thread, once per audio block, and does not look at the result: when the limit ran out, the
++ * signal went out while the strip thread was between its check and its sys_cond_wait, nobody was
++ * waiting yet, and both threads then slept for good (Demon's Souls: no sound until a restart).
++ * So such a lock goes on trying for up to about a second. The tries are counted, not timed, so a
++ * process that was frozen as a whole (an app in the background) does not run out of them at once. */
++#define SHORT_LIMIT_US 1000u
++#ifdef _WIN32
++#define SHORT_LIMIT_TRIES 500   /* of Sleep(1) */
++#else
++#define SHORT_LIMIT_TRIES 100   /* of 10 ms */
++#endif
++
+ int64_t sys_mutex_lock(ppu_context* ctx)
+ {
+     uint32_t mutex_id    = LV2_ARG_U32(ctx, 0);
+@@ -282,8 +297,10 @@ int64_t sys_mutex_lock(ppu_context* ctx)
+          * Safe to poll: TryEnterCriticalSection's success IS the atomic
+          * acquire, so there's no separate signal to miss between polls. */
+         int64_t deadline = lv2_usec_deadline(timeout_us);
++        int tries = timeout_us < SHORT_LIMIT_US ? SHORT_LIMIT_TRIES : 0;
+         while (!TryEnterCriticalSection(&m->cs)) {
+             if (lv2_deadline_passed(deadline)) {
++                if (tries-- > 0) { Sleep(1); continue; }
+                 __atomic_sub_fetch(&m->waiters, 1, __ATOMIC_SEQ_CST);
+                 return (int64_t)(int32_t)CELL_ETIMEDOUT;
+             }
+@@ -320,15 +337,20 @@ int64_t sys_mutex_lock(ppu_context* ctx)
+     } else if (timeout_us == 0) {
+         pthread_mutex_lock(&m->mtx);
+     } else {
+-        struct timespec ts;
+-        clock_gettime(CLOCK_REALTIME, &ts);
+-        ts.tv_sec  += (time_t)(timeout_us / 1000000);
+-        ts.tv_nsec += (long)((timeout_us % 1000000) * 1000);
+-        if (ts.tv_nsec >= 1000000000L) {
+-            ts.tv_sec++;
+-            ts.tv_nsec -= 1000000000L;
+-        }
+-        int rc = pthread_mutex_timedlock(&m->mtx, &ts);
++        int tries = 1;
++        if (timeout_us < SHORT_LIMIT_US) { tries = SHORT_LIMIT_TRIES; timeout_us = 10000; }
++        int rc;
++        do {
++            struct timespec ts;
++            clock_gettime(CLOCK_REALTIME, &ts);
++            ts.tv_sec  += (time_t)(timeout_us / 1000000);
++            ts.tv_nsec += (long)((timeout_us % 1000000) * 1000);
++            if (ts.tv_nsec >= 1000000000L) {
++                ts.tv_sec++;
++                ts.tv_nsec -= 1000000000L;
++            }
++            rc = pthread_mutex_timedlock(&m->mtx, &ts);
++        } while (rc == ETIMEDOUT && --tries > 0);
+         if (rc == ETIMEDOUT) {
+             __atomic_sub_fetch(&m->waiters, 1, __ATOMIC_SEQ_CST);
+             return (int64_t)(int32_t)CELL_ETIMEDOUT;
 diff --git a/runtime/syscalls/sys_ppu_thread.c b/runtime/syscalls/sys_ppu_thread.c
 index 41d5721..676dfbb 100644
 --- a/runtime/syscalls/sys_ppu_thread.c
@@ -70538,6 +70605,176 @@ index e882c50b..41b5818c 100644
 +# port moved the default command buffer past libgcm's reserved 4 KB
 +# (_cellGcmInitBody, cellGcmSys.c); run it with that layout.
 +set_tests_properties(gcm_reports PROPERTIES ENVIRONMENT "GCM_BEGIN_AT_IO=1")
+diff --git a/tests/sync_stress/CMakeLists.txt b/tests/sync_stress/CMakeLists.txt
+index 455ce7a1..5116473a 100644
+--- a/tests/sync_stress/CMakeLists.txt
++++ b/tests/sync_stress/CMakeLists.txt
+@@ -123,6 +123,27 @@ endif()
+ add_test(NAME mutex_destroy COMMAND test_mutex_destroy)
+ set_tests_properties(mutex_destroy PROPERTIES LABELS "runtime;sync" TIMEOUT 20)
+ 
++# sys_mutex_lock with a limit under 1 ms while the holder is paused, and the
++# libmixer hand-off that depends on it.
++add_executable(test_mutex_short_limit
++    test_mutex_short_limit.c test_shims.c
++    "${RUNTIME_SYNC_DIR}/sys_mutex.c"
++    "${RUNTIME_SYNC_DIR}/sys_cond.c")
++if(NOT WIN32)
++    target_sources(test_mutex_short_limit PRIVATE
++        "${PS3RECOMP_TREE_ROOT}/runtime/platform/win32_compat.c")
++    find_package(Threads REQUIRED)
++    target_link_libraries(test_mutex_short_limit PRIVATE Threads::Threads)
++endif()
++target_include_directories(test_mutex_short_limit PRIVATE
++    "${PS3RECOMP_TREE_ROOT}" "${PS3RECOMP_TREE_ROOT}/include"
++    "${RUNTIME_SYNC_DIR}" "${PS3RECOMP_TREE_ROOT}/runtime")
++if(MSVC)
++    target_compile_definitions(test_mutex_short_limit PRIVATE _CRT_SECURE_NO_WARNINGS)
++endif()
++add_test(NAME mutex_short_limit COMMAND test_mutex_short_limit)
++set_tests_properties(mutex_short_limit PROPERTIES LABELS "runtime;sync" TIMEOUT 60)
++
+ # The focused condition tests use Win32 host threads. POSIX execution also
+ # needs the waitable-handle implementation supplied by the native host port.
+ if(WIN32)
+diff --git a/tests/sync_stress/test_mutex_short_limit.c b/tests/sync_stress/test_mutex_short_limit.c
+new file mode 100644
+index 00000000..bed4cd39
+--- /dev/null
++++ b/tests/sync_stress/test_mutex_short_limit.c
+@@ -0,0 +1,132 @@
++/* sys_mutex_lock with a time limit under 1 ms goes on trying: a host can pause the thread that holds the
++ * mutex for longer than the guest's limit, and the guest may not look at the result.
++ *
++ * Case 4 is Sony's libmixer (cellSurMixer), once per audio block: the main thread sets "busy", locks with
++ * a 100 us limit, writes a new count, signals and unlocks; the strip thread locks, compares the count
++ * with the last one it did and waits when they are equal. With the limit taken literally the signal goes
++ * out while the strip thread is paused between the two, and both threads wait for good. */
++#include "runtime/platform/win32_compat.h"
++#include "runtime/syscalls/sys_cond.h"
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#ifndef _WIN32
++#include <unistd.h>   /* _exit */
++#endif
++
++uint8_t* vm_base;
++static int failures;
++static void report(const char* name, int ok) {
++    printf("%s: %s\n", ok ? "PASS" : "FAIL", name); fflush(stdout);
++    if (!ok) failures++;
++}
++static int32_t call(int64_t (*f)(ppu_context*), ppu_context* c, uint64_t a, uint64_t b, uint64_t d) {
++    c->gpr[3]=a; c->gpr[4]=b; c->gpr[5]=d;
++    return (int32_t)f(c);
++}
++static uint32_t be_read(unsigned off) {
++    uint8_t* p=vm_base+off;
++    return ((uint32_t)p[0]<<24)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<8)|p[3];
++}
++static uint32_t make_mutex(ppu_context* c) {
++    if (call(sys_mutex_create,c,0x200,0x100,0)!=CELL_OK) { puts("FAIL: mutex_create"); exit(1); }
++    return be_read(0x200);
++}
++static uint32_t make_cond(ppu_context* c, uint32_t m) {
++    if (call(sys_cond_create,c,0x200,m,0x140)!=CELL_OK) { puts("FAIL: cond_create"); exit(1); }
++    return be_read(0x200);
++}
++
++/* 1-3: a holder that keeps the mutex for s_hold_ms. */
++static uint32_t s_mid; static volatile int s_held, s_release; static unsigned s_hold_ms;
++static DWORD WINAPI holder(void* raw) {
++    (void)raw; ppu_context c={0}; c.thread_id=2;
++    call(sys_mutex_lock,&c,s_mid,0,0);
++    __atomic_store_n(&s_held,1,__ATOMIC_SEQ_CST);
++    if (s_hold_ms) Sleep(s_hold_ms);
++    else while (!__atomic_load_n(&s_release,__ATOMIC_SEQ_CST)) Sleep(1);
++    call(sys_mutex_unlock,&c,s_mid,0,0);
++    return 0;
++}
++static int32_t lock_against(ppu_context* c, unsigned hold_ms, uint64_t limit_us, ULONGLONG* took) {
++    s_hold_ms=hold_ms; s_held=0; s_release=0;
++    HANDLE h=CreateThread(NULL,0,holder,NULL,0,NULL);
++    while (!__atomic_load_n(&s_held,__ATOMIC_SEQ_CST)) Sleep(0);
++    ULONGLONG t0=GetTickCount64();
++    int32_t rc=call(sys_mutex_lock,c,s_mid,limit_us,0);
++    *took=GetTickCount64()-t0;
++    if (rc==CELL_OK) call(sys_mutex_unlock,c,s_mid,0,0);
++    __atomic_store_n(&s_release,1,__ATOMIC_SEQ_CST);
++    WaitForSingleObject(h,INFINITE); CloseHandle(h);
++    return rc;
++}
++
++/* 4: the hand-off. */
++#define ROUNDS 20000u
++static uint32_t m_strip, c_strip, m_main, c_main;
++static volatile uint32_t s_count, s_busy, s_done, s_paused;
++static DWORD WINAPI strip_thread(void* raw) {
++    (void)raw; ppu_context c={0}; c.thread_id=3;
++    uint32_t last=0;
++    for (unsigned waits=0;;) {
++        call(sys_mutex_lock,&c,m_strip,0,0);
++        uint32_t now=s_count;
++        if (now==last) {
++            /* the host pauses this thread here, with the mutex held and not waiting yet */
++            if (++waits%100==0) { s_paused++; Sleep(2); }
++            call(sys_cond_wait,&c,c_strip,0,0);
++            call(sys_mutex_unlock,&c,m_strip,0,0);
++            continue;
++        }
++        call(sys_mutex_unlock,&c,m_strip,0,0);
++        last=now;                        /* mix, then report the block as done */
++        call(sys_mutex_lock,&c,m_main,0,0);
++        s_busy=0;
++        call(sys_cond_signal_all,&c,c_main,0,0);
++        call(sys_mutex_unlock,&c,m_main,0,0);
++    }
++}
++static DWORD WINAPI main_thread(void* raw) {
++    (void)raw; ppu_context c={0}; c.thread_id=4;
++    for (uint32_t i=1; i<=ROUNDS; i++) {
++        s_busy=1;
++        int32_t got=call(sys_mutex_lock,&c,m_strip,100,0);     /* 100 us, result not checked */
++        s_count=i;
++        call(sys_cond_signal,&c,c_strip,0,0);
++        if (got==CELL_OK) call(sys_mutex_unlock,&c,m_strip,0,0);
++        call(sys_mutex_lock,&c,m_main,0,0);
++        while (s_busy) call(sys_cond_wait,&c,c_main,0,0);
++        call(sys_mutex_unlock,&c,m_main,0,0);
++        __atomic_store_n(&s_done,i,__ATOMIC_SEQ_CST);
++    }
++    return 0;
++}
++
++int main(void) {
++    vm_base=calloc(1,65536);
++    ppu_context c={0}; c.thread_id=1;
++    vm_base[0x103]=1; vm_base[0x107]=0x20;     /* FIFO, not recursive */
++    s_mid=make_mutex(&c);
++    ULONGLONG took=0;
++    int32_t rc=lock_against(&c,30,100,&took);
++    report("limit_100us_holder_paused_30ms_gets_the_lock", rc==CELL_OK);
++    rc=lock_against(&c,0,20000,&took);
++    report("limit_20ms_still_times_out", rc==(int32_t)CELL_ETIMEDOUT && took<1000);
++    rc=lock_against(&c,0,100,&took);
++    report("limit_100us_never_released_still_returns", rc==(int32_t)CELL_ETIMEDOUT && took<15000);
++
++    m_strip=make_mutex(&c); c_strip=make_cond(&c,m_strip);
++    m_main=make_mutex(&c);  c_main=make_cond(&c,m_main);
++    CreateThread(NULL,0,strip_thread,NULL,0,NULL);
++    HANDLE h=CreateThread(NULL,0,main_thread,NULL,0,NULL);
++    /* Stuck = no block finished for 3 s. */
++    uint32_t seen=0; int idle=0;
++    while (WaitForSingleObject(h,100)!=WAIT_OBJECT_0 && idle<30) {
++        uint32_t d=__atomic_load_n(&s_done,__ATOMIC_SEQ_CST);
++        idle=d==seen ? idle+1 : 0; seen=d;
++    }
++    printf("hand-offs finished: %u of %u, strip thread paused %u times\n",(unsigned)s_done,ROUNDS,(unsigned)s_paused);
++    report("libmixer_hand_off_never_stops", s_done==ROUNDS && s_paused>0);
++    printf(failures ? "FAILURES: %d\n" : "ALL PASS\n", failures); fflush(stdout);
++    _exit(failures ? 1 : 0);
++}
 diff --git a/tests/test_loaded_image_memory.cpp b/tests/test_loaded_image_memory.cpp
 index a678053b..2428a4cf 100644
 --- a/tests/test_loaded_image_memory.cpp
