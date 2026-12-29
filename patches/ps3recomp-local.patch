@@ -42719,7 +42719,7 @@ index 0000000..d407cdc
 +
 +#endif
 diff --git a/libs/video/rsx_vulkan_backend.c b/libs/video/rsx_vulkan_backend.c
-index db64302..84f0eb0 100644
+index db64302..550d853 100644
 --- a/libs/video/rsx_vulkan_backend.c
 +++ b/libs/video/rsx_vulkan_backend.c
 @@ -20,10 +20,12 @@
@@ -48112,8 +48112,8 @@ index db64302..84f0eb0 100644
 +}
 +
 +/* NOTES fix 505. A draw of a mesh that was in the last picture was left out (must_draw 3): wait for those pipelines,
-+ * which the workers build side by side, at most RSX_VK_HOLD_MS (default 400; 0 = off, the mesh is then missing until
-+ * its pipeline is there). 1 = do not show this frame. It cannot go on for long: a mesh that was not drawn for two
++ * which the workers build side by side, at most RSX_VK_HOLD_MS (default 0 = off: the mesh is missing until its
++ * pipeline is there; the pauses were worse, 400 to try them). 1 = do not show this frame. It cannot go on for long: a mesh that was not drawn for two
 + * frames no longer counts as on the screen. Desktop Linux only. */
 +static int s_sa_held;
 +static u64 vk_sa_hold_ns(void)
@@ -48121,7 +48121,7 @@ index db64302..84f0eb0 100644
 +    static long long ns = -1;
 +    if (ns < 0) {
 +        const char* e = getenv("RSX_VK_HOLD_MS");
-+        ns = VK_SA_DESKTOP ? (e && *e ? atoll(e) : 400) * 1000000ll : 0;
++        ns = VK_SA_DESKTOP ? (e && *e ? atoll(e) : 0) * 1000000ll : 0;
 +        if (ns < 0) ns = 0;
 +    }
 +    return (u64)ns;
