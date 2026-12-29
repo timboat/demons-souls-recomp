@@ -240,13 +240,13 @@ static void test_rows()
     PageState st; st.player = true; st.gate = G_OK; st.spots = &sp; st.cur_area = 2;
     RowOut r;
     build_rows(r, L_TELEPORT, st);
-    assert(r.rows.size() == 7 && r.ids[0] == W_WORLDS && r.ids[2] == W_SPOTS);
-    assert(!r.rows[3].enabled && r.rows[4].enabled && r.rows[5].enabled && r.rows[5].value == "1-1");        /* no last spot yet */
-    assert(r.rows[6].kind == modui::Row::READOUT && r.rows[6].value == "Ready");
+    assert(r.rows.size() == 8 && r.ids[0] == W_WORLDS && r.ids[2] == W_SPOTS && r.ids[3] == W_DEV);
+    assert(!r.rows[4].enabled && r.rows[5].enabled && r.rows[6].enabled && r.rows[6].value == "1-1");        /* no last spot yet */
+    assert(r.rows[7].kind == modui::Row::READOUT && r.rows[7].value == "Ready");
     st.have_last = true; st.last_area = 4; st.last_block = 0; st.gate = G_SETTLING; r = RowOut(); build_rows(r, L_TELEPORT, st);
-    assert(r.rows[3].enabled && r.rows[3].value == "3-1" && r.rows[6].value == "settling");
-    st.busy = true; r = RowOut(); build_rows(r, L_TELEPORT, st); assert(r.rows[6].value == "Working...");
-    st.player = false; r = RowOut(); build_rows(r, L_TELEPORT, st); assert(!r.rows[4].enabled && !r.rows[5].enabled && !r.rows[3].enabled);
+    assert(r.rows[4].enabled && r.rows[4].value == "3-1" && r.rows[7].value == "settling");
+    st.busy = true; r = RowOut(); build_rows(r, L_TELEPORT, st); assert(r.rows[7].value == "Working...");
+    st.player = false; r = RowOut(); build_rows(r, L_TELEPORT, st); assert(!r.rows[5].enabled && !r.rows[6].enabled && !r.rows[4].enabled);
     st.player = true;
     r = RowOut(); build_rows(r, L_WORLDS, st);
     assert(r.rows.size() == 9 && r.rows[0].label == "Nexus" && r.rows[1].label == "Boletarian Palace" && r.rows[8].kind == modui::Row::BACK && r.ids[8] == W_BACK);
@@ -260,12 +260,43 @@ static void test_rows()
     assert(r.rows.size() == 9 && r.rows[0].value == "empty" && r.rows[2].value == "Boletarian Palace 1-4" && r.ids[2] == W_SPOT0 + 2 && r.rows[8].kind == modui::Row::BACK);
     for (const auto& row : r.rows) assert(!row.help.empty() && !row.label.empty());
     /* every row of every list has a help line; ids are unique inside a list */
-    for (int l = L_TELEPORT; l <= L_SPOTS; l++) { r = RowOut(); build_rows(r, l, st); std::set<int> ids; for (size_t i = 0; i < r.rows.size(); i++) { assert(!r.rows[i].help.empty()); assert(ids.insert(r.ids[i]).second); } }
+    for (int l = L_TELEPORT; l <= L_DEV; l++) { r = RowOut(); build_rows(r, l, st); std::set<int> ids; for (size_t i = 0; i < r.rows.size(); i++) { assert(!r.rows[i].help.empty()); assert(ids.insert(r.ids[i]).second); } }
+}
+
+/* The makers' test maps (NOTES fix 508): four-byte map numbers */
+static void test_dev_maps()
+{
+    int n; const DevMapDef* k = dev_maps(&n);
+    assert(n == 21);
+    for (int i = 0; i < n; i++) {
+        assert(find_dev(k[i].area, k[i].block, k[i].c, k[i].d) == &k[i] && k[i].name[0] && k[i].help[0]);
+        assert(!find_stage(k[i].area, k[i].block) || (k[i].c || k[i].d));              /* never one of the normal stages */
+    }
+    assert(!find_dev(99, 99, 98, 5) && !find_dev(99, 99, 98, 6) && !find_dev(99, 70, 0, 0) && !find_dev(3, 1, 0, 0) && !find_dev(2, 0, 0, 0));
+    assert(!find_stage(3, 0) && !find_stage(7, 2) && !find_stage(99, 60));
+    assert(dev_only(99, 99, 98, 4) && dev_only(3, 1, 0, 99) && !dev_only(8, 0, 0, 0) && !dev_only(3, 1, 0, 0) && !dev_only(99, 70, 0, 0));
+    assert(map_id4(3, 1, 0, 99) == 0x03010063 && (uint32_t)map_id4(255, 255, 255, 255) == 0xFFFFFFFFu);
+    Config c; Machine m; Sample x; x.chr = x.chr_match = x.alive = x.where_ok = true; x.chr_ptr = 0x100; x.area = 1; x.block = 0;
+    Action a; a.kind = Action::WARP; a.area = 99; a.block = 99; a.c = 98; a.d = 4; a.point = -1; a.what = "AI test";
+    assert(enqueue(m, a, c)); Cmd r = step(m, G_OK, x, 1, c); assert(r.type == Cmd::FAIL);          /* not marked as a developer map: refused */
+    a.dev = true; assert(enqueue(m, a, c)); r = step(m, G_OK, x, 2, c);
+    assert(r.type == Cmd::WARP && r.area == 99 && r.block == 99 && r.c == 98 && r.d == 4 && r.point == -1);
+    x.stage_busy = true; r = step(m, G_LOADING, x, 3, c); assert(r.type == Cmd::NONE && m.phase == Machine::LOADING);
+    x.stage_busy = false; x.area = 99; x.block = 99; x.c = 98; x.d = 2; r = step(m, G_OK, x, 4, c); assert(r.type == Cmd::NONE);   /* the neighbour is not it */
+    x.d = 4; r = step(m, G_OK, x, 5, c); assert(r.type == Cmd::DONE && !m.busy());
+    a = Action(); a.dev = true; a.area = 99; a.block = 99; a.c = 98; a.d = 6; assert(enqueue(m, a, c)); r = step(m, G_OK, x, 6, c); assert(r.type == Cmd::FAIL);
+    /* the settle hold starts again between two maps that differ in the last byte only */
+    Settle s; settle_update(s, x, 10); x.d = 7; settle_update(s, x, 20); assert(s.since == 20);
+    /* rows: one per map and Back; from a developer map the archstone is the Nexus */
+    Spots sp; PageState st; st.player = true; st.gate = G_OK; st.spots = &sp;
+    RowOut o; build_rows(o, L_DEV, st); assert((int)o.rows.size() == n + 1 && o.ids[0] == W_DEV0 && o.ids[(size_t)n] == W_BACK);
+    st.cur_area = 99; st.cur_dev = find_dev(99, 99, 98, 4); st.have_last = true; st.last_area = 99; st.last_block = 99; st.last_dev = st.cur_dev;
+    o = RowOut(); build_rows(o, L_TELEPORT, st); assert(o.rows[4].value == "98_04" && o.rows[6].value == "Hub");
 }
 
 int main()
 {
-    test_tables(); test_spots_file(); test_gate(); test_machine(); test_rows();
+    test_tables(); test_spots_file(); test_gate(); test_machine(); test_rows(); test_dev_maps();
     printf("test_modmenu_world: ok\n");
     return 0;
 }

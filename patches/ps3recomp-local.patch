@@ -15250,7 +15250,7 @@ index 6118ab16..797a54e3 100644
      *owner = p[28];
      u16 dl = psnr_get16(p + 29);
 diff --git a/libs/network/sceNpTrophy.c b/libs/network/sceNpTrophy.c
-index d956e6dd..55752e02 100644
+index d956e6d..edd2963 100644
 --- a/libs/network/sceNpTrophy.c
 +++ b/libs/network/sceNpTrophy.c
 @@ -54,6 +54,11 @@ static void trophy_adopt_gamedata_root(void)
@@ -15265,7 +15265,58 @@ index d956e6dd..55752e02 100644
  /* Per-context data */
  typedef struct {
      int                      in_use;
-@@ -515,6 +520,7 @@ s32 sceNpTrophyUnlockTrophy(SceNpTrophyContext context,
+@@ -409,11 +414,13 @@ s32 sceNpTrophyGetGameInfo(SceNpTrophyContext context,
+ 
+     if (details) {
+         memset(details, 0, sizeof(SceNpTrophyGameDetails));
+-        details->numTrophies = 32; /* default trophy set */
+-        details->numPlatinum = 1;
+-        details->numGold     = 2;
+-        details->numSilver   = 8;
+-        details->numBronze   = 21;
++        /* Big-endian, like every number the guest reads (Demon's Souls NOTES fix 508: 32 written the host's way was
++         * 536870912, and the game's debug menu made one entry for each). The game sizes a list by the first number. */
++        details->numTrophies = ps3_bswap32(38); /* Demon's Souls' own set (TROPHY.TRP) */
++        details->numPlatinum = ps3_bswap32(1);
++        details->numGold     = ps3_bswap32(5);
++        details->numSilver   = ps3_bswap32(5);
++        details->numBronze   = ps3_bswap32(27);
+         strncpy(details->title, "PS3 Game",
+                 SCE_NP_TROPHY_GAME_TITLE_MAX_SIZE - 1);
+         strncpy(details->description, "Trophy set",
+@@ -422,7 +429,7 @@ s32 sceNpTrophyGetGameInfo(SceNpTrophyContext context,
+ 
+     if (data) {
+         memset(data, 0, sizeof(SceNpTrophyGameData));
+-        data->unlockedTrophies = trophy_count_unlocked(&s_contexts[context]);
++        data->unlockedTrophies = ps3_bswap32((u32)trophy_count_unlocked(&s_contexts[context]));
+         /* Count by grade would require per-trophy grade data;
+          * return conservative estimates */
+         data->unlockedPlatinum = 0;
+@@ -460,8 +467,8 @@ s32 sceNpTrophyGetTrophyInfo(SceNpTrophyContext context,
+ 
+     if (details) {
+         memset(details, 0, sizeof(SceNpTrophyDetails));
+-        details->trophyId = (u32)trophyId;
+-        details->trophyGrade = SCE_NP_TROPHY_GRADE_BRONZE;
++        details->trophyId = ps3_bswap32((u32)trophyId);
++        details->trophyGrade = ps3_bswap32(SCE_NP_TROPHY_GRADE_BRONZE);
+         snprintf(details->name, SCE_NP_TROPHY_NAME_MAX_SIZE,
+                  "Trophy %d", trophyId);
+         snprintf(details->description, SCE_NP_TROPHY_DESC_MAX_SIZE,
+@@ -471,9 +478,9 @@ s32 sceNpTrophyGetTrophyInfo(SceNpTrophyContext context,
+ 
+     if (data) {
+         memset(data, 0, sizeof(SceNpTrophyData));
+-        data->trophyId = (u32)trophyId;
++        data->trophyId = ps3_bswap32((u32)trophyId);
+         data->unlocked = s_contexts[context].unlocked[trophyId];
+-        data->timestamp = s_contexts[context].unlock_time[trophyId];
++        data->timestamp = ps3_bswap64(s_contexts[context].unlock_time[trophyId]);
+     }
+ 
+     return CELL_OK;
+@@ -515,6 +522,7 @@ s32 sceNpTrophyUnlockTrophy(SceNpTrophyContext context,
  
      /* Save immediately */
      trophy_save(&s_contexts[context]);
@@ -15273,7 +15324,7 @@ index d956e6dd..55752e02 100644
  
      /* Check if all non-platinum trophies are unlocked -> platinum */
      if (platinumId) {
-@@ -590,3 +596,34 @@ s32 sceNpTrophyGetGameProgress(SceNpTrophyContext context,
+@@ -590,3 +598,34 @@ s32 sceNpTrophyGetGameProgress(SceNpTrophyContext context,
             context, pct);
      return CELL_OK;
  }
@@ -69280,7 +69331,7 @@ index f076ef89..4b2f47c7 100644
       * so that directory is the booted game tree: <root>/game/<id>/X is
       * <boot>/PS3_GAME/X when the former does not exist. Simpsons Arcade reads
 diff --git a/runtime/syscalls/sys_ppu_thread.c b/runtime/syscalls/sys_ppu_thread.c
-index 41d5721..fcc82b5 100644
+index 41d5721..71e04fd 100644
 --- a/runtime/syscalls/sys_ppu_thread.c
 +++ b/runtime/syscalls/sys_ppu_thread.c
 @@ -169,6 +169,399 @@ static void wait_first_block(const ppu_thread_info* t, uint64_t tid)
@@ -69794,6 +69845,20 @@ index 41d5721..fcc82b5 100644
  }
  
  int64_t sys_ppu_thread_create(ppu_context* ctx)
+@@ -707,8 +1118,12 @@ int64_t sys_ppu_thread_join(ppu_context* ctx)
+ 
+     /* Clean up */
+ #ifdef _WIN32
++    /* Wait for the host thread itself, like the pthread_join below. sys_ppu_thread_exit sets finish_event before the
++     * thread's epilogue, which stamps FINISHED: freed too early, the slot was stamped after the join and never free
++     * again (Demon's Souls: two slots a map change, no thread left after about 19; its NOTES fix 509). */
++    if (t->host_thread) WaitForSingleObject(t->host_thread, INFINITE);
+     table_lock();
+-    CloseHandle(t->host_thread);
++    if (t->host_thread) CloseHandle(t->host_thread);
+     CloseHandle(t->finish_event);
+     t->host_thread = NULL;
+     t->finish_event = NULL;
 diff --git a/runtime/syscalls/sys_ppu_thread.h b/runtime/syscalls/sys_ppu_thread.h
 index 633446e..9efec86 100644
 --- a/runtime/syscalls/sys_ppu_thread.h

@@ -64,6 +64,7 @@
 #include "ds_modmenu_items.h"
 #include "ds_modmenu_spawn.h"
 #include "ds_modmenu_spawnpage.h"
+#include "ds_debugmenu.h"
 #include "ds_modmenu_guest.h"   /* Windows: calls by guest address, no weak symbols */
 #include "ds_overlay.h"   /* the one image slot, shared with the trophy popup */
 extern "C" int des_screen_picture(int* aw, int* ah);   /* libs/video/des_screen.c: 0 = 16:9 guest picture, else the DES_SCREEN shape */
@@ -111,11 +112,11 @@ enum { EV_UP, EV_DOWN, EV_CROSS, EV_CLOSED, EV_LEFT, EV_RIGHT, EV_TRIANGLE, EV_S
 
 /* ---- the rows (edit here) ---- */
 enum RowId {
-    R_GOD, R_EASY, R_MANA, R_STAM, R_HEAL, R_S1, R_S10, R_S100,                                    /* page Player */
+    R_GOD, R_EASY, R_MANA, R_STAM, R_HEAL, R_S1, R_S10, R_S100, R_DBG,                                    /* page Player */
     I_AREA, I_BLOCK, I_SPAWN, I_X, I_Y, I_Z, I_HP, I_MP, I_SP, I_SOULS, I_STEP, I_SPS, I_BACKUPS,  /* page Info */
     B_COUNT, B_LAST, B_WHERE, B_BACK                                                               /* sub-page Save backups */
 };
-enum { PG_PLAYER, PG_INFO, PG_TELEPORT, PG_ITEMS, PG_SPAWN, PG_N, SUB_BACKUPS = PG_N, SUB_WORLDS, SUB_BOSSES, SUB_SPOTS, SUB_ITEMLIST, SUB_SEARCH, LIST_N };   /* the lists: the first three are the pages, the rest sub-pages (g_sub) */
+enum { PG_PLAYER, PG_INFO, PG_TELEPORT, PG_ITEMS, PG_SPAWN, PG_N, SUB_BACKUPS = PG_N, SUB_WORLDS, SUB_BOSSES, SUB_SPOTS, SUB_DEVMAPS, SUB_ITEMLIST, SUB_SEARCH, LIST_N };   /* the lists: the first three are the pages, the rest sub-pages (g_sub) */
 const int kEasySteps[] = { 100, 75, 50, 25 };    /* 100 = off */
 const int kEasyN = (int)(sizeof kEasySteps / sizeof kEasySteps[0]);
 const char* const kPageTitle[PG_N] = { "MOD MENU / PLAYER", "MOD MENU / INFO", "MOD MENU / TELEPORT", "MOD MENU / ITEMS", "MOD MENU / SPAWN" };
@@ -281,7 +282,7 @@ void add(Rows& r, int id, ui::Row::Kind k, const char* label, const std::string&
 }
 std::string f2(float v) { char b[32]; snprintf(b, sizeof b, "%.2f", v); return b; }
 
-bool is_world_list(int l) { return l == PG_TELEPORT || l == SUB_WORLDS || l == SUB_BOSSES || l == SUB_SPOTS; }
+bool is_world_list(int l) { return l == PG_TELEPORT || l == SUB_WORLDS || l == SUB_BOSSES || l == SUB_SPOTS || l == SUB_DEVMAPS; }
 bool is_items_list(int l) { return l == PG_ITEMS || l == SUB_ITEMLIST || l == SUB_SEARCH; }
 bool is_spawn_list(int l) { return l == PG_SPAWN; }
 void build_rows(Rows& r, int list)
@@ -297,6 +298,14 @@ void build_rows(Rows& r, int list)
         add(r, R_S1,   ui::Row::ACTION, "Souls +1,000",   "", pl ? "Adds souls to your save. Backs it up first." : "Needs a player in the world.", false, pl);
         add(r, R_S10,  ui::Row::ACTION, "Souls +10,000",  "", pl ? "Adds souls to your save. Backs it up first." : "Needs a player in the world.", false, pl);
         add(r, R_S100, ui::Row::ACTION, "Souls +100,000", "", pl ? "Adds souls to your save. Backs it up first." : "Needs a player in the world.", false, pl);
+        if (g_ds_dbgmenu) {
+            static const char* const st[] = { "OFF", "OPEN", "SHOWN" };
+            const int m = ds_dbgmenu_mode();
+            add(r, R_DBG, ui::Row::ACTION, "Game's debug menu", m < 0 ? "-" : st[m % 3],
+                m < 0 ? "Restored by gibbed. Ready after the title screen." : "Restored by gibbed. Opens when you close this menu; SELECT closes it.", false, m >= 0);
+        } else {
+            add(r, R_DBG, ui::Row::ACTION, "Game's debug menu", "OFF", "Restored by gibbed. Put DES_DEBUG_MENU=1 in Extra settings and start again.", false, false);
+        }
     } else if (list == PG_INFO) {
         const Info& n = g_info;
         const std::string dash = "-";
@@ -320,7 +329,7 @@ void build_rows(Rows& r, int list)
     } else if (is_items_list(list)) {
         moditems::items_build_rows(&r.rows, &r.ids, list == PG_ITEMS ? moditems::IL_PAGE : list == SUB_ITEMLIST ? moditems::IL_ITEMS : moditems::IL_SEARCH, g_cur[list]);
     } else if (is_world_list(list)) {
-        modworld::RowOut ro; modworld::build_rows(ro, list == PG_TELEPORT ? modworld::L_TELEPORT : list == SUB_WORLDS ? modworld::L_WORLDS : list == SUB_BOSSES ? modworld::L_BOSSES : modworld::L_SPOTS,
+        modworld::RowOut ro; modworld::build_rows(ro, list == PG_TELEPORT ? modworld::L_TELEPORT : list == SUB_WORLDS ? modworld::L_WORLDS : list == SUB_BOSSES ? modworld::L_BOSSES : list == SUB_DEVMAPS ? modworld::L_DEV : modworld::L_SPOTS,
                                                   modworld::world_page_state(true));
         r.rows = ro.rows; r.ids = ro.ids;
     } else {
@@ -365,12 +374,12 @@ void draw()
     Rows r; build_rows(r, list);
     select_valid(r, list);
     ui::View v;
-    static const char* const kSubTitle[] = { "SAVE BACKUPS", "WORLDS", "BOSS ARENAS", "SAVED SPOTS", "", "" };
+    static const char* const kSubTitle[] = { "SAVE BACKUPS", "WORLDS", "BOSS ARENAS", "SAVED SPOTS", "DEVELOPER MAPS", "", "" };
     v.title = g_sub == SUB_ITEMLIST ? moditems::items_title(moditems::IL_ITEMS) : g_sub == SUB_SEARCH ? moditems::items_title(moditems::IL_SEARCH) : g_sub ? kSubTitle[g_sub - SUB_BACKUPS] : kPageTitle[g_page];
     v.page = g_page + 1; v.pages = g_sub ? 1 : PG_N;
     v.altered = g_altered != 0;
     v.rows = std::move(r.rows); v.cursor = g_cur[list];
-    v.hint = g_sub == SUB_ITEMLIST ? moditems::items_hint(moditems::IL_ITEMS) : g_sub == SUB_SEARCH ? moditems::items_hint(moditems::IL_SEARCH) : g_sub == SUB_SPOTS ? "X Go   SQUARE Save here   TRIANGLE Clear   O Back" : g_sub == SUB_WORLDS || g_sub == SUB_BOSSES ? "UP/DOWN Move   X Warp   O Back" : g_sub ? "UP/DOWN Move   O or X Back" : "";
+    v.hint = g_sub == SUB_ITEMLIST ? moditems::items_hint(moditems::IL_ITEMS) : g_sub == SUB_SEARCH ? moditems::items_hint(moditems::IL_SEARCH) : g_sub == SUB_SPOTS ? "X Go   SQUARE Save here   TRIANGLE Clear   O Back" : g_sub == SUB_WORLDS || g_sub == SUB_BOSSES || g_sub == SUB_DEVMAPS ? "UP/DOWN Move   X Warp   O Back" : g_sub ? "UP/DOWN Move   O or X Back" : "";
     ui::Metrics m;
     g_first[list] = ui::scroll_first(v.cursor, g_first[list], m.visible, (int)v.rows.size());
     v.first = g_first[list];
@@ -542,6 +551,7 @@ void activate(int id, int dir)    /* dir: 0 = Cross, -1 / +1 = left / right, 2 =
         case modworld::W_WORLDS: if (!dir) { g_sub = SUB_WORLDS; g_cur[SUB_WORLDS] = 0; } break;
         case modworld::W_BOSSES: if (!dir) { g_sub = SUB_BOSSES; g_cur[SUB_BOSSES] = 0; } break;
         case modworld::W_SPOTS:  if (!dir) { g_sub = SUB_SPOTS;  g_cur[SUB_SPOTS] = 0; } break;
+        case modworld::W_DEV:    if (!dir) { g_sub = SUB_DEVMAPS; } break;      /* the cursor stays where it was: one map after the other */
         case modworld::W_BACK:   if (!dir) g_sub = 0; break;
         default: modworld::world_activate(id, dir); break;
         }
@@ -558,6 +568,10 @@ void activate(int id, int dir)    /* dir: 0 = Cross, -1 / +1 = left / right, 2 =
     case R_S1:   if (!dir) g_act_souls += 1000; break;
     case R_S10:  if (!dir) g_act_souls += 10000; break;
     case R_S100: if (!dir) g_act_souls += 100000; break;
+    case R_DBG: if (!dir) {                               /* it can change anything in the game: a copy of the save first */
+        std::string why;
+        if (!ensure_backup(nullptr, &why)) { set_banner(why.compare(0, 13, "Backup failed") == 0 ? "Not opened: no copy of the save" : why, true); break; }
+        ds_dbgmenu_request(); set_banner("Close this menu to use the debug menu", false); } break;
     case I_BACKUPS: if (!dir) { g_sub = SUB_BACKUPS; g_cur[SUB_BACKUPS] = 0; } break;
     case B_BACK: if (!dir) g_sub = 0; break;
     default: return;
@@ -691,7 +705,7 @@ void init(ppu_context* ctx)
       while (h && *h && g_hurt_n < 4) { g_hurt_at[g_hurt_n++] = strtol(h, (char**)&h, 10); while (*h == ',' || *h == ' ') h++; } }
     { const char* t = getenv("DES_MODMENU_TEST_SOULS"); if (t && *t) { g_tsouls_at = strtol(t, (char**)&t, 10); if (*t == ':') g_tsouls_n = strtoll(t + 1, nullptr, 10); } }
     load_font();
-    modworld::world_init(ctx, g_log);
+    modworld::world_init(ctx, g_log, ensure_backup);
     modsp::init(ctx, g_log);
     { moditems::Hooks h; h.ensure_backup = ensure_backup; h.altered = mark_altered; moditems::items_init(ctx, g_log, h); }
     g_t_first = ps3_qpc_us();

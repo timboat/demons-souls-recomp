@@ -398,6 +398,7 @@ set(DS_SOURCES
     ds_modmenu_world.cpp   # the mod menu's Teleport page: guest calls, safe-to-act, queue (pure part: ds_modmenu_world.h)
     ds_modmenu_items.cpp   # the mod menu's Items page: give via AddInventoryItem, inventory read-back (pure part: ds_modmenu_items.h)
     ds_modmenu_spawnpage.cpp   # the mod menu's Spawn page: clone a placed enemy part with the game's creators (pure part: ds_modmenu_spawnpage.h)
+    ds_debugmenu.cpp   # the game's own debug menus (DES_DEBUG_MENU, DES_DEBUG_TITLE), no saving in developer maps
     ds_modmenu_spawn.cpp   # spawn research spike: live character list dump (DES_MODMENU_TEST_SPAWN)
     ds_settings.cpp   # in-game Settings menu (NOTES 497): state, start rule, menu_settings.ini (pure part: ds_settings_model.h)
     ds_settings_ui.cpp   # its look: layout, drawing, hit test, pure CPU

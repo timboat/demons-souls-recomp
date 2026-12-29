@@ -3142,6 +3142,7 @@ const URL_ALLOWED: &[&str] = &[
     "http://redump.org/disc/16199/",
     "https://rpcs3.net",
     "https://github.com/hamzafallahi/DeS-OmniRoll",
+    "https://github.com/gibbed/DemonsSoulsDebug",
     "steam://open/keyboard", // Steam's on-screen keyboard (padnav.ts)
 ];
 

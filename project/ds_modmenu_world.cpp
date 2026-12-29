@@ -29,6 +29,7 @@
 #include "ppu_recomp.h"
 #include "ds_modmenu_world.h"
 #include "ds_modmenu_backup.h"
+#include "ds_debugmenu.h"
 #include "ds_modmenu_guest.h"   /* Windows: calls by guest address, no weak symbols */
 
 extern "C" {
@@ -119,7 +120,8 @@ Gate g_gate = G_NO_PLAYER, g_gate_logged = G_NO_PLAYER;
 uint64_t g_t_full = 0, g_t_first = 0, g_t_log = 0, g_trace_until = 0, g_t_trace = 0;
 Spots g_spots;
 std::string g_spots_path;
-bool g_have_last = false; int g_last_area = 0, g_last_block = 0; float g_last_xyz[3] = { 0, 0, 0 };
+bool g_have_last = false; int g_last_area = 0, g_last_block = 0; float g_last_xyz[3] = { 0, 0, 0 }; int g_last_c = 0, g_last_d = 0;
+BackupFn g_backup = nullptr;
 int g_save_pending = -1;
 std::vector<std::pair<std::string, bool>> g_msgs;
 bool g_changed = false;
@@ -157,7 +159,7 @@ uint32_t player_chr(ppu_context* ctx)
     return (uint32_t)guest_call(ctx, 0x4142A8, obj, 10000, 0, 0);
 }
 /* area, block and position of a character (des_chr_where) */
-bool read_where(ppu_context* ctx, uint32_t chr, int* area, int* block, float xyz[3])
+bool read_where(ppu_context* ctx, uint32_t chr, int* area, int* block, float xyz[3], int* mc = nullptr, int* md = nullptr)
 {
     if (!chr || !guest_fn(0x33BBB8)) return false;
     const uint32_t t2 = vm_read32((uint32_t)ctx->gpr[2] - 0x788C);
@@ -169,6 +171,8 @@ bool read_where(ppu_context* ctx, uint32_t chr, int* area, int* block, float xyz
     vm_write32(out, 0xFFFFFFFFu);
     f.call(0x33BBB8, out, vm_read32(x + 0x4), (uint64_t)(int64_t)(int32_t)vm_read32(x + 0x30));
     *area = vm_read8(out); *block = vm_read8(out + 1);
+    if (mc) *mc = vm_read8(out + 2);
+    if (md) *md = vm_read8(out + 3);
     for (int i = 0; i < 4; i++) vm_write32(out + 4 * i, 0);
     ppu_context* c = f.ctx();
     c->gpr[3] = out; c->gpr[4] = chr; c->ctr = vm_read32(d); c->gpr[2] = vm_read32(d + 4);
@@ -193,8 +197,8 @@ void sample_full(ppu_context* ctx, Sample& x)
         x.chr = true; x.chr_ptr = chr;
         x.chr_match = local_player(ctx) == chr;
         x.alive = (int32_t)vm_read32(chr + 0x3C4) > 0;
-        int a, b; float p[3];
-        if (read_where(ctx, chr, &a, &b, p)) { x.area = a; x.block = b; memcpy(x.xyz, p, sizeof p); x.where_ok = true; }
+        int a, b, c4 = 0, d4 = 0; float p[3];
+        if (read_where(ctx, chr, &a, &b, p, &c4, &d4)) { x.area = a; x.block = b; x.c = c4; x.d = d4; memcpy(x.xyz, p, sizeof p); x.where_ok = true; }
     }
     if (vm_read32(0x01B4B114)) x.menu_mask = (uint32_t)guest_call(ctx, 0x720F80);
 }
@@ -248,22 +252,22 @@ bool warp_mode_fn()
 void remember_last(ppu_context* ctx)    /* the spot before a warp / teleport: a fresh read */
 {
     const uint32_t chr = player_chr(ctx);
-    int a, b; float p[3];
-    if (chr && read_where(ctx, chr, &a, &b, p) && (p[0] != 0 || p[1] != 0 || p[2] != 0)) {
-        g_have_last = true; g_last_area = a; g_last_block = b; memcpy(g_last_xyz, p, sizeof p); g_changed = true;
+    int a, b, c4 = 0, d4 = 0; float p[3];
+    if (chr && read_where(ctx, chr, &a, &b, p, &c4, &d4) && (p[0] != 0 || p[1] != 0 || p[2] != 0)) {
+        g_have_last = true; g_last_area = a; g_last_block = b; g_last_c = c4; g_last_d = d4; memcpy(g_last_xyz, p, sizeof p); g_changed = true;
     }
 }
-bool do_warp(ppu_context* ctx, int area, int block, int point)
+bool do_warp(ppu_context* ctx, int area, int block, int c, int d, int point)
 {
     if (g_use_fn) {
         if (!guest_fn(0x451430)) { say("Warp function missing", true); return false; }
-        guest_call(ctx, 0x451430, 0, (uint64_t)area, (uint64_t)block, 0, 0, (uint64_t)(int64_t)point);
+        guest_call(ctx, 0x451430, 0, (uint64_t)area, (uint64_t)block, (uint64_t)c, (uint64_t)d, (uint64_t)(int64_t)point);
     } else {
         const uint32_t mgr = stage_mgr(ctx);
         if (!mgr) { say("No stage manager", true); return false; }
-        vm_write32(mgr + 0x8, ((uint32_t)area << 24) | ((uint32_t)block << 16)); vm_write32(mgr + 0xC, (uint32_t)point); vm_write8(mgr + 0x4, 1);
+        vm_write32(mgr + 0x8, (uint32_t)map_id4(area, block, c, d)); vm_write32(mgr + 0xC, (uint32_t)point); vm_write8(mgr + 0x4, 1);
     }
-    fprintf(stderr, "[modmenu] warp (%s): area %d block %d point %d\n", g_use_fn ? "func_00451430" : "raw stage-manager writes", area, block, point);
+    fprintf(stderr, "[modmenu] warp (%s): area %d block %d (%02d_%02d) point %d\n", g_use_fn ? "func_00451430" : "raw stage-manager writes", area, block, c, d, point);
     return true;
 }
 void do_place(ppu_context* ctx, const float xyz[3])
@@ -284,11 +288,18 @@ void run_cmd(ppu_context* ctx, const Cmd& c, const Sample& x)
     case Cmd::NONE: break;
     case Cmd::FAIL: say(c.msg, true); break;
     case Cmd::DONE: say(c.msg, false); break;
-    case Cmd::WARP:
+    case Cmd::WARP: {
+        /* A developer map: a copy of the save first, then no saving until the player is back in a normal map (world_tick) */
+        const bool dev = find_dev(c.area, c.block, c.c, c.d) != nullptr;
+        if (dev) {
+            std::string why;
+            if (!g_backup || !g_backup(ctx, &why)) { say(why.compare(0, 13, "Backup failed") == 0 || why.empty() ? "Not warped: no copy of the save" : why, true); g_m.phase = Machine::IDLE; break; }
+            g_ds_save_block = 1;
+        }
         g_trace_until = ps3_qpc_us() + 25000000ull;
         if (c.record_last) remember_last(ctx);
-        if (!do_warp(ctx, c.area, c.block, c.point)) g_m.phase = Machine::IDLE;     /* it said why; no second banner later */
-        break;
+        if (!do_warp(ctx, c.area, c.block, c.c, c.d, c.point)) g_m.phase = Machine::IDLE;     /* it said why; no second banner later (saving comes back in world_tick) */
+        break; }
     case Cmd::PLACE: {
         float p[3] = { c.xyz[0], c.xyz[1], c.xyz[2] };
         if (c.relative) {            /* up: from where the player stands NOW */
@@ -328,6 +339,8 @@ PageState world_page_state(bool player_known)
     s.gate = g_gate; s.busy = g_m.busy();
     s.have_last = g_have_last; s.last_area = g_last_area; s.last_block = g_last_block;
     s.cur_area = g_x.where_ok ? g_x.area : -1; s.cur_block = g_x.where_ok ? g_x.block : -1;
+    s.last_dev = g_have_last ? find_dev(g_last_area, g_last_block, g_last_c, g_last_d) : nullptr;
+    s.cur_dev = g_x.where_ok ? find_dev(g_x.area, g_x.block, g_x.c, g_x.d) : nullptr;
     s.test_level = g_test_level;
     s.spots = &g_spots;
     return s;
@@ -387,17 +400,27 @@ bool world_activate(int id, int dir)
             a.what = std::string(d.at_fog ? "At the fog: " : "At the arena: ") + d.name; queue(a); }
         return true;
     }
+    if (id >= W_DEV0 && id < W_DEV0 + 64) {
+        int n; const DevMapDef* k = dev_maps(&n);
+        if (id - W_DEV0 < n) { const DevMapDef& m = k[id - W_DEV0];
+            Action a; a.kind = Action::WARP; a.area = m.area; a.block = m.block; a.c = m.c; a.d = m.d; a.point = m.point; a.dev = true;
+            a.what = std::string("Warped to ") + m.name; queue(a); }
+        return true;
+    }
     switch (id) {
     case W_RETURN:
         if (!g_have_last) { say("Nothing to return to", true); break; }
         { Action a; a.kind = Action::GO; a.area = g_last_area; a.block = g_last_block;
           memcpy(a.xyz, g_last_xyz, sizeof a.xyz);
-          const StageDef* st = find_stage(a.area, a.block); a.point = st ? st->point : 0;
+          a.c = g_last_c; a.d = g_last_d;
+          if (const DevMapDef* dm = find_dev(a.area, a.block, a.c, a.d)) { a.dev = true; a.point = dm->point; }
+          else { const StageDef* st = find_stage(a.area, a.block); a.point = st ? st->point : 0; }
           a.what = "Returned to your last spot"; queue(a); }
         break;
     case W_UP: { Action a; a.kind = Action::UP; a.dy = 2.0f; a.what = "Moved up 2 m"; queue(a); } break;
     case W_ARCH: {
-        const WorldDef* w = archstone_of(g_x.where_ok ? g_x.area : -1);
+        const bool dev = g_x.where_ok && find_dev(g_x.area, g_x.block, g_x.c, g_x.d);
+        const WorldDef* w = archstone_of(dev ? 1 : g_x.where_ok ? g_x.area : -1);      /* a developer map has none: the Nexus */
         if (!w) { say("No archstone for this area", true); break; }
         Action a; a.kind = Action::WARP; a.area = w->area; a.block = w->block; a.point = w->point;
         a.what = std::string("Back at the archstone: ") + w->name; queue(a); } break;
@@ -441,9 +464,9 @@ bool guest_player_where(ppu_context* ctx, uint32_t* chr, int* area, int* block, 
     return read_where(ctx, c, area, block, xyz);
 }
 
-void world_init(ppu_context* ctx, int log)
+void world_init(ppu_context* ctx, int log, BackupFn backup)
 {
-    (void)ctx;
+    (void)ctx; g_backup = backup;
     g_log = log; g_on = 1;
     g_use_fn = warp_mode_fn();
     g_test_level = test_level_installed();
@@ -473,6 +496,7 @@ void world_tick(ppu_context* ctx, uint64_t now)
             else if (k == "boss") world_activate(W_BOSS0 + n, 0);
             else if (k == "arch") world_activate(W_ARCH, 0);
             else if (k == "warp") { int a = 0, b = 0, pt = 0; if (sscanf(t.cmd.c_str(), "warp,%d,%d,%d", &a, &b, &pt) == 3) { Action ac; ac.kind = Action::WARP; ac.area = a; ac.block = b; ac.point = pt; ac.what = "test warp"; queue(ac); } }
+            else if (k == "dev") world_activate(W_DEV0 + n, 0);
             else if (k == "up") world_activate(W_UP, 0);
             else if (k == "return") world_activate(W_RETURN, 0);
             else if (k == "spot") world_activate(W_SPOT0 + n - 1, 0);
@@ -492,6 +516,10 @@ void world_tick(ppu_context* ctx, uint64_t now)
         fprintf(stderr, "[modmenu] world: at %d,%d %.2f %.2f %.2f chr %08X local %08X req %d map %08X hp>0 %d mask %08X gate %s\n", g_x.area, g_x.block, (double)g_x.xyz[0], (double)g_x.xyz[1], (double)g_x.xyz[2],
                 g_x.chr_ptr, local_player(ctx), g_x.stage_req, stage_mgr(ctx) ? vm_read32(stage_mgr(ctx) + 8) : 0u, g_x.alive, g_x.menu_mask, gate_text(g_gate)); }
     g_gate = gate_of(g_settle, g_x, now, g_cfg.hold_us);
+    /* The save switch: on in every map that only developers reached, however the player came there; off again once he stands in a normal map. */
+    if (g_x.where_ok && dev_only(g_x.area, g_x.block, g_x.c, g_x.d)) g_ds_save_block = 1;
+    else if (g_ds_save_block && !g_m.busy() && g_gate == G_OK && g_x.where_ok && !find_dev(g_x.area, g_x.block, g_x.c, g_x.d)) {
+        g_ds_save_block = 0; fprintf(stderr, "[modmenu] back in a normal map: the game saves again\n"); }
     if (g_log && now < g_trace_until && now - g_t_trace >= 200000ull) { g_t_trace = now;       /* after a warp / place: a 5 Hz trail */
         fprintf(stderr, "[modmenu] trace %d,%d %.2f %.2f %.2f hp %d chr %08X gate %s\n", g_x.area, g_x.block, (double)g_x.xyz[0], (double)g_x.xyz[1], (double)g_x.xyz[2],
                 g_x.chr_ptr ? (int)(int32_t)vm_read32(g_x.chr_ptr + 0x3C4) : -1, g_x.chr_ptr, gate_text(g_gate)); }
@@ -507,8 +535,9 @@ void world_tick(ppu_context* ctx, uint64_t now)
     /* Save here: a fresh read, needs a player in a known map */
     if (g_save_pending >= 0) {
         const int i = g_save_pending; g_save_pending = -1;
-        const uint32_t chr = player_chr(ctx); int a, b; float p[3];
-        if (!chr || !read_where(ctx, chr, &a, &b, p)) say("Not now: no player", true);
+        const uint32_t chr = player_chr(ctx); int a, b, c4 = 0, d4 = 0; float p[3];
+        if (!chr || !read_where(ctx, chr, &a, &b, p, &c4, &d4)) say("Not now: no player", true);
+        else if (dev_only(a, b, c4, d4)) say("Cannot save a spot in a developer map", true);
         else if (g_gate != G_OK && g_gate != G_SETTLING) say(gate_text(g_gate), true);
         else if (!spot_ids_ok(a, b) || !spot_coords_ok(p[0], p[1], p[2]) || (p[0] == 0 && p[1] == 0 && p[2] == 0)) say("Cannot save a spot here", true);
         else {

@@ -38,6 +38,15 @@ hombrelagartoenemigod, jaazyel26, kaiba121321-ui, konstantinsenchenkove-a11y, Ma
 neurocontrarian, OtaconRevengeance, r41d, recompsrus, saberhamzaww-cell, saint-james-fr, slenderblak, snekolen,
 systemdlul, TipeddZer0, TruePCgamer, Unsung729, Uptodown286, XotheYT, zackcage6.
 
+## The debug menus
+
+- **gibbed** (Rick) - the game's own debug menus. FromSoftware left them in the game but cut the parts that open
+  and draw them. gibbed worked out how they fit together, wrote the missing parts and published it all in 2020 as
+  **DemonsSoulsDebug**. The debug menu and the title debug menu in this port are gibbed's work: we only rebuilt
+  their code in C++ and connected it to the port. Changed from the original, zlib licence:
+  [notice](third_party/DemonsSoulsDebug-LICENSE.txt).
+  https://github.com/gibbed/DemonsSoulsDebug
+
 ## Built on
 
 - **ps3recomp** by Ned Heller / sp00nznet (MIT): the recompiler and PS3 runtime this port is built with.

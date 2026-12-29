@@ -273,7 +273,7 @@ diff -ruN a/recompiled/ppu_recomp_009.cpp b/recompiled/ppu_recomp_009.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
-@@ -38897,8 +38899,691 @@
+@@ -38897,8 +38899,694 @@
          return;
  }
  
@@ -388,6 +388,9 @@ diff -ruN a/recompiled/ppu_recomp_009.cpp b/recompiled/ppu_recomp_009.cpp
 +extern "C" volatile int g_des_title_shown;
 +extern "C" volatile unsigned g_ps3_pad_inject;   /* cellPad.c */
 +extern "C" volatile int g_ps3_present_black;     /* rsx_live_draw.c */
++extern "C" int g_ds_dbgmenu;   /* project/ds_debugmenu.cpp: the game's own debug menu (DES_DEBUG_MENU, NOTES 508) */
++extern "C" void ds_dbgmenu_create(ppu_context* ctx);
++extern "C" void ds_dbgmenu_render(ppu_context* ctx);
 +extern "C" void br_step(void);   /* project/ds_boss_rush.cpp: boss rush timer (DES_BOSS_RUSH) */
 +/* The Settings menu (project/ds_settings_play.cpp, NOTES 497): each gives back the value it is given until the player changes it there. */
 +extern "C" int  ds_rate_sixty(int from_env);
@@ -965,6 +968,22 @@ diff -ruN a/recompiled/ppu_recomp_009.cpp b/recompiled/ppu_recomp_009.cpp
          uint64_t _cs_29 = ctx->gpr[29];
          uint64_t _cs_30 = ctx->gpr[30];
          uint64_t _cs_31 = ctx->gpr[31];
+@@ -39057,6 +39745,7 @@
+         /* nop */;
+         ctx->fpr[1] = ctx->fpr[31];
+         ctx->lr = 0x0001BB3C; func_00015A50(ctx); DRAIN_TRAMPOLINE(ctx);
++        if (__builtin_expect(g_ds_dbgmenu, 0)) ds_dbgmenu_render(ctx);
+         /* nop */;
+         ctx->lr = 0x0001BB44; func_00048878(ctx); DRAIN_TRAMPOLINE(ctx);
+         /* nop */;
+@@ -45199,6 +45888,7 @@
+         ctx->lr = 0x00020F40; func_00011030(ctx); DRAIN_TRAMPOLINE(ctx);
+         ctx->gpr[2] = vm_read64(ctx->gpr[1] + 0x28);
+         ctx->lr = 0x00020F48; func_00015A58(ctx); DRAIN_TRAMPOLINE(ctx);
++        ds_dbgmenu_create(ctx);
+         /* nop */;
+         ctx->lr = 0x00020F50; func_00015328(ctx); DRAIN_TRAMPOLINE(ctx);
+         /* nop */;
 diff -ruN a/recompiled/ppu_recomp_012.cpp b/recompiled/ppu_recomp_012.cpp
 --- a/recompiled/ppu_recomp_012.cpp	2026-10-31 08:09:10.493501400 -0700
 +++ b/recompiled/ppu_recomp_012.cpp	2026-10-31 08:09:16.083638500 -0700
@@ -983,7 +1002,42 @@ diff -ruN a/recompiled/ppu_recomp_012.cpp b/recompiled/ppu_recomp_012.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
-@@ -18923,6 +18925,9 @@
+@@ -17432,6 +17434,7 @@
+         { g_trampoline_fn = (void(*)(void*))func_0003A1B8; return; }
+ }
+ 
++extern "C" uint32_t ds_dbgmenu_zone(uint32_t hi);   /* project/ds_debugmenu.cpp: 2 MB, 12 MB with DES_DEBUG_MENU=1 */
+ void func_0003A1B8(ppu_context* ctx) {
+     PPU_MM_SNAP
+         uint64_t _cs_25 = ctx->gpr[25];
+@@ -17459,7 +17462,7 @@
+         if (((ctx->cr >> 1) & 1)) goto loc_0003A310;
+ loc_0003A1F8:
+         ctx->gpr[4] = (int64_t)(int32_t)(8);
+-        ctx->gpr[3] = (int64_t)(int32_t)((uint32_t)0x20 << 16);
++        ctx->gpr[3] = (int64_t)(int32_t)(ds_dbgmenu_zone(0x20) << 16);
+         ctx->lr = 0x0003A204; func_00C35520(ctx); DRAIN_TRAMPOLINE(ctx);
+         /* nop */;
+         ctx->gpr[25] = ctx->gpr[3] | ctx->gpr[3];
+@@ -17477,7 +17480,7 @@
+         ctx->gpr[29] = ctx->gpr[27] | ctx->gpr[27];
+         { int64_t a = (int32_t)ctx->gpr[26]; int64_t b = (int64_t)0; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
+         ctx->gpr[6] = (int64_t)(int32_t)(0);
+-        ctx->gpr[5] = (int64_t)(int32_t)((uint32_t)0x20 << 16);
++        ctx->gpr[5] = (int64_t)(int32_t)(ds_dbgmenu_zone(0x20) << 16);
+         ctx->gpr[3] = ppc_rldicl(ctx->gpr[27], 0, 32);
+         if (((ctx->cr >> 1) & 1)) goto loc_0003A298;
+ loc_0003A250:
+@@ -17507,7 +17510,7 @@
+         ctx->gpr[3] = ppc_rlw64(ctx->gpr[3], 0, 24, 31, 0, 0);
+         ctx->gpr[4] = ctx->gpr[28] | ctx->gpr[28];
+         { int64_t a = (int32_t)ctx->gpr[3]; int64_t b = (int64_t)0; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
+-        ctx->gpr[5] = (int64_t)(int32_t)((uint32_t)0x20 << 16);
++        ctx->gpr[5] = (int64_t)(int32_t)(ds_dbgmenu_zone(0x20) << 16);
+         ctx->gpr[3] = ppc_rldicl(ctx->gpr[0], 0, 32);
+         ctx->gpr[6] = (int64_t)(int32_t)(0);
+         if (((ctx->cr >> 1) & 1)) goto loc_0003A250;
+@@ -18923,6 +18926,9 @@
  }
  
  void func_0003B3B8(ppu_context* ctx) {
@@ -993,7 +1047,7 @@ diff -ruN a/recompiled/ppu_recomp_012.cpp b/recompiled/ppu_recomp_012.cpp
      PPU_MM_SNAP
          uint64_t _cs_25 = ctx->gpr[25];
          uint64_t _cs_26 = ctx->gpr[26];
-@@ -18949,7 +18954,7 @@
+@@ -18949,7 +18955,7 @@
          if (((ctx->cr >> 1) & 1)) goto loc_0003B510;
  loc_0003B3F8:
          ctx->gpr[4] = (int64_t)(int32_t)(2);
@@ -1002,7 +1056,7 @@ diff -ruN a/recompiled/ppu_recomp_012.cpp b/recompiled/ppu_recomp_012.cpp
          ctx->lr = 0x0003B404; func_00C35520(ctx); DRAIN_TRAMPOLINE(ctx);
          /* nop */;
          ctx->gpr[25] = ctx->gpr[3] | ctx->gpr[3];
-@@ -18967,7 +18972,7 @@
+@@ -18967,7 +18973,7 @@
          ctx->gpr[29] = ctx->gpr[27] | ctx->gpr[27];
          { int64_t a = (int32_t)ctx->gpr[26]; int64_t b = (int64_t)0; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
          ctx->gpr[6] = (int64_t)(int32_t)(0);
@@ -1011,7 +1065,7 @@ diff -ruN a/recompiled/ppu_recomp_012.cpp b/recompiled/ppu_recomp_012.cpp
          ctx->gpr[3] = ppc_rldicl(ctx->gpr[27], 0, 32);
          if (((ctx->cr >> 1) & 1)) goto loc_0003B498;
  loc_0003B450:
-@@ -18997,7 +19002,7 @@
+@@ -18997,7 +19003,7 @@
          ctx->gpr[3] = ppc_rlw64(ctx->gpr[3], 0, 24, 31, 0, 0);
          ctx->gpr[4] = ctx->gpr[28] | ctx->gpr[28];
          { int64_t a = (int32_t)ctx->gpr[3]; int64_t b = (int64_t)0; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
@@ -1020,7 +1074,7 @@ diff -ruN a/recompiled/ppu_recomp_012.cpp b/recompiled/ppu_recomp_012.cpp
          ctx->gpr[3] = ppc_rldicl(ctx->gpr[0], 0, 32);
          ctx->gpr[6] = (int64_t)(int32_t)(0);
          if (((ctx->cr >> 1) & 1)) goto loc_0003B450;
-@@ -33688,8 +33693,13 @@
+@@ -33688,8 +33694,13 @@
          { g_trampoline_fn = (void(*)(void*))func_00046AA8; return; }
  }
  
@@ -1034,7 +1088,7 @@ diff -ruN a/recompiled/ppu_recomp_012.cpp b/recompiled/ppu_recomp_012.cpp
          return;
          /* nop */;
          { g_trampoline_fn = (void(*)(void*))func_00046AB0; return; }
-@@ -33697,6 +33707,7 @@
+@@ -33697,6 +33708,7 @@
  
  void func_00046AB0(ppu_context* ctx) {
      PPU_MM_SNAP
@@ -1453,6 +1507,43 @@ diff -ruN a/recompiled/ppu_recomp_017.cpp b/recompiled/ppu_recomp_017.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -18422,8 +18424,12 @@
+         return;
+ }
+ 
++extern "C" int ds_debug_title(void);   /* project/ds_debugmenu.cpp (DES_DEBUG_TITLE) */
++extern "C" void ds_map_list_rows(ppu_context* ctx);
++extern "C" void ds_map_select_start(void);
+ void func_0013EC18(ppu_context* ctx) {
+     PPU_MM_SNAP
++        if (ds_debug_title()) ds_map_list_rows(ctx);
+         uint64_t _cs_16 = ctx->gpr[16];
+         uint64_t _cs_17 = ctx->gpr[17];
+         uint64_t _cs_18 = ctx->gpr[18];
+@@ -19322,6 +19328,7 @@
+ loc_0013F8BC:
+         ctx->gpr[3] = vm_read32(ctx->gpr[31] + 0x34);
+         ctx->gpr[4] = ctx->gpr[23] | ctx->gpr[23];
++        ds_map_select_start();
+         ctx->lr = 0x0013F8C8; func_0017A158(ctx); DRAIN_TRAMPOLINE(ctx);
+         /* nop */;
+         ctx->gpr[9] = vm_read32(ctx->gpr[18] + 0x8);
+@@ -20866,6 +20873,7 @@
+         return;
+ }
+ 
++extern "C" void ds_dev_map_start(uint32_t id, uint32_t pos);   /* project/ds_debugmenu.cpp (NOTES 508) */
+ void func_00140BF8(ppu_context* ctx) {
+     PPU_MM_SNAP
+         uint64_t _cs_29 = ctx->gpr[29];
+@@ -20899,6 +20907,7 @@
+         ctx->lr = 0x00140C60; func_002108A8(ctx); DRAIN_TRAMPOLINE(ctx);
+         /* nop */;
+ loc_00140C64:
++        ds_dev_map_start(vm_read32(ctx->gpr[31] + 0x30), (uint32_t)ctx->gpr[1] + 0x80);
+         ctx->lr = 0x00140C68; func_00210948(ctx); DRAIN_TRAMPOLINE(ctx);
+         /* nop */;
+         ctx->gpr[0] = (int64_t)(int32_t)(0x80);
 --- a/recompiled/ppu_recomp_018.cpp	2026-11-11 10:15:35.008157900 -0700
 +++ b/recompiled/ppu_recomp_018.cpp	2026-11-11 10:15:35.011157100 -0700
 @@ -1,6 +1,7 @@
@@ -1478,7 +1569,41 @@ diff -ruN a/recompiled/ppu_recomp_017.cpp b/recompiled/ppu_recomp_017.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
-@@ -25340,6 +25343,8 @@
+@@ -13032,6 +13035,8 @@
+         { g_trampoline_fn = (void(*)(void*))func_0016F338; return; }
+ }
+ 
++extern "C" int ds_debug_title(void);   /* project/ds_debugmenu.cpp (DES_DEBUG_TITLE) */
++extern "C" void ds_debug_title_begin(ppu_context* ctx);
+ void func_0016F338(ppu_context* ctx) {
+     PPU_MM_SNAP
+         uint64_t _cs_25 = ctx->gpr[25];
+@@ -13111,7 +13116,8 @@
+         ctx->gpr[3] = ppc_rldicl(ctx->gpr[3], 0, 32);
+         ctx->gpr[4] = (int64_t)(int32_t)(0);
+         ctx->gpr[5] = (int64_t)(int32_t)(1);
+-        ctx->lr = 0x0016F448; func_0018B7D0(ctx); DRAIN_TRAMPOLINE(ctx);
++        if (ds_debug_title()) { ds_debug_title_begin(ctx); ctx->lr = 0x0016F448; func_0015C878(ctx); DRAIN_TRAMPOLINE(ctx); } else {
++        ctx->lr = 0x0016F448; func_0018B7D0(ctx); DRAIN_TRAMPOLINE(ctx); }
+         /* nop */;
+ loc_0016F44C:
+         ctx->gpr[3] = ppc_rldicl(ctx->gpr[29], 0, 32);
+@@ -25303,6 +25309,7 @@
+         { g_trampoline_fn = (void(*)(void*))func_00179018; return; }
+ }
+ 
++extern "C" int ds_dev_map_full_id(uint32_t id);   /* project/ds_debugmenu.cpp: the leftover maps of area 3 */
+ void func_00179018(ppu_context* ctx) {
+     PPU_MM_SNAP
+         uint64_t _cs_28 = ctx->gpr[28];
+@@ -25334,12 +25341,14 @@
+         ctx->gpr[7] = ctx->gpr[5] | ctx->gpr[5];
+         ctx->gpr[3] = ppc_rldicl(ctx->gpr[3], 0, 32);
+         vm_write32(ctx->gpr[29] + 0x30, ctx->gpr[0]);
+-        if (((ctx->cr >> 2) & 1)) goto loc_001790C0;
++        if (((ctx->cr >> 2) & 1) || ds_dev_map_full_id(vm_read32(ctx->gpr[31] + 0x0))) goto loc_001790C0;
+         ctx->gpr[6] = vm_read8(ctx->gpr[31] + 0x0);
+         ctx->gpr[4] = vm_read32(ctx->gpr[30] + -0x7E50);
          ctx->gpr[6] = ctx->gpr[6] ^ 0x3;
          ctx->gpr[6] = ctx->gpr[6] + (int64_t)(-1);
          ctx->gpr[6] = ppc_rldicl(ctx->gpr[6], 33, 63);
@@ -1487,7 +1612,7 @@ diff -ruN a/recompiled/ppu_recomp_017.cpp b/recompiled/ppu_recomp_017.cpp
          ctx->gpr[8] = ctx->gpr[6] | ctx->gpr[6];
          ctx->lr = 0x0017909C; func_00178F90(ctx); DRAIN_TRAMPOLINE(ctx);
          /* nop */;
-@@ -26658,6 +26663,8 @@
+@@ -26658,12 +26667,14 @@
          ctx->gpr[27] = ctx->gpr[3] | ctx->gpr[3];
          ctx->gpr[29] = ppc_rldicl(ctx->gpr[29], 56, 56);
          ctx->gpr[9] = ppc_rldicl(ctx->gpr[9], 33, 63);
@@ -1496,7 +1621,14 @@ diff -ruN a/recompiled/ppu_recomp_017.cpp b/recompiled/ppu_recomp_017.cpp
          ctx->gpr[3] = ppc_rldicl(ctx->gpr[3], 0, 32);
          ctx->gpr[7] = ctx->gpr[5] | ctx->gpr[5];
          ctx->gpr[8] = ctx->gpr[31] | ctx->gpr[31];
-@@ -40664,6 +40671,11 @@
+         ctx->gpr[10] = ctx->gpr[6] | ctx->gpr[6];
+         vm_write32(ctx->gpr[28] + 0x30, ctx->gpr[0]);
+-        if ((!((ctx->cr >> 2) & 1))) goto loc_0017A2A8;
++        if ((!((ctx->cr >> 2) & 1)) && !ds_dev_map_full_id(vm_read32(ctx->gpr[1] + 0x80))) goto loc_0017A2A8;
+         ctx->gpr[4] = vm_read32(ctx->gpr[30] + -0x7E4C);
+         ctx->gpr[3] = ppc_rldicl(ctx->gpr[27], 0, 32);
+         ctx->gpr[7] = ctx->gpr[29] | ctx->gpr[29];
+@@ -40664,6 +40675,11 @@
          goto loc_00185088;
  }
  
@@ -1508,7 +1640,7 @@ diff -ruN a/recompiled/ppu_recomp_017.cpp b/recompiled/ppu_recomp_017.cpp
  void func_00185158(ppu_context* ctx) {
      PPU_MM_SNAP
          uint64_t _cs_29 = ctx->gpr[29];
-@@ -40704,7 +40716,7 @@
+@@ -40704,7 +40720,7 @@
          { int64_t a = (int32_t)ctx->gpr[0]; int64_t b = (int64_t)0; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
          ctx->gpr[3] = (int64_t)(int32_t)(0);
          ctx->gpr[0] = ppc_rldicl(ctx->gpr[31], 0, 32);
@@ -1517,7 +1649,7 @@ diff -ruN a/recompiled/ppu_recomp_017.cpp b/recompiled/ppu_recomp_017.cpp
          ctx->gpr[4] = vm_read32(ctx->gpr[30] + -0x7E64);
          ctx->lr = 0x001851E8; func_008860A0(ctx); DRAIN_TRAMPOLINE(ctx);
          /* nop */;
-@@ -40737,7 +40749,8 @@
+@@ -40737,7 +40753,8 @@
          ctx->gpr[4] = (int64_t)(int32_t)(2);
          ctx->gpr[6] = (int64_t)(int32_t)(3);
          ctx->gpr[7] = (int64_t)(int32_t)(4);
@@ -1527,7 +1659,7 @@ diff -ruN a/recompiled/ppu_recomp_017.cpp b/recompiled/ppu_recomp_017.cpp
          ctx->gpr[9] = vm_read32(ctx->gpr[29] + 0x8);
          ctx->gpr[9] = ctx->gpr[9] + (int64_t)(1);
          vm_write32(ctx->gpr[29] + 0x8, ctx->gpr[9]);
-@@ -41017,6 +41030,7 @@
+@@ -41017,6 +41034,7 @@
          ctx->lr = 0x001855E0; func_00720F50(ctx); DRAIN_TRAMPOLINE(ctx);
          /* nop */;
          ctx->lr = 0x001855E8; func_00721690(ctx); DRAIN_TRAMPOLINE(ctx);
@@ -1535,7 +1667,7 @@ diff -ruN a/recompiled/ppu_recomp_017.cpp b/recompiled/ppu_recomp_017.cpp
          /* nop */;
          { int64_t a = (int32_t)ctx->gpr[3]; int64_t b = (int64_t)1; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
          if (((ctx->cr >> 1) & 1)) goto loc_00185710;
-@@ -50054,7 +50068,22 @@
+@@ -50054,7 +50072,22 @@
          ctx->gpr[5] = ctx->gpr[5] | 0xAFC8;
          ctx->gpr[6] = (int64_t)(int32_t)(1);
          ctx->gpr[7] = (int64_t)(int32_t)(0);
@@ -1559,7 +1691,7 @@ diff -ruN a/recompiled/ppu_recomp_017.cpp b/recompiled/ppu_recomp_017.cpp
          ctx->gpr[3] = (int64_t)(int32_t)(0x26);
          ctx->gpr[4] = (int64_t)(int32_t)(1);
          ctx->lr = 0x0018C970; func_00720F50(ctx); DRAIN_TRAMPOLINE(ctx);
-@@ -63474,9 +63503,30 @@
+@@ -63474,9 +63507,30 @@
          ctx->gpr[1] = ctx->gpr[1] + (int64_t)(0x80);
          return;
  loc_001978F0:
@@ -1713,6 +1845,40 @@ diff -ruN a/recompiled/ppu_recomp_021.cpp b/recompiled/ppu_recomp_021.cpp
  } while(0)
  
  /* Each lifted function opens with PPU_MM_SNAP; its loads and stores use that
+@@ -16574,6 +16576,7 @@
+         return;
+ }
+ 
++extern "C" int g_ds_save_block;   /* project/ds_debugmenu.cpp: no saving in a developer map (NOTES 508) */
+ void func_0020DBE0(ppu_context* ctx) {
+     PPU_MM_SNAP
+         uint64_t _cs_30 = ctx->gpr[30];
+@@ -16591,6 +16594,7 @@
+         vm_write32(ctx->gpr[9] + 0xB54, ctx->gpr[10]);
+         vm_write8(ctx->gpr[9] + 0xA96, ctx->gpr[11]);
+         vm_write8(ctx->gpr[9] + 0xACA, ctx->gpr[0]);
++        g_ds_save_block = 0;
+         vm_write8(ctx->gpr[9] + 0x4, ctx->gpr[11]);
+         vm_write8(ctx->gpr[9] + 0x1C, ctx->gpr[11]);
+         vm_write8(ctx->gpr[9] + 0xA18, ctx->gpr[11]);
+@@ -20795,7 +20799,7 @@
+         vm_write64(ctx->gpr[1] + 0xF0, ctx->gpr[0]);
+         ctx->gpr[29] = ctx->gpr[4] | ctx->gpr[4];
+         ctx->gpr[9] = vm_read32(ctx->gpr[31] + 0x0);
+-        ctx->gpr[0] = vm_read8(ctx->gpr[9] + 0xACA);
++        ctx->gpr[0] = g_ds_save_block ? 0 : vm_read8(ctx->gpr[9] + 0xACA);
+         { int64_t a = (int32_t)ctx->gpr[0]; int64_t b = (int64_t)0; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
+         if (((ctx->cr >> 1) & 1)) goto loc_00211120;
+         ctx->gpr[0] = vm_read32(ctx->gpr[9] + 0xA60);
+@@ -21298,7 +21302,7 @@
+         ctx->gpr[25] = ctx->gpr[4] | ctx->gpr[4];
+         ctx->gpr[9] = vm_read32(ctx->gpr[26] + 0x0);
+         ctx->gpr[28] = ctx->gpr[5] | ctx->gpr[5];
+-        ctx->gpr[0] = vm_read8(ctx->gpr[9] + 0xACA);
++        ctx->gpr[0] = g_ds_save_block ? 0 : vm_read8(ctx->gpr[9] + 0xACA);
+         { int64_t a = (int32_t)ctx->gpr[0]; int64_t b = (int64_t)0; uint32_t cr_val = ((a < b) ? 8 : (a > b) ? 4 : 2) | ((ctx->xer >> 31) & 1u); ctx->cr = (ctx->cr & ~(0xFu << 0)) | (cr_val << 0); }
+         if (((ctx->cr >> 1) & 1)) goto loc_00211810;
+         ctx->gpr[0] = vm_read32(ctx->gpr[9] + 0xAA4);
 diff -ruN a/recompiled/ppu_recomp_022.cpp b/recompiled/ppu_recomp_022.cpp
 --- a/recompiled/ppu_recomp_022.cpp	2026-10-31 08:09:10.869889900 -0700
 +++ b/recompiled/ppu_recomp_022.cpp	2026-10-31 08:09:16.559187400 -0700

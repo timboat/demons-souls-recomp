@@ -102,6 +102,45 @@ inline const StageDef* find_stage(int area, int block)
     static const StageDef test = { kTestArea, kTestBlock, 999 };        /* "Return to last spot" back into the test level */
     return area == kTestArea && block == kTestBlock ? &test : nullptr;
 }
+/* The makers' test maps and leftovers on the disc (NOTES fix 508). A map number has four bytes: area, block, c, d. The start
+ * point -1 is the map's own start. Not in stages(): only the Developer maps page asks for them, and nothing is saved there. */
+struct DevMapDef { int area, block, c, d, point; const char* name; const char* tag; const char* help; };
+inline const DevMapDef* dev_maps(int* n)
+{
+    static const DevMapDef k[] = {
+        { 99, 60,  0,  0, -1, "Climbing test",             "60_00", "Ladders and ledges." },
+        { 99, 60,  1,  0, -1, "Event test",                "60_01", "Levers, handles and lifts. Their scripts do not run." },
+        { 99, 99, 10,  0, -1, "Early tutorial: entrance",  "99_10", "An older version of the tutorial." },
+        { 99, 99, 11,  0, -1, "Early tutorial: fort",      "99_11", "An older version of the tutorial." },
+        { 99, 99, 12,  0, -1, "Early tutorial: lava",      "99_12", "An older version of the tutorial." },
+        { 99, 99, 97,  0, -1, "Character line-up",         "99_97", "Many characters beside each other." },
+        { 99, 99, 98,  0, -1, "Physics test",              "98_00", "A field of loose objects." },
+        { 99, 99, 98,  1, -1, "Grass test",                "98_01", "A short drop on arrival." },
+        { 99, 99, 98,  2, -1, "Sakurai's test map",        "98_02", "One developer's own test map." },
+        { 99, 99, 98,  4, -1, "AI test",                   "98_04", "Enemies finding their way." },
+        { 99, 99, 98,  7, -1, "AI test 4",                 "98_07", "Many enemies finding their way." },
+        { 99, 99, 98,  8, -1, "Character motion test",     "98_08", "A small floor for trying movements." },
+        { 99, 99, 98,  9, -1, "Yokoyama's test map",       "98_09", "One developer's own test map." },
+        { 99, 99, 98, 10, -1, "Osaka's test map",          "98_10", "One developer's own test map." },
+        { 99, 99, 99, 99, -1, "Programmers' test map",     "99_99", "One enemy on a very large floor." },
+        {  8,  0,  0,  0, -1, "Tutorial 1",                "08_00", "The game's own tutorial, entrance." },
+        {  8,  1,  0,  0, -1, "Tutorial 2",                "08_01", "The game's own tutorial, fort." },
+        {  8,  2,  0,  0, -1, "Tutorial 3",                "08_02", "The game's own tutorial, lava." },
+        {  7,  2,  0,  0, -1, "Northern Limit 3",          "07_02", "Empty on the disc: there is no floor, you fall." },
+        {  3,  0,  0,  0, -1, "Shrine of Storms, unused",  "03_00", "Most of its textures are missing on the disc." },
+        {  3,  1,  0, 99, -1, "Shrine of Storms, old 4-1", "03_01", "Its textures are missing on the disc." },
+    };
+    *n = (int)(sizeof k / sizeof k[0]);
+    return k;
+}
+inline const DevMapDef* find_dev(int area, int block, int c, int d)
+{
+    int n; const DevMapDef* k = dev_maps(&n);
+    for (int i = 0; i < n; i++) if (k[i].area == area && k[i].block == block && k[i].c == c && k[i].d == d) return &k[i];
+    return nullptr;
+}
+/* Maps no player gets to in the normal game: nothing is ever saved there, however he came. (The tutorial is played normally too.) */
+inline bool dev_only(int area, int block, int c, int d) { return area != 8 && find_dev(area, block, c, d) != nullptr; }
 /* The current world's first archstone ("Back to archstone"): the world's row of worlds(); null for areas without one. */
 inline const WorldDef* archstone_of(int area)
 {
@@ -228,9 +267,11 @@ struct Sample {
     bool stage_busy = false;     /* its map id (+8) is not -1: a load is under way */
     bool where_ok = false;       /* area / block / position were read */
     int area = -1, block = -1;
+    int c = 0, d = 0;            /* the last two bytes of the map's number (0 in every normal map) */
     float xyz[3] = { 0, 0, 0 };
 };
-inline int stage_id(const Sample& x) { return (x.area << 8) | (x.block & 0xFF); }
+inline int map_id4(int area, int block, int c, int d) { return (int)(((uint32_t)(area & 0xFF) << 24) | ((uint32_t)(block & 0xFF) << 16) | ((uint32_t)(c & 0xFF) << 8) | (uint32_t)(d & 0xFF)); }
+inline int stage_id(const Sample& x) { return map_id4(x.area, x.block, x.c, x.d); }
 /* The settle hold: restarted when the player's object or the block changes, and reset by a load; once it has run
  * for hold_us the game is "settled" (the floor-drop rule: a block that has just loaded streams its collision in
  * over the next second or two; docs/NOTES.md fix 57). */
@@ -256,6 +297,8 @@ inline Gate gate_of(const Settle& s, const Sample& x, uint64_t now, uint64_t hol
 struct Action {
     enum Kind { WARP, GO, UP } kind = WARP;
     int area = 0, block = 0, point = 0;        /* WARP: where; GO: the block to be in (point loads it when it is another block) */
+    int c = 0, d = 0;                          /* the last two bytes of the map's number */
+    bool dev = false;                          /* a developer map: looked up with find_dev, not find_stage */
     float xyz[3] = { 0, 0, 0 };                /* GO: where to stand */
     float dy = 0;                              /* UP: metres up */
     std::string what;                          /* for the banner: "Phalanx", "Slot 3" ... */
@@ -275,6 +318,7 @@ struct Config {
 struct Cmd {
     enum Type { NONE, WARP, PLACE, FAIL, DONE } type = NONE;
     int area = 0, block = 0, point = 0;
+    int c = 0, d = 0;
     float xyz[3] = { 0, 0, 0 };
     bool relative = false;                     /* PLACE: xyz[1] is a height to ADD to the current position */
     bool record_last = false;                  /* the guest side remembers the position before this command */
@@ -321,13 +365,13 @@ inline Cmd step(Machine& m, Gate g, const Sample& x, uint64_t now, const Config&
             Cmd r = cmd_place(a.xyz, 0, true); r.relative = true; r.xyz[1] = a.dy;
             m.phase = Machine::IDLE; r.msg = a.what.empty() ? "Moved up" : a.what; return r;
         }
-        if (a.kind == Action::GO && x.area == a.area && x.block == a.block) {
+        if (a.kind == Action::GO && x.area == a.area && x.block == a.block && x.c == a.c && x.d == a.d) {
             Cmd r = cmd_place(a.xyz, c.same_lift, true);
             m.lift = c.same_lift; m.phase = Machine::VERIFY; m.t_phase = now; m.t_last = now;
             return r;
         }
-        if (!find_stage(a.area, a.block)) { m.phase = Machine::IDLE; return cmd_fail("Cannot warp there"); }
-        Cmd r; r.type = Cmd::WARP; r.area = a.area; r.block = a.block; r.point = a.point; r.record_last = true;
+        if (a.dev ? !find_dev(a.area, a.block, a.c, a.d) : !find_stage(a.area, a.block)) { m.phase = Machine::IDLE; return cmd_fail("Cannot warp there"); }
+        Cmd r; r.type = Cmd::WARP; r.area = a.area; r.block = a.block; r.c = a.c; r.d = a.d; r.point = a.point; r.record_last = true;
         m.chr0 = x.chr_ptr; m.stage0 = stage_id(x);
         m.phase = Machine::WARP_START; m.t_phase = now;
         return r;
@@ -336,14 +380,14 @@ inline Cmd step(Machine& m, Gate g, const Sample& x, uint64_t now, const Config&
         const bool started = !x.chr || x.stage_req || x.stage_busy || x.chr_ptr != m.chr0;   /* (a failed position read is no sign of a load) */
         if (started) { m.phase = Machine::LOADING; m.t_phase = now; return Cmd(); }
         if (now - m.t_phase >= c.start_timeout_us) {
-            if (stage_id(x) == (m.cur.area << 8 | m.cur.block)) { m.phase = Machine::LOADING; m.t_phase = now; return Cmd(); }   /* a warp to where we are: nothing to wait for */
+            if (stage_id(x) == map_id4(m.cur.area, m.cur.block, m.cur.c, m.cur.d)) { m.phase = Machine::LOADING; m.t_phase = now; return Cmd(); }   /* a warp to where we are: nothing to wait for */
             m.phase = Machine::IDLE; return cmd_fail("Warp did not start");
         }
         return Cmd();
     }
     case Machine::LOADING: {
         const Action& a = m.cur;
-        if (g == G_OK && x.area == a.area && x.block == a.block) {
+        if (g == G_OK && x.area == a.area && x.block == a.block && x.c == a.c && x.d == a.d) {
             if (a.kind == Action::GO) {
                 Cmd r = cmd_place(a.xyz, c.warp_lift, false);
                 m.lift = c.warp_lift; m.phase = Machine::VERIFY; m.t_phase = now; m.t_last = now;
@@ -373,14 +417,16 @@ inline Cmd step(Machine& m, Gate g, const Sample& x, uint64_t now, const Config&
 }
 
 /* ---- 5. the Teleport page's rows --------------------------------------------------------------------------- */
-enum ListId { L_TELEPORT, L_WORLDS, L_BOSSES, L_SPOTS };
-enum RowIdW { W_WORLDS = 1, W_BOSSES, W_SPOTS, W_RETURN, W_UP, W_ARCH, W_STATUS, W_BACK, W_WORLD0 = 100, W_BOSS0 = 200, W_SPOT0 = 300 };
+enum ListId { L_TELEPORT, L_WORLDS, L_BOSSES, L_SPOTS, L_DEV };
+enum RowIdW { W_WORLDS = 1, W_BOSSES, W_SPOTS, W_RETURN, W_UP, W_ARCH, W_STATUS, W_BACK, W_DEV, W_WORLD0 = 100, W_BOSS0 = 200, W_SPOT0 = 300, W_DEV0 = 400 };
 struct PageState {
     bool player = false;        /* a player exists (the actions are enabled) */
     Gate gate = G_NO_PLAYER;
     bool busy = false;          /* an action is queued / running */
     bool have_last = false; int last_area = 0, last_block = 0;
     int cur_area = -1, cur_block = -1;
+    const DevMapDef* last_dev = nullptr;   /* the last spot is in a developer map */
+    const DevMapDef* cur_dev = nullptr;    /* the player is in one now */
     bool test_level = false;    /* our own test level is installed */
     const Spots* spots = nullptr;
 };
@@ -398,10 +444,11 @@ inline void build_rows(RowOut& r, int list, const PageState& st)
         row_add(r, W_WORLDS, modui::Row::SUBPAGE, "Worlds", "", "Warp to the Nexus or a world's first archstone.");
         row_add(r, W_BOSSES, modui::Row::SUBPAGE, "Boss arenas", "", "Warp to a boss's fog gate (all 16 bosses).");
         row_add(r, W_SPOTS, modui::Row::SUBPAGE, "Saved spots", "", "Eight places of your own: save here, go back later.");
+        row_add(r, W_DEV, modui::Row::SUBPAGE, "Developer maps", "", "The makers' test maps. Nothing is saved while you are there.");
         row_add(r, W_RETURN, modui::Row::ACTION, "Return to last spot",
-                st.have_last ? stage_tag(st.last_area, st.last_block) : "", st.have_last ? "Back to where you stood before the last warp or teleport." : "Nothing to return to yet.", st.have_last && pl);
+                st.have_last ? (st.last_dev ? std::string(st.last_dev->tag) : stage_tag(st.last_area, st.last_block)) : std::string(), st.have_last ? "Back to where you stood before the last warp or teleport." : "Nothing to return to yet.", st.have_last && pl);
         row_add(r, W_UP, modui::Row::ACTION, "Teleport up 2 m", "", pl ? "Stuck, or fell through the floor? Lifts you 2 metres." : need, pl);
-        const WorldDef* w = archstone_of(st.cur_area);
+        const WorldDef* w = archstone_of(st.cur_dev ? 1 : st.cur_area);      /* from a developer map: to the Nexus */
         row_add(r, W_ARCH, modui::Row::ACTION, "Back to archstone", w ? w->tag : "", pl ? "Warp to this world's first archstone." : need, pl);
         row_add(r, W_STATUS, modui::Row::READOUT, "Status", st.busy ? "Working..." : (st.gate == G_OK ? "Ready" : gate_text(st.gate) + 9 /* skip "Not now: " */),
                 "Ready = a warp or teleport can run now. Loading / settling clear by themselves.");
@@ -417,6 +464,10 @@ inline void build_rows(RowOut& r, int list, const PageState& st)
         for (int i = 0; i < n; i++)
             row_add(r, W_BOSS0 + i, modui::Row::ACTION, stage_tag(b[i].area, b[i].block) + "  " + b[i].name, area_name(b[i].area),
                     pl ? (b[i].at_fog ? "Warp to the arena and stand at the fog gate." : "Warp to the arena (his fog is above an elevator).") : need, pl);
+        row_add(r, W_BACK, modui::Row::BACK, "Back", "", "Return to the Teleport page.");
+    } else if (list == L_DEV) {
+        int n; const DevMapDef* k = dev_maps(&n);
+        for (int i = 0; i < n; i++) row_add(r, W_DEV0 + i, modui::Row::ACTION, k[i].name, k[i].tag, pl ? k[i].help : need, pl);
         row_add(r, W_BACK, modui::Row::BACK, "Back", "", "Return to the Teleport page.");
     } else {
         for (int i = 0; i < kSpotSlots; i++) {
@@ -434,7 +485,8 @@ inline void build_rows(RowOut& r, int list, const PageState& st)
 
 
 /* ---- 6. the guest side (project/ds_modmenu_world.cpp; the unit test does not link it) ------------------------ */
-void world_init(ppu_context* ctx, int log);             /* once, from the menu's init: loads the saved spots, reads the test script */
+typedef bool (*BackupFn)(ppu_context*, std::string*);
+void world_init(ppu_context* ctx, int log, BackupFn backup = nullptr);             /* once, from the menu's init: loads the saved spots, reads the test script */
 void world_tick(ppu_context* ctx, uint64_t now_us);     /* every game step, on the game thread (dsmod_step only) */
 /* The menu's rows: Cross (dir 0) / Square (2) / Triangle (3) on row id. Returns true when the row was one of ours. */
 bool world_activate(int id, int dir);
