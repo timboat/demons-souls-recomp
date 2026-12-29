@@ -720,6 +720,37 @@ pub fn sync_changes(old: &Settings, new: &Settings, ini: &mut Ini) {
     }
 }
 
+/// The settings the launcher shows (`shown`) that the ini has no line for go into it: launcher.json keeps them when the
+/// game is installed into a new folder, but Play reads the ini only, so a resolution was shown and not played (issue 88).
+/// A line that is there is never touched. True = something was added.
+pub fn fill_missing(shown: &Settings, ini: &mut Ini) -> bool {
+    // what Play makes of the ini as it is
+    let mut played = Settings::default();
+    to_settings(ini, &mut played);
+    // the ini's one line cannot hold a value with a space; written without it, the player's text would be lost
+    if crate::parse_env_lines(&shown.extra_env).iter().any(|(_, v)| v.contains(char::is_whitespace)) {
+        played.extra_env = shown.extra_env.clone();
+    }
+    let mut all = ini.clone();
+    sync_changes(&played, shown, &mut all);
+    let keys = ["fps", "custom_fps", "vrr", "power_save", "shadow_scale", "keys_by_letter", "no_rebuild", "dump_textures", "pin_cores", "record",
+        "movies", "skip_intro", "fullscreen", "god_mode", "easy_mode", "omniroll", "mana_regen", "mod_menu", "game", "random_hp",
+        "boss_rush_souls", "coop", "coop_join", "gpu_smoothing", "extra", "language"];
+    // the three lines of the resolution belong together
+    let res: &[&str] = &["res_id", "res_q", "res_scale"];
+    let res = if res.iter().any(|k| ini.get("launcher", k).is_some()) { &[] } else { res };
+    let mut added = false;
+    for k in keys.iter().chain(res).copied().chain(PICS.iter().map(|p| p.0)) {
+        if ini.get("launcher", k).is_none() {
+            if let Some(v) = all.get("launcher", k) {
+                ini.set("launcher", k, &v);
+                added = true;
+            }
+        }
+    }
+    added
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -899,6 +930,43 @@ mod tests {
             assert_eq!(fresh.get("launcher", "game"), Some(n.to_string()));
             assert_eq!(fresh.get("launcher", "random_hp").as_deref(), Some("1"));
         }
+    }
+
+    #[test]
+    fn what_is_shown_is_played_after_an_install_into_a_new_folder() {
+        // launcher.json of the old install, a new folder's launcher.ini (issue 88)
+        let shown = Settings {
+            res_scale: "4".into(), aa: "smaa".into(), sharpen: 0.5, aniso: 16, window_mode: "borderless".into(), window_size: "2560x1440".into(),
+            vrr: true, movies: false, record: false, pin_cores: false, god_mode: true, hdr: "300".into(), extra_env: "A=1\nB=2".into(), ..Default::default()
+        };
+        for text in ["", "[launcher]\nfps=5\ncustom_fps=116\n"] {
+            let mut ini = Ini::parse(text);
+            let mut s = shown.clone();
+            to_settings(&ini, &mut s);
+            assert!(fill_missing(&s, &mut ini));
+            let e = env_map(&ini, &[]);
+            for (k, v) in [("DES_RES_SCALE", "4"), ("PS3_AA", "smaa"), ("PS3_SHARPEN", "0.50"), ("PS3_ANISO", "16"), ("DES_FULLSCREEN", "1"), ("DES_SIZE", "2560x1440"),
+                ("DES_VRR", "1"), ("DES_MOVIES", "0"), ("DES_RECORD", "0"), ("DES_AFFINITY", "0"), ("DES_GOD", "1"), ("DES_HDR", "300"), ("A", "1"), ("B", "2")] {
+                assert_eq!(e[k].as_deref(), Some(v), "{k}");
+            }
+            assert_eq!(e["DES_FPS"].as_deref(), (!text.is_empty()).then_some("116"));
+            let mut back = s.clone();
+            to_settings(&ini, &mut back);
+            assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&s).unwrap(), "shown as before");
+            assert!(!fill_missing(&s, &mut ini), "once");
+        }
+        // lines that are there stay, whatever the settings say; nothing is written for the defaults
+        let mut ini = Ini::parse("[launcher]\nres_q=8\npic_aa=off\ngod_mode=0\nmovies=1\n");
+        fill_missing(&shown, &mut ini);
+        let e = env_map(&ini, &[]);
+        assert_eq!((e["DES_RES_SCALE"].as_deref(), &e["PS3_AA"], &e["DES_GOD"], &e["DES_MOVIES"]), (Some("2"), &None, &None, &None));
+        let mut ini = Ini::parse("[controls]\nattack=LMB\n");
+        let mut s = Settings::default();
+        to_settings(&ini, &mut s);
+        assert!(!fill_missing(&s, &mut ini));
+        // text the ini cannot hold is not cut
+        let spaced = Settings { extra_env: "PS3_LUT=C:\\my luts\\a.png\nA=1".into(), ..s };
+        assert!(!fill_missing(&spaced, &mut ini));
     }
 
     #[test]

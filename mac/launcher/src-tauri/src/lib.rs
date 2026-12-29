@@ -1535,6 +1535,16 @@ fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<boo
     // Windows: launcher.ini's choices exactly as the classic launcher sets them (R3)
     let mut cleared: Vec<String> = Vec::new();
     if platform::OS == platform::Os::Windows && root.join("PLAY.bat").is_file() {
+        {
+            // what is shown but has no line there (a new install folder); a file that cannot be written still plays right
+            let _writer = settings_lock();
+            let p = root.join("launcher.ini");
+            if let Ok(mut ini) = launcher_ini::Ini::load_to_save(&p) {
+                if launcher_ini::fill_missing(&s, &mut ini) {
+                    let _ = ini.save(&p);
+                }
+            }
+        }
         let (e, c) = windows_play_env(&s, &root, env)?;
         env = e;
         cleared = c;
@@ -1618,7 +1628,8 @@ fn start_game(app: AppHandle, state: State<'_, AppState>, diagnostic: Option<boo
 /// sets or clears it, with the language's variables (translations.py list) and the extra settings
 /// last. Returns the variables to set and the ones to clear.
 fn windows_play_env(s: &Settings, root: &Path, tauri: Vec<(String, String)>) -> Result<(Vec<(String, String)>, Vec<String>), String> {
-    let ini = launcher_ini::Ini::load(&root.join("launcher.ini"));
+    let mut ini = launcher_ini::Ini::load(&root.join("launcher.ini"));
+    launcher_ini::fill_missing(s, &mut ini);
     let mine: BTreeSet<String> = parse_env_lines(&s.extra_env).into_iter().map(|(k, _)| k.to_ascii_uppercase()).collect();
     let mut env: Vec<(String, String)> =
         tauri.into_iter().filter(|(k, _)| !launcher_ini::ENV_NAMES.contains(&k.as_str()) && !mine.contains(&k.to_ascii_uppercase())).collect();

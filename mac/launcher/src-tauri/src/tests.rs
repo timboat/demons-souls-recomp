@@ -548,8 +548,9 @@ fn the_menus_gameplay_options_stay_out_of_boss_rush() {
     let d = std::env::temp_dir().join(format!("ds-winmenu-{}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
-    for (game, held) in [(0, false), (3, true)] {
-        fs::write(d.join("launcher.ini"), format!("[launcher]\r\ngame={game}\r\ngod_mode=1\r\neasy_mode=1\r\n")).unwrap();
+    // no co-op line: the settings' co-op is played (launcher_ini fill_missing)
+    for (game, coop, held) in [(0, "coop=0\r\n", false), (0, "", true), (3, "coop=0\r\n", true)] {
+        fs::write(d.join("launcher.ini"), format!("[launcher]\r\ngame={game}\r\n{coop}god_mode=1\r\neasy_mode=1\r\n")).unwrap();
         let (e, cleared) = windows_play_env(&s, &d, Vec::new()).unwrap();
         assert_eq!(e.iter().any(|(k, _)| k == "DES_GOD"), !held);
         assert_eq!(cleared.iter().any(|k| k == "DES_GOD"), held);
