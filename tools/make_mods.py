@@ -637,6 +637,13 @@ def merge_tpf(game, logical, layers):
 
 # ---------------------------------------------------------------------------------------------------- building
 
+def is_copy(src, tp):
+    """tp is the copy an earlier build made of src, a file on another drive that hard links do not reach: the same size
+    and time, and no hard link (then it would be a mod's file)."""
+    a, b = os.stat(src), os.stat(tp)
+    return a.st_dev != b.st_dev and b.st_nlink == 1 and a.st_size == b.st_size and int(a.st_mtime) == int(b.st_mtime)
+
+
 def link_tree(src, dst):
     for d, ds, fs in os.walk(src):
         if d == src:   # a translation's backup of the original files is not part of the game
@@ -646,7 +653,7 @@ def link_tree(src, dst):
         for f in fs:
             tp = os.path.join(t, f)
             if os.path.exists(tp):
-                if os.path.samefile(os.path.join(d, f), tp):
+                if os.path.samefile(os.path.join(d, f), tp) or is_copy(os.path.join(d, f), tp):
                     continue
                 os.remove(tp)
             try:

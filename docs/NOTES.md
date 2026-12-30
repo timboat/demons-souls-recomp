@@ -7951,3 +7951,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
      - The ATRAC3plus bit reader loads 4 bytes at a time without a limit check. cellAtrac.c kept a streamed track in a malloc block of exactly the file's size, and Android puts large blocks right against a guard page, so the last frame could be read past the end.
      - Now 4096 zero bytes follow the file. The sound does not change. 9 of the disc's 587 longer tracks crashed before, none now (the author's run on a handheld, Android 13).
      - libs/codec/tests/test_atrac_track_end.c needs no game files.
+512. **Mods with the game on another drive: every change in mods/ copied the whole game again (2026-12-30).**
+     - game_mods is made of hard links, and files on another drive are copied instead. The next build saw that such a copy is not the same file as the original, removed it and copied it again, the 2.5 GB of films included.
+     - Now a copy with the same size and time stays. A file with more than one hard link is never taken for such a copy: that is a mod's file from mods/. On one drive nothing changes.
+     - tools/tests/test_make_mods_links.py, no game files.
