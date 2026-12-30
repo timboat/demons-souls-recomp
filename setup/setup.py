@@ -218,6 +218,7 @@ def get_image(args, cfg):
 
 
 def copy_folder_dump(src):
+    import repair
     if os.path.isdir(os.path.join(src, 'PS3_GAME')):
         base = src
     else:
@@ -242,10 +243,7 @@ def copy_folder_dump(src):
                 continue
             if os.path.exists(t):
                 os.remove(t)
-            try:
-                os.link(s, t)
-            except OSError:
-                shutil.copy2(s, t)
+            repair.link_or_copy(s, t)
             n += 1
     say(f'  {n} files')
     return sizes

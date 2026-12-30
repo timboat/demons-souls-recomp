@@ -556,7 +556,7 @@ def link_tree(src, dst):
                 os.remove(tp)   # game/ has a new file here (a translation put in or taken out): link the new one
             try:
                 os.link(os.path.join(d, f), tp)
-            except OSError:
+            except (OSError, AttributeError):   # no os.link: Python in Termux
                 shutil.copy2(os.path.join(d, f), tp)
 
 

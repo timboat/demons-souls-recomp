@@ -46,7 +46,7 @@ def refresh(base):
                 os.remove(t)
             try:
                 os.link(s, t)
-            except OSError:
+            except (OSError, AttributeError):   # no os.link: Python in Termux
                 shutil.copy2(s, t)
             relinked += 1
     for d, ds, fs in os.walk(os.path.join(rem, 'PS3_GAME')):   # gone from game/ (EBOOT.elf after the update)
@@ -85,7 +85,7 @@ def main():
             for f in fs:
                 try:
                     os.link(os.path.join(d, f), os.path.join(t, f))
-                except OSError:
+                except (OSError, AttributeError):   # no os.link: Python in Termux
                     shutil.copy2(os.path.join(d, f), os.path.join(t, f))
     if not os.path.isdir(root):
         root = orig_root          # report-only run before the copy exists: same tree

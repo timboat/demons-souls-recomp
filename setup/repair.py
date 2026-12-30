@@ -709,6 +709,19 @@ def stage_files(root, bad, expected, disc, upd):
     return out
 
 
+def link_or_copy(src, dst):
+    """dst becomes a hard link to src, or a copy where there are none: another disk, or Python in Termux, which has no
+    os.link at all. Android's shared storage may refuse a file's rights and date: the copy is whole without them."""
+    try:
+        os.link(src, dst)
+    except (OSError, AttributeError):
+        shutil.copyfile(src, dst)
+        try:
+            shutil.copystat(src, dst)
+        except OSError:
+            pass
+
+
 def linked_copies(root, rel, target):
     """The same file in the game copies made of hard links (game_remaster, game_bossrush, ...)."""
     out = []
@@ -738,10 +751,7 @@ def move_into_place(root, staged):
         os.replace(src, target)
         for c in copies:
             tmp = c + '.repair_tmp'
-            try:
-                os.link(target, tmp)
-            except OSError:
-                shutil.copy2(target, tmp)
+            link_or_copy(target, tmp)
             os.replace(tmp, c)
         say(f'  repaired: {rel}')
     for d, _, _ in os.walk(os.path.join(game, STAGE), topdown=False):   # our own folder, now empty
