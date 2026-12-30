@@ -658,7 +658,7 @@ def link_tree(src, dst):
                 os.remove(tp)
             try:
                 os.link(os.path.join(d, f), tp)
-            except OSError:
+            except (OSError, AttributeError):   # no os.link: Python in Termux
                 shutil.copy2(os.path.join(d, f), tp)
 
 
@@ -675,7 +675,7 @@ def place(game, dst, key, src=None, data=None):
     if src is not None:
         try:
             os.link(src, p)
-        except OSError:
+        except (OSError, AttributeError):   # no os.link: Python in Termux
             shutil.copy2(src, p)
     else:
         with open(p, 'xb') as f:

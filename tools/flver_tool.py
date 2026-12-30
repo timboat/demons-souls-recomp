@@ -1268,7 +1268,7 @@ def ensure_mod_copy(mod_root):
                 continue
             try:
                 os.link(os.path.join(d, f), dst)
-            except OSError:
+            except (OSError, AttributeError):   # no os.link: Python in Termux
                 shutil.copy2(os.path.join(d, f), dst)
                 copied += 1
     if copied:

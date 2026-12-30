@@ -1,4 +1,5 @@
 """setup/repair.py with small fake discs: what is reported, what is replaced and what is never touched."""
+import contextlib
 import hashlib
 import json
 import os
@@ -338,6 +339,25 @@ class Legacy(Base):
         os.remove(self.path(A))
         self.assertEqual(self.repair(image=dump), 1)
         self.assertEqual(read(self.path(A)), b'a' * 5000)
+
+    def test_folder_dump_without_hard_links(self):
+        """Python in Termux has no os.link, and Android's shared storage may refuse a file's rights."""
+        have = os.link
+        for refuse in (False, True):
+            with self.subTest(refuse=refuse):
+                del os.link
+                try:
+                    with mock.patch.object(shutil, 'copystat', side_effect=PermissionError(1, 'no')) if refuse else contextlib.nullcontext():
+                        dump = self.dump_install({'PS3_UPDATE/PS3UPDAT.PUP': b'u' * 50}) if not refuse else None
+                        if refuse:
+                            repair.link_or_copy(self.path(A), os.path.join(self.tmp, 'one'))
+                            self.assertEqual(read(os.path.join(self.tmp, 'one')), read(self.path(A)))
+                        else:
+                            self.assertEqual(read(self.path(A)), b'a' * 5000)
+                            self.assertFalse(os.path.samefile(self.path(A), os.path.join(dump, *A.split('/'))))
+                            self.assertFalse(os.path.exists(self.path('PS3_UPDATE')))
+                finally:
+                    os.link = have
 
     def test_folder_dump_with_files_added_later(self):
         dump = self.dump_install({})

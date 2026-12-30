@@ -19,7 +19,8 @@ import java.util.List;
  * On-screen controls over the game: two floating sticks, the face buttons, the shoulders, a D-pad, START /
  * SELECT and R3 (lock on). Their state goes to the game's pad port 0 through nativeTouchPad
  * (android_main.cpp -> cellPad.c's ps3_pad_touch_set), merged with a real controller or keyboard if one
- * is there too. Hidden while a game controller is connected (it comes back when the last one goes).
+ * is there too. Hidden while a game controller is connected (it comes back when the last one goes), unless the
+ * first screen's "Touch controls" is On (DES_TOUCH=1).
  * While the game's Settings menu is open (NOTES 497) only a CLOSE button is left, and a tap goes to the menu.
  *
  * Layout, in units of a tenth of the screen's height: the left stick appears where a thumb lands in the
@@ -241,10 +242,19 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             lookAtMenu();
             boolean held = false;
             for (Btn b : btns) held |= b.pointer >= 0;
-            polling = menuOpen || held || SystemClock.uptimeMillis() < pollUntil;
+            polling = menuOpen || held || SystemClock.uptimeMillis() < pollUntil || besidePad();
             if (polling) postDelayed(this, POLL_MS);
         }
     };
+
+    /** Shown although a controller may be in use: that can open the menu at any time, so the state is looked at all along. */
+    private boolean besidePad() { return DeSActivity.sTouchAlways && getWindowVisibility() == VISIBLE; }
+
+    @Override
+    protected void onWindowVisibilityChanged(int v) {
+        super.onWindowVisibilityChanged(v);
+        if (haveMenu && !polling && besidePad()) { polling = true; postDelayed(menuPoll, POLL_MS); }
+    }
 
     private void lookAtMenu() {
         final boolean open = nativeSettingsOpen();
@@ -340,7 +350,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         c.drawCircle(kx, ky, 0.45f * stickR, fill);
     }
 
-    // ---- hidden while a real controller is connected ----
+    // ---- hidden while a real controller is connected, unless they are always on ----
 
     private static boolean isGamepad(InputDevice d) {
         if (d == null || d.isVirtual()) return false;
@@ -352,13 +362,14 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private void updateVisibility() {
         boolean pad = false;
         for (int id : InputDevice.getDeviceIds()) if (isGamepad(InputDevice.getDevice(id))) pad = true;
-        if (pad) {
+        final boolean show = !pad || DeSActivity.sTouchAlways;
+        if (!show) {
             freeButtons();
             letGo(ls); letGo(rs);
             send();
         }
-        setVisibility(pad ? GONE : VISIBLE);
-        try { nativeTouchShown(!pad); } catch (UnsatisfiedLinkError ignored) { }
+        setVisibility(show ? VISIBLE : GONE);
+        try { nativeTouchShown(show); } catch (UnsatisfiedLinkError ignored) { }
     }
 
     @Override public void onInputDeviceAdded(int id) { updateVisibility(); }

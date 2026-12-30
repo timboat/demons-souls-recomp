@@ -182,7 +182,8 @@ bash termux_build.sh                                    # or: bash termux_build.
 **Updating.** Install the new APK over the old one; it keeps your saves and settings. The game itself was built on the
 device, so it stays the old one until it is built again: the app's first screen then shows a **Game build** row.
 **Build again** copies the same command and opens Termux; paste it there and press Enter. It fetches the new release and
-builds only what changed. Until then the game plays as before, without the new version's fixes.
+builds only what changed; when a header changed that all of the game's code uses, that is nearly everything (so from
+v2026.12.17 to the next release). Until then the game plays as before, without the new version's fixes.
 
 `termux_build.sh` is a file of each release from 2026-12-17 on, so these lines get the newest release's script and
 that release's source.
@@ -228,6 +229,7 @@ row; touch works on every choice.
 | Sharpen | Off, Light, Strong | `PS3_SHARPEN` 0.3 / 0.6 |
 | Texture filtering | Game's, 4x, 16x | `PS3_ANISO` |
 | Screen | 120 Hz, System | `DES_DISPLAY_HZ=0` for System |
+| Touch controls | Auto, On | `DES_TOUCH=1` (Auto hides them while a controller is connected; a handheld's own buttons count as one) |
 | Mod menu | Off, On | `DES_MODMENU=1` (below) |
 | Performance recording | Off, On | `DES_PERF_REC=1` ("Recording a performance run") |
 | Graphics driver (Adreno devices only) | System, Custom, Choose file | `DES_GPU_DRIVER=custom` (below) |
