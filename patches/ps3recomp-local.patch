@@ -36366,7 +36366,7 @@ index 2579117..743f35b 100644
      if (dc.refs) { free(dc.refs); dc.refs = NULL; dc.cap_refs = 0; }
      if (dc.compact_verts) {
 diff --git a/libs/video/rsx_metal_backend.m b/libs/video/rsx_metal_backend.m
-index ad8db0b..15318a6 100644
+index ad8db0b..e3497ce 100644
 --- a/libs/video/rsx_metal_backend.m
 +++ b/libs/video/rsx_metal_backend.m
 @@ -52,8 +52,21 @@
@@ -38352,9 +38352,10 @@ index ad8db0b..15318a6 100644
      [enc setViewport:vp];
      if (r->sc[2] && r->sc[3])
          [enc setScissorRect:(MTLScissorRect){ r->sc[0], r->sc[1], r->sc[2], r->sc[3] }];
-     [enc setVertexBuffer:stage offset:r->vb_off atIndex:MTL_VB_INDEX];
-+    /* A cached draw's vertices and indices are in the geometry buffer instead. */
-+    if (r->geom) [enc setVertexBuffer:s_geom_buf offset:r->vb_off atIndex:MTL_VB_INDEX];
+-    [enc setVertexBuffer:stage offset:r->vb_off atIndex:MTL_VB_INDEX];
++    /* A cached draw's vertices and indices are in the geometry buffer. Never the stage buffer first: such an offset can be past
++     * its end, which Metal's debug layer stops at. */
++    [enc setVertexBuffer:(r->geom ? s_geom_buf : stage) offset:r->vb_off atIndex:MTL_VB_INDEX];
      if (r->vs_cb_bytes) [enc setVertexBuffer:stage offset:r->vs_cb_off atIndex:0];
      if (r->ps_cb_bytes) [enc setFragmentBuffer:stage offset:r->ps_cb_off atIndex:1];
      for (u32 u = 0; u < RSX_BE_MAX_TEXTURES; u++) {
