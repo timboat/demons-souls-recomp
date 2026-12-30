@@ -238,7 +238,7 @@ side stays loaded), so while it runs the app's icon goes straight back to it: to
 from the recent-apps list and open it again. `adb shell am start -n io.github.timboat.desrecomp/.DeSActivity`
 starts the game without the screen, with the choices last saved.
 
-Not on it: an internal resolution below the screen's (the Vulkan renderer has no such scale yet), the colour
+Not on it: the internal resolution (it is in the game's Settings menu, 360p to 4x, and changes at once), the colour
 grades and film effects of the desktop launchers (they work when set in des.ini: `PS3_VIBRANCE`, `PS3_LUT_PRESET`,
 ...), co-op.
 
@@ -616,4 +616,3 @@ adb shell cat /sdcard/Android/data/io.github.timboat.desrecomp/files/logs/last_r
 - The compositor rotates every frame (preTransform IDENTITY); pre-rotating in the backend would save that.
 - After SDL_main returns, the app's process stays (SDLActivity); `adb shell am force-stop` before a new run.
   For the same reason the first screen cannot restart the game with new choices: the app has to be closed.
-- No internal resolution below the screen's (a "480p" choice): the Vulkan backend renders at the surface's size.
