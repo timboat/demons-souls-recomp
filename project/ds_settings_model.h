@@ -29,7 +29,9 @@ namespace dsset {
 enum Platform : unsigned { PL_WIN = 1, PL_LINUX = 2, PL_MAC = 4, PL_ANDROID = 8, PL_DESKTOP = 7, PL_ALL = 15 };
 constexpr Platform this_platform()
 {
-#if defined(_WIN32)
+#if defined(DSSET_TEST_PLATFORM)      /* test_settings_live.cpp: the menu of Windows on every system */
+    return DSSET_TEST_PLATFORM;
+#elif defined(_WIN32)
     return PL_WIN;
 #elif defined(__ANDROID__)
     return PL_ANDROID;

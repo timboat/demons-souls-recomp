@@ -3,6 +3,7 @@
 #undef NDEBUG
 #include <assert.h>
 #include <deque>
+#define DSSET_TEST_PLATFORM PL_WIN      /* from the first line on: ds_settings_boot asks for the platform too */
 #include "../../project/ds_settings.cpp"
 
 /* ---- the game around it ---------------------------------------------------------------------------------------- */
