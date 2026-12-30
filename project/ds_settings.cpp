@@ -11,8 +11,10 @@
  * DES_SETTINGS_MENU=0   no menu; menu_settings.ini is neither read nor written
  * Tests:
  *   DES_SETTINGS_TEST="<sec>:<what>;..."   seconds from the first step; what is open | close | page,<1..3> |
- *       set,<VARIABLE>,<value> (as if the player had picked it; no question for god mode) |
+ *       set,<VARIABLE>,<value> (as if the player had picked it; no question for god mode; DES_HDR needs the menu open, and
+ *       "force" there also turns it on when the screen is not in HDR) |
  *       key,<up|down|left|right|ok|back|reset|prev|next> | click,<x>,<y> | point,<x>,<y> (picture units, 1280 x 720)
+ *       Not together with LD_RES_SEQ / DES_RES_SEQ / DES_HDR_SEQ on the same row: such a row is grey, the sequence has it
  *   DES_SETTINGS_LOG=1      openings, changes, what the renderer took, saves
  *   DES_SETTINGS_DUMP=<file.tga>   every picture drawn (premultiplied RGBA); "%d" in the name counts them */
 #include "ds_settings_host.h"
@@ -87,6 +89,31 @@ struct Hold { Spin& s; explicit Hold(Spin& x) : s(x) { s.lock(); } ~Hold() { s.u
 enum Ask { ASK_NONE, ASK_GOD, ASK_HDR, ASK_FAILED, ASK_HDR_BACK };
 struct TestStep { U64 at; std::string what; };
 
+/* Resolution and HDR Output where the renderer can change them now. Each new value makes it build new pictures, so
+ *   - a value goes out SEND_AFTER_US after the last change. A held direction first repeats after 380 ms (MM_REPEAT_DELAY_MS), read
+ *     at the game's own pace: a little longer than that, and no value on the way is ever sent;
+ *   - its trial's mark is on the disk before that: the next start finds a crash or a hang in the change;
+ *   - it is good after TITLE_OK_MS in use (Resolution), or when the player keeps it (HDR). Until then it can go back.
+ * "In use" is what the renderer said once, after the switch. One that died since says nothing more, and the game goes on behind a
+ * dead picture. So while a resolution is on trial the options are published again every LIFE_ASK_US: a living renderer takes
+ * them at its next picture. */
+constexpr U64 SEND_AFTER_US = 450000ull, RES_ANSWER_US = 5000000ull, HDR_ON_US = 3000000ull, LIFE_ASK_US = 250000ull, LIFE_DEAD_US = 2000000ull;
+struct Life {
+    U64 asked = 0;                           /* the last question; 0 = none yet */
+    uint32_t gen = 0;                        /* rsx_opts_taken_gen() then: another one now = answered */
+    bool seen = false;                       /* one was answered with the resolution on trial in use */
+};
+struct Sent { bool on = false; std::string value; uint32_t gen = 0; };      /* the last value sent in this run, rsx_opts_taken_gen() then */
+struct Late {
+    U64 due = 0;                             /* cur goes out then; 0 = nothing waits */
+    bool again = false;                      /* also when it is the value in use: the screen is in HDR now */
+    bool marked = false;                     /* the mark is on its way to the disk */
+    U64 sent = 0;                            /* when run went out; 0 = it is the start's */
+    uint32_t gen = 0;                        /* rsx_opts_taken_gen() then */
+    bool trial = false;                      /* run is not good yet */
+    U64 since = 0;                           /* Resolution: in use since; HDR: the renderer has taken it at; 0 = not yet */
+};
+
 struct State {
     /* ---- set by boot, then only read ---- */
     bool on = false;
@@ -102,18 +129,25 @@ struct State {
     File file;
     bool on_disk = false;                    /* there is a file of ours, or one we read */
     U64 dirty_us = 0;                        /* the last change that is not written yet, 0 = none */
+    Life life;                               /* these three: for the closing hook too */
+    Sent sent_res, sent_hdr;
     /* ---- the game thread ---- */
     std::string cur[ROW_COUNT];              /* what the menu shows */
     std::string run[ROW_COUNT];              /* what the game uses */
-    std::string good[ROW_COUNT];             /* the last value the renderer kept, for rsx_opts_failed() */
+    std::string good[ROW_COUNT];             /* the last value that proved itself: rsx_opts_failed(), trials */
     U64 changed[ROW_COUNT] = {};
+    Late late[ROW_COUNT];                    /* ROW_RESOLUTION and ROW_HDR only */
+    U64 looked = 0;                          /* when the renderer was last asked to look at the screen; 0 = not in this opening */
+    bool hdr_there = false;                  /* RSX_CAP_HDR_DISPLAY as of then */
     rsx_opts opts = {};
     uint32_t taken = 0;
     std::vector<Failed> failed;              /* to be told at the title */
     bool ask_hdr = false;
     U64 t0 = 0, now = 0, last_step = 0;
     U64 title_ms = 0;                        /* how long the game has gone on since the title came up */
+    U64 title_near = 0;                      /* when that was nearly TITLE_OK_MS */
     bool title_done = false;
+    bool start_trial = false;                /* this start's resolution is on trial */
     unsigned blocked = 0;
     bool open = false;
     uint32_t serial = 0;
@@ -127,6 +161,8 @@ struct State {
     U64 ask_quiet = 0;                       /* a question that came by itself takes no answer before this */
     int hp = -1;
     std::string message; U64 message_until = 0;
+    std::string kept; RowId kept_row = ROW_NONE;      /* a message from while the menu was closed: shown when the cursor is on that row */
+    bool life_only = false;                  /* the last thing published was Life's question (the log) */
     int device = -1; setui::Keys keys;
     std::string shown, hint_shown;           /* signatures of the pictures that are up; empty = none */
     setui::View view;                        /* the one drawn last: what the mouse points at */
@@ -281,13 +317,31 @@ void save_step(bool at_once)
     std::thread(save_thread).detach();
 }
 
+/* How far the trials of this run got, at a normal close. Any thread: f and the rest are copies. */
+Tried res_tried(File& f, const Life& life, const Sent& s)
+{
+    const Line* l = trial_line(f, g.host, ROW_RESOLUTION);
+    if (!l) return TRIED_NOT;
+    const uint32_t taken = rsx_opts_taken_gen();
+    if (s.on && (s.value != l->value || taken == s.gen)) return TRIED_NOT;      /* not sent yet, or not taken */
+    if (rsx_opts_res_now() != res_twelfths(l->value)) return s.on ? TRIED_BAD : TRIED_NOT;
+    if (life.asked && taken == life.gen && ps3_qpc_us() - life.asked >= LIFE_DEAD_US) return TRIED_BAD;
+    return life.seen || (life.asked && taken != life.gen) ? TRIED_GOOD : TRIED_NOT;
+}
+Tried hdr_tried(File& f, const Sent& s)      /* a line that still has the mark: nobody said "Keep" */
+{
+    const Line* l = trial_line(f, g.host, ROW_HDR);
+    if (!l) return TRIED_NOT;
+    return rsx_opts_hdr_now() > 0 || (s.on && s.value == l->value && rsx_opts_taken_gen() != s.gen) ? TRIED_BAD : TRIED_NOT;
+}
 void closed(bool normal)
 {
     if (!g_booted.load() || !g.on || g_closed.exchange(true)) return;
     if (!g_mu.take(500)) return;
     File f = g.file; const bool disk = g.on_disk;
+    const Life life = g.life; const Sent res = g.sent_res, hdr = g.sent_hdr;
     g_mu.unlock();
-    if (normal) normal_close(f, g.host);
+    if (normal) normal_close(f, g.host, res_tried(f, life, res), hdr_tried(f, hdr));
     f.pid = 0;
     if (f.lines.empty() && !disk) return;
     if (!g_io.take(1500)) return;
@@ -301,7 +355,13 @@ void at_exit() { closed(g_state.load() == 1); }
 /* ---- rows ---------------------------------------------------------------------------------------------------- */
 Platform pl() { return g.host.pl; }
 bool shown_here(RowId id) { return (row_of(id, pl()).pl & pl()) != 0; }
-bool at_next_start(RowId id) { return (row_of(id, pl()).next & pl()) || (id == ROW_ANISO && !rsx_opts_aniso_live()); }
+bool late_row(RowId id) { return id == ROW_RESOLUTION || id == ROW_HDR; }
+bool at_next_start(RowId id)
+{
+    if (id == ROW_ANISO) return !rsx_opts_aniso_live();
+    if (late_row(id)) return !(rsx_opts_caps() & (id == ROW_HDR ? RSX_CAP_HDR_LIVE : RSX_CAP_RES_LIVE));
+    return (row_of(id, pl()).next & pl()) != 0;
+}
 bool title_up() { const U64 t = g_title_us.load(std::memory_order_relaxed); return t && g.now < t + 250000ull; }
 int play_of(RowId id) { return id == ROW_GOD ? DS_PLAY_GOD : id == ROW_EASY ? DS_PLAY_EASY : id == ROW_MANA ? DS_PLAY_MANA : id == ROW_ROLL ? DS_PLAY_ROLL : -1; }
 unsigned opt_of(RowId id)
@@ -316,6 +376,8 @@ unsigned opt_of(RowId id)
     case ROW_VIGNETTE: return RSX_OPT_VIGNETTE;
     case ROW_GRAIN: return RSX_OPT_GRAIN;
     case ROW_SHAPE: return RSX_OPT_ASPECT;
+    case ROW_RESOLUTION: return RSX_OPT_RES;
+    case ROW_HDR: return RSX_OPT_HDR;
     default: return 0;
     }
 }
@@ -330,6 +392,11 @@ std::string brief(RowId id, const std::string& raw)
 {
     const std::vector<Item> v = choices(id, g.host, raw);
     return v[(size_t)choice_index(v, raw)].brief;
+}
+/* The window's screen is not in HDR. The renderer was asked when the menu opened; its answer takes a moment. */
+bool no_hdr_screen()
+{
+    return (rsx_opts_caps() & (RSX_CAP_HDR_LIVE | RSX_CAP_HDR_DISPLAY)) == RSX_CAP_HDR_LIVE && g.open && g.now - g.open_us > 500000ull;
 }
 /* Why the row cannot be changed; "" = it can. */
 std::string grey(RowId id)
@@ -347,14 +414,17 @@ std::string grey(RowId id)
     if (id == ROW_SHAPE && des_screen_picture(nullptr, nullptr)) return DS_TXT_SCREEN;
     if (id == ROW_SHAPE) return caps & RSX_CAP_ASPECT ? "" : DS_TXT_NO_GPU;
     if (id == ROW_ANISO) return caps & RSX_CAP_ANISO ? "" : DS_TXT_NO_GPU;
+    if (id == ROW_RESOLUTION) return "";
+    if (id == ROW_HDR) return g.cur[id].empty() && no_hdr_screen() ? DS_TXT_HDR_OFF : "";      /* on: it can be turned off */
     if (opt_of(id)) return caps & RSX_CAP_POST ? "" : DS_TXT_NO_GPU;
     return "";
 }
 void tell(const std::string& text, int seconds) { g.message = text; g.message_until = g.now + (U64)seconds * 1000000ull; }
+void tell_row(RowId id, const std::string& text) { if (g.open) tell(text, 6); else { g.kept = text; g.kept_row = id; } }
 
 /* ---- setters ------------------------------------------------------------------------------------------------- */
 float num(const std::string& raw, float unset) { double v = 0; return number(raw, &v) ? (float)v : unset; }
-void publish(unsigned bits) { g.opts.set |= bits; rsx_opts_publish(&g.opts); }
+void publish(unsigned bits) { g.opts.set |= bits; g.life_only = false; rsx_opts_publish(&g.opts); }
 void set_rate(const std::string& raw)
 {
     const Rate r = raw == g.start[ROW_RATE] ? g.start_rate : rate_of(raw, g.host);
@@ -382,6 +452,8 @@ void set_live(RowId id, const std::string& v)
     case ROW_GRADE: g.opts.lut = v == "warm" ? 1 : v == "cool" ? 2 : v == "film" ? 3 : v == "vivid" ? 4 : v == DS_RAW_OWN_LUT ? RSX_LUT_OWN_FILE : 0; break;
     case ROW_ANISO: g.opts.aniso = atoi(v.c_str()); break;
     case ROW_SHAPE: g.opts.aspect = v == "stretch" ? 1 : v == "crop" ? 2 : 0; break;
+    case ROW_RESOLUTION: g.opts.res = res_twelfths(v); break;
+    case ROW_HDR: g.opts.hdr = v == "force" ? RSX_HDR_FORCE : atoi(v.c_str()); break;
     default: return;
     }
     publish(opt_of(id));
@@ -396,16 +468,124 @@ void change(RowId id, const std::string& value)
     bool dirty;
     {
         Hold l(g_mu);
-        dirty = player_change(g.file, g.host, id, value, g.was[id], g.launcher[id], g.run[id]);
+        dirty = player_change(g.file, g.host, id, value, g.was[id], g.launcher[id], late_row(id) ? g.good[id] : g.run[id]);
         if (dirty) g.dirty_us = g.now ? g.now : 1;
     }
     say("%s = \"%s\" (was \"%s\")%s%s", var_of(id, pl()), value.c_str(), g.cur[id].c_str(), at_next_start(id) ? ", at the next start" : "", dirty ? "" : ", the file stays");
     if (g.cur[id] == v) return;
     g.cur[id] = v;
     g.changed[id] = g.now;
+    if (id == g.kept_row) g.kept.clear();
     if (at_next_start(id)) return;
+    if (late_row(id)) {
+        /* another brightness for a screen that is not in HDR: nothing to try. When the screen changes, look_at_screen() sends it */
+        if (id == ROW_HDR && !v.empty() && !g.run[id].empty() && g.good[id].empty() && !g.late[id].trial && no_hdr_screen()) {
+            g.run[id] = v; g.changed[id] = 0; g.late[id].due = 0;
+            g.ask_hdr = false;
+            return;
+        }
+        /* another brightness costs nothing: at once */
+        const bool quick = id == ROW_HDR && !v.empty() && !g.run[id].empty() && !g.good[id].empty();
+        g.late[id].due = g.now + (quick ? 0 : SEND_AFTER_US);
+        g.late[id].marked = false;
+        if (id == ROW_HDR) g.ask_hdr = false;      /* the title's question was about the value before */
+        return;
+    }
     g.run[id] = v;
     set_live(id, v);
+}
+
+/* ---- Resolution and HDR Output (struct Late) ------------------------------------------------------------------- */
+void send(RowId id)
+{
+    Late& l = g.late[id];
+    const bool again = l.again;
+    l = Late();
+    g.run[id] = g.cur[id];
+    g.changed[id] = l.sent = g.now;
+    l.gen = rsx_opts_taken_gen();
+    l.trial = id == ROW_HDR ? !g.run[id].empty() && g.good[id].empty() : g.run[id] != g.good[id];
+    {
+        Hold h(g_mu);
+        Sent& s = id == ROW_HDR ? g.sent_hdr : g.sent_res;
+        s.on = true; s.value = g.run[id]; s.gen = l.gen;
+        if (id == ROW_RESOLUTION) { g.life = Life(); g.start_trial = false; }
+    }
+    say("%s = \"%s\" goes to the renderer%s", var_of(id, pl()), g.run[id].c_str(), l.trial ? ", on trial" : "");
+    set_live(id, g.run[id]);
+    if (again) rsx_opts_ask_display();       /* after the value: the renderer lets the output follow the screen */
+}
+/* v was in use before: no trial, no wait. */
+void go_back(RowId id, const std::string& v)
+{
+    change(id, v);
+    if (g.cur[id] != g.run[id]) send(id);
+    else { g.late[id].due = 0; g.late[id].trial = false; }
+}
+void proved(RowId id)
+{
+    g.good[id] = g.run[id];
+    g.late[id].trial = false;
+    Hold l(g_mu);
+    const bool begun = g.cur[id] == g.run[id] && trial_begin(g.file, g.host, id);      /* a value picked again meanwhile */
+    if (trial_ok(g.file, g.host, id) || begun) g.dirty_us = g.now ? g.now : 1;
+}
+/* While a resolution on trial is in use, every step: has the renderer taken what was published at `from` or later? */
+bool renderer_lives(U64 from)
+{
+    const uint32_t taken = rsx_opts_taken_gen();
+    Hold l(g_mu);
+    Life& a = g.life;
+    const bool answered = a.asked && taken != a.gen;
+    if (answered) { a.seen = true; if (a.asked >= from) return true; }
+    if (!a.asked || (answered && g.now - a.asked >= LIFE_ASK_US)) { a.asked = g.now; a.gen = taken; g.life_only = true; rsx_opts_publish(&g.opts); }
+    return false;
+}
+/* HDR was turned on and the player has not said yet that there is a picture. */
+bool hdr_waits()
+{
+    const Late& l = g.late[ROW_HDR];
+    return (l.due || l.trial) && !g.cur[ROW_HDR].empty() && g.good[ROW_HDR].empty();
+}
+/* The renderer could not do run and has kept what it had. */
+void switch_failed(RowId id)
+{
+    std::string v = g.good[id];
+    if (id == ROW_HDR) v = rsx_opts_hdr_now() > 0 ? canon(id, g.host, std::to_string(rsx_opts_hdr_now())) : std::string();
+    else if (rsx_opts_res_now()) v = canon(id, g.host, res_raw(rsx_opts_res_now()));
+    if (g.late[id].due && g.cur[id] != g.run[id] && g.cur[id] != v) { g.run[id] = v; g.late[id].trial = false; }      /* the player's next choice is on its way */
+    else go_back(id, v);
+    if (id != ROW_HDR) return;
+    g.ask_opened = false;
+    if (g.ask == ASK_HDR) g.ask = ASK_NONE;
+}
+/* What is due goes out, its mark first. */
+void late_send()
+{
+    for (const RowId id : { ROW_RESOLUTION, ROW_HDR }) {
+        Late& l = g.late[id];
+        if (!l.due || g.now < l.due) continue;
+        if (g.cur[id] == g.run[id] && !l.again) {      /* there and back; still on trial: its mark again */
+            l.due = 0;
+            Hold h(g_mu);
+            if (l.trial && trial_begin(g.file, g.host, id)) g.dirty_us = g.now ? g.now : 1;
+            continue;
+        }
+        /* one resolution at a time: a failure does not say which one it was */
+        if (id == ROW_RESOLUTION && l.sent && g.now - l.sent < RES_ANSWER_US && rsx_opts_res_now() != res_twelfths(g.run[id])) continue;
+        if (!l.marked) {
+            Hold h(g_mu);
+            l.marked = trial_begin(g.file, g.host, id);
+            if (l.marked) g.dirty_us = g.now ? g.now : 1;
+        }
+        if (l.marked) {                      /* a file that cannot be written does not stop it: g_save_bad says so */
+            save_step(true);
+            if (g_saving.load(std::memory_order_acquire)) continue;
+            Hold h(g_mu);
+            if (g.dirty_us) continue;
+        }
+        send(id);
+    }
 }
 void start_ask(Ask a, bool yes, bool by_itself = false)
 {
@@ -415,6 +595,7 @@ void start_ask(Ask a, bool yes, bool by_itself = false)
 }
 void request_change(RowId id, const std::string& v)
 {
+    g.ask_opened = false;                    /* the player uses the menu */
     if (id == ROW_GOD && v == "1" && g.cur[id] != "1") { start_ask(ASK_GOD, god_question().default_yes); return; }
     change(id, v);
 }
@@ -435,6 +616,14 @@ bool close_row(int page)
 }
 std::vector<RowId> rows_now() { return page_rows(pl(), g.page, close_row(g.page)); }
 void close_menu() { ps3_settings_request(PS3_SET_REQ_CLOSE); }
+/* Back, or CLOSE clicked. HDR that was just turned on is asked about first; the answer then closes the menu. Not on a screen
+ * that is not in HDR: there would be no question. */
+void leave()
+{
+    if (!hdr_waits() || !((rsx_opts_caps() & RSX_CAP_HDR_DISPLAY) || g.cur[ROW_HDR] == "force")) { close_menu(); return; }
+    g.ask_opened = true;
+    if (g.late[ROW_HDR].due) g.late[ROW_HDR].due = g.now;
+}
 
 void answer(bool yes)
 {
@@ -442,15 +631,20 @@ void answer(bool yes)
     g.ask = ASK_NONE;
     if (a == ASK_GOD) { if (yes) change(ROW_GOD, "1"); return; }
     if (a == ASK_HDR) {
-        bool c;
-        { Hold l(g_mu); c = yes ? trial_ok(g.file, g.host, ROW_HDR) : trial_back(g.file, g.host, ROW_HDR); if (c) g.dirty_us = g.now ? g.now : 1; }
-        say("HDR: %s", yes ? "kept" : "goes back at the next start");
-        if (!yes) {
-            Hold l(g_mu);
-            const Line* k = find_line(g.file, var_of(ROW_HDR, pl()));
-            g.cur[ROW_HDR] = k ? canon(ROW_HDR, g.host, k->value) : g.launcher[ROW_HDR];
+        const bool now = !at_next_start(ROW_HDR);
+        say("HDR: %s", yes ? "kept" : now ? "goes back" : "goes back at the next start");
+        if (yes) proved(ROW_HDR);
+        else if (now) go_back(ROW_HDR, g.good[ROW_HDR]);
+        else {
+            {
+                Hold l(g_mu);
+                if (trial_back(g.file, g.host, ROW_HDR)) g.dirty_us = g.now ? g.now : 1;
+                const Line* k = find_line(g.file, var_of(ROW_HDR, pl()));
+                g.cur[ROW_HDR] = k ? canon(ROW_HDR, g.host, k->value) : g.launcher[ROW_HDR];
+            }
+            start_ask(ASK_HDR_BACK, true);
+            return;
         }
-        if (!yes) { start_ask(ASK_HDR_BACK, true); return; }
     }
     if (g.ask_opened && g.failed.empty() && !g.ask_hdr) close_menu();      /* it was only open for this */
 }
@@ -492,9 +686,10 @@ void handle(const ps3_set_event& e)
     const bool mouse = e.type == PS3_SET_POINT || e.type == PS3_SET_CLICK;
     const setui::Hit h = mouse ? hit(e.x, e.y) : setui::Hit();
     if (g.log && e.type != PS3_SET_POINT) say("event %d (%.0f, %.0f)", e.type, e.x, e.y);
+    /* meant for what was there before a question came or went by itself */
+    if (g.now < g.ask_quiet && (e.type == PS3_SET_OK || e.type == PS3_SET_BACK || e.type == PS3_SET_CLICK)) return;
     if (g.ask != ASK_NONE) {
         const bool one = g.ask == ASK_FAILED || g.ask == ASK_HDR_BACK;
-        if (g.now < g.ask_quiet && (e.type == PS3_SET_OK || e.type == PS3_SET_BACK || e.type == PS3_SET_CLICK)) return;   /* meant for the title */
         if (mouse) {
             if (h.kind != setui::HIT_YES && h.kind != setui::HIT_NO) return;
             g.ask_yes = one || h.kind == setui::HIT_YES;
@@ -518,7 +713,7 @@ void handle(const ps3_set_event& e)
     case PS3_SET_RIGHT: activate(sel(), +1, e.repeat != 0); break;
     case PS3_SET_OK:    activate(sel(), 0); break;
     case PS3_SET_RESET: reset_row(sel()); break;
-    case PS3_SET_BACK:  close_menu(); break;
+    case PS3_SET_BACK:  leave(); break;
     case PS3_SET_TAB_PREV: turn_page(g.page - 1); break;
     case PS3_SET_TAB_NEXT: turn_page(g.page + 1); break;
     case PS3_SET_POINT: case PS3_SET_CLICK: {
@@ -529,7 +724,7 @@ void handle(const ps3_set_event& e)
         else if (row && h.kind != setui::HIT_ROW) activate(sel(), h.kind == setui::HIT_PREV ? -1 : +1);
         else if (h.kind == setui::HIT_TAB && h.index >= 0 && h.index < page_count(pl())) turn_page(h.index);
         else if (h.kind == setui::HIT_RESET) reset_row(sel());
-        else if (h.kind == setui::HIT_CLOSE) close_menu();
+        else if (h.kind == setui::HIT_CLOSE) leave();
         break; }
     default: break;
     }
@@ -550,9 +745,11 @@ void read_live()
 std::string help_of(RowId id)
 {
     static const int pct = [] { const char* e = env_get("DES_EASY_DAMAGE"); const int p = e ? atoi(e) : 50; return p >= 1 && p <= 99 ? p : 50; }();
+    if (id == g.kept_row && !g.kept.empty()) { tell(g.kept, 6); g.kept.clear(); }
     if (g.now < g.message_until && !g.message.empty()) return g.message;
     const std::string why = grey(id);
     if (!why.empty()) return why;
+    if (id == ROW_HDR && g.cur[id] != "force" && no_hdr_screen() && !rsx_opts_hdr_now()) return DS_TXT_HDR_WAITS;
     return id == ROW_EASY && pct != 50 ? easy_help(pct) : std::string(row_of(id, pl()).help);
 }
 void read_device()
@@ -709,7 +906,7 @@ void draw_hint()
 /* ---- per step --------------------------------------------------------------------------------------------------- */
 void opened(uint32_t serial)
 {
-    g.open = true; g.serial = serial; g.open_us = g.now;
+    g.open = true; g.serial = serial; g.open_us = g.now; g.looked = 0;
     g.ask = ASK_NONE; g.ask_opened = false; g.hp = -1; g.message.clear(); g.device = -1;
     ds_player_want(1);
     if (shown_here(ROW_MOUSE) && !g.changed[ROW_MOUSE]) {      /* input.toml's, when no variable gives one */
@@ -721,26 +918,71 @@ void opened(uint32_t serial)
 }
 void shut()
 {
+    const bool asked = g.ask == ASK_HDR;
     g.open = false; g.ask = ASK_NONE; g.ask_opened = false; g.message.clear();
     ds_player_want(0);
     hide_menu();
+    /* nobody said "Keep". The title's question about this start's HDR too; when it cannot change now, the next start asks again */
+    if (hdr_waits() || (asked && !at_next_start(ROW_HDR))) go_back(ROW_HDR, g.good[ROW_HDR]);
+    else if (asked) { Hold l(g_mu); if (trial_later(g.file, g.host, ROW_HDR)) g.dirty_us = g.now ? g.now : 1; }
+    for (const RowId id : { ROW_RESOLUTION, ROW_HDR }) if (g.late[id].due) g.late[id].due = g.now;
     save_step(true);
     say("closed");
 }
+/* While the menu is open: Windows' HDR switch, and the screen the window is on. A look takes the renderer a few ms. */
+void look_at_screen()
+{
+    const uint32_t caps = rsx_opts_caps();
+    if (!(caps & RSX_CAP_HDR_LIVE)) return;
+    if (!g.looked || (g.page == (int)row_of(ROW_HDR, pl()).page && g.now - g.looked > 2000000ull)) { g.looked = g.now; rsx_opts_ask_display(); }
+    const bool there = (caps & RSX_CAP_HDR_DISPLAY) != 0;
+    Late& l = g.late[ROW_HDR];
+    if (there && !g.hdr_there && !l.due && !g.run[ROW_HDR].empty() && g.cur[ROW_HDR] == g.run[ROW_HDR] && !rsx_opts_hdr_now()) { l.due = g.now; l.again = true; }
+    g.hdr_there = there;
+}
+/* How the trials of the running game go on. */
+void late_trials()
+{
+    Late& r = g.late[ROW_RESOLUTION];
+    if (r.trial && !r.due) {
+        if (rsx_opts_res_now() != res_twelfths(g.run[ROW_RESOLUTION])) r.since = 0;
+        else {
+            if (!r.since) r.since = g.now;
+            const U64 end = r.since + (U64)TITLE_OK_MS * 1000ull;
+            if (renderer_lives(end - LIFE_ASK_US) && g.now >= end) { proved(ROW_RESOLUTION); say("the new resolution works"); }
+        }
+    }
+    Late& h = g.late[ROW_HDR];
+    if (!h.trial || h.due || g.ask == ASK_HDR) return;
+    if (!h.since && rsx_opts_taken_gen() != h.gen) h.since = g.now;
+    if (rsx_opts_hdr_now() > 0) {
+        if (!g.open) { say("HDR: nobody can be asked, back"); go_back(ROW_HDR, g.good[ROW_HDR]); }
+        else if (g.ask == ASK_NONE) start_ask(ASK_HDR, hdr_question(0).default_yes, true);
+    } else if (h.since && g.now - h.since > HDR_ON_US) {      /* not in HDR after all */
+        say("HDR: it did not come on, back");
+        go_back(ROW_HDR, g.good[ROW_HDR]);
+        g.ask_opened = false;
+        tell_row(ROW_HDR, DS_TXT_HDR_OFF);
+    }
+}
 void renderer_answers()
 {
+    const uint32_t bad = rsx_opts_failed_take() & g.opts.set;      /* the rest is a test sequence's (rsx_options.h) */
     if (!g.opts.set) return;
-    if (g.log) { const uint32_t t = rsx_opts_taken_gen(); if (t != g.taken) { g.taken = t; say("the renderer took change %u", t); } }
-    const uint32_t bad = rsx_opts_failed_take();
+    if (g.log) { const uint32_t t = rsx_opts_taken_gen(); if (t != g.taken) { g.taken = t; if (!g.life_only) say("the renderer took change %u", t); } }
     for (int i = 0; i < ROW_COUNT; i++) {
         const RowId id = (RowId)i;
         const unsigned bit = opt_of(id);
         if (!bit || !g.changed[i]) continue;
         if (bad & bit) {
             fprintf(stderr, "[settings] the renderer could not do %s=%s\n", var_of(id, pl()), g.run[i].c_str());
-            if (g.run[i] != g.good[i]) change(id, g.good[i]);
-            tell(DS_TXT_GPU_FAIL, 6);
-        } else if (g.run[i] != g.good[i] && g.now - g.changed[i] > 1000000ull) g.good[i] = g.run[i];
+            if (late_row(id)) switch_failed(id);
+            else if (g.run[i] != g.good[i]) change(id, g.good[i]);
+            tell_row(id, DS_TXT_GPU_FAIL);
+        } else if (g.run[i] != g.good[i] && g.now - g.changed[i] > 1000000ull) {
+            if (late_row(id) && (at_next_start(id) || g.late[i].trial || g.late[i].due)) continue;
+            g.good[i] = g.run[i];
+        }
     }
 }
 void run_test()
@@ -757,7 +999,7 @@ void run_test()
         else if (k == "page") turn_page(atoi(a.c_str()) - 1);
         else if (k == "set") {
             const RowId id = row_by_var(a, pl());
-            const std::string why = id == ROW_NONE ? "no such row" : grey(id);
+            const std::string why = id == ROW_NONE ? "no such row" : id == ROW_HDR && b == "force" && !g.outside[id] ? "" : grey(id);
             if (!why.empty()) { fprintf(stderr, "[settings] test: %s: %s\n", a.c_str(), why.c_str()); continue; }
             change(id, id == ROW_RATE && b == DS_RAW_AUTO && pl() == PL_WIN ? b : canon(id, g.host, b));
         } else if (k == "key") {
@@ -786,17 +1028,25 @@ void first_step()
     /* Android's des.ini came after boot: what it says is what the game uses */
     if (pl() == PL_ANDROID) for (int i = 0; i < ROW_COUNT; i++) if (g.outside[i]) g.start[i] = running_raw((RowId)i, g.host, env_get);
     for (int i = 0; i < ROW_COUNT; i++) g.cur[i] = g.run[i] = g.good[i] = g.start[i];
+    if (g.ask_hdr) { Hold h(g_mu); if (const Line* l = trial_line(g.file, g.host, ROW_HDR)) g.good[ROW_HDR] = canon(ROW_HDR, g.host, l->prev); }
+    { Hold h(g_mu); g.start_trial = trial_line(g.file, g.host, ROW_RESOLUTION) != nullptr; }
     ps3_settings_allow(1);
     g_state.store(1);
     say("on; %s: %d lines", g.path.c_str(), (int)g.file.lines.size());
 }
-/* The title came up: the resolution works. */
+/* The title came up: the resolution of this start works, if the renderer still answers. */
 void title_check(U64 dt)
 {
-    if (g.title_done || !g_title_seen.load(std::memory_order_relaxed)) return;
-    g.title_ms += (dt > 100000ull ? 100000ull : dt) / 100ull;      /* tenths of a ms */
-    if (g.title_ms < (U64)TITLE_OK_MS * 10ull) return;
+    if (g.title_done) return;
+    if (g_title_seen.load(std::memory_order_relaxed)) g.title_ms += (dt > 100000ull ? 100000ull : dt) / 100ull;      /* tenths of a ms */
+    const bool near_end = (g.title_ms + LIFE_ASK_US / 100ull) >= (U64)TITLE_OK_MS * 10ull;
+    if (near_end && !g.title_near) g.title_near = g.now;
+    /* asked from the first step on: the game may be closed before the title. A renderer that never drew has no RSX_CAP_READY */
+    const bool own = g.start_trial && !g.late[ROW_RESOLUTION].due && !g.late[ROW_RESOLUTION].trial;
+    const bool lives = own && (rsx_opts_caps() & RSX_CAP_READY) && renderer_lives(near_end ? g.title_near : ~0ull);
+    if (g.title_ms < (U64)TITLE_OK_MS * 10ull || (own && !lives)) return;
     g.title_done = true;
+    if (g.late[ROW_RESOLUTION].due || g.late[ROW_RESOLUTION].trial) return;      /* another one is on trial by now: late_trials() */
     bool c;
     { Hold l(g_mu); c = trial_ok(g.file, g.host, ROW_RESOLUTION); }
     if (c) { say("the new resolution works"); save_soon(g.now); }
@@ -805,6 +1055,12 @@ void title_check(U64 dt)
 void title_questions()
 {
     if ((g.failed.empty() && !g.ask_hdr) || g.ask != ASK_NONE || !title_up() || g.title_ms < 10000ull) return;
+    if (g.ask_hdr && !at_next_start(ROW_HDR) && !rsx_opts_hdr_now()) {      /* the screen is not in HDR: asked when it is */
+        g.ask_hdr = false;
+        Hold l(g_mu);
+        if (trial_later(g.file, g.host, ROW_HDR)) g.dirty_us = g.now ? g.now : 1;
+    }
+    if (g.failed.empty() && !g.ask_hdr) return;
     if (!g.open) {
         if (g.now < g.ask_at) return;
         g.ask_at = g.now + 1000000ull;
@@ -864,6 +1120,9 @@ void ds_settings_boot(const char* file)
         g.launcher[i] = running_raw(id, g.host, env);
         g.outside[i] = g.outside[i] || forced_outside(id, g.host, env);
     }
+    /* a test sequence's value wins over the menu's in the renderer (rsx_options.c) */
+    if (!env_str(env, "LD_RES_SEQ").empty() || !env_str(env, "DES_RES_SEQ").empty()) g.outside[ROW_RESOLUTION] = true;
+    if (!env_str(env, "DES_HDR_SEQ").empty()) g.outside[ROW_HDR] = true;
     std::string text;
     g.on_disk = read_text(g.path, &text);
     g.file = parse_file(text);
@@ -882,7 +1141,7 @@ void ds_settings_boot(const char* file)
     /* a trial's mark has to be on the disk before the game goes on; the launchers keep off while the pid is a running game */
     if (g.on_disk && (r.save || !g.file.lines.empty()) && !put_file(g.file, true)) fprintf(stderr, "[settings] could not write %s\n", g.path.c_str());
     for (const RowId id : r.applied) fprintf(stderr, "[settings] %s=%s (from the Settings menu)\n", var_of(id, pl()), g.start[id].c_str());
-    for (const Failed& f : r.failed) fprintf(stderr, "[settings] the last start with %s=%s did not get to the title: back to \"%s\"\n", var_of(f.id, pl()), f.tried.c_str(), f.back.c_str());
+    for (const Failed& f : r.failed) fprintf(stderr, "[settings] the last run with %s=%s ended by itself: back to \"%s\"\n", var_of(f.id, pl()), f.tried.c_str(), f.back.c_str());
     g.on = true;
     g_ps3_host_closing_hook = ds_settings_closed;
     atexit(at_exit);
@@ -916,6 +1175,7 @@ void ds_settings_step(void)
     if (!b) title_questions();
     if (g.test_at < g.test.size()) run_test();
     renderer_answers();
+    late_trials();
 
     if (g.open) {
         const int hp = ds_player_hp();
@@ -923,6 +1183,7 @@ void ds_settings_step(void)
         g.hp = hp;
         read_live();
         read_device();
+        look_at_screen();
         ps3_set_event e;
         for (int k = 0; k < 64 && ps3_settings_open(nullptr) && ps3_settings_input_next(&e); k++) handle(e);
         if (g.ask == ASK_HDR && g.now >= g.ask_until) { answer(false); g.ask_quiet = g.now + 500000ull; }
@@ -931,6 +1192,7 @@ void ds_settings_step(void)
         else shut();
     }
     if (!g.open) draw_hint();
+    late_send();
     save_step(false);
 }
 

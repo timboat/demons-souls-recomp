@@ -22,6 +22,18 @@ static void mailbox(void)
     rsx_opts_publish(&o);
     assert(rsx_opts_take(&t, &gen) && t.set == o.set && t.sharpen == 0.5f && t.aspect == 2 && rsx_opts_taken_gen() == gen);
     assert(!rsx_opts_take(&t, &gen));
+    /* resolution and HDR travel with the rest; "new" is what differs from the last wish, not from what is in use */
+    int asked = 12;
+    o.set |= RSX_OPT_RES | RSX_OPT_HDR; o.res = 24; o.hdr = RSX_HDR_FORCE;
+    rsx_opts_publish(&o);
+    assert(rsx_opts_take(&t, &gen) && t.res == 24 && t.hdr == RSX_HDR_FORCE && (t.set & RSX_OPT_RES) && t.sharpen == 0.5f);
+    assert(rsx_opts_new_wish(&asked, t.res) && asked == 24 && !rsx_opts_new_wish(&asked, 24) && rsx_opts_new_wish(&asked, 12));
+    assert(!rsx_opts_res_now() && !rsx_opts_hdr_now());
+    rsx_opts_now_set(24, 200); assert(rsx_opts_res_now() == 24 && rsx_opts_hdr_now() == 200);
+    /* a look at the display: one more take with the same values, answered once */
+    assert(!rsx_opts_display_asked());
+    rsx_opts_ask_display(); rsx_opts_ask_display();
+    assert(rsx_opts_take(&t, &gen) && t.res == 24 && rsx_opts_display_asked() && !rsx_opts_display_asked() && !rsx_opts_take(&t, &gen));
     rsx_opts_caps_set(RSX_CAP_READY | RSX_CAP_ANISO); assert(!rsx_opts_aniso_live());
     rsx_opts_caps_set(rsx_opts_caps() | RSX_CAP_ANISO_LIVE); assert(rsx_opts_aniso_live());
     rsx_opts_failed(RSX_OPT_AA); rsx_opts_failed(RSX_OPT_LUT);

@@ -75,8 +75,8 @@ add souls, full heal; later event flags, items, picture filters, and a read-only
   pollers run on several threads, so the swallow needs one owner for the "menu open" flag.
 - **Text:** English-only ASCII in the built-in font for phase 1; a size scale and high contrast; legible at 720p and on a Deck.
 - **Cost when closed must be zero:** one volatile read per step.
-- **Resolution and picture filters are not live:** resolution (and the filters read once at start) is fixed for the process;
-  the menu can show them but cannot change them without restarting the renderer's targets.
+- **Resolution and picture filters are not live** (true when this was written; the Settings menu changes them while the game
+  runs since NOTES 497 and 512).
 
 ## Decisions for you
 

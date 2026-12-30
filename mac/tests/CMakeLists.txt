@@ -225,6 +225,13 @@ target_compile_features(test_settings_speed PRIVATE cxx_std_17)
 target_compile_options(test_settings_speed PRIVATE -UNDEBUG)
 target_link_libraries(test_settings_speed PRIVATE Threads::Threads)
 add_test(NAME settings_speed COMMAND test_settings_speed)
+# ... Resolution and HDR Output while the game runs (NOTES 512): project/ds_settings.cpp with a made-up renderer, pad and clock
+add_executable(test_settings_live test_settings_live.cpp "${VIDEO}/rsx_options.c")
+target_include_directories(test_settings_live PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../project" "${VIDEO}")
+target_compile_features(test_settings_live PRIVATE cxx_std_17)
+target_compile_options(test_settings_live PRIVATE -UNDEBUG)
+target_link_libraries(test_settings_live PRIVATE Threads::Threads)
+add_test(NAME settings_live COMMAND test_settings_live)
 if(WIN32)   # ... "Close the game" ends the process whatever an exit handler does
     add_executable(test_host_quit_win test_host_quit_win.c)
     target_include_directories(test_host_quit_win PRIVATE "${PS3RECOMP_DIR}" "${PS3RECOMP_DIR}/include")
