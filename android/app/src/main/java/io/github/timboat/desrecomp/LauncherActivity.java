@@ -120,6 +120,7 @@ public class LauncherActivity extends Activity {
             off = new boolean[labels.length];
             chip = new RectF[labels.length];
             for (int i = 0; i < chip.length; i++) chip[i] = new RectF();
+            sel = Math.max(0, java.util.Arrays.asList(values).indexOf(""));   // the default need not be the first (Resolution)
         }
     }
 
@@ -196,6 +197,13 @@ public class LauncherActivity extends Activity {
                     new String[] { "The console's own rate. The least heat and battery use.",
                             "Even on a 120 Hz screen, and most handhelds hold it everywhere. A good first choice.",
                             "Holds in quiet places; busy areas drop below it on today's phones." }));
+            opts.add(new Opt("Resolution", "DES_RES_SCALE",
+                    new String[] { "360p", "480p", "1x", "1.5x", "2x" }, new String[] { "0.5", "0.6667", "", "1.5", "2" },
+                    new String[] { "640 x 360. For a device that is too slow at everything else.",
+                            "854 x 480. Softer, and easier on the graphics chip.",
+                            "1280 x 720, as on the console.",
+                            "1920 x 1080. Sharper, and more heat. Needs a fast graphics chip.",
+                            "2560 x 1440. The sharpest. Only for the fastest devices." }));
             opts.add(new Opt("Anti-aliasing", "PS3_AA",
                     new String[] { "Off", "FXAA", "SMAA" }, new String[] { "", "fxaa", "smaa" },
                     new String[] { "The picture as the game draws it.",
@@ -526,7 +534,7 @@ public class LauncherActivity extends Activity {
                 final float tww = p.measureText(o.title);
                 if (tww > labelW - 0.3f * u) tsz *= (labelW - 0.3f * u) / tww;
                 text(c, o.title, rx, ry + 0.15f * u + chipH / 2 + 0.26f * u, tsz, f ? INK : DIM, sans, 0.02f);
-                final float cw = (rw - labelW) / 3f - 0.3f * u;
+                final float cw = (rw - labelW) / Math.max(3, o.labels.length) - 0.3f * u;
                 for (int i = 0; i < o.labels.length; i++) {
                     RectF b = o.chip[i];
                     b.set(rx + labelW + i * (cw + 0.3f * u), ry + 0.15f * u, rx + labelW + i * (cw + 0.3f * u) + cw, ry + 0.15f * u + chipH);

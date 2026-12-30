@@ -28,6 +28,11 @@ final class MenuSettings {
                 final double v = number(s, 0);
                 return v == Math.floor(v) && v >= 30 && v <= 240 ? String.valueOf((int) v) : "30";
             }
+            case "DES_RES_SCALE": {
+                final int q = twelfths(s);
+                return q == 12 ? "" : q == 6 ? "0.5" : q == 8 ? "0.6667" : q == 18 ? "1.5" : q % 12 == 0 ? String.valueOf(q / 12)
+                        : String.valueOf(Math.round(q / 12.0 * 1000) / 1000.0);
+            }
             case "PS3_AA": return s.equals("fxaa") || s.equals("smaa") ? s : "";
             case "PS3_SHARPEN": {
                 final double v = Math.max(0, Math.min(1, number(s, 0)));
@@ -41,6 +46,14 @@ final class MenuSettings {
             }
             default: return s;
         }
+    }
+
+    /** The internal resolution in twelfths of 1280 x 720, as the game reads it (res_twelfths); no number = 1x. */
+    private static int twelfths(String s) {
+        double v;
+        if (s.endsWith("p")) v = number(s.substring(0, s.length() - 1), 0) / 720;
+        else { v = number(s.endsWith("x") ? s.substring(0, s.length() - 1) : s, 0); if (v >= 100) v /= 720; }
+        return v <= 0 ? 12 : Math.max(6, Math.min(48, (int) (v * 12 + 0.5)));
     }
 
     private static double number(String s, double def) {

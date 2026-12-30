@@ -179,7 +179,7 @@ static void hit()
     const int n = (int)v.rows.size();
     int seen = 0;
     for (int y = 0; y < 645; y++) { const setui::Hit h = setui::hit_test(v, 400, (float)y); if (h.kind == setui::HIT_ROW && h.index == seen) seen++; }
-    assert(n == 6 && seen == n && setui::hit_test(v, 400, 645).kind == setui::HIT_NONE);
+    assert(n == 7 && seen == n && setui::hit_test(v, 400, 645).kind == setui::HIT_NONE);
 }
 
 static void pictures()

@@ -100,9 +100,9 @@ constexpr unsigned D = PL_DESKTOP, A = PL_ANDROID, L = PL_ALL;
 inline constexpr Choice onoff[]  = { { "0", "OFF", nullptr, L }, { "1", "ON", nullptr, L } };
 inline constexpr Choice macfs[]  = { { "", "OFF", nullptr, L }, { "fullscreen", "ON", nullptr, L } };
 inline constexpr Choice res[]    = {
-    { "0.5", "360p  (640 x 360)", "360p", PL_WIN | PL_LINUX }, { "0.6667", "480p  (854 x 480)", "480p", PL_WIN | PL_LINUX },
-    { "", "1x  (1280 x 720)", "1x", D }, { "1.25", "1.25x  (1600 x 900)", "1.25x", D }, { "1.5", "1.5x  (1920 x 1080)", "1.5x", D },
-    { "2", "2x  (2560 x 1440)", "2x", D }, { "3", "3x  (3840 x 2160)", "3x", D }, { "4", "4x  (5120 x 2880)", "4x", D } };
+    { "0.5", "360p  (640 x 360)", "360p", PL_WIN | PL_LINUX | A }, { "0.6667", "480p  (854 x 480)", "480p", PL_WIN | PL_LINUX | A },
+    { "", "1x  (1280 x 720)", "1x", L }, { "1.25", "1.25x  (1600 x 900)", "1.25x", D }, { "1.5", "1.5x  (1920 x 1080)", "1.5x", L },
+    { "2", "2x  (2560 x 1440)", "2x", L }, { "3", "3x  (3840 x 2160)", "3x", D }, { "4", "4x  (5120 x 2880)", "4x", D } };
 inline constexpr Choice shape[]  = { { "letterbox", "Letterbox", nullptr, L }, { "stretch", "Stretch", nullptr, L }, { "crop", "Crop", nullptr, L } };
 /* 50: offered only on a 99 to 101 Hz screen (choices()) */
 inline constexpr Choice rate[]   = { { "30", "30", nullptr, L }, { "40", "40", nullptr, A }, { "50", "50", nullptr, PL_WIN },
@@ -127,7 +127,7 @@ inline constexpr Choice mouse[]  = { { "0.25", "25%", nullptr, L }, { "0.5", "50
 #define DSSET_N(a) a, (int)(sizeof(a) / sizeof((a)[0]))
 inline constexpr Row rows[ROW_COUNT] = {
     { ROW_FULLSCREEN, "DES_FULLSCREEN", "Full Screen", "Fills the whole screen. F11 does the same.", "SCREEN", PAGE_DISPLAY, D, PL_MAC, false, false, false, DSSET_N(onoff) },
-    { ROW_RESOLUTION, "DES_RES_SCALE", "Resolution", "How sharp the world is drawn. Higher needs a faster graphics card.", "SCREEN", PAGE_DISPLAY, D, 0, true, false, false, DSSET_N(res) },
+    { ROW_RESOLUTION, "DES_RES_SCALE", "Resolution", "How sharp the world is drawn. Higher needs a faster graphics card.", "SCREEN", PAGE_DISPLAY, L, 0, true, false, false, DSSET_N(res) },
     { ROW_SHAPE, "DES_ASPECT", "Picture Shape", "What happens when the window is not 16:9.", "SCREEN", PAGE_DISPLAY, PL_WIN | PL_LINUX, 0, false, false, false, DSSET_N(shape) },
     { ROW_RATE, "DES_FPS", "Frame Rate", "How many pictures a second. 30 is the console's own rate.", "SPEED", PAGE_DISPLAY, L, A, false, false, false, DSSET_N(rate) },
     { ROW_AA, "PS3_AA", "Anti-aliasing", "Smooths jagged edges. SMAA keeps more detail.", "QUALITY", PAGE_PICTURE, L, 0, false, false, false, DSSET_N(aa) },

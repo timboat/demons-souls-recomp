@@ -223,6 +223,7 @@ row; touch works on every choice.
 |---|---|---|
 | Game | Normal, Boss rush | `DES_BOSS_RUSH=1` (below) |
 | Frame rate | 30, 40, 60 | `DES_FPS` |
+| Resolution | 360p, 480p, 1x, 1.5x, 2x | `DES_RES_SCALE` (1x = 1280x720, the default) |
 | Anti-aliasing | Off, FXAA, SMAA | `PS3_AA` |
 | Sharpen | Off, Light, Strong | `PS3_SHARPEN` 0.3 / 0.6 |
 | Texture filtering | Game's, 4x, 16x | `PS3_ANISO` |
@@ -238,7 +239,7 @@ side stays loaded), so while it runs the app's icon goes straight back to it: to
 from the recent-apps list and open it again. `adb shell am start -n io.github.timboat.desrecomp/.DeSActivity`
 starts the game without the screen, with the choices last saved.
 
-Not on it: the internal resolution (it is in the game's Settings menu, 360p to 4x, and changes at once), the colour
+Not on it: the colour
 grades and film effects of the desktop launchers (they work when set in des.ini: `PS3_VIBRANCE`, `PS3_LUT_PRESET`,
 ...), co-op.
 

@@ -41,7 +41,7 @@ static void rows()
             assert(c.size() >= 2);
             for (const Item& x : c) assert(canon(id, h, x.raw) == x.raw && !x.label.empty() && !x.brief.empty());
         }
-        assert(seen == (p == PL_ANDROID ? 5 : p == PL_WIN ? 19 : p == PL_LINUX ? 18 : 17));
+        assert(seen == (p == PL_ANDROID ? 6 : p == PL_WIN ? 19 : p == PL_LINUX ? 18 : 17));
     }
     for (int i = 0; i < ROW_COUNT; i++) assert(tab::rows[i].id == i);
     /* always at the next start: these two only. Resolution and HDR change while the game runs (NOTES 512) */
@@ -52,7 +52,7 @@ static void rows()
     }
     assert(page_rows(PL_WIN, PAGE_DISPLAY).size() == 4 && page_rows(PL_WIN, PAGE_PICTURE).size() == 9 && page_rows(PL_WIN, PAGE_GAME).size() == 6);
     assert(page_rows(PL_WIN, PAGE_DISPLAY, true).back() == ROW_CLOSE_GAME);
-    assert(page_rows(PL_ANDROID, 0).front() == ROW_RATE && page_rows(PL_ANDROID, 1).empty());
+    assert(page_rows(PL_ANDROID, 0).front() == ROW_RESOLUTION && page_rows(PL_ANDROID, 1).empty());
     assert(!strcmp(var_of(ROW_FULLSCREEN, PL_MAC), "PS3_WINDOW_MODE"));
 }
 
