@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 import numpy as np
 from PIL import Image, ImageFilter
@@ -73,6 +74,7 @@ class Noise:
 
     def __init__(self, rng, w, h, scales=(64, 32, 16, 8), pad=200):
         self.w, self.h, self.pad = w, h, pad
+        self.yy, self.xx = np.mgrid[0:h, 0:w].astype(np.float32)
         self.layers = []
         for s in scales:
             big = rng.random(((h + 2 * pad) // s + 3, (w + 2 * pad) // s + 3)).astype(np.float32)
@@ -86,8 +88,7 @@ class Noise:
             ang = 0.7 + k * 1.9
             dx = self.pad + math.cos(ang) * t * speed * (k + 1)
             dy = self.pad + math.sin(ang) * t * speed * (k + 1)
-            yy, xx = np.mgrid[0:self.h, 0:self.w].astype(np.float32)
-            out += amp * sample(f, xx + dx, yy + dy)
+            out += amp * sample(f, self.xx + dx, self.yy + dy)
             tot += amp
         return out / tot
 
@@ -110,7 +111,8 @@ def logo_image():
     return np.asarray(im).astype(np.float32) / 255
 
 
-def frames(out_dir, seed=3):
+def frames(out_dir, seed=3, part=0, parts=1, only_missing=False):
+    """Draw every <parts>-th frame from <part> on (all by default). A frame comes out the same whoever draws it."""
     rng = np.random.default_rng(seed)
     L = logo_image()                                   # 1280x720, the static logo (end frame)
     Ls = resize(L, SW, SH)
@@ -134,46 +136,113 @@ def frames(out_dir, seed=3):
     blue = np.array([0.55, 0.80, 1.00], np.float32)
     os.makedirs(out_dir, exist_ok=True)
     for t in range(N):
-        # 1) smoke: the logo's blurred shape pushed around by drifting noise, bright where the noise peaks
-        f1 = n1.at(t, 0.9)
-        f2 = n2.at(t, 0.5)
-        warp = 48 * (1 - smooth(t, 30, 110)) + 6
-        cl = sample(cloud_base, xx + (f2 - 0.5) * 2 * warp, yy + (n2.at(t + 500, 0.5) - 0.5) * 2 * warp)
-        wisp = np.clip((f1 - 0.40) * 3.2, 0, 1.0) * (0.55 + 0.9 * np.clip(n1.at(t * 1.7 + 300, 1.2) - 0.35, 0, 0.5))
-        smoke = cl * wisp
-        smoke = smoke + 0.5 * blur(smoke, 8)
         s_amt = smooth(t, 4, 20) * (1 - smooth(t, 60, 105)) * 1.5
-        # 2) light rays from behind the logo: the smoke smeared outwards from its centre, in streaks
-        acc = np.zeros_like(smoke)
-        src = blur(smoke, 2)
-        for k in range(1, 16):
-            sc = 1 + 0.11 * k
-            acc += sample(src, cx + (xx - cx) / sc, cy + (yy - cy) / sc) * (0.9 ** k)
-        rays = acc / 5 * ray_pat * (0.7 + 0.3 * math.sin(t * 0.09)) * np.clip(dist / 140, 0, 1)
         r_amt = smooth(t, 6, 24) * (1 - smooth(t, 48, 92)) * 0.9
-        # 3) dust: fine speckles in the logo's shape, drifting, bluish
         d_amt = smooth(t, 50, 78) * (1 - smooth(t, 115, 165))
-        glow = s_amt * smoke + r_amt * rays + 0.35 * d_amt * resize(dust_base, SW, SH) * f1
-        col = glow[..., None] * blue
-        big = np.stack([resize(col[..., c], W, H) for c in range(3)], axis=-1)
+        path = os.path.join(out_dir, 'f%04d.png' % (t + 1))
+        if t % parts != part or (only_missing and os.path.exists(path)):
+            if d_amt > 0:
+                rng.bit_generator.advance(H * W)      # the specks of a frame somebody else draws
+            continue
+        big = np.zeros((H, W, 3), np.float32)
+        if s_amt > 0 or r_amt > 0 or d_amt > 0:       # what a frame does not show is not worked out
+            f1 = n1.at(t, 0.9)
+            glow = 0
+            if s_amt > 0 or r_amt > 0:
+                # 1) smoke: the logo's blurred shape pushed around by drifting noise, bright where the noise peaks
+                f2 = n2.at(t, 0.5)
+                warp = 48 * (1 - smooth(t, 30, 110)) + 6
+                cl = sample(cloud_base, xx + (f2 - 0.5) * 2 * warp, yy + (n2.at(t + 500, 0.5) - 0.5) * 2 * warp)
+                wisp = np.clip((f1 - 0.40) * 3.2, 0, 1.0) * \
+                    (0.55 + 0.9 * np.clip(n1.at(t * 1.7 + 300, 1.2) - 0.35, 0, 0.5))
+                smoke = cl * wisp
+                smoke = smoke + 0.5 * blur(smoke, 8)
+                glow = s_amt * smoke
+            if r_amt > 0:
+                # 2) light rays from behind the logo: the smoke smeared outwards from its centre, in streaks
+                acc = np.zeros_like(smoke)
+                src = blur(smoke, 2)
+                for k in range(1, 16):
+                    sc = 1 + 0.11 * k
+                    acc += sample(src, cx + (xx - cx) / sc, cy + (yy - cy) / sc) * (0.9 ** k)
+                glow = glow + r_amt * (acc / 5 * ray_pat * (0.7 + 0.3 * math.sin(t * 0.09)) * np.clip(dist / 140, 0, 1))
+            # 3) dust: fine speckles in the logo's shape, drifting, bluish
+            glow = glow + 0.35 * d_amt * resize(dust_base, SW, SH) * f1
+            col = glow[..., None] * blue
+            big = np.stack([resize(col[..., c], W, H) for c in range(3)], axis=-1)
         if d_amt > 0:      # dust at full size: fine specks in the logo's area, drifting
             speck = np.clip((rng.random((H, W)).astype(np.float32) - 0.55) * 3.5, 0, 1)
             field = resize(np.clip((n1.at(t * 2 + 900, 1.5) - 0.28) * 2.5, 0, 1) * dust_base, W, H)
             big += (d_amt * 3.6 * speck * np.clip(field * 1.8, 0, 1))[..., None] * blue
         # 4) the logo forming: revealed through a noise threshold, dark grey and mottled, then brightening
         reveal = smooth(t, 86, 145)
-        g = grain.at(t, 0.3)
-        mask = np.clip((reveal * 1.35 - g) * 6, 0, 1) if reveal < 1 else 1.0
-        bright = 0.18 + 0.30 * smooth(t, 110, 160) + 0.52 * smooth(t, 150, N - 1) ** 1.15
-        mot = mott.at(t, 0.15)
-        mottle = 1 - (1 - smooth(t, 150, 230)) * np.clip((0.62 - mot) * 2.2, 0, 0.75)
-        tint = np.array([1.0, 1.0, 1.0], np.float32) * (1 - 0.18 * (1 - smooth(t, 120, 170))) + \
-            np.array([-0.05, 0.0, 0.10], np.float32) * (1 - smooth(t, 120, 170))
-        logo = (L * mask * bright * mottle)[..., None] * tint
-        img = np.clip(big + logo, 0, 1)
+        img = big
+        if reveal > 0:
+            mask = np.clip((reveal * 1.35 - grain.at(t, 0.3)) * 6, 0, 1) if reveal < 1 else 1.0
+            bright = 0.18 + 0.30 * smooth(t, 110, 160) + 0.52 * smooth(t, 150, N - 1) ** 1.15
+            mottled = 1 - smooth(t, 150, 230)
+            mottle = 1 - mottled * np.clip((0.62 - mott.at(t, 0.15)) * 2.2, 0, 0.75) if mottled > 0 else 1.0
+            tint = np.array([1.0, 1.0, 1.0], np.float32) * (1 - 0.18 * (1 - smooth(t, 120, 170))) + \
+                np.array([-0.05, 0.0, 0.10], np.float32) * (1 - smooth(t, 120, 170))
+            img = big + (L * mask * bright * mottle)[..., None] * tint
+        img = np.clip(img, 0, 1)
         if t == N - 1:
             img = np.repeat(L[..., None], 3, axis=-1)      # the last frame is exactly the static logo
-        Image.fromarray((img * 255 + 0.5).astype(np.uint8)).save(os.path.join(out_dir, 'f%04d.png' % (t + 1)))
+        # written under another name first: a frame that is there is whole. (Little compression: they live a minute.)
+        Image.fromarray((img * 255 + 0.5).astype(np.uint8)).save(path + '.tmp', format='PNG', compress_level=1)
+        os.replace(path + '.tmp', path)
+
+
+def worker_count():
+    """Processes that draw: one core stays free, at most 6 (12 were hardly faster than 4: memory is the limit then)."""
+    try:
+        n = len(os.sched_getaffinity(0))
+    except AttributeError:         # Windows, macOS
+        n = os.cpu_count() or 1
+    return max(1, min(6, n - 1))
+
+
+def frames_parallel(out_dir, parts=None):
+    """frames() by several processes (this file with --part), which end when this one does. What a process could not
+    draw is drawn here."""
+    parts = parts or worker_count()
+    os.makedirs(out_dir, exist_ok=True)
+    ps = []
+    low = getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0) | getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    try:
+        for k in range(1, parts):
+            try:
+                ps.append(subprocess.Popen([sys.executable, os.path.abspath(__file__), '--part', '%d/%d' % (k, parts),
+                                            '--frames', out_dir], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                           stderr=subprocess.DEVNULL, creationflags=low))
+            except OSError:
+                break
+        frames(out_dir, part=0, parts=parts)
+        for p in ps:
+            p.wait()
+        if not all(os.path.exists(os.path.join(out_dir, 'f%04d.png' % (t + 1))) for t in range(N)):
+            frames(out_dir, only_missing=True)
+    finally:
+        for p in ps:
+            if p.poll() is None:
+                p.kill()
+            p.stdin.close()
+            p.wait()
+
+
+def part_main(spec, out_dir):
+    def watch():                   # the pipe ends when the process that started this one is gone
+        try:
+            sys.stdin.buffer.read()
+        finally:
+            os._exit(1)
+    threading.Thread(target=watch, daemon=True).start()
+    if hasattr(os, 'nice'):
+        os.nice(5)
+    k, n = [int(x) for x in spec.split('/')]
+    frames(out_dir, part=k, parts=n)
+    sys.stdout.flush()
+    os._exit(0)                    # not past the thread that still reads the pipe
 
 
 # --- encode and repack -----------------------------------------------------------------------------------------------
@@ -253,7 +322,7 @@ def build(src_pam, dst_pam, frame_dir=None, keep=False):
     tmp = tempfile.mkdtemp()
     fdir = frame_dir or os.path.join(tmp, 'frames')
     if not os.path.exists(os.path.join(fdir, 'f%04d.png' % N)):
-        frames(fdir)
+        frames_parallel(fdir)
     for kbps in (24000, 20000, 16000, 12000):
         es_path = os.path.join(tmp, 'title.m2v')
         encode(fdir, es_path, kbps)
@@ -269,9 +338,14 @@ def build(src_pam, dst_pam, frame_dir=None, keep=False):
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
-    ap.add_argument('src')
-    ap.add_argument('dst')
+    ap.add_argument('src', nargs='?')
+    ap.add_argument('dst', nargs='?')
     ap.add_argument('--frames')
     ap.add_argument('--keep', action='store_true')
+    ap.add_argument('--part', help='k/n: only draw every n-th frame from k on into --frames (build starts these)')
     a = ap.parse_args()
+    if a.part:
+        part_main(a.part, a.frames)
+    if not a.src or not a.dst:
+        ap.error('the movie and the output are needed')
     build(a.src, a.dst, a.frames, a.keep)

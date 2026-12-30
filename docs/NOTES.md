@@ -7991,3 +7991,8 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
      - It also copied everything each time on ONE drive without hard links (exFAT, Python in Termux). It now tries one link first. Where links work, a file that is not the game's is always replaced by a link, nothing is guessed from size and date; where they do not, a copy with the same size and date (2 seconds, for FAT32) stays.
      - make_mods.py keeps the list of the mods' files (MODS_BUILT.json) during a build and after the mods are taken out. Before, a build that was cut off lost it, and a mod's file with the size and date of the game's own could have stayed.
      - tools/tests/test_make_mods_links.py, now also in the "patches" job. NOT tested: a real exFAT drive.
+518. **Adding the Arabic translation took minutes, now about half a minute (2026-12-30; a player saw "about 14 min left" and thought of the network).**
+     - Nearly all of it was the title movie: 300 frames drawn one after the other by one process (make_ar_title_movie.py). Up to 6 processes draw now, one core stays free, and what a frame does not show (smoke, rays, dust, the logo) is not worked out.
+     - The movie file is byte for byte the old one, all 300 frames compared too. On a 7950X3D without boost: 315.6 s before, 37 to 40 s with 4 or 6 processes, 33 s with 12. An Arabic game is built again once after the update, as after every change of the translation. The launcher's progress bar counts the frames as before.
+     - The processes end when the one that started them does. What one of them could not draw is drawn at the end.
+     - tools/tests/test_arabic_movie.py, also in the "patches" job. The whole build (apply_ar.py) was run too, without the launcher. NOT tested: a Steam Deck, macOS.

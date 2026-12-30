@@ -38,6 +38,10 @@ jobs:
         run: python3 tools/tests/test_lift_opt.py
       - name: The folders of the mods and the randomiser (hard links, or copies made once)
         run: python3 tools/tests/test_make_mods_links.py
+      - name: The Arabic title movie (the same frames from one process or several)
+        run: |
+          python3 -m venv /tmp/movie && /tmp/movie/bin/pip install -q numpy pillow
+          /tmp/movie/bin/python tools/tests/test_arabic_movie.py
       - name: Setup and updates on Linux (file modes, the launcher's AppImage)
         run: |
           python3 setup/tests/test_launcher_window.py
