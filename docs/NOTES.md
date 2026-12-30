@@ -7982,3 +7982,7 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
 515. **Android, built in Termux: a dumped disc FOLDER stopped the setup with "module 'os' has no attribute 'link'" (2026-12-30, from a player on Reddit).** Python in Termux is built without os.link, and copy_folder_dump caught only OSError. A disc image was not affected: it is extracted, not linked.
    - `repair.link_or_copy` copies then; it also goes on when Android's shared storage refuses the rights or the date of the copy. The same for every other hard link in setup/ and tools/ (repair, boss rush, mods, PC Remaster, models). `setup/tests/test_repair.py` runs a folder install without os.link.
    - For v2026.12.17: with the folder's files copied into /sdcard/DemonsSoulsRecomp/game first, that version links nothing and goes on. NOT tested: a folder install on a device.
+516. **Mods with the game on another drive: every change in mods/ copied the whole game again (2026-12-30).**
+     - game_mods is made of hard links, and files on another drive are copied instead. The next build saw that such a copy is not the same file as the original, removed it and copied it again, the 2.5 GB of films included.
+     - Now a copy with the same size and time stays. A file with more than one hard link is never taken for such a copy: that is a mod's file from mods/. On one drive nothing changes.
+     - tools/tests/test_make_mods_links.py, no game files.
