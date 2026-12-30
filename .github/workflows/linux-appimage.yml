@@ -36,6 +36,8 @@ jobs:
         run: python3 setup/selftest_patches.py
       - name: tools/lift_opt.py unit tests (the lifter-output rewrite the Windows, Linux and Android builds use)
         run: python3 tools/tests/test_lift_opt.py
+      - name: The folders of the mods and the randomiser (hard links, or copies made once)
+        run: python3 tools/tests/test_make_mods_links.py
       - name: Setup and updates on Linux (file modes, the launcher's AppImage)
         run: |
           python3 setup/tests/test_launcher_window.py

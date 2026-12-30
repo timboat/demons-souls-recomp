@@ -40,6 +40,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import souls_formats as sf   # noqa: E402
+from game_links import link_tree   # noqa: E402
 
 USR = os.path.join('PS3_GAME', 'USRDIR')
 STAMP = 'MODS_BUILT.json'
@@ -637,37 +638,24 @@ def merge_tpf(game, logical, layers):
 
 # ---------------------------------------------------------------------------------------------------- building
 
-def is_copy(src, tp):
-    """tp is the copy an earlier build made of src, a file on another drive that hard links do not reach: the same size
-    and time, and no hard link (then it would be a mod's file)."""
-    a, b = os.stat(src), os.stat(tp)
-    return a.st_dev != b.st_dev and b.st_nlink == 1 and a.st_size == b.st_size and int(a.st_mtime) == int(b.st_mtime)
-
-
-def link_tree(src, dst):
-    for d, ds, fs in os.walk(src):
-        if d == src:   # a translation's backup of the original files is not part of the game
-            ds[:] = [x for x in ds if not x.endswith('_backup') and x != '.disc_files']   # nor the update's
-        t = os.path.join(dst, os.path.relpath(d, src))
-        os.makedirs(t, exist_ok=True)
-        for f in fs:
-            tp = os.path.join(t, f)
-            if os.path.exists(tp):
-                if os.path.samefile(os.path.join(d, f), tp) or is_copy(os.path.join(d, f), tp):
-                    continue
-                os.remove(tp)
-            try:
-                os.link(os.path.join(d, f), tp)
-            except (OSError, AttributeError):   # no os.link: Python in Termux
-                shutil.copy2(os.path.join(d, f), tp)
-
-
-def place(game, dst, key, src=None, data=None):
-    """game_mods/<USRDIR>/<key> = src (a cache file, hard-linked) or data; never written through a link."""
+def place_name(game, key):
+    """The name <key> has in game_mods/<USRDIR>."""
     rel = game.files.get(key)
     if rel is None:                              # a new file: the game's folder spelling, then the mod's name
         parent, name = key.rsplit('/', 1) if '/' in key else ('', key)
         rel = (game_dir_case(game, parent) + '/' if parent else '') + name
+    return rel
+
+
+def write_stamp(sp, stamp):
+    with open(sp + '.new', 'w', encoding='utf-8') as f:
+        json.dump(stamp, f, indent=1)
+    os.replace(sp + '.new', sp)
+
+
+def place(game, dst, key, src=None, data=None):
+    """game_mods/<USRDIR>/<key> = src (a cache file, hard-linked) or data; never written through a link."""
+    rel = place_name(game, key)
     p = os.path.join(dst, USR, *rel.split('/'))
     os.makedirs(os.path.dirname(p), exist_ok=True)
     if os.path.lexists(p):
@@ -840,10 +828,15 @@ def build(game_dir, mods_dir, dst, list_only=False, gamedata=None):
     if old.get('mods') != stamp['mods']:
         backup_saves(gamedata, 'Mods before: %s\nMods now: %s' % (
             ', '.join(m[0] for m in old.get('mods') or []) or 'none', ', '.join(m[0] for m in stamp['mods'])))
-    if os.path.isfile(sp):
-        os.remove(sp)
+    # until this build is done the stamp only says which files are not the game's own: if it is cut off, the next one
+    # still takes them out
+    extra = twins(game, plan)
+    names = {place_name(game, k) for k in [*plan, *extra]}
+    names |= {game.files[k] for lg in tpf_data for k in (lg, lg + '.dcx') if k in game.files}
+    os.makedirs(dst, exist_ok=True)
+    write_stamp(sp, {'placed': sorted(names | set(old.get('placed') or []))})
     # what the last build put in: take it out, so game/'s own file is linked back (or a mod's new file is gone)
-    for rel in old.get('placed', []):
+    for rel in old.get('placed') or []:
         p = os.path.join(dst, USR, *rel.split('/'))
         if os.path.lexists(p):
             os.remove(p)
@@ -852,7 +845,7 @@ def build(game_dir, mods_dir, dst, list_only=False, gamedata=None):
     placed = []
     for key, (src, owner) in sorted(plan.items()):
         placed.append(place(game, dst, key, src=src))
-    for key, ((kind, v), owner) in sorted(twins(game, plan).items()):
+    for key, ((kind, v), owner) in sorted(extra.items()):
         placed.append(place(game, dst, key, src=v if kind == 'link' else None, data=v if kind == 'data' else None))
     for lg, (data, owners) in sorted(tpf_data.items()):
         if lg in game.files:
@@ -870,8 +863,7 @@ def build(game_dir, mods_dir, dst, list_only=False, gamedata=None):
         for lg, (data, owners) in sorted(tpf_data.items()):
             f.write('  %s (+ .dcx)  <- textures from %s\n' % (game.files.get(lg, lg), owners))
     stamp['placed'] = placed
-    with open(sp, 'w', encoding='utf-8') as f:
-        json.dump(stamp, f, indent=1)
+    write_stamp(sp, stamp)
     log('game_mods ready: %d files from %d mod%s' % (len(placed), len(active), '' if len(active) == 1 else 's'))
     return dst
 
@@ -914,12 +906,14 @@ def main():
         sp = os.path.join(a.out, STAMP)
         if os.path.isfile(sp):
             try:
-                had = json.load(open(sp, encoding='utf-8')).get('mods') or []
+                st = json.load(open(sp, encoding='utf-8'))
             except (OSError, ValueError):
-                had = []
+                st = {}
+            had = st.get('mods') or []
             if had:
                 backup_saves(gamedata, 'Mods before: %s\nMods now: none (the plain game)' % ', '.join(m[0] for m in had))
-            os.remove(sp)
+                # their files are still in game_mods: the next build has to know them
+                write_stamp(sp, {'mods': [], 'placed': st.get('placed') or []})
         sys.exit(3)                              # the launchers then run the plain game
 
     if not mod_archives(a.mods):

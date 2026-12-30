@@ -27,6 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import souls_formats as sf   # noqa: E402
+from game_links import link_tree   # noqa: E402
 
 GAME = os.path.join(ROOT, 'game')
 USR = os.path.join('PS3_GAME', 'USRDIR')
@@ -541,24 +542,6 @@ def talk_shop_range(src):
 
 
 # --- the folder ------------------------------------------------------------------------------------------
-
-def link_tree(src, dst):
-    for d, ds, fs in os.walk(src):
-        if d == src:   # a translation's backup of the original files is not part of the game
-            ds[:] = [x for x in ds if not x.endswith('_backup') and x != '.disc_files']   # nor the update's
-        t = os.path.join(dst, os.path.relpath(d, src))
-        os.makedirs(t, exist_ok=True)
-        for f in fs:
-            tp = os.path.join(t, f)
-            if os.path.exists(tp):
-                if os.path.samefile(os.path.join(d, f), tp):
-                    continue
-                os.remove(tp)   # game/ has a new file here (a translation put in or taken out): link the new one
-            try:
-                os.link(os.path.join(d, f), tp)
-            except (OSError, AttributeError):   # no os.link: Python in Termux
-                shutil.copy2(os.path.join(d, f), tp)
-
 
 def eng_dir(kind):
     """The English text / font folder: NA_ENGLISH on the USA / Europe discs, ASIA_ENGLISH on the Asia one; the

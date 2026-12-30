@@ -7986,3 +7986,8 @@ cellSpursTaskAttributeSetExitCodeContainer, sceNpBasicGetMatchingInvitationEntry
      - game_mods is made of hard links, and files on another drive are copied instead. The next build saw that such a copy is not the same file as the original, removed it and copied it again, the 2.5 GB of films included.
      - Now a copy with the same size and time stays. A file with more than one hard link is never taken for such a copy: that is a mod's file from mods/. On one drive nothing changes.
      - tools/tests/test_make_mods_links.py, no game files.
+517. **The same for boss rush, co-op, the randomiser and the test level, and for drives without hard links (2026-12-30, after pull request 97).**
+     - They had their own link_tree with the same fault: with the game on another drive every new randomiser seed copied the whole game again. One function for all now, tools/game_links.py.
+     - It also copied everything each time on ONE drive without hard links (exFAT, Python in Termux). It now tries one link first. Where links work, a file that is not the game's is always replaced by a link, nothing is guessed from size and date; where they do not, a copy with the same size and date (2 seconds, for FAT32) stays.
+     - make_mods.py keeps the list of the mods' files (MODS_BUILT.json) during a build and after the mods are taken out. Before, a build that was cut off lost it, and a mod's file with the size and date of the game's own could have stayed.
+     - tools/tests/test_make_mods_links.py, now also in the "patches" job. NOT tested: a real exFAT drive.
