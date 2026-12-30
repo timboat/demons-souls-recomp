@@ -22,9 +22,10 @@ public class Check {
     static int bad = 0;
     static void eq(Object got, Object want) { if (!Objects.equals(got, want)) { bad++; System.out.println("got <" + got + ">, want <" + want + ">"); } }
     static final Map<String, List<String>> CHOICES = Map.of("DES_FPS", List.of("30", "40", "60"), "PS3_AA", List.of("", "fxaa", "smaa"),
-            "PS3_SHARPEN", List.of("", "0.3", "0.6"), "PS3_ANISO", List.of("", "4", "16"));
+            "PS3_SHARPEN", List.of("", "0.3", "0.6"), "PS3_ANISO", List.of("", "4", "16"),
+            "DES_RES_SCALE", List.of("0.5", "0.6667", "", "1.5", "2"));
     static String[] go(String text, String... own) {
-        final Map<String, String> m = new TreeMap<>(Map.of("DES_FPS", "30", "PS3_AA", "", "PS3_SHARPEN", "", "PS3_ANISO", ""));
+        final Map<String, String> m = new TreeMap<>(Map.of("DES_FPS", "30", "PS3_AA", "", "PS3_SHARPEN", "", "PS3_ANISO", "", "DES_RES_SCALE", ""));
         for (int i = 0; i < own.length; i += 2) m.put(own[i], own[i + 1]);
         String left = MenuSettings.absorb(text, new MenuSettings.Rows() {
             public String get(String var) { return m.get(var); }
@@ -35,7 +36,7 @@ public class Check {
                 return true;
             }
         });
-        return new String[] { left, m.get("DES_FPS") + "," + m.get("PS3_AA") + "," + m.get("PS3_SHARPEN") + "," + m.get("PS3_ANISO") };
+        return new String[] { left, m.get("DES_FPS") + "," + m.get("PS3_AA") + "," + m.get("PS3_SHARPEN") + "," + m.get("PS3_ANISO"), m.get("DES_RES_SCALE") };
     }
     /** settings_start_cases.txt, the table the game's start rule is tested with too (test_settings_model.cpp). */
     static void table(String file) throws Exception {
@@ -72,6 +73,13 @@ public class Check {
         eq(MenuSettings.canon("DES_FPS", ""), "30"); eq(MenuSettings.canon("DES_FPS", "unlimited"), "unlimited"); eq(MenuSettings.canon("DES_FPS", "12"), "30");
         eq(MenuSettings.canon("PS3_SHARPEN", "0.30"), "0.3"); eq(MenuSettings.canon("PS3_SHARPEN", "0.5"), "0.50"); eq(MenuSettings.canon("PS3_SHARPEN", "0.004"), "");
         eq(MenuSettings.canon("PS3_ANISO", "16x"), "16"); eq(MenuSettings.canon("PS3_ANISO", "1"), ""); eq(MenuSettings.canon("PS3_AA", "FXAA"), "fxaa");
+        for (String[] c : new String[][] { { "", "" }, { "1", "" }, { "720p", "" }, { "junk", "" }, { "0.5", "0.5" }, { "480p", "0.6667" }, { "0.6667", "0.6667" },
+                { "1.5", "1.5" }, { "1.25", "1.25" }, { "2x", "2" }, { "1440", "2" }, { "9", "4" } }) eq(MenuSettings.canon("DES_RES_SCALE", c[0]), c[1]);
+        for (String v : new String[] { "0.5", "0.6667", "1.5", "2" }) {   // the menu's lines, to and from 1x
+            r = go("DES_RES_SCALE=" + v + ";\n"); eq(r[0], ""); eq(r[2], v);
+            r = go("DES_RES_SCALE=;" + v + "\n", "DES_RES_SCALE", v); eq(r[0], ""); eq(r[2], "");
+        }
+        r = go("DES_RES_SCALE=2;;started;\n"); eq(r[0], null); eq(r[2], "");   // on trial: the game decides
         System.exit(bad == 0 ? 0 : 1);
     }
 }
