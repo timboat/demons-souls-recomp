@@ -228,6 +228,7 @@ row; touch works on every choice.
 | Sharpen | Off, Light, Strong | `PS3_SHARPEN` 0.3 / 0.6 |
 | Texture filtering | Game's, 4x, 16x | `PS3_ANISO` |
 | Screen | 120 Hz, System | `DES_DISPLAY_HZ=0` for System |
+| Touch controls | Auto, On | `DES_TOUCH=1` (Auto hides them while a controller is connected; a handheld's own buttons count as one) |
 | Mod menu | Off, On | `DES_MODMENU=1` (below) |
 | Performance recording | Off, On | `DES_PERF_REC=1` ("Recording a performance run") |
 | Graphics driver (Adreno devices only) | System, Custom, Choose file | `DES_GPU_DRIVER=custom` (below) |

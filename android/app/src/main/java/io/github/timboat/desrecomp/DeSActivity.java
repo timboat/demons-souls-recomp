@@ -73,6 +73,8 @@ public class DeSActivity extends SDLActivity {
     static volatile boolean sModMenu;
     /** The game's Settings menu is there (DES_SETTINGS_MENU is not 0): the touch controls get a MENU button. */
     static volatile boolean sSettingsMenu;
+    /** DES_TOUCH=1: the touch controls stay on the screen with a controller connected. */
+    static volatile boolean sTouchAlways;
     /** Returns 0 before the recorder starts, 1 while it runs, 2 when it was stopped, 3 when it could not write its files. */
     static native int nativePerfEnv(int status, float headroom, int battC10, int battPct, int plugged, int lowMem, int availMb);
     static native void nativePerfMark(int src);   // 1 chord, 2 touch button
@@ -87,6 +89,7 @@ public class DeSActivity extends SDLActivity {
         final String mm = readIniValue("DES_MODMENU", "");
         sModMenu = !mm.isEmpty() && !mm.equals("0") && !readIniValue("DES_BOSS_RUSH", "").equals("1");
         sSettingsMenu = !readIniValue("DES_SETTINGS_MENU", "1").equals("0");
+        sTouchAlways = readIniValue("DES_TOUCH", "").equals("1");
         if (sModMenu) installFont();
         super.onCreate(savedInstanceState);
         // A game: the screen stays on while it is in front (no lock in the middle of a fight or a test run).

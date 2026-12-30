@@ -223,6 +223,10 @@ public class LauncherActivity extends Activity {
                     new String[] { "120 Hz", "System" }, new String[] { "", "0" },
                     new String[] { "Asks for the screen's 120 Hz mode when it has one: a late frame is shown sooner.",
                             "Leaves the screen at the rate the system picks." }));
+            opts.add(new Opt("Touch controls", "DES_TOUCH",
+                    new String[] { "Auto", "On" }, new String[] { "", "1" },
+                    new String[] { "Shown when no controller is connected. A handheld's own buttons count as one.",
+                            "Always shown. A controller works beside them." }));
             opts.add(new Opt("Mod menu", "DES_MODMENU",
                     new String[] { "Off", "On" }, new String[] { "", "1" },
                     new String[] { "The game without it.",
@@ -409,10 +413,11 @@ public class LauncherActivity extends Activity {
                 PerfShare.share(LauncherActivity.this, rec);
                 return true;
             }
+            final float gap = 0.14f * u;   // a finger in the gap between two chips counts for the nearer one
             for (int r = 0; r < opts.size(); r++) {
                 Opt o = opts.get(r);
                 for (int i = 0; i < o.chip.length; i++)
-                    if (o.chip[i].contains(x, y)) {
+                    if (x >= o.chip[i].left - gap && x <= o.chip[i].right + gap && y >= o.chip[i].top - gap && y <= o.chip[i].bottom + gap) {
                         focus = r;
                         choose(o, i);
                         if (i == o.action && !o.off[i]) act(o);
