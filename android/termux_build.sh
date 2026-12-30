@@ -99,8 +99,17 @@ if [ ! -f "$root/setup/setup.py" ]; then
       mv "$archive.part" "$archive"
     }
   fi
-  # Unpacked over what is there: game/, deps/ and port/ are not in the archive, so finished work stays.
-  tar -xzf "$archive" -C "$root" --strip-components=1 || fail "the source archive $archive is damaged: delete it and run this again"
+  # Unpacked over what is there: game/, deps/ and port/ are not in the archive, so finished work stays. Beside it first:
+  # the archive gives every file the date of the release, and the build goes by dates. A file that did not change keeps
+  # the date it has here (nothing to compile again), a changed one gets today's (older than the last build otherwise,
+  # when the release was made before that build: the change would be left out).
+  fresh=$root/.source-new
+  rm -rf "$fresh"; mkdir -p "$fresh"
+  tar -xzf "$archive" -C "$fresh" --strip-components=1 || fail "the source archive $archive is damaged: delete it and run this again"
+  (cd "$fresh" && find . -type f -print0 | while IFS= read -r -d '' f; do
+     if cmp -s "$f" "$root/$f"; then touch -r "$root/$f" "$f"; else touch "$f"; fi
+   done) && cp -a "$fresh/." "$root/" || fail "could not unpack the source into $root (is the storage full?)"
+  rm -rf "$fresh"
   [ -f "$root/android/termux_build.sh" ] && [ -f "$root/setup/setup.py" ] ||
     fail "release ${DES_TAG:-in $archive} has no on-device build (it is from before this was added)"
   exec bash "$root/android/termux_build.sh" "$@"

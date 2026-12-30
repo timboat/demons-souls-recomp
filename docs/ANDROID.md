@@ -182,7 +182,8 @@ bash termux_build.sh                                    # or: bash termux_build.
 **Updating.** Install the new APK over the old one; it keeps your saves and settings. The game itself was built on the
 device, so it stays the old one until it is built again: the app's first screen then shows a **Game build** row.
 **Build again** copies the same command and opens Termux; paste it there and press Enter. It fetches the new release and
-builds only what changed. Until then the game plays as before, without the new version's fixes.
+builds only what changed; when a header changed that all of the game's code uses, that is nearly everything (so from
+v2026.12.17 to the next release). Until then the game plays as before, without the new version's fixes.
 
 `termux_build.sh` is a file of each release from 2026-12-17 on, so these lines get the newest release's script and
 that release's source.
