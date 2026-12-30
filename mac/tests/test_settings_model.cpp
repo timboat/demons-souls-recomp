@@ -44,6 +44,12 @@ static void rows()
         assert(seen == (p == PL_ANDROID ? 5 : p == PL_WIN ? 19 : p == PL_LINUX ? 18 : 17));
     }
     for (int i = 0; i < ROW_COUNT; i++) assert(tab::rows[i].id == i);
+    /* always at the next start: these two only. Resolution and HDR change while the game runs (NOTES 512) */
+    for (const Platform p : { PL_WIN, PL_LINUX, PL_MAC, PL_ANDROID }) for (int i = 0; i < ROW_COUNT; i++) {
+        const Row& r = row_of((RowId)i, p);
+        assert(((r.next & r.pl & p) != 0) == ((i == ROW_FULLSCREEN && p == PL_MAC) || (i == ROW_RATE && p == PL_ANDROID)));
+        assert(r.trial == (i == ROW_RESOLUTION || i == ROW_HDR));
+    }
     assert(page_rows(PL_WIN, PAGE_DISPLAY).size() == 4 && page_rows(PL_WIN, PAGE_PICTURE).size() == 9 && page_rows(PL_WIN, PAGE_GAME).size() == 6);
     assert(page_rows(PL_WIN, PAGE_DISPLAY, true).back() == ROW_CLOSE_GAME);
     assert(page_rows(PL_ANDROID, 0).front() == ROW_RATE && page_rows(PL_ANDROID, 1).empty());
@@ -362,17 +368,69 @@ static void trials()
     assert(r.failed[0].back == "2" && get(r.vars, "DES_RES_SCALE") == "2" && g.lines[0].value == "2" && g.lines[0].mark == MARK_NONE);
     /* HDR */
     File h; player_change(h, w, ROW_HDR, "200", "", "", ""); r = start_rule(h, w, env_of(m), false);
-    assert(r.ask_hdr && normal_close(h, w) && h.lines[0].mark == MARK_NEW);           /* closed before the answer: asked again */
+    assert(r.ask_hdr && normal_close(h, w, TRIED_GOOD, TRIED_NOT) && h.lines[0].mark == MARK_NEW);      /* closed before it was on the screen: asked again */
     r = start_rule(h, w, env_of(m), false); File k = h;
     assert(r.ask_hdr && trial_back(h, w, ROW_HDR) && h.lines.empty());
     assert(trial_ok(k, w, ROW_HDR) && !start_rule(k, w, env_of(m), false).ask_hdr);
     player_change(k, w, ROW_HDR, "", "200", "200", "200"); assert(k.lines[0].mark == MARK_NONE);   /* off needs no trial */
     /* the starts that end well in the meantime are no failures: an exit before the title keeps the mark, a normal close clears it */
     File n; player_change(n, w, ROW_RESOLUTION, "3", "", "", ""); start_rule(n, w, env_of(m), false);
-    File died = n; assert(normal_close(n, w) && n.lines[0].mark == MARK_NONE && !normal_close(n, w));
+    File died = n; assert(normal_close(n, w, TRIED_GOOD, TRIED_NOT) && n.lines[0].mark == MARK_NONE && !normal_close(n, w, TRIED_GOOD, TRIED_NOT));
     r = start_rule(died, w, env_of(m), false); assert(r.failed.size() == 1 && !r.ask_hdr && start_rule(died, w, env_of(m), false).failed.empty());
     assert(easy_help(25).find("25%") != std::string::npos);
     assert(next_note(true, "1x") == "at the next start, now 1x" && next_note(false, "1x") == "at the next start");
+}
+
+/* Trials while the game runs: the mark is "started" on disk before the renderer gets the value. */
+static void live_trials()
+{
+    const Host w = host(PL_WIN);
+    const M m;
+    /* 1x -> 2x, the game dies in the change (or in the first seconds after it): the next start is back at 1x */
+    File f; player_change(f, w, ROW_RESOLUTION, "2", "", "", "");
+    assert(!trial_ok(f, w, ROW_RESOLUTION) && !trial_later(f, w, ROW_RESOLUTION));                /* not begun */
+    assert(trial_begin(f, w, ROW_RESOLUTION) && !trial_begin(f, w, ROW_RESOLUTION) && write_file(f).find("DES_RES_SCALE=2;;started;\n") != std::string::npos);
+    File dead = parse_file(write_file(f));
+    StartResult r = start_rule(dead, w, env_of(m), false);
+    assert(r.failed.size() == 1 && r.failed[0].id == ROW_RESOLUTION && r.failed[0].tried == "2" && r.failed[0].back.empty() && r.vars.empty() && dead.lines.empty());
+    const Question q = trial_failed(ROW_RESOLUTION, "2x", "1x");
+    assert(q.lines.size() == 3 && q.lines[0] == "Last time the game closed by itself" && q.lines[1] == "with the resolution at 2x." && q.lines[2] == "It is back at 1x." && q.no.empty());
+    assert(trial_failed(ROW_HDR, "ON", "OFF").lines[1] == "with HDR output ON.");
+    /* it holds: an ordinary line from then on */
+    assert(trial_ok(f, w, ROW_RESOLUTION) && !trial_begin(f, w, ROW_RESOLUTION) && f.lines[0].mark == MARK_NONE);
+    /* on to 3x and, before that has proved itself, 4x: both go back to 2x */
+    player_change(f, w, ROW_RESOLUTION, "3", "", "", "2"); trial_begin(f, w, ROW_RESOLUTION);
+    player_change(f, w, ROW_RESOLUTION, "4", "", "", "2"); assert(f.lines[0].mark == MARK_NEW && f.lines[0].prev == "2" && trial_begin(f, w, ROW_RESOLUTION));
+    /* back to the good one: no trial */
+    player_change(f, w, ROW_RESOLUTION, "2", "", "", "2"); assert(f.lines[0].mark == MARK_NONE && !trial_begin(f, w, ROW_RESOLUTION));
+    player_change(f, w, ROW_RESOLUTION, "", "", "", "2"); assert(f.lines.empty() && !trial_begin(f, w, ROW_RESOLUTION));      /* the launcher's own */
+    /* closed right after the choice: used means good, not used yet means a trial for the next start, gone wrong means back */
+    File a; player_change(a, w, ROW_RESOLUTION, "1.5", "", "", ""); trial_begin(a, w, ROW_RESOLUTION);
+    File b = a, c = a;
+    assert(normal_close(a, w, TRIED_GOOD, TRIED_NOT) && a.lines[0].mark == MARK_NONE && normal_close(b, w, TRIED_NOT, TRIED_NOT) && b.lines[0].mark == MARK_NEW);
+    assert(normal_close(c, w, TRIED_BAD, TRIED_NOT) && c.lines.empty());
+    File e; player_change(e, w, ROW_RESOLUTION, "3", "", "", "2"); trial_begin(e, w, ROW_RESOLUTION);
+    assert(normal_close(e, w, TRIED_BAD, TRIED_NOT) && e.lines[0].value == "2" && e.lines[0].mark == MARK_NONE && e.lines[0].prev.empty());
+    File n; player_change(n, w, ROW_RESOLUTION, "1.5", "", "", ""); assert(!normal_close(n, w, TRIED_BAD, TRIED_BAD) && n.lines[0].mark == MARK_NEW);
+
+    /* HDR: turning it on is a trial, another brightness and off are not */
+    File h; player_change(h, w, ROW_HDR, "200", "", "", ""); assert(h.lines[0].mark == MARK_NEW && h.lines[0].prev.empty());
+    assert(trial_begin(h, w, ROW_HDR)); File d = h, l = h, s = h;
+    assert(normal_close(s, w, TRIED_NOT, TRIED_BAD) && s.lines.empty());      /* closed with the question on the screen: off again */
+    player_change(h, w, ROW_HDR, "300", "", "", ""); assert(h.lines[0].mark == MARK_NEW);             /* not kept yet: still one */
+    assert(trial_begin(h, w, ROW_HDR) && trial_ok(h, w, ROW_HDR));
+    player_change(h, w, ROW_HDR, "120", "", "", "300"); assert(h.lines[0].value == "120" && h.lines[0].mark == MARK_NONE);
+    player_change(h, w, ROW_HDR, "", "", "", "120"); assert(h.lines.empty());
+    r = start_rule(d, w, env_of(m), false); assert(r.failed.size() == 1 && r.failed[0].back.empty() && !r.ask_hdr && r.vars.empty());
+    /* the screen was not in HDR: the next start tries it and asks */
+    assert(trial_later(l, w, ROW_HDR) && l.lines[0].mark == MARK_NEW && start_rule(l, w, env_of(m), false).ask_hdr);
+    /* turned off in the menu, on in the launcher: on again is the launcher's value, no line */
+    File o = parse_file("DES_HDR=;200\n"); assert(player_change(o, w, ROW_HDR, "200", "200", "200", "") && o.lines.empty() && !trial_begin(o, w, ROW_HDR));
+    assert(player_change(o, w, ROW_HDR, "", "200", "200", "") && write_file(o).find("DES_HDR=;200\n") != std::string::npos);
+    /* a line this run does not use is left alone */
+    File i = parse_file("DES_RES_SCALE=2;;new;;direct\n"); Host by_launcher = w; by_launcher.launcher = true;
+    const M other = { { "DES_RES_SCALE", "3" } };
+    start_rule(i, by_launcher, env_of(other), false); assert(i.lines.size() == 1 && i.lines[0].idle && !trial_begin(i, w, ROW_RESOLUTION));
 }
 
 /* The start script's own "auto" (linux/play.sh, Proton: a Deck's 30, and the screen's rate): the game shows, resets to and
@@ -465,7 +523,7 @@ static void kinds()
     /* a trial that this start does not use is neither passed nor failed by it */
     f = parse_file("DES_RES_SCALE=2;;started;;direct\nDES_HDR=200;;started;;direct\n");
     r = start_rule(f, la, env_of(M{ { "DES_RES_SCALE", "3" }, { "DES_HDR", "300" } }), false);
-    assert(r.failed.empty() && !r.ask_hdr && !trial_ok(f, la, ROW_RESOLUTION) && !trial_back(f, la, ROW_HDR) && !normal_close(f, la) && f.lines[0].mark == MARK_STARTED);
+    assert(r.failed.empty() && !r.ask_hdr && !trial_ok(f, la, ROW_RESOLUTION) && !trial_back(f, la, ROW_HDR) && !normal_close(f, la, TRIED_GOOD, TRIED_NOT) && f.lines[0].mark == MARK_STARTED);
 }
 
 /* settings_start_cases.txt, the table the launchers are tested with too. Every start twice: the second one, with the file the
@@ -521,7 +579,7 @@ static void cases()
 int main()
 {
     cases(); proton(); locked_modes(); steps(); mouse(); kinds();
-    rows(); values(); rates(); play_bat_rates(); launcher_steps(); file(); start(); start_auto(); twice(); launcher_during_game(); change(); trials();
+    rows(); values(); rates(); play_bat_rates(); launcher_steps(); file(); start(); start_auto(); twice(); launcher_during_game(); change(); trials(); live_trials();
     printf("settings model ok\n");
     return 0;
 }

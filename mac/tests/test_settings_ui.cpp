@@ -71,16 +71,16 @@ static void select(setui::View& v, const char* label, const char* help)
     for (size_t i = 0; i < v.rows.size(); i++) if (v.rows[i].label == label) v.cursor = (int)i;
     v.help = help;
 }
-/* the approved pictures v2_display, v2_picture, v2_game, v2_question */
+/* the approved pictures v2_display, v2_picture, v2_game, v2_question; Resolution and HDR had a note then */
 static setui::View approved(int n)
 {
     setui::View v = page(dsset::PL_WIN, n > 2 ? 2 : n, setui::DEV_PAD_PS, false);
     if (n == 0) {
-        set(v, "Full Screen", "ON"); set(v, "Resolution", "2x  (2560 x 1440)", "at the next start, now 1x"); set(v, "Frame Rate", "60");
+        set(v, "Full Screen", "ON"); set(v, "Resolution", "2x  (2560 x 1440)"); set(v, "Frame Rate", "60");
         select(v, "Resolution", "How sharp the world is drawn. Higher needs a faster graphics card.");
     } else if (n == 1) {
         set(v, "Anti-aliasing", "SMAA"); set(v, "Sharpening", "Medium"); set(v, "Texture Filtering", "16x"); set(v, "Colour Grade", "Film");
-        set(v, "Vibrance", "More"); set(v, "Contrast", "OFF"); set(v, "Vignette", "Light"); set(v, "HDR Output", "OFF", "at the next start");
+        set(v, "Vibrance", "More"); set(v, "Contrast", "OFF"); set(v, "Vignette", "Light"); set(v, "HDR Output", "OFF");
     } else {
         set(v, "Mouse Speed", "150%"); set(v, "Roll Any Direction", "ON");
         select(v, "Mouse Speed", "How far the camera turns with the mouse.");
@@ -115,16 +115,18 @@ static void texts()
             v.cursor = (int)i; v.help = r.help;
             check(v);
             if (dev || close) continue;                     /* the boxes are the same for every device */
+            /* these three have the note as well when the renderer cannot change them now */
+            const bool next = (r.next & pl) || r.id == ROW_RESOLUTION || r.id == ROW_HDR || r.id == ROW_ANISO;
             const setui::RowView was = v.rows[i];
             for (int c = 0; c < r.n; c++) if (r.choices[c].pl & pl) {
                 v.rows[i].value = r.choices[c].label;
                 /* only the longest note, "now ON (brighter)", may be written smaller */
-                if (r.next & pl) v.rows[i].note = next_note(true, r.choices[c].brief ? r.choices[c].brief : r.choices[c].label);
+                if (next) v.rows[i].note = next_note(true, r.choices[c].brief ? r.choices[c].brief : r.choices[c].label);
                 check(v, v.rows[i].note.size() > 30 ? 1 : 0);
             }
             v.rows[i] = was;
         }
-        for (const char* t : { DS_TXT_COOP, DS_TXT_BOSSRUSH, DS_TXT_MODMENU, DS_TXT_OUTSIDE, DS_TXT_SCREEN, DS_TXT_NO_GPU, DS_TXT_GPU_FAIL, DS_TXT_NO_SAVE }) { v.help = t; check(v); }
+        for (const char* t : { DS_TXT_COOP, DS_TXT_BOSSRUSH, DS_TXT_MODMENU, DS_TXT_OUTSIDE, DS_TXT_SCREEN, DS_TXT_NO_GPU, DS_TXT_GPU_FAIL, DS_TXT_NO_SAVE, DS_TXT_HDR_OFF, DS_TXT_HDR_WAITS }) { v.help = t; check(v); }
         for (const Question& q : { god_question(), hdr_question(15), trial_failed(ROW_HDR, "ON (brighter)", "OFF"), trial_failed(ROW_RESOLUTION, "1.25x", "1.25x"), hdr_back_message() }) {
             v.question.on = true; v.question.lines = q.lines; v.question.yes = q.yes; v.question.no = q.no; v.question.yes_selected = q.default_yes;
             check(v);
@@ -242,9 +244,10 @@ static int pics(const std::string& out, const std::string& game, const char* bac
     for (int i = 0; i < 4; i++) { setui::View w = approved(i); w.device = setui::DEV_PAD_XBOX; v.push_back({ std::string(N[i]) + "_xbox", w }); }
     for (int i = 0; i < 4; i++) { setui::View w = approved(i); w.device = setui::DEV_KBM; w.keys = { "ESC", "R", "Q", "E" }; v.push_back({ std::string(N[i]) + "_keys", w }); }
     { setui::View w = approved(0); w.device = setui::DEV_KBM; w.keys = { "ESC", "BACK", "PGUP", "PGDN" }; w.backdrop = 220; v.push_back({ "display_longkeys", w }); }
-    { setui::View w = page(dsset::PL_WIN, 0, setui::DEV_PAD_PS, true); w.right = ""; w.cursor = 4; w.help = dsset::tab::close_game.help; set(w, "Resolution", "2x  (2560 x 1440)", "at the next start, now 1x"); v.push_back({ "title_close", w }); }
+    { setui::View w = page(dsset::PL_MAC, 0, setui::DEV_PAD_PS, true); w.right = ""; w.cursor = (int)w.rows.size() - 1; w.help = dsset::tab::close_game.help; set(w, "Full Screen", "ON", "at the next start, now OFF"); v.push_back({ "title_close", w }); }
     { setui::View w = approved(2); w.help = DS_TXT_COOP; w.cursor = 3; for (size_t i = 2; i < w.rows.size(); i++) w.rows[i].enabled = false; v.push_back({ "game_grey", w }); }
-    { setui::View w = approved(1); set(w, "HDR Output", "ON (dimmer)", "at the next start, now ON (brighter)"); w.question.on = true; const dsset::Question q = dsset::trial_failed(dsset::ROW_HDR, "ON (brighter)", "OFF"); w.question.lines = q.lines; w.question.yes = q.yes; v.push_back({ "message", w }); }
+    { setui::View w = approved(1); set(w, "HDR Output", "OFF"); w.question.on = true; const dsset::Question q = dsset::trial_failed(dsset::ROW_HDR, "ON (brighter)", "OFF"); w.question.lines = q.lines; w.question.yes = q.yes; v.push_back({ "message", w }); }
+    { setui::View w = approved(1); set(w, "HDR Output", "ON"); w.question.on = true; const dsset::Question q = dsset::hdr_question(17); w.question.lines = q.lines; w.question.yes = q.yes; w.question.no = q.no; v.push_back({ "hdr_question", w }); }
     { setui::View w = page(dsset::PL_ANDROID, 0, setui::DEV_TOUCH, false); w.cursor = 1; v.push_back({ "android_touch", w }); }
     { setui::View w = page(dsset::PL_ANDROID, 0, setui::DEV_PAD_XBOX, true); w.cursor = 5; v.push_back({ "android_pad", w }); }
     for (float s : { 1.0f, 1.5f }) for (auto& p : v) {

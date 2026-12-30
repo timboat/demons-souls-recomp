@@ -88,8 +88,8 @@ struct Row {
     const char* group;          /* heading, in capitals */
     Page page;
     unsigned pl;                /* platforms that have the row */
-    unsigned next;              /* platforms where it takes effect at the next start (elsewhere at once) */
-    bool trial;                 /* the next start with a new value is a trial (section 6) */
+    unsigned next;              /* platforms where it always takes effect at the next start (elsewhere at once) */
+    bool trial;                 /* the first use of a new value is a trial (section 6) */
     bool gauge;                 /* drawn as a bar */
     bool play;                  /* changes play: grey in co-op, boss rush and with the mod menu on */
     const Choice* choices; int n;
@@ -127,19 +127,20 @@ inline constexpr Choice mouse[]  = { { "0.25", "25%", nullptr, L }, { "0.5", "50
 #define DSSET_N(a) a, (int)(sizeof(a) / sizeof((a)[0]))
 inline constexpr Row rows[ROW_COUNT] = {
     { ROW_FULLSCREEN, "DES_FULLSCREEN", "Full Screen", "Fills the whole screen. F11 does the same.", "SCREEN", PAGE_DISPLAY, D, PL_MAC, false, false, false, DSSET_N(onoff) },
-    { ROW_RESOLUTION, "DES_RES_SCALE", "Resolution", "How sharp the world is drawn. Higher needs a faster graphics card.", "SCREEN", PAGE_DISPLAY, D, L, true, false, false, DSSET_N(res) },
+    { ROW_RESOLUTION, "DES_RES_SCALE", "Resolution", "How sharp the world is drawn. Higher needs a faster graphics card.", "SCREEN", PAGE_DISPLAY, D, 0, true, false, false, DSSET_N(res) },
     { ROW_SHAPE, "DES_ASPECT", "Picture Shape", "What happens when the window is not 16:9.", "SCREEN", PAGE_DISPLAY, PL_WIN | PL_LINUX, 0, false, false, false, DSSET_N(shape) },
     { ROW_RATE, "DES_FPS", "Frame Rate", "How many pictures a second. 30 is the console's own rate.", "SPEED", PAGE_DISPLAY, L, A, false, false, false, DSSET_N(rate) },
     { ROW_AA, "PS3_AA", "Anti-aliasing", "Smooths jagged edges. SMAA keeps more detail.", "QUALITY", PAGE_PICTURE, L, 0, false, false, false, DSSET_N(aa) },
     { ROW_SHARPEN, "PS3_SHARPEN", "Sharpening", "Makes the picture crisper.", "QUALITY", PAGE_PICTURE, L, 0, false, false, false, DSSET_N(sharp) },
-    /* at the next start as well when the renderer lacks RSX_CAP_ANISO_LIVE (rsx_options.h): the state decides */
+    /* this row, Resolution and HDR Output: at the next start when the renderer lacks RSX_CAP_ANISO_LIVE, _RES_LIVE, _HDR_LIVE
+     * (rsx_options.h): the state decides */
     { ROW_ANISO, "PS3_ANISO", "Texture Filtering", "Keeps floors and walls sharp at a distance.", "QUALITY", PAGE_PICTURE, L, 0, false, false, false, DSSET_N(aniso) },
     { ROW_GRADE, "PS3_LUT_PRESET", "Colour Grade", "A colour look over the whole picture.", "COLOUR", PAGE_PICTURE, D, 0, false, false, false, DSSET_N(grade) },
     { ROW_VIBRANCE, "PS3_VIBRANCE", "Vibrance", "Strengthens dull colours.", "COLOUR", PAGE_PICTURE, D, 0, false, false, false, DSSET_N(vibr) },
     { ROW_CONTRAST, "PS3_CONTRAST", "Contrast", "The difference between dark and bright.", "COLOUR", PAGE_PICTURE, D, 0, false, false, false, DSSET_N(contr) },
     { ROW_VIGNETTE, "PS3_VIGNETTE", "Vignette", "Darkens the corners.", "EFFECTS", PAGE_PICTURE, D, 0, false, false, false, DSSET_N(light3) },
     { ROW_GRAIN, "PS3_GRAIN", "Film Grain", "A fine moving grain.", "EFFECTS", PAGE_PICTURE, D, 0, false, false, false, DSSET_N(light3) },
-    { ROW_HDR, "DES_HDR", "HDR Output", "For HDR screens.", "HDR", PAGE_PICTURE, PL_WIN, L, true, false, false, DSSET_N(hdr) },
+    { ROW_HDR, "DES_HDR", "HDR Output", "For HDR screens.", "HDR", PAGE_PICTURE, PL_WIN, 0, true, false, false, DSSET_N(hdr) },
     { ROW_SOUND, "AUDIO_MUTE", "Sound", "Turns all sound off. Separate levels are in the game's Options.", "SOUND", PAGE_GAME, L, 0, false, false, false, DSSET_N(sound) },
     { ROW_MOUSE, "PS3_MOUSE_SENS", "Mouse Speed", "How far the camera turns with the mouse.", "MOUSE", PAGE_GAME, D, 0, false, true, false, DSSET_N(mouse) },
     { ROW_EASY, "DES_EASY", "Easy Mode", "Hits take half as much of your health.", "PLAY", PAGE_GAME, D, 0, false, false, true, DSSET_N(onoff) },
@@ -547,12 +548,16 @@ inline void drop_line(File& f, const std::string& var)
 }
 
 /* ---- 6. rules ----------------------------------------------------------------------------------------------- *
- * Trials (rows with `trial`: Resolution, HDR). A new value is written with mark "new". The start that uses it first turns
- * the mark into "started", on disk, before anything is drawn. The mark goes away
- *   Resolution: when the title has been drawn for TITLE_OK_MS, or at a normal close
- *   HDR:        when the player answers "Keep"; a normal close before that makes it "new" again (it is asked next time).
- *               "Go back" or no answer in HDR_ANSWER_MS: the old value, at the next start.
- * A start that finds "started" knows that the last one died: it uses prev and says so (texts, trial_failed()). */
+ * Trials (rows with `trial`: Resolution, HDR). A new value is written with mark "new". Before its first use the mark becomes
+ * "started", on disk: by trial_begin() where the renderer can change it while the game runs, else by the next start, before
+ * anything is drawn. The mark goes away
+ *   Resolution: when it has been in use for TITLE_OK_MS (a value from the file: when the title has been drawn for that
+ *               long) and the renderer still answers, or at a normal close with a renderer that answers
+ *   HDR:        when the player answers "Keep". "Go back", no answer in HDR_ANSWER_MS, or a normal close with HDR on the
+ *               screen: the old value, at once or at the next start.
+ * A normal close before the renderer had the value makes it "new" again: the next start tries it. A renderer that had it and
+ * did not get there, or that answers no more: the old value (normal_close).
+ * A start that finds "started" knows that the run that tried it died: it uses prev and says so (texts, trial_failed()). */
 constexpr int TITLE_OK_MS = 5000;
 constexpr int HDR_ANSWER_MS = 20000;
 
@@ -603,8 +608,9 @@ inline StartResult start_rule(File& f, const Host& h, const Env& e, bool other_r
  *   was       launcher_raw() at this start (used when the file has no line yet)
  *   launcher  running_raw() at this start BEFORE the start rule: what the launcher's choice comes to. The mouse speed
  *             without a variable: input.toml's, and only this one is compared
- *   running   the value this run uses
- * Choosing the launcher's own value deletes the line. Returns true when f changed. */
+ *   running   the value this run uses; for a row with `trial` the last one that proved itself: a trial's way back
+ * HDR: only turning it on is a trial, another brightness is not. Choosing the launcher's own value deletes the line. Returns
+ * true when f changed. */
 inline bool player_change(File& f, const Host& h, RowId id, const std::string& value, const std::string& was,
                           const std::string& launcher, const std::string& running)
 {
@@ -612,18 +618,36 @@ inline bool player_change(File& f, const Host& h, RowId id, const std::string& v
     Line* l = find_line(f, var);
     if ((value == was && id != ROW_MOUSE) || value == launcher) { if (l) drop_line(f, var); return l != nullptr; }
     Line n; n.var = var; n.value = value; n.was = l && !l->idle ? l->was : was; n.direct = !h.launcher;
-    if (row_of(id, h.pl).trial && value != running && !(id == ROW_HDR && value.empty())) { n.mark = MARK_NEW; n.prev = running; }
+    if (row_of(id, h.pl).trial && value != running && !(id == ROW_HDR && (value.empty() || !running.empty()))) { n.mark = MARK_NEW; n.prev = running; }
     if (l && l->value == n.value && l->was == n.was && l->mark == n.mark && l->prev == n.prev && l->direct == n.direct) return false;
     if (l) *l = n; else f.lines.push_back(n);
     return true;
 }
-/* The row's line if its trial runs in this start. */
+/* The row's line if its trial runs in this run of the game. */
 inline Line* trial_line(File& f, const Host& h, RowId id)
 {
     Line* l = find_line(f, var_of(id, h.pl));
     return l && l->mark == MARK_STARTED && !l->idle ? l : nullptr;
 }
-/* Resolution: the title has been drawn for TITLE_OK_MS. HDR: the player said "Keep". Returns true when f changed. */
+/* The new value is about to be used while the game runs: its mark becomes "started". Returns true when f changed; it has to be on
+ * the disk before the renderer gets the value. */
+inline bool trial_begin(File& f, const Host& h, RowId id)
+{
+    Line* l = find_line(f, var_of(id, h.pl));
+    if (!l || l->idle || l->mark != MARK_NEW) return false;
+    l->mark = MARK_STARTED;
+    return true;
+}
+/* The trial has not taken place yet (the renderer never had the value, the screen is not in HDR): "new" again. Returns true when f
+ * changed. */
+inline bool trial_later(File& f, const Host& h, RowId id)
+{
+    Line* l = trial_line(f, h, id);
+    if (!l) return false;
+    l->mark = MARK_NEW;
+    return true;
+}
+/* Resolution: in use for TITLE_OK_MS. HDR: the player said "Keep". Returns true when f changed. */
 inline bool trial_ok(File& f, const Host& h, RowId id)
 {
     Line* l = trial_line(f, h, id);
@@ -631,7 +655,8 @@ inline bool trial_ok(File& f, const Host& h, RowId id)
     l->mark = MARK_NONE; l->prev.clear();
     return true;
 }
-/* HDR: "Go back" or no answer. The old value counts from the next start. */
+/* The old value counts from the next start: a trial that went wrong before a normal close; HDR without RSX_CAP_HDR_LIVE when the
+ * answer is "Go back" or none. */
 inline bool trial_back(File& f, const Host& h, RowId id)
 {
     Line* l = trial_line(f, h, id);
@@ -640,12 +665,13 @@ inline bool trial_back(File& f, const Host& h, RowId id)
     if (same(id, h, l->value, l->was)) drop_line(f, var_of(id, h.pl));
     return true;
 }
-/* A normal end (the window was closed, or ps3_host_quit): no trial of this start failed. The caller also sets pid = 0. */
-inline bool normal_close(File& f, const Host& h)
+/* A normal end (the window was closed, or ps3_host_quit): how far each trial of this run got. The caller also sets pid = 0. */
+enum Tried { TRIED_GOOD, TRIED_NOT, TRIED_BAD };      /* it works; the renderer never had it; it does not work, or HDR was not kept */
+inline bool normal_close(File& f, const Host& h, Tried res, Tried hdr)
 {
-    bool c = trial_ok(f, h, ROW_RESOLUTION);
-    if (Line* l = trial_line(f, h, ROW_HDR)) { l->mark = MARK_NEW; c = true; }
-    return c;
+    const auto end = [&](RowId id, Tried t) { return t == TRIED_GOOD ? trial_ok(f, h, id) : t == TRIED_NOT ? trial_later(f, h, id) : trial_back(f, h, id); };
+    const bool c = end(ROW_RESOLUTION, res);
+    return end(ROW_HDR, hdr) || c;
 }
 
 /* ---- 7. texts ----------------------------------------------------------------------------------------------- */
@@ -659,6 +685,8 @@ inline bool normal_close(File& f, const Host& h)
 #define DS_TXT_NO_GPU    "Not available on this graphics card."
 #define DS_TXT_GPU_FAIL  "Your graphics card could not do that."
 #define DS_TXT_NO_SAVE   "Could not save. This lasts until you quit."
+#define DS_TXT_HDR_OFF   "Turn on HDR for this screen in Windows first."       /* ROW_HDR, off: the screen is not in HDR */
+#define DS_TXT_HDR_WAITS "On, but HDR is off for this screen in Windows."
 /* ROW_EASY with DES_EASY_DAMAGE on (percent of a hit that the player takes); 50 is the row's own help. */
 inline std::string easy_help(int pct) { return "Hits take " + std::to_string(pct) + "% of the health they normally do."; }
 /* Right of the value box of a row that waits for the next start: always there; with the running value once changed. */
@@ -672,10 +700,10 @@ inline Question hdr_question(int seconds_left)
 {
     return { { "HDR output is on now.", "Keep it?", "Going back in " + std::to_string(seconds_left) + " s" }, "KEEP", "GO BACK", false };
 }
-/* A message with one button (no = ""), at the title after a trial that died. */
+/* A message with one button (no = ""), at the title after a trial that died, in a start or in the running game. */
 inline Question trial_failed(RowId id, const std::string& tried_brief, const std::string& back_brief)
 {
-    return { { "The game did not start properly", std::string(id == ROW_HDR ? "with HDR output " : "with ") + tried_brief + ".", "It is back at " + back_brief + "." }, "OK", "", true };
+    return { { "Last time the game closed by itself", std::string(id == ROW_HDR ? "with HDR output " : id == ROW_RESOLUTION ? "with the resolution at " : "with ") + tried_brief + ".", "It is back at " + back_brief + "." }, "OK", "", true };
 }
 inline Question hdr_back_message() { return { { "HDR output goes back", "at the next start." }, "OK", "", true }; }
 
